@@ -579,11 +579,21 @@ async def status() -> dict:
             "token_hint": f"{TOKEN[:4]}…" if TOKEN else "(none)"}
 
 
-# ── Web 控制台（静态）──
+# ── Web 控制台（静态，强制协商缓存：更新即时可见）──
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
+
+class NoCacheStatic(StaticFiles):
+    """no-cache = 每次带 ETag 回源校验（未变则 304），浏览器不再滞留旧版控制台。"""
+
+    async def get_response(self, path, scope):
+        resp = await super().get_response(path, scope)
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+
 webui_dir = Path(__file__).parent.parent / "webui"
-app.mount("/web", StaticFiles(directory=str(webui_dir), html=True), name="webui")
+app.mount("/web", NoCacheStatic(directory=str(webui_dir), html=True), name="webui")
 
 
 # ── 启动入口 ──

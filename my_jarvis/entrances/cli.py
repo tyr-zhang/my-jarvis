@@ -122,6 +122,45 @@ def _print(data, indent: int = 2) -> None:
     print(json.dumps(data, ensure_ascii=False, indent=indent))
 
 
+def _show_config() -> None:
+    """优先取在线 Gateway 的真实配置/key 状态（网关进程环境才是生效环境），离线则本地解析。"""
+    import yaml
+    from my_jarvis.agent.core import model_route
+    ks, cfg = None, {}
+    try:  # 在线：网关进程视角（权威）
+        r = httpx.get(f"{_base()}/api/config", headers=_headers(), timeout=5)
+        if r.status_code == 200:
+            online = r.json()
+            ks = online.get("key_status")
+            cfg = {k: v for k, v in online.items() if k != "key_status"}
+    except Exception:
+        pass
+    if ks is None:  # 离线：本地进程视角
+        try:
+            cfg = yaml.safe_load((CONFIG_DIR / "jarvis.yaml").read_text()) or {}
+        except Exception:
+            cfg = {}
+        ks = model_route("strong")
+        ks["_hint"] = "（Gateway 离线，key 状态按当前终端环境解析）"
+
+    srv = cfg.get("server", {})
+    models = cfg.get("models", {}) or {}
+    light = models.get("light")
+    key_state = ("已配置 · " + (ks.get("key_source") or "?")) if ks.get("has_key") else \
+        "缺失（Web 配置页可存入钥匙串，或设 OPENAI_API_KEY 环境变量后重启）"
+    hb = cfg.get("heartbeat") or {}
+    print(f"my-jarvis 配置（{CONFIG_DIR / 'jarvis.yaml'}）{ks.get('_hint', '')}")
+    print(f"  服务: {srv.get('host', '127.0.0.1')}:{srv.get('port', 8787)}  "
+          f"Web 控制台: http://127.0.0.1:{srv.get('port', 8787)}/web")
+    print(f"  模型网关: {ks.get('base_url') or '官方端点（未配置 base_url）'}")
+    print(f"  strong: {ks.get('model')} · light: "
+          f"{light.get('model') if isinstance(light, dict) else light}")
+    print(f"  API Key: {key_state}")
+    print(f"  心跳: {'启用 ' + str(hb.get('cron')) if hb.get('enabled') else '未启用'}")
+    print(f"  权限规则: {CONFIG_DIR / 'permissions.yaml'}")
+    print("完整编辑入口：Web 控制台「配置」页（模型/Key/心跳/权限/热重载）")
+
+
 async def _cmd_status() -> None:
     data = await _api("GET", "/api/status")
     if data:
@@ -135,7 +174,7 @@ async def _cmd_status() -> None:
 
 def main() -> None:
     # 自由文本与子命令在 argparse 中互斥冲突：按首个非选项参数分派到对应解析器
-    SUBCOMMANDS = {"status", "token", "install", "uninstall",
+    SUBCOMMANDS = {"status", "token", "config", "install", "uninstall",
                    "scripts", "candidates", "confirm", "schedule"}
     argv = sys.argv[1:]
     first = next((a for a in argv if not a.startswith("-")), None)
@@ -161,6 +200,7 @@ def main() -> None:
 
     sub.add_parser("status", help="Gateway 状态")
     sub.add_parser("token", help="打印本地 API token")
+    sub.add_parser("config", help="查看生效配置（模型路由/key 状态/心跳）")
     sub.add_parser("install", help="安装 launchd 常驻（开机自启）")
     sub.add_parser("uninstall", help="卸载 launchd 常驻")
 
@@ -205,6 +245,10 @@ def main() -> None:
 
     if args.cmd == "token":
         print(_token() or "(未生成，启动 Gateway 后自动创建)")
+        return
+
+    if args.cmd == "config":
+        _show_config()
         return
 
     if args.cmd == "install":
