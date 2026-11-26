@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import secrets
 import sys
 import time
@@ -228,6 +229,131 @@ async def promote_candidate(cid: str, _: None = Depends(auth)) -> dict:
             "status": s.manifest.get("status")}
 
 
+@app.delete("/api/candidates/{cid}")
+async def delete_candidate(cid: str, _: None = Depends(auth)) -> dict:
+    if not store.delete_candidate(cid):
+        raise HTTPException(404, "candidate not found (或已转正不可删)")
+    return {"ok": True}
+
+
+class SessionIn2(BaseModel):
+    session_id: str
+
+
+@app.post("/api/sops/from-session")
+async def sop_from_session(body: SessionIn2, _: None = Depends(auth)) -> dict:
+    """从历史会话提炼候选 SOP：审计库中执行成功的命令 → steps。"""
+    from my_jarvis.scripts.registry import candidate_from_session
+    cand = candidate_from_session(store, body.session_id)
+    if not cand:
+        raise HTTPException(404, "该会话无可提炼的成功步骤（命令执行成功才有记录）")
+    return {"ok": True, "candidate": cand}
+
+
+# ── SOP 流程管理（多步骤编排 + 试跑 + 训练）──
+
+def _sop_brief(s) -> dict:
+    return {"id": s.id, "kind": s.kind, "description": s.description,
+            "status": s.manifest.get("status"),
+            "steps": [{"name": st.get("name", ""), "kind": st.get("kind", "shell"),
+                       "risk": st.get("risk", "write"),
+                       "script_text": st.get("script_text", "")} for st in s.steps],
+            "params": s.params,
+            "trigger_examples": s.manifest.get("trigger_examples") or [],
+            "timeout": s.manifest.get("timeout", 300),
+            "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin"}
+
+
+@app.get("/api/sops")
+async def sops_list(_: None = Depends(auth)) -> list:
+    from my_jarvis.scripts import load_scripts
+    return [_sop_brief(s) for s in load_scripts()]
+
+
+@app.get("/api/sops/{script_id}")
+async def sop_get(script_id: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.scripts.registry import get_script
+    s = get_script(script_id)
+    if s is None:
+        raise HTTPException(404, "sop not found")
+    return _sop_brief(s)
+
+
+class SopIn(BaseModel):
+    id: str | None = None              # 更新时指定；新建时可指定（须合法目录名）
+    description: str
+    trigger_examples: list[str] = []
+    params: dict = {}
+    steps: list[dict] = []
+    timeout: int = 300
+
+
+@app.post("/api/sops")
+async def sop_create(body: SopIn, _: None = Depends(auth)) -> dict:
+    """手动编排新建 SOP（默认 candidate 状态，试跑审核后转正）。"""
+    from my_jarvis.scripts.registry import get_script, validate_sop, write_sop
+    errs = validate_sop(body.model_dump())
+    if errs:
+        raise HTTPException(400, "; ".join(errs))
+    sid = body.id or _new_sop_id(body.description)
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{2,63}", sid or ""):
+        raise HTTPException(400, "id 须为 3-64 位小写字母/数字/连字符/下划线")
+    if get_script(sid):
+        raise HTTPException(409, f"SOP {sid} 已存在")
+    s = write_sop(sid, {**body.model_dump(), "status": "candidate", "created_from": "manual"})
+    router.reload_scripts()
+    return {"ok": True, "id": sid, "status": "candidate"}
+
+
+@app.put("/api/sops/{script_id}")
+async def sop_update(script_id: str, body: SopIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.scripts.registry import update_sop
+    try:
+        s = update_sop(script_id, body.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if s is None:
+        raise HTTPException(404, "sop not found")
+    router.reload_scripts()
+    return {"ok": True, "id": script_id, "version": s.manifest.get("version")}
+
+
+@app.delete("/api/sops/{script_id}")
+async def sop_delete(script_id: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.scripts.registry import delete_sop
+    if not delete_sop(script_id):
+        raise HTTPException(400, "仅用户目录 SOP 可删除（内置请用禁用）")
+    router.reload_scripts()
+    return {"ok": True}
+
+
+class SopTestIn(BaseModel):
+    params: dict = {}
+    mode: str = "dry"                  # dry | full
+
+
+@app.post("/api/sops/{script_id}/test")
+async def sop_test(script_id: str, body: SopTestIn, _: None = Depends(auth)) -> dict:
+    """试跑：dry=只执行 readonly 步骤；full=全量（仅 active SOP）。"""
+    from my_jarvis.scripts.registry import get_script, test_sop
+    s = get_script(script_id)
+    if s is None:
+        raise HTTPException(404, "sop not found")
+    if not s.steps:
+        raise HTTPException(400, "legacy 单文件脚本暂不支持结构化试跑，请转正后直接执行")
+    if body.mode not in ("dry", "full"):
+        raise HTTPException(400, "mode 须为 dry|full")
+    log.info("sop test: %s mode=%s", script_id, body.mode)
+    return await test_sop(s, body.params, body.mode)
+
+
+def _new_sop_id(description: str) -> str:
+    import hashlib
+    ascii_part = re.sub(r"[^a-zA-Z0-9]+", "-", description).strip("-").lower()[:24]
+    digest = hashlib.md5((description + str(time.time())).encode()).hexdigest()[:6]
+    return f"{ascii_part or 'sop'}-{digest}"
+
+
 # ── 调度管理 ──
 @app.get("/api/schedules")
 async def schedules_list(_: None = Depends(auth)) -> dict:
@@ -268,14 +394,108 @@ async def schedules_rm(sid: str, _: None = Depends(auth)) -> dict:
     return {"ok": True}
 
 
+# ── 配置管理（jarvis.yaml / permissions.yaml / 热重载）──
+
+_CONFIG_KEYS = ("server", "confirm", "heartbeat", "models", "wecom", "session")
+
+
+@app.get("/api/config")
+async def config_get(_: None = Depends(auth)) -> dict:
+    return {k: CFG.get(k) for k in _CONFIG_KEYS if CFG.get(k) is not None}
+
+
+class ConfigIn(BaseModel):
+    server: dict | None = None
+    confirm: dict | None = None
+    heartbeat: dict | None = None
+    models: dict | None = None
+    session: dict | None = None
+
+
+@app.put("/api/config")
+async def config_put(body: ConfigIn, _: None = Depends(auth)) -> dict:
+    """合并写入 jarvis.yaml（仅白名单段）。端口/心跳变更需重启进程生效。"""
+    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    if not updates:
+        raise HTTPException(400, "无可更新段")
+    raw = yaml.safe_load((CONFIG_DIR / "jarvis.yaml").read_text()) or {}
+    raw.update(updates)
+    (CONFIG_DIR / "jarvis.yaml").write_text(
+        yaml.safe_dump(raw, allow_unicode=True, sort_keys=False))
+    CFG.update(updates)  # 内存配置同步（GET /api/config 与热重载即见新值）
+    log.info("config updated: %s", ", ".join(updates))
+    return {"ok": True, "restart_hint": "server.port 与 heartbeat 修改需重启 Gateway 生效"}
+
+
+@app.get("/api/permissions")
+async def permissions_get(_: None = Depends(auth)) -> dict:
+    return {"yaml": (CONFIG_DIR / "permissions.yaml").read_text()}
+
+
+class PermissionsIn(BaseModel):
+    yaml_text: str
+
+
+@app.put("/api/permissions")
+async def permissions_put(body: PermissionsIn, _: None = Depends(auth)) -> dict:
+    """整份替换 permissions.yaml；先验证可解析、引擎可加载再落盘。"""
+    try:
+        data = yaml.safe_load(body.yaml_text)
+        if not isinstance(data, dict):
+            raise ValueError("顶层须为映射")
+        from my_jarvis.gateway.permission import PermissionEngine
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
+            f.write(body.yaml_text)
+            tmp = f.name
+        PermissionEngine(Path(tmp))  # 试加载（rules/categories/contexts 解析）
+        Path(tmp).unlink()
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"权限配置不合法: {e}")
+    (CONFIG_DIR / "permissions.yaml").write_text(body.yaml_text)
+    _reload_engine()
+    return {"ok": True}
+
+
+def _reload_engine() -> None:
+    """热重载权限引擎（router 后续请求即用新规则）。"""
+    global engine
+    engine = PermissionEngine(CONFIG_DIR / "permissions.yaml")
+    router.engine = engine
+    log.info("permission engine reloaded")
+
+
+@app.post("/api/reload")
+async def reload_all(_: None = Depends(auth)) -> dict:
+    """热重载：权限 + 模型路由 + SOP/脚本注册表。"""
+    _reload_engine()
+    from my_jarvis.agent.core import build_agents
+    import my_jarvis.agent.core as core_mod
+    build_agents.cache_clear()
+    core_mod._CLIENTS.clear()
+    router.reload_scripts()
+    # 确认超时可能变了
+    router.confirm_timeout_min = int(CFG.get("confirm", {}).get("default_timeout_min", 10))
+    return {"ok": True, "reloaded": ["permissions", "models", "scripts", "confirm-timeout"]}
+
+
 # ── 审计 ──
 @app.get("/api/audit")
 async def audit(page: int = 1, size: int = 50, decision: str | None = None,
+                tool_name: str | None = None, entrance: str | None = None,
+                session_id: str | None = None,
                 _: None = Depends(auth)) -> dict:
     off = (page - 1) * size
-    where, args = "", []
+    conds, args = [], []
     if decision:
-        where, args = "WHERE decision=?", [decision]
+        conds.append("decision=?"); args.append(decision)
+    if tool_name:
+        conds.append("tool_name LIKE ?"); args.append(f"%{tool_name}%")
+    if entrance:
+        conds.append("entrance=?"); args.append(entrance)
+    if session_id:
+        conds.append("session_id=?"); args.append(session_id)
+    where = ("WHERE " + " AND ".join(conds)) if conds else ""
     rows = store.conn.execute(
         f"SELECT * FROM audit_log {where} ORDER BY id DESC LIMIT ? OFFSET ?",
         (*args, size, off)).fetchall()

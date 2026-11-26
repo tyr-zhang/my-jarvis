@@ -39,7 +39,15 @@ class Store:
         self.conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(_SCHEMA)
+        self._migrate()
         self.conn.commit()
+
+    def _migrate(self) -> None:
+        """轻量迁移：v1.1 candidate_templates 增加 steps/params/kind 列。"""
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(candidate_templates)")}
+        for col, ddl in (("params_json", "TEXT"), ("steps_json", "TEXT"), ("kind", "TEXT DEFAULT 'script'")):
+            if col not in cols:
+                self.conn.execute(f"ALTER TABLE candidate_templates ADD COLUMN {col} {ddl}")
 
     # ── sessions ──
     def get_or_create_session(self, session_id: Optional[str], entrance: Entrance) -> str:
@@ -108,21 +116,38 @@ class Store:
     # ── audit ──
     def audit(self, entrance: str, session_id: str, tool_name: str, params: dict,
               decision: str, matched_rule: str, exit_code: Optional[int] = None,
-              duration_ms: Optional[int] = None, msg_id: str = "") -> None:
-        self.conn.execute(
+              duration_ms: Optional[int] = None, msg_id: str = "") -> int:
+        """写入审计行，返回行 id（供执行结果回填）。"""
+        cur = self.conn.execute(
             "INSERT INTO audit_log (ts, entrance, session_id, tool_name, params_json,"
             " decision, matched_rule, exit_code, duration_ms, msg_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (datetime.now().isoformat(), entrance, session_id, tool_name, _json(params),
              decision, matched_rule, exit_code, duration_ms, msg_id))
         self.conn.commit()
+        return cur.lastrowid
+
+    def audit_set_result(self, row_id: int, exit_code: int, duration_ms: int) -> None:
+        """工具执行完成后回填 exit_code / duration（审计行由 guard 预先写入）。"""
+        if row_id is None:
+            return
+        self.conn.execute(
+            "UPDATE audit_log SET exit_code=?, duration_ms=? WHERE id=?",
+            (exit_code, duration_ms, row_id))
+        self.conn.commit()
 
     # ── candidates ──
     def add_candidate(self, origin_tool: str, script_text: str, description: str,
-                      created_from_session: str = "") -> str:
+                      created_from_session: str = "", steps: list | None = None,
+                      params: dict | None = None, kind: str = "script") -> str:
         cid = uuid.uuid4().hex
-        self.conn.execute("INSERT INTO candidate_templates VALUES (?,?,?,?,?,?,?,?)",
-                          (cid, created_from_session, origin_tool, script_text,
-                           description, "candidate", None, datetime.now().isoformat()))
+        self.conn.execute(
+            "INSERT INTO candidate_templates "
+            "(id, created_from_session, origin_tool, script_text, description, status,"
+            " promoted_at, created_at, params_json, steps_json, kind) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (cid, created_from_session, origin_tool, script_text, description, "candidate",
+             None, datetime.now().isoformat(),
+             _json(params or {}), _json(steps or []), kind))
         self.conn.commit()
         return cid
 
@@ -131,7 +156,22 @@ class Store:
             rows = self.conn.execute("SELECT * FROM candidate_templates WHERE status=?", (status,)).fetchall()
         else:
             rows = self.conn.execute("SELECT * FROM candidate_templates").fetchall()
-        return [dict(r) for r in rows]
+        return [self._candidate_row(r) for r in rows]
+
+    def candidate(self, cid: str) -> Optional[dict]:
+        row = self.conn.execute("SELECT * FROM candidate_templates WHERE id=?", (cid,)).fetchone()
+        return self._candidate_row(row) if row else None
+
+    @staticmethod
+    def _candidate_row(row) -> dict:
+        import json as _jsonlib
+        d = dict(row)
+        for k in ("params_json", "steps_json"):
+            try:
+                d[k] = _jsonlib.loads(d.get(k) or ("{}" if k == "params_json" else "[]"))
+            except Exception:
+                d[k] = {} if k == "params_json" else []
+        return d
 
     def promote_candidate(self, cid: str) -> Optional[dict]:
         row = self.conn.execute("SELECT * FROM candidate_templates WHERE id=?", (cid,)).fetchone()
@@ -141,7 +181,13 @@ class Store:
                           (datetime.now().isoformat(), cid))
         self.conn.commit()
         row = self.conn.execute("SELECT * FROM candidate_templates WHERE id=?", (cid,)).fetchone()
-        return dict(row)
+        return self._candidate_row(row)
+
+    def delete_candidate(self, cid: str) -> bool:
+        cur = self.conn.execute("DELETE FROM candidate_templates WHERE id=? AND status!='active'",
+                                (cid,))
+        self.conn.commit()
+        return cur.rowcount > 0
 
 
 def _json(o: Any) -> str:

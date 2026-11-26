@@ -40,7 +40,18 @@ class JarvisScheduler:
     def list_schedules(self) -> list[dict]:
         rows = self.router.store.conn.execute(
             "SELECT * FROM schedules ORDER BY created_at").fetchall()
-        return [dict(r) for r in rows]
+        out = []
+        for r in rows:
+            d = dict(r)
+            job = None
+            try:
+                job = self.sched.get_job(d["id"])
+            except Exception:  # noqa: BLE001  # scheduler 未启动（测试环境）
+                pass
+            d["next_run_at"] = (job.next_run_time.isoformat()
+                                if job and job.next_run_time else None)
+            out.append(d)
+        return out
 
     def add(self, cron: str, target: str, push_entrance: str = "web",
             sid: str | None = None) -> str:

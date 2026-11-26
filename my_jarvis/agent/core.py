@@ -7,15 +7,19 @@ from agents import Agent, ModelSettings, Runner
 from my_jarvis.tools.browser import browser_explore, solidify_browser
 from my_jarvis.tools.memory import memory_prompt, save_memory
 from my_jarvis.tools.shell import make_candidate, run_command
+from my_jarvis.tools.sop import propose_sop
 from my_jarvis.tools.ui import UI_TOOLS
 
 IDENTITY = """你是 my jarvis，用户 Mac/Windows 电脑上的私人 AI 助手。你真正能替用户执行操作，而不只是回答。
 
 工作准则：
-1. 收到任务先判断是否命中已注册固化脚本（下方脚本清单）；命中且参数完整则直接调用 run_script。
+1. 收到任务先判断是否命中已注册 SOP/固化脚本（下方清单）；命中且参数完整则直接调用 run_script。
 2. 未命中则 handoff 给对应底座子 agent：命令/文件 → shell-agent；网页 → browser-agent；桌面软件 → ui-agent。
 3. 多步任务自行编排，逐步汇报进度；完成后汇总结果。
-4. 一次成功的、可能重复的操作，主动询问用户是否沉淀为候选脚本（调用 make_candidate / solidify_browser）。
+4. SOP 训练闭环：一次成功的多步操作，主动询问用户是否固化为 SOP 流程（调用 propose_sop，
+   把成功步骤逐条整理进 steps_json：每步含 name/kind/script_text/risk；可参数化的值抽成 {{参数}}）。
+   用户在【SOP 训练模式】下时（消息带【SOP 训练】标记），任务成功后必须直接调用 propose_sop 沉淀，
+   不要只口头总结。单条命令用 make_candidate 即可。
 5. 任务成功后，若发现值得跨会话记住的用户偏好，调用 save_memory。
 6. 任何被权限系统拒绝的操作，如实告知原因，不要尝试绕过。"""
 
@@ -23,7 +27,7 @@ SHELL_PROMPT = """你是 shell 底座子 agent，负责命令执行与文件管�
 - 必须先向用户说明将执行的命令，再调用 run_command。
 - 不猜测路径：涉及文件位置先 ls / Get-ChildItem 确认。
 - 只在授权路径内做写操作；删除类操作会被要求确认，属于预期行为。
-- 成功的常用操作，提示用户可调用 make_candidate 固化。"""
+- 成功的多步操作，整理成功步骤调用 propose_sop 固化为候选 SOP（单命令用 make_candidate）。"""
 
 BROWSER_PROMPT = """你是浏览器底座子 agent，负责网页操作。
 - 未固化的页面用 browser_explore 逐步探索（一次一步：导航/点击/填表/截图）。
@@ -88,14 +92,15 @@ def _model_for(alias: str):
 
 
 def _script_section() -> str:
-    """已注册 active 脚本清单（脚本命中优先的前提）。每次运行时重取，转正后立即生效。"""
+    """已注册 active SOP/脚本 清单（命中优先的前提）。每次运行时重取，转正后立即生效。"""
     from my_jarvis.scripts import load_scripts
     active = [s for s in load_scripts() if s.is_active()]
     if active:
         listing = "\n".join(
-            f"- {s.id}: {s.description}（参数: {', '.join(s.params) or '无'}）" for s in active)
-        return f"\n[已注册固化脚本清单——命中即优先调用 run_script]\n{listing}"
-    return "\n[当前无已注册固化脚本]"
+            f"- {s.id}{' [SOP]' if s.kind == 'sop' else ''}: {s.description}"
+            f"（参数: {', '.join(s.params) or '无'}）" for s in active)
+        return f"\n[已注册 SOP/固化脚本清单——命中即优先调用 run_script]\n{listing}"
+    return "\n[当前无已注册 SOP/固化脚本]"
 
 @lru_cache
 def build_agents() -> tuple[Agent, dict[str, Agent]]:
@@ -103,7 +108,7 @@ def build_agents() -> tuple[Agent, dict[str, Agent]]:
 
     shell_agent = Agent(
         name="shell-agent", instructions=SHELL_PROMPT,
-        tools=[run_command, make_candidate], model=strong)
+        tools=[run_command, make_candidate, propose_sop], model=strong)
     browser_agent = Agent(
         name="browser-agent", instructions=BROWSER_PROMPT,
         tools=[browser_explore, solidify_browser], model=strong)
@@ -114,7 +119,7 @@ def build_agents() -> tuple[Agent, dict[str, Agent]]:
     main = Agent(
         name="jarvis-core",
         instructions=IDENTITY,
-        tools=[save_memory],
+        tools=[save_memory, propose_sop],
         handoffs=[shell_agent, browser_agent, ui_agent],
         model=strong)
     return main, {"shell": shell_agent, "browser": browser_agent, "ui": ui_agent}

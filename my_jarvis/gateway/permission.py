@@ -33,7 +33,9 @@ CMD_PATTERNS: dict[str, dict[str, list[str]]] = {
     "darwin": {
         "readonly": [r"^ls\b", r"^cat\b", r"^head\b", r"^tail\b", r"^grep\b", r"^find\b", r"^ps\b",
                      r"^pwd$", r"^which\b", r"^stat\b", r"^file\b", r"^du\b", r"^df\b",
-                     r"^git (status|log|diff|show|branch)\b", r"^echo\b", r"^date\b"],
+                     r"^git (status|log|diff|show|branch)\b", r"^echo\b", r"^date\b",
+                     r"^uptime\b", r"^whoami\b", r"^id\b", r"^uname\b", r"^sw_vers\b", r"^hostname\b",
+                     r"^system_profiler\b", r"^vm_stat\b", r"^top -l\b", r"^wc\b", r"^sort\b", r"^uniq\b"],
         "destructive": [r"\brm\b", r"^sudo\b", r"^kill\b", r"^pkill\b", r"^diskutil\b", r"^truncate\b",
                         r"^mkfs", r"^dd\b", r"^chmod 777", r"^mv\s+\S+\s+/dev/null"],
         "write": [r"^mv\b", r"^cp\b", r"^mkdir\b", r"^touch\b", r"^tee\b", r"^defaults write\b",

@@ -7,8 +7,8 @@ from __future__ import annotations
 import shutil
 from agents import function_tool
 
-from my_jarvis.tools.base import ExecSpec, run_spec
-from my_jarvis.tools.context import CURRENT_CTX, guard
+from my_jarvis.tools.base import ExecSpec
+from my_jarvis.tools.context import CURRENT_CTX, exec_guarded, guard
 
 
 def _has(cli: str) -> bool:
@@ -21,13 +21,13 @@ async def browser_explore(instruction: str) -> str:
 
     instruction: 一步浏览器操作指令，如 "打开 https://example.com 并截图" 或 "点击登录按钮"
     """
-    await guard({"tool": "browser_explore", "kind": "command",
-                 "command": f"agent-browser {instruction}", "risk": "write"},
-                f"浏览器操作: {instruction}")
     if not _has("agent-browser"):
         return "agent-browser CLI 未安装，请先安装（brew/npm）后再使用网页探索能力。"
-    result = await run_spec(ExecSpec(kind="shell",
-                                     script_text=f'agent-browser "{instruction}"', timeout=120))
+    result = await exec_guarded(
+        {"tool": "browser_explore", "kind": "command",
+         "command": f"agent-browser {instruction}", "risk": "write"},
+        f"浏览器操作: {instruction}",
+        ExecSpec(kind="shell", script_text=f'agent-browser "{instruction}"', timeout=120))
     return result.brief()
 
 
