@@ -43,6 +43,8 @@ async def run_spec(spec: ExecSpec) -> ExecResult:
         cmd = ["powershell.exe", "-NoProfile", "-Command", spec.script_text] if ADAPTER.is_mac else ["powershell", "-NoProfile", "-Command", spec.script_text]
     elif spec.kind == "applescript":
         cmd = ADAPTER.applescript_args(spec.script_text)
+    elif spec.kind == "jxa":
+        cmd = ADAPTER.jxa_args(spec.script_text)
     elif spec.kind == "playwright":
         cmd = ["/bin/zsh", "-c", spec.script_text]  # playwright-cli 生成的 shell 脚本
     else:

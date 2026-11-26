@@ -42,11 +42,14 @@ class ScriptDef:
         return merged
 
 def load_scripts() -> list[ScriptDef]:
-    """加载内置脚本（随包分发）+ 用户脚本（~/.my-jarvis/scripts）。"""
+    """加载用户脚本（~/.my-jarvis/scripts，优先）+ 内置脚本（随包分发）。
+
+    同 id 时用户目录覆盖内置（禁用内置脚本 = 用户目录放同 id 禁用副本）。
+    """
     import my_jarvis.gateway.paths as paths
     builtin = Path(__file__).parent.parent.parent / "scripts"
     out, seen = [], set()
-    for base in (builtin, paths.SCRIPTS_DIR):
+    for base in (paths.SCRIPTS_DIR, builtin):
         if not base.exists():
             continue
         for mf in sorted(base.glob("*/manifest.yaml")):
@@ -59,6 +62,38 @@ def load_scripts() -> list[ScriptDef]:
             except Exception:
                 continue
     return out
+
+
+def set_script_status(script_id: str, status: str) -> ScriptDef | None:
+    """启用/禁用脚本：用户目录内改 manifest；内置脚本则拷贝副本到用户目录再改。
+
+    status: active | disabled
+    """
+    if status not in ("active", "disabled"):
+        raise ValueError(f"invalid status: {status}")
+    import shutil
+    import my_jarvis.gateway.paths as paths
+
+    scripts = {s.id: s for s in load_scripts()}
+    s = scripts.get(script_id)
+    if s is None:
+        return None
+
+    is_user_dir = s.root.parent == paths.SCRIPTS_DIR
+    if not is_user_dir:
+        # 内置脚本：整体拷贝到用户目录（用户副本生效，同 id 覆盖内置）
+        target = paths.SCRIPTS_DIR / script_id
+        target.mkdir(parents=True, exist_ok=True)
+        for f in s.root.iterdir():
+            if f.is_file():
+                shutil.copy2(f, target / f.name)
+        s = ScriptDef({**s.manifest, "status": status}, target)
+    else:
+        s.manifest["status"] = status
+
+    (s.root / "manifest.yaml").write_text(
+        yaml.safe_dump(s.manifest, allow_unicode=True, sort_keys=False))
+    return s
 
 
 def match_script(text: str, scripts: list[ScriptDef]) -> ScriptDef | None:

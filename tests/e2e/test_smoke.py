@@ -64,19 +64,24 @@ def gateway(tmp_path_factory):
 
 
 async def _ws_roundtrip(text: str, auto_approve_token: str | None = None,
-                        timeout_s: int = 300) -> dict:
+                        timeout_s: int = 300, session_id: str | None = None) -> dict:
     """WS 发消息收完整对话。
 
     auto_approve_token 提供 → 自动批准确认（场景3）；
     否则自动拒绝确认 → agent 收到拒绝后继续给出回复，避免挂起超时。
+    session_id 提供 → 复用会话（多轮记忆场景）。
     """
     import websockets
     async with websockets.connect(f"ws://127.0.0.1:{PORT}/api/ws") as ws:
-        await ws.send(json.dumps({"entrance": "cli", "text": text}))
+        await ws.send(json.dumps({"entrance": "cli", "text": text,
+                                  "session_id": session_id}))
         confirm_seen = None
+        got_sid = session_id
         async with asyncio.timeout(timeout_s):
             async for msg in ws:
                 o = json.loads(msg)
+                if o.get("session_id"):
+                    got_sid = o["session_id"]
                 if o.get("type") == "confirm_request":
                     c = o["confirm"]
                     confirm_seen = c
@@ -89,8 +94,9 @@ async def _ws_roundtrip(text: str, auto_approve_token: str | None = None,
                                 headers={"X-Jarvis-Token": token},
                                 json={"action_id": c["action_id"], "decision": decision})
                 elif o.get("type") == "reply":
-                    return {"reply": o["text"], "confirm": confirm_seen}
-    return {"reply": "", "confirm": confirm_seen}
+                    return {"reply": o["text"], "confirm": confirm_seen,
+                            "session_id": got_sid}
+    return {"reply": "", "confirm": confirm_seen, "session_id": got_sid}
 
 
 def _env_token() -> str | None:
@@ -141,3 +147,12 @@ class TestE2ESmoke:
         audits = _audit(gateway)
         assert any(a["decision"] == "confirm" and a["matched_rule"] == "category:write"
                    for a in audits), "mkdir 应判定为 write→confirm"
+
+    def test_04_multi_turn_memory(self, gateway):
+        """v1.0 多轮会话记忆：同一 session 第二轮应记得第一轮内容。"""
+        first = asyncio.run(_ws_roundtrip("请记住：我的项目代号是蓝鲸号，无需执行任何命令，记住即可"))
+        assert first["reply"] and first["session_id"]
+        second = asyncio.run(_ws_roundtrip(
+            "我的项目代号是什么？直接回答，不要执行命令。",
+            session_id=first["session_id"]))
+        assert "蓝鲸" in second["reply"], "第二轮应记得第一轮的会话内容"

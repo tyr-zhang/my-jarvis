@@ -72,7 +72,8 @@ class TestStore:
         s.conn.execute("UPDATE pending_actions SET expires_at=? WHERE action_id=?",
                        ("2000-01-01", aid))
         s.conn.commit()
-        assert s.expire_sweep() == 1
+        expired = s.expire_sweep()
+        assert len(expired) == 1 and expired[0] == aid
         assert len(s.pending_list()) == 0
 
     def test_candidate_promote(self, tmp_path):

@@ -23,6 +23,10 @@ class PlatformAdapter:
     def applescript_args(self, script: str) -> list[str]:
         return ["osascript", "-e", script]
 
+    def jxa_args(self, script: str) -> list[str]:
+        # JavaScript for Automation（System Events UI 脚本化用）
+        return ["osascript", "-l", "JavaScript", "-e", script]
+
     def expand(self, p: str) -> str:
         from pathlib import Path
         return str(Path(p).expanduser())

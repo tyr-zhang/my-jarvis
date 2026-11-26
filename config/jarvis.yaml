@@ -1,4 +1,4 @@
-# ~/.my-jarvis/jarvis.yaml — 主配置模板
+# ~/.my-jarvis/config/jarvis.yaml — 主配置模板（首次启动自动落盘）
 server:
   host: 127.0.0.1
   port: 8787
@@ -17,6 +17,13 @@ confirm:
   default_timeout_min: 10
   destructive_timeout_min: 30
   broadcast: false          # 确认请求是否广播全部入口
+
+# 心跳：到点自动以 agent 身份跑一遍提示词并推送（可随时用 jarvis schedule 增删）
+heartbeat:
+  enabled: false
+  cron: "0 8 * * *"         # 每天早 8 点
+  prompt: "给我一份今日简报：日期、桌面和下载目录现状、最近一天的系统日志要点"
+  entrance: web             # 推送入口 web | cli | wecom
 
 wecom:
   enabled: false

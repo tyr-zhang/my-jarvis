@@ -4,59 +4,133 @@
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>my jarvis · 控制台</title>
 <style>
-:root{--bg:#04070d;--panel:#0a1220;--line:#122741;--cyan:#00d4ff;--amber:#ffb300;--red:#ff4d5e;--text:#c9d8ea;--dim:#5f7492}
+:root{--bg:#04070d;--panel:#0a1220;--line:#122741;--cyan:#00d4ff;--amber:#ffb300;--red:#ff4d5e;--green:#3ddc84;--text:#c9d8ea;--dim:#5f7492}
 *{margin:0;padding:0;box-sizing:border-box}
-body{background:var(--bg);color:var(--text);font:14px/1.8 "Noto Sans SC",sans-serif;display:grid;grid-template-columns:1fr 340px;height:100vh}
+body{background:var(--bg);color:var(--text);font:14px/1.8 "Noto Sans SC",sans-serif;display:grid;grid-template-columns:1fr 380px;height:100vh}
 #chat{display:flex;flex-direction:column;border-right:1px solid var(--line)}
+#topbar{padding:10px 24px;border-bottom:1px solid var(--line);font:600 12px sans-serif;letter-spacing:.2em;color:var(--dim)}
+#topbar b{color:var(--cyan)}
 #log{flex:1;overflow-y:auto;padding:24px}
-.msg{max-width:72%;margin:8px 0;padding:10px 16px;border:1px solid var(--line);background:var(--panel);border-radius:6px;white-space:pre-wrap}
+.msg{max-width:74%;margin:8px 0;padding:10px 16px;border:1px solid var(--line);background:var(--panel);border-radius:6px;white-space:pre-wrap;word-break:break-word}
 .msg.user{margin-left:auto;border-color:#1e4a66;background:#0a2030}
 .msg.confirm{border-color:var(--amber)}
 .msg.confirm button{margin:8px 10px 0 0;padding:6px 20px;background:none;border:1px solid var(--cyan);color:var(--cyan);cursor:pointer;font:inherit}
 .msg.confirm button.no{border-color:var(--red);color:var(--red)}
 form{display:flex;border-top:1px solid var(--line)}
 input{flex:1;background:none;border:0;color:var(--text);padding:16px;font:inherit;outline:none}
-button.send{background:var(--cyan);border:0;color:#001018;padding:0 28px;font:600 13px sans-serif;letter-spacing:.2em}
+button.send{background:var(--cyan);border:0;color:#001018;padding:0 28px;font:600 13px sans-serif;letter-spacing:.2em;cursor:pointer}
 #side{overflow-y:auto;padding:20px}
 h3{color:var(--cyan);font:600 13px sans-serif;letter-spacing:.24em;margin:18px 0 8px}
 .item{border:1px solid var(--line);background:var(--panel);padding:10px 14px;margin:6px 0;font-size:12.5px;border-radius:4px}
-.item b{color:#eaf4ff}.risk{font-size:11px;color:var(--amber)}
+.item b{color:#eaf4ff}
+.item .meta{color:var(--dim);font-size:11px}
+.risk{font-size:11px;color:var(--amber)}
+.ok{color:var(--green)} .warn{color:var(--amber)} .bad{color:var(--red)}
+.item button, form.add button{margin:4px 6px 0 0;padding:3px 12px;background:none;border:1px solid var(--line);color:var(--cyan);cursor:pointer;font:11px sans-serif;border-radius:3px}
+.item button.danger{border-color:#5c2630;color:var(--red)}
 .token{width:100%;background:#03060b;border:1px solid var(--line);color:var(--dim);padding:8px;font:11px monospace}
+form.add{display:flex;gap:6px;margin:6px 0}
+form.add input{padding:6px;border:1px solid var(--line);background:#03060b;color:var(--text);font:11.5px monospace}
+pre.code{background:#03060b;border:1px solid var(--line);padding:8px;margin-top:6px;font:11px monospace;color:var(--dim);white-space:pre-wrap;max-height:120px;overflow-y:auto}
+.empty{color:var(--dim);font-size:12px;padding:6px 0}
 </style></head><body>
-<div id="chat"><div id="log"></div>
-<form><input id="inp" placeholder="对 jarvis 说点什么…" autocomplete="off"><button class="send">SEND</button></form></div>
+<div id="chat">
+  <div id="topbar">MY JARVIS · <b id="sid">新会话</b></div>
+  <div id="log"></div>
+  <form><input id="inp" placeholder="对 jarvis 说点什么…" autocomplete="off"><button class="send">SEND</button></form>
+</div>
 <div id="side">
-<input class="token" id="token" placeholder="粘贴 token（~/.my-jarvis/token）">
-<h3>待确认</h3><div id="confirms">(无)</div>
-<h3>固化脚本</h3><div id="scripts">(加载中)</div>
-<h3>审计（最近）</h3><div id="audit">(加载中)</div>
+  <input class="token" id="token" placeholder="粘贴 token（jarvis token 查看，本地留存）">
+  <h3>待确认</h3><div id="confirms" class="empty">(无)</div>
+  <h3>候选模板</h3><div id="candidates" class="empty">(无)</div>
+  <h3>固化脚本</h3><div id="scripts" class="empty">(加载中)</div>
+  <h3>定时任务</h3><div id="schedules" class="empty">(加载中)</div>
+  <form class="add" id="add-schedule">
+    <input id="cron" placeholder="cron（0 8 * * *）"><input id="target" placeholder="agent:提示词 或 脚本id">
+    <button>添加</button>
+  </form>
+  <h3>审计（最近）</h3><div id="audit" class="empty">(加载中)</div>
 </div>
 <script>
-var log=document.getElementById("log");
-function H(){return {"X-Jarvis-Token":document.getElementById("token").value}}
-function add(cls,text){var d=document.createElement("div");d.className="msg "+cls;d.textContent=text;log.appendChild(d);log.scrollTop=1e9}
-var sid=null;
-var ws=new WebSocket("ws://"+location.host+"/api/ws");
-ws.onmessage=function(e){var o=JSON.parse(e.data);sid=o.session_id;
-  if(o.type==="confirm_request"){var c=o.confirm;
-    add("confirm","[需要确认 "+c.risk_level+"] "+c.summary);
-    var d=log.lastChild,y=document.createElement("button"),n=document.createElement("button");
-    y.textContent="批准";n.textContent="拒绝";n.className="no";
-    y.onclick=n.onclick=function(ev){fetch("/api/confirm",{method:"POST",headers:Object.assign({"Content-Type":"application/json"},H()),body:JSON.stringify({action_id:c.action_id,decision:ev.target===y?"approve":"reject"})});d.remove()};
-    d.appendChild(y);d.appendChild(n)}
-  else add("jarvis",o.text||JSON.stringify(o))};
+var log=document.getElementById("log"), sidEl=document.getElementById("sid");
+var TOKEN=localStorage.getItem("jarvis-token")||"";
+var tokEl=document.getElementById("token"); tokEl.value=TOKEN;
+tokEl.onchange=function(){TOKEN=tokEl.value;localStorage.setItem("jarvis-token",TOKEN);refresh();connect_ws()};
+function H(){return {"X-Jarvis-Token":TOKEN,"Content-Type":"application/json"}}
+function esc(s){var d=document.createElement("div");d.textContent=s==null?"":String(s);return d.innerHTML}
+function add(cls,text){var d=document.createElement("div");d.className="msg "+cls;d.textContent=text;log.appendChild(d);log.scrollTop=1e9;return d}
+var sid=null, ws=null;
+
+function connect_ws(){
+  if(ws){try{ws.close()}catch(e){}}
+  if(!TOKEN)return;
+  ws=new WebSocket("ws://"+location.host+"/api/ws?token="+encodeURIComponent(TOKEN));
+  ws.onmessage=function(e){var o=JSON.parse(e.data);
+    if(o.session_id){sid=o.session_id;sidEl.textContent=sid.slice(0,18)}
+    if(o.type==="confirm_request"){var c=o.confirm;
+      var d=add("confirm","[需要确认 "+c.risk_level+"] "+c.summary);
+      var y=document.createElement("button"),n=document.createElement("button");
+      y.textContent="批准";n.textContent="拒绝";n.className="no";
+      y.onclick=n.onclick=function(ev){
+        fetch("/api/confirm",{method:"POST",headers:H(),body:JSON.stringify({action_id:c.action_id,decision:ev.target===y?"approve":"reject"})});
+        d.textContent="[已"+(ev.target===y?"批准":"拒绝")+"] "+c.summary;refresh()};
+      d.appendChild(y);d.appendChild(n)}
+    else if(o.type==="error"){add("confirm",o.text||"")}
+    else if(o.text){add("jarvis",o.text)}};
+  ws.onclose=function(){if(TOKEN){sidEl.textContent=sid?sid.slice(0,18)+" · 重连中":"重连中";setTimeout(connect_ws,3000)}};
+}
 document.querySelector("form").onsubmit=function(e){e.preventDefault();
   var t=document.getElementById("inp").value;if(!t)return;
-  add("user",t);document.getElementById("inp").value="";
-  fetch("/api/chat",{method:"POST",headers:Object.assign({"Content-Type":"application/json"},H()),body:JSON.stringify({text:t,entrance:"web",session_id:sid})})};
-function esc(s){var d=document.createElement("div");d.textContent=s;return d.innerHTML}
-async function refresh(){try{
+  add("user",t);document.getElementById("inp").value="";send(t)};
+function send(t){
+  if(ws&&ws.readyState===1){ws.send(JSON.stringify({entrance:"web",text:t,session_id:sid}))}
+  else{fetch("/api/chat",{method:"POST",headers:H(),body:JSON.stringify({text:t,entrance:"web",session_id:sid})})
+    .then(function(r){return r.json()}).then(function(d){if(d.reply)add("jarvis",d.reply);if(d.session_id){sid=d.session_id;sidEl.textContent=sid.slice(0,18)}})}
+}
+document.getElementById("add-schedule").onsubmit=function(e){e.preventDefault();
+  fetch("/api/schedules",{method:"POST",headers:H(),body:JSON.stringify({cron:document.getElementById("cron").value,target:document.getElementById("target").value,push_entrance:"web"})})
+  .then(function(r){return r.json()}).then(function(d){if(d.ok)refresh();else alert(d.detail||"添加失败")})};
+
+async function refresh(){if(!TOKEN)return;try{
   var cf=await(await fetch("/api/confirm",{headers:H()})).json();
-  document.getElementById("confirms").innerHTML=cf.length?cf.map(function(a){return "<div class=item><b>"+esc(a.tool_name)+"</b> <span class=risk>["+a.risk_level+"]</span><br>"+esc(a.summary)+"</div>"}).join(""):"(无)";
+  document.getElementById("confirms").innerHTML=cf.length?cf.map(function(a){
+    return "<div class=item><b>"+esc(a.tool_name)+"</b> <span class=risk>["+a.risk_level+"]</span><br>"+esc(a.summary)
+      +"<br><span class=meta>至 "+esc((a.expires_at||"").slice(11,16))+"</span> "
+      +"<button data-a='"+a.action_id+"' data-d='approve'>批准</button><button class=danger data-a='"+a.action_id+"' data-d='reject'>拒绝</button></div>"}).join(""):"<div class=empty>(无)</div>";
+
+  var cd=await(await fetch("/api/candidates",{headers:H()})).json();
+  var pend=cd.filter(function(c){return c.status==="candidate"});
+  document.getElementById("candidates").innerHTML=pend.length?pend.map(function(c){
+    return "<div class=item><b>"+esc(c.description||"(无描述)")+"</b><span class=meta> · "+esc(c.origin_tool)+"</span>"
+      +"<pre class=code>"+esc((c.script_text||"").slice(0,300))+"</pre>"
+      +"<button data-c='"+c.id+"'>转正为脚本</button></div>"}).join(""):"<div class=empty>(无候选——让 jarvis 完成一次操作后说\"把这个固化成脚本\")</div>";
+
   var sc=await(await fetch("/api/scripts",{headers:H()})).json();
-  document.getElementById("scripts").innerHTML=sc.map(function(s){return "<div class=item><b>"+esc(s.id)+"</b> ["+s.status+"]<br>"+esc(s.description)+"</div>"}).join("");
-  var au=await(await fetch("/api/audit?size=8",{headers:H()})).json();
-  document.getElementById("audit").innerHTML=au.items.map(function(a){return "<div class=item>"+esc(a.ts.slice(5,16))+" <b>"+esc(a.tool_name)+"</b> → "+esc(a.decision)+"</div>"}).join("")
-  }catch(e){document.getElementById("confirms").textContent="token 未配置或无效"}}
+  document.getElementById("scripts").innerHTML=sc.map(function(s){
+    var st=s.status==="active"?"<span class=ok>active</span>":"<span class=warn>"+esc(s.status)+"</span>";
+    return "<div class=item><b>"+esc(s.id)+"</b> ["+st+"]<span class=meta> "+esc(s.source)+"</span><br>"+esc(s.description)
+      +(s.status!=="active"?"<button data-s='"+s.id+"' data-st='active'>启用</button>":"<button class=danger data-s='"+s.id+"' data-st='disabled'>禁用</button>")+"</div>"}).join("")||"<div class=empty>(无)</div>";
+
+  var sd=await(await fetch("/api/schedules",{headers:H()})).json();
+  document.getElementById("schedules").innerHTML=sd.items.length?sd.items.map(function(s){
+    return "<div class=item><b>"+esc(s.cron)+"</b> → "+esc((s.target||"").slice(0,60))
+      +"<br><span class=meta>"+(s.enabled?"<span class=ok>启用</span>":"<span class=warn>停用</span>")+" · 推送 "+esc(s.push_entrance)+" · "+esc(s.id)+"</span> "
+      +"<button data-t='"+s.id+"'>启/停</button><button class=danger data-r='"+s.id+"'>删除</button></div>"}).join(""):"<div class=empty>(无)</div>";
+
+  var au=await(await fetch("/api/audit?size=10",{headers:H()})).json();
+  document.getElementById("audit").innerHTML=au.items.map(function(a){
+    var cls=a.decision==="allow"?"ok":(a.decision==="confirm"?"warn":"bad");
+    return "<div class=item>"+esc((a.ts||"").slice(5,16))+" <b>"+esc(a.tool_name)+"</b> → <span class="+cls+">"+esc(a.decision)+"</span> <span class=meta>"+esc(a.matched_rule||"")+"</span></div>"}).join("")||"<div class=empty>(无)</div>";
+  }catch(e){document.getElementById("confirms").innerHTML="<div class=empty>token 未配置或无效</div>"}}
+
+document.getElementById("side").addEventListener("click",function(ev){
+  var t=ev.target;
+  if(t.dataset.a){fetch("/api/confirm",{method:"POST",headers:H(),body:JSON.stringify({action_id:t.dataset.a,decision:t.dataset.d})}).then(refresh)}
+  if(t.dataset.c){fetch("/api/candidates/"+t.dataset.c+"/promote",{method:"POST",headers:H()}).then(function(r){return r.json()}).then(function(d){if(d.ok)refresh();else alert("转正失败")})}
+  if(t.dataset.s){fetch("/api/scripts/"+t.dataset.s+"/status",{method:"POST",headers:H(),body:JSON.stringify({status:t.dataset.st})}).then(refresh)}
+  if(t.dataset.t){fetch("/api/schedules/"+t.dataset.t+"/toggle",{method:"POST",headers:H()}).then(refresh)}
+  if(t.dataset.r){fetch("/api/schedules/"+t.dataset.r,{method:"DELETE",headers:H()}).then(refresh)}
+});
+if(TOKEN)connect_ws();
 refresh();setInterval(refresh,8000);
 </script></body></html>

@@ -59,5 +59,6 @@ async def guard(tool_call: dict[str, Any], summary: str) -> None:
         # 等待批准（/api/confirm 会 set 对应 event）
         from .confirmbus import wait_approved
         approved = await wait_approved(action_id, timeout_min=timeout)
+        ctx.store.finish(action_id, approved)  # 状态机收尾：done / rejected
         if not approved:
-            raise PermissionDenied("rejected or timeout")
+            raise PermissionDenied("用户拒绝或确认超时")

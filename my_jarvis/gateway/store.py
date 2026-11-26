@@ -87,13 +87,19 @@ class Store:
                           ("done" if ok else "rejected", action_id))
         self.conn.commit()
 
-    def expire_sweep(self) -> int:
+    def expire_sweep(self) -> list[str]:
+        """过期 pending → rejected；返回被流转的 action_id（供 confirmbus 唤醒等待者）。"""
         now = datetime.now().isoformat()
-        cur = self.conn.execute(
-            "UPDATE pending_actions SET status='rejected', decided_at=? "
-            "WHERE status='pending' AND expires_at < ?", (now, now))
-        self.conn.commit()
-        return cur.rowcount
+        rows = self.conn.execute(
+            "SELECT action_id FROM pending_actions "
+            "WHERE status='pending' AND expires_at < ?", (now,)).fetchall()
+        ids = [r["action_id"] for r in rows]
+        if ids:
+            self.conn.execute(
+                "UPDATE pending_actions SET status='rejected', decided_at=? "
+                "WHERE status='pending' AND expires_at < ?", (now, now))
+            self.conn.commit()
+        return ids
 
     def pending_list(self) -> list[dict]:
         rows = self.conn.execute("SELECT * FROM pending_actions WHERE status='pending' ORDER BY created_at").fetchall()

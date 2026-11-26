@@ -7,7 +7,7 @@ from agents import Agent, ModelSettings, Runner
 from my_jarvis.tools.browser import browser_explore, solidify_browser
 from my_jarvis.tools.memory import memory_prompt, save_memory
 from my_jarvis.tools.shell import make_candidate, run_command
-from my_jarvis.tools.ui import run_applescript, ui_inspect
+from my_jarvis.tools.ui import UI_TOOLS
 
 IDENTITY = """你是 my jarvis，用户 Mac/Windows 电脑上的私人 AI 助手。你真正能替用户执行操作，而不只是回答。
 
@@ -29,9 +29,11 @@ BROWSER_PROMPT = """你是浏览器底座子 agent，负责网页操作。
 - 未固化的页面用 browser_explore 逐步探索（一次一步：导航/点击/填表/截图）。
 - 探索成功的操作序列，调用 solidify_browser 固化为候选脚本。"""
 
-UI_PROMPT = """你是桌面 UI 底座子 agent，负责控制本地软件（macOS: AppleScript 优先，缺口用 Accessibility；Windows: UIA）。
-- 按平台选择工具：macOS 优先 run_applescript。
-- 操作前建议截图留证；修改性操作会被要求确认，属于预期行为。"""
+UI_PROMPT = """你是桌面 UI 底座子 agent，负责控制本地软件。
+- macOS：优先 run_applescript（应用自带 AppleScript 字典最高效）；
+  不支持的应用用 ui_inspect 读元素树，再用 ui_click / ui_type 操作（需辅助功能权限）。
+- 操作前可 take_screenshot 截图留证；修改性操作会被要求确认，属于预期行为。
+- Windows：UIA 适配待接入，如实告知用户当前限制。"""
 
 
 def _models_cfg() -> dict:
@@ -85,19 +87,19 @@ def _model_for(alias: str):
     return OpenAIChatCompletionsModel(model=name, openai_client=_client_for(base_url, api_key))
 
 
-@lru_cache
-def build_agents() -> tuple[Agent, dict[str, Agent]]:
-    strong = _model_for("strong")
-
-    # 注入已注册 active 脚本清单（脚本命中优先的前提）
+def _script_section() -> str:
+    """已注册 active 脚本清单（脚本命中优先的前提）。每次运行时重取，转正后立即生效。"""
     from my_jarvis.scripts import load_scripts
     active = [s for s in load_scripts() if s.is_active()]
     if active:
         listing = "\n".join(
             f"- {s.id}: {s.description}（参数: {', '.join(s.params) or '无'}）" for s in active)
-        script_section = f"\n[已注册固化脚本清单——命中即优先调用 run_script]\n{listing}"
-    else:
-        script_section = "\n[当前无已注册固化脚本]"
+        return f"\n[已注册固化脚本清单——命中即优先调用 run_script]\n{listing}"
+    return "\n[当前无已注册固化脚本]"
+
+@lru_cache
+def build_agents() -> tuple[Agent, dict[str, Agent]]:
+    strong = _model_for("strong")
 
     shell_agent = Agent(
         name="shell-agent", instructions=SHELL_PROMPT,
@@ -107,25 +109,29 @@ def build_agents() -> tuple[Agent, dict[str, Agent]]:
         tools=[browser_explore, solidify_browser], model=strong)
     ui_agent = Agent(
         name="ui-agent", instructions=UI_PROMPT,
-        tools=[run_applescript, ui_inspect], model=strong)
+        tools=UI_TOOLS, model=strong)
 
     main = Agent(
         name="jarvis-core",
-        instructions=IDENTITY + script_section + "\n" + memory_prompt(),
+        instructions=IDENTITY,
         tools=[save_memory],
         handoffs=[shell_agent, browser_agent, ui_agent],
         model=strong)
     return main, {"shell": shell_agent, "browser": browser_agent, "ui": ui_agent}
 
 
-async def run_agent(text: str, script_tools: list | None = None) -> str:
+async def run_agent(text: str, script_tools: list | None = None,
+                    session: "object | None" = None) -> str:
     """执行一轮主 agent（Gateway MessageRouter 调用）。
 
     script_tools: 注册器动态生成的固化脚本 function tools（命中优先）。
+    session: Agents SDK Session（SQLiteSession），传入即获得跨轮对话记忆。
     """
     main, _ = build_agents()
-    if script_tools:
-        main = main.clone(tools=[*main.tools, *script_tools])
+    # 指令每次运行时重拼：脚本清单与长期记忆在转正/保存后立即生效
+    instructions = IDENTITY + _script_section() + "\n" + memory_prompt()
+    main = main.clone(tools=[*main.tools, *(script_tools or [])],
+                      instructions=instructions)
     # handoff + 多步工具调用会消耗轮次，默认 10 轮不够
-    result = await Runner.run(main, text, max_turns=25)
+    result = await Runner.run(main, text, session=session, max_turns=25)
     return result.final_output

@@ -1,6 +1,6 @@
 [project]
 name = "my-jarvis"
-version = "0.1.0"
+version = "1.0.0"
 description = "Personal AI assistant - my jarvis"
 requires-python = ">=3.12"
 dependencies = [

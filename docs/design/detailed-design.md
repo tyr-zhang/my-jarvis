@@ -1,6 +1,7 @@
 # my-jarvis 详细设计文档
 
-> 版本：v0.2 · 日期：2026-11-13 · 状态：设计定稿（v0.2：子 Agent 改为三底座分类，增加 Windows 双平台支持）
+> 版本：v1.0 · 日期：2026-11-26 · 状态：已交付（v1.0：多轮会话记忆、确认闭环收尾、WS 鉴权、调度管理面、macOS UI 工具真实现、Web 控制台 v2、launchd 常驻——实现对照见文末附录 B）
+> 版本历史：v0.2（2026-11-13，子 Agent 改为三底座分类，增加 Windows 双平台支持）→ v1.0（本版）
 > 上游文档：`docs/architecture/gateway.md`（Gateway 架构与决策清单）
 > 技术基线：Python 3.12+ · OpenAI Agents SDK · macOS / Windows 双平台（macOS 先行实现）
 
@@ -424,3 +425,38 @@ my-jarvis/
 ## 附：已确认决策索引
 
 全部 13 项决策及结论见 `docs/architecture/gateway.md` §8。
+
+---
+
+## 附录 B：v1.0 实现对照表
+
+设计章节 → 实现位置 → 状态（✅ 已实现 / 🟡 部分实现 / ⏳ 计划中）：
+
+| 设计章节 | 实现位置 | 状态 |
+|---------|---------|------|
+| §3.1 HTTP/WS API（含 WS token 鉴权） | `gateway/app.py` | ✅ WS 鉴权经 query 参数，与 REST 同强度 |
+| §3.2 消息协议 | `gateway/protocol.py` | ✅ |
+| §3.3 MessageRouter | `gateway/router.py` | ✅ handle 返回出站消息（chat 同步回复） |
+| §3.4 ConfirmQueue 状态机 | `tools/context.py` + `tools/confirmbus.py` + `gateway/scheduler.py(_sweep)` | ✅ 批准→executing→done，拒绝/超时→rejected，60s 后台扫描并唤醒挂起者 |
+| §3.5 PermissionEngine 三层求值 | `gateway/permission.py` | ✅ 含夜间窗口、destructive always 不可降级 |
+| §3.6 Scheduler（cron + 心跳） | `gateway/scheduler.py` + `/api/schedules` + `jarvis schedule` | ✅ 动态增删/启停，心跳由 jarvis.yaml heartbeat 段自动注册 |
+| §3.7 SessionStore（多轮记忆） | `gateway/session.py`（SQLiteSession） | ✅ 会话历史持久化；压缩/清理为 ⏳ |
+| §4.1-4.2 主 Agent + 三底座子 Agent | `agent/core.py` | ✅ |
+| §4.3 脚本命中优先 | `scripts/registry.py` + 主 agent 提示词注入 | ✅ 每次运行重拼指令，转正即生效 |
+| §4.4 记忆（会话 + memory.json + workspace） | `gateway/session.py` + `tools/memory.py` | ✅（IDENTITY/USER.md 注入为 ⏳） |
+| §5.1 统一执行底座 ExecSpec | `tools/base.py` | ✅ 含 jxa 执行载体 |
+| §5.2 工具清单 | `tools/shell.py` `browser.py` `ui.py` `memory.py` | ✅ ui_inspect/ui_click/ui_type/take_screenshot macOS 真实现 |
+| §5.3 Worker 隔离 | — | ⏳ 当前进程内执行，浏览器/UI worker 进程为后续计划 |
+| §6.1-6.3 脚本体系与生命周期 | `scripts/registry.py` + `/api/candidates` + WebUI/CLI | ✅ 候选→审核→转正→热加载，dry_run 默认演练 |
+| §7.1 CLI | `entrances/cli.py` | ✅ REPL + 单发同步回复 + 全套管理子命令 |
+| §7.2 Web 控制台 | `webui/index.html` | ✅ 对话/确认/候选转正/脚本启停/调度管理/审计 |
+| §7.3 企微适配 | `entrances/wecom.py` | ✅ 验签解密回调 + 出站（凭据 keyring）；卡片按钮/验证码二次校验 ⏳ |
+| §8 数据模型 | `gateway/store.py` | ✅ 五表全量 |
+| §9 配置体系 | `config/jarvis.yaml` 模板 + `gateway/paths.py` | ✅（workspace 三文件 ⏳） |
+| §10 安全设计 | 全链路 | ✅（企微 destructive 二次验证码 ⏳） |
+| §11 部署运维 | `gateway/deploy.py` + `gateway/logsetup.py` | ✅ launchd install/uninstall + 按天滚动日志 |
+| §12 代码目录结构 | — | ✅ 一致 |
+
+测试：`tests/test_gateway.py` + `tests/test_gateway_v1.py`（34 项单元测试，无需 API key）；
+`tests/e2e/test_smoke.py`（4 场景真实 LLM 回归：只读命令 / 脚本命中演练 / 确认流 / 多轮记忆，
+`JARVIS_E2E=1` 显式开启）。
