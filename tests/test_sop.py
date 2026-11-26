@@ -229,6 +229,68 @@ class TestConfigAPI:
         c.post("/api/reload", headers=h)
         assert app_mod.router.confirm_timeout_min == 15
 
+    def test_key_status_and_keyring(self, client, monkeypatch):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        # 环境变量无 key → 回落钥匙串（monkeypatch）
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        monkeypatch.setattr("keyring.get_password", lambda *a: "sk-keyring-test", raising=False)
+        cfg = c.get("/api/config", headers=h).json()
+        assert cfg["key_status"]["has_key"] is True
+        assert cfg["key_status"]["key_source"] == "keyring"
+        # 钥匙串也没有 → 缺失
+        monkeypatch.setattr("keyring.get_password", lambda *a: None, raising=False)
+        cfg = c.get("/api/config", headers=h).json()
+        assert cfg["key_status"]["has_key"] is False
+
+    def test_put_models_api_key_to_keyring(self, client, monkeypatch):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        saved = {}
+        monkeypatch.setattr("keyring.set_password",
+                            lambda svc, k, v: saved.update({k: v}), raising=False)
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        # 带 api_key 的 models：存钥匙串，不落 yaml；别名附加键保留
+        r = c.put("/api/config", headers=h, json={"models": {
+            "base_url": "https://relay.test/v1", "api_key": "sk-secret-1",
+            "strong": {"model": "m-strong"}}})
+        assert r.status_code == 200
+        assert saved.get("openai_api_key") == "sk-secret-1"
+        import yaml as _y
+        disk = _y.safe_load((app_mod.CONFIG_DIR / "jarvis.yaml").read_text())
+        assert "api_key" not in disk["models"], "key 绝不能落配置文件"
+        assert disk["models"]["strong"]["model"] == "m-strong"
+        # 清空 api_key → 删钥匙串
+        monkeypatch.setattr("keyring.delete_password",
+                            lambda svc, k: saved.pop(k, None), raising=False)
+        c.put("/api/config", headers=h, json={"models": {"api_key": ""}})
+        assert "openai_api_key" not in saved
+
+    def test_alias_extras_preserved(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        # 预置带附加键的别名
+        c.put("/api/config", headers=h, json={"models": {
+            "strong": {"model": "m1", "provider": "openai", "base_url": "https://x.test/v1"}}})
+        c.put("/api/config", headers=h, json={"models": {"strong": {"model": "m2"}}})
+        cfg = c.get("/api/config", headers=h).json()
+        s = cfg["models"]["strong"]
+        assert s["model"] == "m2" and s["provider"] == "openai" and s["base_url"] == "https://x.test/v1"
+
+    def test_model_route_endpoint(self, client, monkeypatch):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        import my_jarvis.agent.core as core_mod
+
+        async def fake_test(alias="strong"):
+            return {"ok": True, "latency_ms": 42,
+                    "route": {"alias": alias, "base_url": "https://x.test/v1",
+                              "model": "m", "has_key": True, "key_source": "keyring"}}
+        monkeypatch.setattr(core_mod, "test_model_route", fake_test)
+        d = c.post("/api/config/test-model", headers=h).json()
+        assert d["ok"] is True and d["latency_ms"] == 42
+        assert c.post("/api/config/test-model?alias=bogus", headers=h).status_code == 400
+
     def test_permissions_roundtrip(self, client):
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}

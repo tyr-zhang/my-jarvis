@@ -113,14 +113,25 @@ register("config",{title:"配置",render:async function(el){
   var perm=await api("GET","/api/permissions").catch(function(){return{yaml:""}});
 
   function num(path,val){return val==null?"":esc(val)}
+  var ks=cfg.key_status||{};
+  function aliasModel(name){
+    var m=cfg.models&&cfg.models[name];
+    return typeof m==="string"?m:(m&&m.model)||""}
   el.querySelector("#cf-body").innerHTML=
    '<div class="grid2">'+
    '<div class="panel"><h3>模型路由</h3>'+
-     '<label>网关 base_url（留空用官方端点/OPENAI_BASE_URL）</label><input type=text id=cf-base value="'+num(0,cfg.models&&cfg.models.base_url)+'">'+
+     '<div style="margin-bottom:10px">API Key：<span id=cf-keystate class="badge '+(ks.has_key?"active":"destructive")+'">'+
+     (ks.has_key?("已配置 · "+esc(ks.key_source)):"缺失")+'</span> '+
+     '<button class="btn sm" id=cf-test>测试连接</button> <span class=meta id=cf-test-out></span></div>'+
+     '<label>网关 base_url（留空用官方端点/OPENAI_BASE_URL）</label><input type=text id=cf-base value="'+esc((cfg.models&&cfg.models.base_url)||"")+'">'+
      '<label>API key 环境变量名</label><input type=text id=cf-keyenv value="'+esc((cfg.models&&cfg.models.api_key_env)||"OPENAI_API_KEY")+'">'+
-     '<div class=form-row><div><label>strong（跑 agent）</label><input type=text id=cf-strong value="'+num(0,cfg.models&&cfg.models.strong&&cfg.models.strong.model)+'"></div>'+
-     '<div><label>light（轻量任务）</label><input type=text id=cf-light value="'+num(0,cfg.models&&cfg.models.light&&cfg.models.light.model)+'"></div></div>'+
-     '<button class="btn primary" id=cf-models-save style="margin-top:14px">保存模型配置</button></div>'+
+     '<label>API Key（存入系统钥匙串，不落配置文件；留空=不改动）</label>'+
+     '<div style="display:flex;gap:10px"><input type=password id=cf-apikey placeholder="sk-…" style="flex:1">'+
+     '<label style="margin:0;display:flex;align-items:center;gap:5px;font-size:11.5px"><input type=checkbox id=cf-keyclear style="width:auto">清除钥匙串 Key</label></div>'+
+     '<div class=form-row><div><label>strong（跑 agent）</label><input type=text id=cf-strong value="'+esc(aliasModel("strong"))+'"></div>'+
+     '<div><label>light（轻量任务）</label><input type=text id=cf-light value="'+esc(aliasModel("light"))+'"></div></div>'+
+     '<button class="btn primary" id=cf-models-save style="margin-top:14px">保存模型配置</button>'+
+     '<div class=meta style="margin-top:8px">Key 解析顺序：上面的环境变量 → OPENAI_API_KEY → 钥匙串。保存后自动测试连通。</div></div>'+
    '<div class="panel"><h3>确认与心跳</h3>'+
      '<div class=form-row><div><label>默认确认超时（分钟）</label><input type=number id=cf-timeout value="'+((cfg.confirm&&cfg.confirm.default_timeout_min)||10)+'"></div></div>'+
      '<label style="margin-top:10px">心跳（到点自动跑提示词并推送）</label>'+
@@ -137,13 +148,30 @@ register("config",{title:"配置",render:async function(el){
      '<button class="btn sm" id=cf-token-show>显示</button>'+
      '<div class=meta style="margin-top:8px">完整值在 ~/.my-jarvis/token；轮换：删除该文件后重启 Gateway。</div></div>';
 
+  el.querySelector("#cf-test").onclick=async function(){
+    var out=el.querySelector("#cf-test-out");out.textContent="测试中…";out.style.color="var(--dim)";
+    try{
+      var d=await api("POST","/api/config/test-model");
+      if(d.ok){out.textContent="✔ 连通 "+d.latency_ms+"ms（"+d.route.model+"）";out.style.color="var(--green)"}
+      else{out.textContent="✘ "+(d.error||"失败");out.style.color="var(--red)"}
+    }catch(e){out.textContent="✘ "+e.message;out.style.color="var(--red)"}
+  };
+
   el.querySelector("#cf-models-save").onclick=async function(){
     var strong=el.querySelector("#cf-strong").value.trim()||"gpt-4.1";
     var light=el.querySelector("#cf-light").value.trim()||strong;
-    try{await api("PUT","/api/config",{models:{base_url:el.querySelector("#cf-base").value.trim(),
+    var models={base_url:el.querySelector("#cf-base").value.trim(),
       api_key_env:el.querySelector("#cf-keyenv").value.trim()||"OPENAI_API_KEY",
-      strong:{model:strong},light:{model:light}}});
-    await api("POST","/api/reload");toast("模型配置已保存并热重载");
+      strong:{model:strong},light:{model:light}};
+    var keyEl=el.querySelector("#cf-apikey");
+    if(el.querySelector("#cf-keyclear").checked){models.api_key=""}
+    else if(keyEl.value.trim()){models.api_key=keyEl.value.trim()}
+    try{
+      await api("PUT","/api/config",{models:models});
+      await api("POST","/api/reload");
+      keyEl.value="";
+      toast("模型配置已保存并热重载");
+      el.querySelector("#cf-test").click();  // 顺手验证连通
     }catch(e){toast(e.message,true)}
   };
   el.querySelector("#cf-confirm-save").onclick=async function(){

@@ -70,25 +70,86 @@ def _model_for(alias: str):
     """别名 → Model 实例或模型名。
 
     优先级（base_url）：模型别名内 base_url > models.base_url > OPENAI_BASE_URL 环境变量。
-    优先级（api_key）：api_key_env 指定的环境变量 > OPENAI_API_KEY。
+    优先级（api_key）：api_key_env 指定的环境变量 > OPENAI_API_KEY > 系统钥匙串（keyring）。
     自定义 base_url 时返回 OpenAIChatCompletionsModel（显式绑定 client），
     否则返回模型名交由 SDK 用默认 client（官方端点/环境变量）。
     """
-    import os
+    name, base_url, api_key, _source, _env = _resolve_route(alias)
+    if not base_url:
+        return name  # SDK 默认 client（官方端点）
+    from agents import OpenAIChatCompletionsModel
+    return OpenAIChatCompletionsModel(model=name, openai_client=_client_for(base_url, api_key))
 
+
+KEYRING_KEY = "openai_api_key"
+
+
+def _resolve_key(api_key_env: str) -> "str | None":
+    """key 解析：指定环境变量 > OPENAI_API_KEY > keyring（my-jarvis/openai_api_key）。
+
+    key 永不写入配置文件/数据库；keyring 供 Web 配置页设置（与企微凭据同机制）。
+    """
+    import os
+    key = os.environ.get(api_key_env) or os.environ.get("OPENAI_API_KEY")
+    if key:
+        return key
+    try:
+        import keyring
+        return keyring.get_password("my-jarvis", KEYRING_KEY) or None
+    except Exception:
+        return None
+
+
+def _resolve_route(alias: str) -> tuple:
+    """别名 → (model, base_url|None, api_key|None, key_source|None, api_key_env)。"""
+    import os
     cfg = _models_cfg()
     m = cfg.get(alias) or {}
     if isinstance(m, str):
         m = {"model": m}
     name = m.get("model") or alias
-    base_url = m.get("base_url") or cfg.get("base_url") or os.environ.get("OPENAI_BASE_URL") or None
+    base_url = (m.get("base_url") or cfg.get("base_url")
+                or os.environ.get("OPENAI_BASE_URL") or None)
     api_key_env = m.get("api_key_env") or cfg.get("api_key_env") or "OPENAI_API_KEY"
-    api_key = os.environ.get(api_key_env) or os.environ.get("OPENAI_API_KEY")
+    if os.environ.get(api_key_env):
+        key, source = os.environ[api_key_env], f"env:{api_key_env}"
+    elif os.environ.get("OPENAI_API_KEY"):
+        key, source = os.environ["OPENAI_API_KEY"], "env:OPENAI_API_KEY"
+    else:
+        key, source = None, None
+        try:
+            import keyring
+            key = keyring.get_password("my-jarvis", KEYRING_KEY) or None
+            if key:
+                source = "keyring"
+        except Exception:
+            pass
+    return name, base_url, key, source, api_key_env
 
-    if not base_url:
-        return name  # SDK 默认 client（官方端点）
-    from agents import OpenAIChatCompletionsModel
-    return OpenAIChatCompletionsModel(model=name, openai_client=_client_for(base_url, api_key))
+
+def model_route(alias: str = "strong") -> dict:
+    """解析别名的实际路由（配置页展示用）。不含 key 本体。"""
+    name, base_url, key, source, api_key_env = _resolve_route(alias)
+    return {"alias": alias, "base_url": base_url, "api_key_env": api_key_env,
+            "model": name, "has_key": bool(key), "key_source": source}
+
+
+async def test_model_route(alias: str = "strong") -> dict:
+    """最小真实调用（max_tokens=1）验证模型路由连通性。"""
+    import time as _t
+    name, base_url, key, source, _env = _resolve_route(alias)
+    route = {"alias": alias, "base_url": base_url, "model": name,
+             "has_key": bool(key), "key_source": source}
+    if not key:
+        return {"ok": False, "error": "未找到 API key（环境变量与钥匙串均无）", "route": route}
+    client = _client_for(base_url, key)
+    t0 = _t.monotonic()
+    try:
+        await client.chat.completions.create(
+            model=name, messages=[{"role": "user", "content": "ping"}], max_tokens=1)
+        return {"ok": True, "latency_ms": int((_t.monotonic() - t0) * 1000), "route": route}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": str(e)[:400], "route": route}
 
 
 def _script_section() -> str:

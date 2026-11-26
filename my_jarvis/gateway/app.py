@@ -401,7 +401,10 @@ _CONFIG_KEYS = ("server", "confirm", "heartbeat", "models", "wecom", "session")
 
 @app.get("/api/config")
 async def config_get(_: None = Depends(auth)) -> dict:
-    return {k: CFG.get(k) for k in _CONFIG_KEYS if CFG.get(k) is not None}
+    from my_jarvis.agent.core import model_route
+    out = {k: CFG.get(k) for k in _CONFIG_KEYS if CFG.get(k) is not None}
+    out["key_status"] = model_route("strong")  # key 来源/是否可用（不含 key 本体）
+    return out
 
 
 class ConfigIn(BaseModel):
@@ -412,12 +415,45 @@ class ConfigIn(BaseModel):
     session: dict | None = None
 
 
+def _apply_models_update(models: dict) -> dict:
+    """models 段落盘前处理：摘出 api_key 存钥匙串；合并保留别名内的附加键。
+
+    返回去掉 api_key 的 models（可安全写 yaml）。
+    """
+    models = dict(models)
+    api_key = models.pop("api_key", None)
+    if api_key is not None:
+        import keyring
+        if api_key:
+            keyring.set_password("my-jarvis", "openai_api_key", api_key)
+            log.info("api key saved to keyring (my-jarvis/openai_api_key)")
+        else:
+            try:
+                keyring.delete_password("my-jarvis", "openai_api_key")
+                log.info("api key cleared from keyring")
+            except Exception:  # noqa: BLE001  # 本就没有
+                pass
+    # 保留别名内既有附加键（provider / base_url / api_key_env 覆盖等）
+    existing = (CFG.get("models") or {})
+    for alias in ("strong", "light"):
+        new = models.get(alias)
+        old = existing.get(alias)
+        if isinstance(new, dict) and isinstance(old, dict):
+            models[alias] = {**old, **new}
+    return models
+
+
 @app.put("/api/config")
 async def config_put(body: ConfigIn, _: None = Depends(auth)) -> dict:
-    """合并写入 jarvis.yaml（仅白名单段）。端口/心跳变更需重启进程生效。"""
+    """合并写入 jarvis.yaml（仅白名单段）。models.api_key 存钥匙串不落盘。
+
+    端口/心跳变更需重启进程生效；权限/模型/SOP 可随后热重载。
+    """
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     if not updates:
         raise HTTPException(400, "无可更新段")
+    if "models" in updates:
+        updates["models"] = _apply_models_update(updates["models"])
     raw = yaml.safe_load((CONFIG_DIR / "jarvis.yaml").read_text()) or {}
     raw.update(updates)
     (CONFIG_DIR / "jarvis.yaml").write_text(
@@ -425,6 +461,18 @@ async def config_put(body: ConfigIn, _: None = Depends(auth)) -> dict:
     CFG.update(updates)  # 内存配置同步（GET /api/config 与热重载即见新值）
     log.info("config updated: %s", ", ".join(updates))
     return {"ok": True, "restart_hint": "server.port 与 heartbeat 修改需重启 Gateway 生效"}
+
+
+@app.post("/api/config/test-model")
+async def config_test_model(alias: str = "strong", _: None = Depends(auth)) -> dict:
+    """连通性测试：按当前路由发一次 max_tokens=1 的最小请求。"""
+    if alias not in ("strong", "light"):
+        raise HTTPException(400, "alias 须为 strong|light")
+    from my_jarvis.agent.core import test_model_route
+    result = await test_model_route(alias)
+    result["route"]["base_url"] = result["route"]["base_url"][:80]
+    log.info("model route test (%s): ok=%s", alias, result.get("ok"))
+    return result
 
 
 @app.get("/api/permissions")

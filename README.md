@@ -29,7 +29,7 @@ uv venv --python /opt/homebrew/bin/python3.12 .venv
 uv pip install -p .venv/bin/python -e ".[dev]"
 
 # 启动 Gateway（首次启动自动初始化 ~/.my-jarvis/ 配置与 token）
-export OPENAI_API_KEY=...        # agent 对话必需；key 只从环境变量读取，不落盘
+export OPENAI_API_KEY=...        # 可选：也可稍后在 Web 配置页把 key 存入钥匙串
 .venv/bin/python -m my_jarvis.gateway.app
 
 # CLI 对话（另开终端）
@@ -39,7 +39,7 @@ export OPENAI_API_KEY=...        # agent 对话必需；key 只从环境变量�
 
 - Web 管理台：http://127.0.0.1:8787/web （token 用 `jarvis token` 查看）
   五个页面：**对话**（含确认按钮、训练模式入口）· **SOP 流程**（列表/编排/试跑/转正）· **定时任务**（增删启停+下次执行时间）· **审计历史**（过滤/分页）· **配置**（模型路由/心跳/权限 yaml/热重载）
-- 自定义模型网关（中转/代理/私有部署）：在 Web 配置页或 `~/.my-jarvis/config/jarvis.yaml` 修改
+- 模型配置（Web「配置」页可视化编辑，或直接改 `~/.my-jarvis/config/jarvis.yaml`）：
   ```yaml
   models:
     base_url: "https://your-relay.example.com/v1"   # 留空则用官方端点或 OPENAI_BASE_URL
@@ -47,6 +47,7 @@ export OPENAI_API_KEY=...        # agent 对话必需；key 只从环境变量�
     strong: { model: "hy4" }     # 跑 agent 的强模型
     light:  { model: "hy3" }     # 轻量模型（可单独覆盖 base_url，实现多网关路由）
   ```
+  **API Key 三个来源**（依次回落）：`api_key_env` 指定的环境变量 → `OPENAI_API_KEY` 环境变量 → **系统钥匙串**（Web 配置页填入即存入 Keychain，不落任何文件）。配置页可一键**测试连接**（max_tokens=1 真实请求），保存后热重载即时生效。
 
 ## SOP 流程体系（v1.1 核心）
 
