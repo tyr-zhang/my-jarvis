@@ -252,20 +252,21 @@ class SessionIn2(BaseModel):
     session_id: str
 
 
-# ── 技能 / 工作流管理 ──
+# ── 技能（SKILL.md 方法论）+ 工作流管理 ──
 
 def _flow_brief(s) -> dict:
     common = {"id": s.id, "kind": s.kind, "description": s.description,
-              "status": s.manifest.get("status"), "params": s.params,
+              "status": s.manifest.get("status"),
               "trigger_examples": s.manifest.get("trigger_examples") or [],
-              "timeout": s.manifest.get("timeout", 120),
               "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin"}
     if s.kind == "skill":
-        common["exec"] = s.exec or {"entry": s.entry}
+        common["params"] = {}
     else:
         common["steps"] = s.steps
         common["on"] = s.on
         common["on_failure"] = s.on_failure
+        common["params"] = s.params
+        common["timeout"] = s.manifest.get("timeout", 1800)
     return common
 
 
@@ -274,88 +275,97 @@ class FlowTestIn(BaseModel):
     mode: str = "dry"
 
 
-@app.get("/api/skills")
-async def skills_list(_: None = Depends(auth)) -> list:
-    from my_jarvis.skills import load_skills
-    return [_flow_brief(s) for s in load_skills()]
-
-
-@app.get("/api/skills/{skill_id}")
-async def skill_get(skill_id: str, _: None = Depends(auth)) -> dict:
-    from my_jarvis.skills import get_skill
-    s = get_skill(skill_id)
-    if s is None:
-        raise HTTPException(404, "skill not found")
-    return _flow_brief(s)
-
-
-class SkillIn(BaseModel):
-    id: str | None = None
-    description: str
-    trigger_examples: list[str] = []
-    params: dict = {}
-    exec: dict = {}
-    timeout: int = 120
-
-
 def _valid_flow_id(sid: str | None) -> str:
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{2,63}", sid or ""):
         raise HTTPException(400, "id 须为 3-64 位小写字母/数字/连字符/下划线")
     return sid
 
 
+
+@app.get("/api/skills")
+async def skills_list(_: None = Depends(auth)) -> list:
+    from my_jarvis.skills import load_skills
+    return [{"name": s.name, "description": s.description, "status": s.status,
+             "triggers": s.triggers, "files": s.files,
+             "body_len": len(s.body),
+             "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin"}
+            for s in load_skills()]
+
+
+@app.get("/api/skills/{name}")
+async def skill_get(name: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.skills import get_skill
+    s = get_skill(name)
+    if s is None:
+        raise HTTPException(404, "skill not found")
+    return {"name": s.name, "description": s.description, "status": s.status,
+            "triggers": s.triggers, "body": s.body, "files": s.files,
+            "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin"}
+
+
+class SkillDocIn(BaseModel):
+    name: str | None = None
+    description: str
+    triggers: list[str] = []
+    status: str = "active"
+    body: str = ""
+
+
+def _valid_skill_name(name: str | None) -> str:
+    import re as _re
+    if not name or not _re.fullmatch(r"[a-z0-9][a-z0-9-]{2,63}", name):
+        raise HTTPException(400, "name 须为 3-64 位小写字母/数字/连字符")
+    return name
+
+
 @app.post("/api/skills")
-async def skill_create(body: SkillIn, _: None = Depends(auth)) -> dict:
-    from my_jarvis.skills import get_skill, validate_skill, write_skill
-    from my_jarvis.workflow import get_workflow
-    errs = validate_skill(body.model_dump())
+async def skill_create(body: SkillDocIn, _: None = Depends(auth)) -> dict:
+    """新建技能（SKILL.md 方法论文档）。"""
+    from my_jarvis.skills import get_skill, validate_skill_doc, write_skill_doc
+    data = {**body.model_dump(), "name": _valid_skill_name(body.name)}
+    errs = validate_skill_doc(data)
     if errs:
         raise HTTPException(400, "; ".join(errs))
-    sid = _valid_flow_id(body.id or _new_flow_id(body.description))
-    if get_skill(sid) or get_workflow(sid):
-        raise HTTPException(409, f"{sid} 已存在")
-    write_skill(sid, {**body.model_dump(), "status": "candidate", "created_from": "manual"})
+    if get_skill(data["name"]):
+        raise HTTPException(409, f"技能 {data['name']} 已存在")
+    write_skill_doc(data["name"], data)
     router.reload_scripts()
-    return {"ok": True, "id": sid, "status": "candidate"}
+    return {"ok": True, "name": data["name"]}
 
 
-@app.put("/api/skills/{skill_id}")
-async def skill_update(skill_id: str, body: SkillIn, _: None = Depends(auth)) -> dict:
-    from my_jarvis.skills import update_skill
+@app.put("/api/skills/{name}")
+async def skill_update(name: str, body: SkillDocIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.skills import update_skill_doc
     try:
-        s = update_skill(skill_id, body.model_dump())
+        s = update_skill_doc(name, body.model_dump())
     except ValueError as e:
         raise HTTPException(400, str(e))
     if s is None:
         raise HTTPException(404, "skill not found")
     router.reload_scripts()
-    return {"ok": True, "id": skill_id, "version": s.manifest.get("version")}
+    return {"ok": True, "name": name}
 
 
-@app.delete("/api/skills/{skill_id}")
-async def skill_delete(skill_id: str, _: None = Depends(auth)) -> dict:
-    from my_jarvis.skills import delete_skill
-    if not delete_skill(skill_id):
+@app.delete("/api/skills/{name}")
+async def skill_delete(name: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.skills import delete_skill_doc
+    if not delete_skill_doc(name):
         raise HTTPException(400, "仅用户目录技能可删除（内置请用禁用）")
     router.reload_scripts()
     return {"ok": True}
 
 
-@app.post("/api/skills/{skill_id}/test")
-async def skill_test(skill_id: str, body: FlowTestIn, _: None = Depends(auth)) -> dict:
-    """技能试跑：dry 只执行 risk=readonly；full 全量（仅 active）。"""
-    from my_jarvis.skills import execute_skill, get_skill
-    if body.mode not in ("dry", "full"):
-        raise HTTPException(400, "mode 须为 dry|full")
-    s = get_skill(skill_id)
+@app.post("/api/skills/{name}/status")
+async def skill_status(name: str, body: ScriptStatusIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.skills import set_skill_status
+    try:
+        s = set_skill_status(name, body.status)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     if s is None:
         raise HTTPException(404, "skill not found")
-    if body.mode == "full" and not s.is_active():
-        return {"ok": False, "error": "full 试跑仅限已转正技能（candidate 无执行权限）"}
-    log.info("skill test: %s mode=%s", skill_id, body.mode)
-    r = await execute_skill(s, body.params, body.mode)
-    r["mode"] = body.mode
-    return r
+    router.reload_scripts()
+    return {"ok": True, "name": name, "status": body.status}
 
 
 @app.get("/api/workflows")

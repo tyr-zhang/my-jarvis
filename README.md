@@ -2,7 +2,7 @@
 
 运行于 macOS / Windows 的私人 AI 助手：自然语言驱动网页操作、软件控制、命令执行，常用操作固化为免确认的 **SOP 流程**。
 
-> v2.0 —— 技能 + 工作流双体系：多轮会话记忆 · 权限引擎与确认闭环 · **技能（原子能力）/ 工作流（编排 + 运行历史 + 触发器）** · 训练闭环（对话训练 / 会话提炼 / 手动编排） · 六页管理台 · launchd 常驻
+> v2.1 —— 技能 + 工作流双体系（概念分野）：**技能 = Claude Code Skill 形态的 SKILL.md 方法论文档**（教 jarvis 怎么做，agent 对话中 use_skill 按需加载）；**工作流 = 可执行编排**（inline 命令 / agent 步骤 / 条件 / 并行 / 闸门 + 运行历史 + 触发器）。多轮记忆 · 确认闭环 · 训练闭环 · 六页管理台 · launchd 常驻
 
 - 设计文档：`docs/architecture/gateway.md`（决策清单）· `docs/design/detailed-design.md`（详细设计 + 实现对照）
 - 产品页：`docs/product/index.html`
@@ -38,7 +38,7 @@ export OPENAI_API_KEY=...        # 可选：也可稍后在 Web 配置页把 key
 ```
 
 - Web 管理台：http://127.0.0.1:8787/web （token 用 `jarvis token` 查看）
-  六个页面：**对话**（确认按钮、训练模式入口）· **技能**（编排/试跑/转正）· **工作流**（编排/运行/运行历史）· **定时任务**（增删启停+下次执行时间）· **审计历史**（过滤/分页）· **配置**（模型路由/心跳/权限 yaml/热重载）
+  六个页面：**对话**（确认按钮、训练模式入口）· **技能**（SKILL.md markdown 编辑器）· **工作流**（编排/运行/运行历史）· **定时任务**（增删启停+下次执行时间）· **审计历史**（过滤/分页）· **配置**（模型路由/心跳/权限 yaml/热重载）
 - 模型配置（Web「配置」页可视化编辑，或直接改 `~/.my-jarvis/config/jarvis.yaml`）：
   ```yaml
   models:
@@ -49,18 +49,26 @@ export OPENAI_API_KEY=...        # 可选：也可稍后在 Web 配置页把 key
   ```
   **API Key 三个来源**（依次回落）：`api_key_env` 指定的环境变量 → `OPENAI_API_KEY` 环境变量 → **系统钥匙串**（Web 配置页填入即存入 Keychain，不落任何文件）。配置页可一键**测试连接**（max_tokens=1 真实请求），保存后热重载即时生效。
 
-## 技能 + 工作流体系（v2.0 核心）
+## 技能 + 工作流体系（v2.1 核心——概念分野）
 
-**技能** = 原子能力：单动作（shell/applescript/jxa/browser）+ 参数 + 风险级，agent 当工具直接调用，也是工作流的编排素材。
-**工作流** = 多步骤编排：技能引用（确定性）· agent 步骤（LLM，带权限上下文）· 条件分支 · 并行组 · 人工闸门（走确认队列）；全局参数 `{{params.x}}`、步骤间数据流 `{{steps.y.output}}`（纯 stdout）；失败策略 abort/continue/notify；**每次运行入历史**（runs 表，可查每步状态与输出）；`on.schedule` 触发器内聚（自动注册定时任务，wf: 前缀受保护）。
+| | 技能 Skill | 工作流 Workflow |
+|---|---|---|
+| 本质 | **方法论文档**（Claude Code Skill 形态） | **可执行编排** |
+| 形态 | `SKILL.md`（frontmatter: name/description/triggers/status + markdown 正文 + 可选附件） | `manifest.yaml` steps |
+| 执行 | agent 对话中 `use_skill` 按需加载指引 → 用常规工具照做（**灵活适应情境**，权限引擎全程管控） | runner 顺序/并行/分支执行（**精确重放**，转正后免确认） |
+| 适用 | 教做法：整理下载的正确姿势、写周报的步骤 | 固化流程：每日巡检、单条固化命令 |
+| 管理 | 管理台技能页（markdown 编辑器）/ `jarvis skills list` | 管理台工作流页（编排/运行/历史）/ `jarvis workflows list` |
+
+工作流步骤类型：`inline`（内联命令，单条固化命令=单步工作流）· `agent`（LLM，带权限上下文）· `confirm`（人工闸门）· `if`（条件分支）· `parallel`（并行）· `entry`（legacy 单文件）；数据流 `{{params.x}}`/`{{steps.y.output}}`；失败策略 abort/continue/notify；**每次运行入历史**；`on.schedule` 触发器内聚。
+v2.0 的 exec 单动作与 v1.1 单脚本在加载期自动合成为单步 inline 工作流。
 
 **三条训练路径：**
 
 | 路径 | 做法 |
 |------|------|
-| 对话训练 | 对话页「训练新 SOP」→ 描述流程 → jarvis 逐步执行并自动调用 `propose_sop` 沉淀（候选按有无步骤分流为工作流/技能） |
+| 对话训练 | 对话页「训练新 SOP」→ 描述流程 → jarvis 逐步执行并自动调用 `propose_sop` 沉淀（转正为工作流） |
 | 会话提炼 | 对话页「把本会话固化为 SOP」→ 从审计库提取执行成功的命令 → 多步候选 → 转正为工作流 |
-| 手动编排 | 技能页/工作流页表单编排 → 演练（readonly 实跑、写类与 agent 跳过）→ 转正 → 免确认重放 |
+| 手动编排 | 工作流页表单编排 → 演练（readonly 实跑、写类与 agent 跳过）→ 转正 → 免确认重放；技能页写 SKILL.md 方法论 |
 
 **生命周期：** candidate（无执行权限）→ 演练 → 转正 active（注册为 function tool，agent 命中优先）→ 可禁用/升级版本/查看运行历史。v1.1 的 SOP/单脚本数据自动分类迁移（有 steps → 工作流；单命令 → 技能）。
 
@@ -72,7 +80,7 @@ jarvis "任务文本"                # 单发，同步返回回复
 jarvis status                   # 运行状态（版本/待确认/SOP/定时任务）
 jarvis token                    # 打印本地 API token
 jarvis scripts list             # 技能+工作流统一列表
-jarvis skills list              # 技能列表
+jarvis skills list              # 技能（SKILL.md 方法论）列表
 jarvis workflows list           # 工作流列表
 jarvis runs <workflow_id>       # 工作流运行历史
 jarvis scripts promote <id>     # 启用/转正
@@ -148,8 +156,9 @@ JARVIS_E2E=1 .venv/bin/python -m pytest tests/e2e/ -v   # 真实 LLM 回归（�
 - `my_jarvis/gateway/` — Gateway（消息路由/权限引擎/确认队列/调度器/审计/会话/部署/日志）
 - `my_jarvis/agent/` — 主 agent + shell/browser/ui 三底座子 agent
 - `my_jarvis/tools/` — 统一执行底座（ExecSpec + exec_guarded 结果审计）+ UI/浏览器/shell/流程沉淀/记忆工具
-- `my_jarvis/skills/` — 技能注册器（单动作执行 / 校验 / CRUD）
+- `my_jarvis/skills/` — 技能注册器（SKILL.md 解析/CRUD/提示词注入/use_skill 工具）
 - `my_jarvis/workflow/` — 工作流注册器 + 执行器（编排/运行历史/触发器）
+- `skills/` — 内置示例技能（organize-downloads 方法论）
 - `my_jarvis/scripts/` — 兼容门面（技能+工作流统一加载，供 agent 工具注册）
 - `my_jarvis/entrances/` — CLI / Web / 企微适配
 - `my_jarvis/platform/` — PlatformAdapter（macOS/Windows 差异）

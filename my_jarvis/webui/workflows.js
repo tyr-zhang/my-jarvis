@@ -8,7 +8,7 @@ register("workflows",{title:"工作流",render:async function(el){
    '<div class="page-head"><h1>工作流</h1>'+
    '<button class="btn primary" id="wf-new">新建工作流</button>'+
    '<button class="btn" id="wf-from-session">从会话提炼</button>'+
-   '<div class="sub">多步骤编排：技能引用（确定性）· agent 步骤（LLM）· 条件分支 · 并行 · 人工闸门。每次运行入历史，可演练后转正。</div></div>'+
+   '<div class="sub">多步骤编排：inline 命令（确定性，单条固化命令=单步工作流）· agent 步骤（LLM）· 条件分支 · 并行 · 人工闸门 · entry（legacy 文件）。每次运行入历史，可演练后转正。技能是方法论文档，不属于步骤。</div></div>'+
    '<div class="tabs" id="wf-tabs">'+
    '<button data-f="all" class="on">全部</button><button data-f="active">已转正</button>'+
    '<button data-f="candidate">候选</button><button data-f="disabled">已禁用</button></div>'+
@@ -62,7 +62,7 @@ register("workflows",{title:"工作流",render:async function(el){
      "</div></div>";
   }
   function stepBrief(st){
-    if(st.use)return "⚙ "+esc(st.use.slice(6));
+    if(st.entry)return "📄 "+esc(st.entry);
     if(st.agent)return "🤖 "+esc((st.agent||"").slice(0,16));
     if(st.confirm)return "🔒 确认";
     if(st.if)return "⑂ "+esc((st.if||"").slice(0,14));
@@ -165,7 +165,7 @@ register("workflows",{title:"工作流",render:async function(el){
     function renderStepList(steps,box,nested){
       steps.forEach(function(st,i){
         var c=document.createElement("div");c.className="step-card";
-        var type=st.use?"use":st.agent?"agent":st.confirm?"confirm":st.if?"if":st.parallel?"parallel":st.inline?"inline":"use";
+        var type=st.agent?"agent":st.confirm?"confirm":st.if?"if":st.parallel?"parallel":st.entry?"entry":st.inline?"inline":"inline";
         var html="<div class=step-head><span class=idx>"+(nested?"·":"#")+(i+1)+"</span>"+
          "<select data-stype>"+["use","agent","confirm","if","parallel","inline"].map(function(t){
            return "<option value='"+t+"'"+(t===type?" selected":"")+">"+t+"</option>"}).join("")+"</select>"+
@@ -173,12 +173,7 @@ register("workflows",{title:"工作流",render:async function(el){
          "<button class='btn sm danger' data-sdel>删除</button></div><div class=step-body></div>";
         c.innerHTML=html;
         var body=c.querySelector(".step-body");
-        if(type==="use"){
-          body.innerHTML="<select data-suse>"+ACTIVE_SKILLS.map(function(s){
-            return "<option value='"+esc(s.id)+"'"+(st.use==="skill:"+s.id?" selected":"")+">"+esc(s.id)+" · "+esc(s.description.slice(0,20))+"</option>"
-          }).join("")+"</select> "+
-          "<input data-sargs placeholder='参数 JSON（可含 {{params.x}}）' value=\""+esc(JSON.stringify(st.args||{}))+"\">";
-        }else if(type==="agent"){
+        if(type==="agent"){
           body.innerHTML="<textarea data-sagent rows=2 placeholder='提示词（可含 {{...}} 变量）'>"+esc(st.agent||"")+"</textarea>"+
           "<input data-sout placeholder='产出变量名（可选）' value=\""+esc(st.output||"")+"\">";
         }else if(type==="confirm"){
@@ -212,18 +207,15 @@ register("workflows",{title:"工作流",render:async function(el){
         c.querySelector("[data-stype]").onchange=function(){
           var nid=st.id||("s"+(i+1));
           var fresh={id:nid};
-          if(this.value==="use")fresh.use=ACTIVE_SKILLS[0]?"skill:"+ACTIVE_SKILLS[0].id:"skill:";
-          else if(this.value==="agent")fresh.agent="";
+          if(this.value==="agent")fresh.agent="";
           else if(this.value==="confirm")fresh.confirm="";
           else if(this.value==="if")fresh={id:nid,if:"",then:[]};
           else if(this.value==="parallel")fresh={id:nid,parallel:[]};
-          else if(this.value==="inline")fresh={id:nid,inline:{type:"shell",script_text:"",risk:"readonly"}};
+          else if(this.value==="entry")fresh={id:nid,entry:"run.sh"};
+          else fresh={id:nid,inline:{type:"shell",script_text:"",risk:"readonly"}};
           steps[i]=fresh;renderSteps()};
         c.querySelector("[data-sid]").oninput=function(){st.id=this.value.trim()};
-        if(type==="use"){
-          body.querySelector("[data-suse]").onchange=function(){st.use="skill:"+this.value};
-          body.querySelector("[data-sargs]").oninput=function(){try{st.args=JSON.parse(this.value||"{}")}catch(e){}};
-        }else if(type==="agent"){
+        if(type==="agent"){
           body.querySelector("[data-sagent]").oninput=function(){st.agent=this.value};
           body.querySelector("[data-sout]").oninput=function(){st.output=this.value.trim()||undefined};
         }else if(type==="confirm"){

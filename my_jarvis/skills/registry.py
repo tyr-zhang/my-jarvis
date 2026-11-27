@@ -1,222 +1,211 @@
-"""技能注册器：原子能力（单动作 + 参数 + 风险级）。
+"""技能注册器：Claude Code Skill 形态——SKILL.md 指引文档。
 
-技能形态：
-- v2 标准形态：manifest.exec {type, script_text, risk}
-- legacy 形态（v1.1 脚本/SOP 自动迁移）：entry 指向 run.py/run.sh，params 经 JARVIS_PARAMS
-两者的统一 duck-type 接口（id/description/params/steps/kind/is_active/fill_defaults）
-供 scripts 包的兼容加载器与 agent 工具注册复用。
+技能 = 方法论（教 agent 怎么做一类事），不是可执行单元：
+  skills/<name>/SKILL.md
+    ---
+    name: <name>
+    description: 何时使用本技能的一句话（命中提示）
+    triggers: [触发说法…]          # 可选
+    status: active                 # 可选（默认 active）
+    ---
+    # markdown 正文：操作步骤/注意事项/参数约定，可引用 bundle 内脚本与参考资料
+
+agent 通过 use_skill(name) 工具按需加载正文，随后用常规工具（受权限引擎管控）照做。
+可执行的固化操作一律走工作流（含单步 inline）。
 """
 from __future__ import annotations
-import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from my_jarvis.tools.base import ExecSpec, run_spec
-
-EXEC_TYPES = ("shell", "applescript", "jxa", "browser", "playwright")
+EXEC_TYPES = ("shell", "applescript", "jxa", "browser", "playwright")  # 兼容导出（workflow inline 用）
 RISK_LEVELS = ("readonly", "write", "destructive", "network")
+_DOC_EXTS = {".md", ".txt", ".sh", ".py", ".json", ".yaml", ".csv"}
 
 
 @dataclass
-class SkillDef:
-    manifest: dict[str, Any]
+class SkillDoc:
     root: Path
+    name: str
+    description: str = ""
+    body: str = ""
+    triggers: list[str] = field(default_factory=list)
+    status: str = "active"
+    files: list[str] = field(default_factory=list)   # bundle 内附件（相对路径）
+
+    def is_active(self) -> bool:
+        return self.status == "active"
+
+    @property
+    def manifest(self) -> dict:  # 供统一视图 duck-type
+        return {"id": self.name, "kind": "skill", "description": self.description,
+                "status": self.status, "trigger_examples": self.triggers,
+                "params": {}}
 
     @property
     def id(self) -> str:
-        return self.manifest["id"]
-
-    @property
-    def description(self) -> str:
-        return self.manifest.get("description", "")
-
-    @property
-    def params(self) -> dict:
-        return self.manifest.get("params", {})
-
-    @property
-    def steps(self) -> list:  # 兼容接口：技能无步骤
-        return []
+        return self.name
 
     @property
     def kind(self) -> str:
         return "skill"
 
     @property
-    def exec(self) -> dict:
-        return self.manifest.get("exec") or {}
+    def steps(self) -> list:
+        return []
 
     @property
-    def entry(self) -> str:
-        return self.manifest.get("entry", "run.sh")
+    def params(self) -> dict:
+        return {}
 
-    def is_active(self) -> bool:
-        return self.manifest.get("status") == "active"
-
-    def fill_defaults(self, given: dict) -> dict:
-        merged = {}
-        for name, spec in self.params.items():
-            if name in given:
-                merged[name] = given[name]
-            elif "default" in spec:
-                merged[name] = spec["default"]
-        return merged
-
-    def missing_required(self, given: dict) -> list[str]:
-        return [n for n, s in self.params.items()
-                if s.get("required") and n not in given and "default" not in s]
+    @property
+    def trigger_examples(self) -> list:
+        return self.triggers
 
 
-def classify(manifest: dict) -> str:
-    """manifest → skill | workflow（v1.1 数据自动分流：有 steps 即工作流）。"""
-    if manifest.get("kind") in ("skill", "workflow"):
-        return manifest["kind"]
-    return "workflow" if manifest.get("steps") else "skill"
+def parse_skill_md(text: str) -> tuple[dict, str]:
+    """SKILL.md → (frontmatter dict, 正文)。无 frontmatter 时返回空 dict。"""
+    if text.startswith("---"):
+        parts = text.split("---", 2)
+        if len(parts) >= 3:
+            try:
+                fm = yaml.safe_load(parts[1]) or {}
+            except Exception:
+                fm = {}
+            return fm if isinstance(fm, dict) else {}, parts[2].lstrip("\n")
+    return {}, text
+
+
+def render_skill_md(fm: dict, body: str) -> str:
+    return "---\n" + yaml.safe_dump({k: v for k, v in fm.items() if v not in (None, [], "")},
+                                    allow_unicode=True, sort_keys=False) + "---\n\n" + body.strip() + "\n"
+
+
+def _skill_from_dir(root: Path) -> SkillDoc | None:
+    md = root / "SKILL.md"
+    if not md.exists():
+        return None
+    fm, body = parse_skill_md(md.read_text())
+    name = str(fm.get("name") or root.name)
+    files = sorted(str(f.relative_to(root)) for f in root.rglob("*")
+                   if f.is_file() and f.name != "SKILL.md")
+    return SkillDoc(root=root, name=name, description=str(fm.get("description", "")),
+                    body=body, triggers=[str(t) for t in (fm.get("triggers") or [])],
+                    status=str(fm.get("status", "active")), files=files)
 
 
 def _source_dirs() -> list[Path]:
-    """加载源（先用户后内置，同 id 先到先得）。"""
     import my_jarvis.gateway.paths as paths
-    builtin = Path(__file__).parent.parent.parent / "scripts"
-    return [paths.SKILLS_DIR, paths.WORKFLOWS_DIR, paths.SCRIPTS_DIR, builtin]
+    builtin = Path(__file__).parent.parent.parent / "skills"   # 随包分发的示例技能
+    return [paths.SKILLS_DIR, builtin]
 
 
-def load_skills() -> list[SkillDef]:
+def load_skills() -> list[SkillDoc]:
     out, seen = [], set()
     for base in _source_dirs():
         if not base.exists():
             continue
-        for mf in sorted(base.glob("*/manifest.yaml")):
-            try:
-                m = yaml.safe_load(mf.read_text())
-                if not m or m.get("id") in seen or classify(m) != "skill":
-                    continue
-                seen.add(m.get("id"))
-                out.append(SkillDef(m, mf.parent))
-            except Exception:
-                continue
+        for d in sorted(p for p in base.iterdir() if p.is_dir()):
+            s = _skill_from_dir(d)
+            if s and s.name not in seen:
+                seen.add(s.name)
+                out.append(s)
     return out
 
 
-def get_skill(skill_id: str) -> SkillDef | None:
-    return next((s for s in load_skills() if s.id == skill_id), None)
+def get_skill(name: str) -> SkillDoc | None:
+    return next((s for s in load_skills() if s.name == name), None)
 
 
-# ── 校验与落盘 ──
-
-def validate_skill(data: dict) -> list[str]:
+def validate_skill_doc(data: dict) -> list[str]:
     errs = []
+    if not data.get("name") or not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,63}", data.get("name", "")):
+        errs.append("name 须为 3-64 位小写字母/数字/连字符")
     if not data.get("description"):
-        errs.append("description 必填")
-    ex = data.get("exec")
-    if ex is None:
-        if not data.get("entry"):  # legacy 形态由转正路径生成，手动新建必须有 exec
-            errs.append("exec 必填（type/script_text/risk）")
-    else:
-        if ex.get("type") not in EXEC_TYPES:
-            errs.append(f"exec.type 须为 {'/'.join(EXEC_TYPES)}")
-        if not ex.get("script_text"):
-            errs.append("exec.script_text 必填")
-        if ex.get("risk") and ex.get("risk") not in RISK_LEVELS:
-            errs.append(f"exec.risk 须为 {'/'.join(RISK_LEVELS)}")
-    for name, spec in (data.get("params") or {}).items():
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
-            errs.append(f"参数名 {name!r} 不合法")
-        if spec and spec.get("type") not in (None, "string", "integer", "number", "boolean"):
-            errs.append(f"参数 {name}.type 须为 string/integer/number/boolean")
+        errs.append("description 必填（一句话说明何时使用，供命中匹配）")
+    if not (data.get("body") or "").strip():
+        errs.append("正文（markdown 方法论）必填")
+    if data.get("status") and data["status"] not in ("active", "disabled", "candidate"):
+        errs.append("status 须为 active|disabled|candidate")
     return errs
 
 
-def write_skill(skill_id: str, data: dict) -> SkillDef:
+def write_skill_doc(name: str, data: dict) -> SkillDoc:
     import my_jarvis.gateway.paths as paths
-    target = paths.SKILLS_DIR / skill_id
-    target.mkdir(parents=True, exist_ok=True)
-    manifest = {
-        "id": skill_id,
-        "kind": "skill",
-        "version": int(data.get("version", 1)),
-        "description": data.get("description", ""),
-        "trigger_examples": data.get("trigger_examples") or [],
-        "params": data.get("params") or {},
-        "exec": data.get("exec") or {},
-        "timeout": int(data.get("timeout", 120)),
-        "status": data.get("status", "candidate"),
-        "created_from": data.get("created_from", "manual"),
-    }
-    if not manifest["exec"]:  # legacy 单文件形态
-        manifest.pop("exec")
-        manifest["entry"] = data.get("entry", "run.sh")
-        (target / "run.sh").write_text(
-            "#!/bin/bash\n# 技能（script 形态）\nset -euo pipefail\n"
-            + (data.get("script_text", "echo 'empty'")).strip() + "\n")
-        (target / "run.sh").chmod(0o755)
-    (target / "manifest.yaml").write_text(
-        yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False))
-    return get_skill(skill_id) or SkillDef(manifest, target)
+    root = paths.SKILLS_DIR / name
+    root.mkdir(parents=True, exist_ok=True)
+    fm = {"name": name, "description": data.get("description", ""),
+          "triggers": data.get("triggers") or [],
+          "status": data.get("status", "active")}
+    (root / "SKILL.md").write_text(render_skill_md(fm, data.get("body", "")))
+    return get_skill(name) or SkillDoc(root=root, name=name)
 
 
-def update_skill(skill_id: str, data: dict) -> SkillDef | None:
-    s = get_skill(skill_id)
+def update_skill_doc(name: str, data: dict) -> SkillDoc | None:
+    s = get_skill(name)
     if s is None:
         return None
-    merged = {**s.manifest, **{k: v for k, v in data.items() if v is not None},
-              "id": skill_id, "version": int(s.manifest.get("version", 1)) + 1}
-    errs = validate_skill(merged)
+    merged = {"name": name,
+              "description": data.get("description", s.description),
+              "triggers": data.get("triggers", s.triggers),
+              "status": data.get("status", s.status),
+              "body": data.get("body", s.body)}
+    errs = validate_skill_doc(merged)
     if errs:
         raise ValueError("; ".join(errs))
-    return write_skill(skill_id, merged)
+    return write_skill_doc(name, merged)
 
 
-def delete_skill(skill_id: str) -> bool:
+def set_skill_status(name: str, status: str) -> SkillDoc | None:
+    if status not in ("active", "disabled"):
+        raise ValueError(f"invalid status: {status}")
+    s = get_skill(name)
+    if s is None:
+        return None
     import shutil
     import my_jarvis.gateway.paths as paths
-    s = get_skill(skill_id)
-    if s is None or s.root.parent not in (paths.SKILLS_DIR, paths.WORKFLOWS_DIR,
-                                          paths.SCRIPTS_DIR):
+    if s.root.parent != paths.SKILLS_DIR:  # 内置：拷贝副本到用户目录后改状态
+        target = paths.SKILLS_DIR / name
+        target.mkdir(parents=True, exist_ok=True)
+        for f in s.root.iterdir():
+            if f.is_file():
+                shutil.copy2(f, target / f.name)
+        s = _skill_from_dir(target) or s
+    (s.root / "SKILL.md").write_text(render_skill_md(
+        {"name": s.name, "description": s.description, "triggers": s.triggers,
+         "status": status}, s.body))
+    return get_skill(name)
+
+
+def delete_skill_doc(name: str) -> bool:
+    import shutil
+    import my_jarvis.gateway.paths as paths
+    s = get_skill(name)
+    if s is None or s.root.parent != paths.SKILLS_DIR:
         return False
     shutil.rmtree(s.root)
     return True
 
 
-def render(text: str, variables: dict) -> str:
-    """{{params.x}} / {{steps.y.output}} 模板注入（未知变量原样保留）。"""
-    out = text
-    for k, v in variables.items():
-        out = out.replace("{{" + k + "}}", str(v))
-    return out
+def skill_prompt_section() -> str:
+    """系统提示词注入：可用技能清单（agent 相关任务先 use_skill 取方法）。"""
+    active = [s for s in load_skills() if s.is_active()]
+    if not active:
+        return ""
+    lines = "\n".join(f"- {s.name}: {s.description}" for s in active)
+    return ("\n[可用技能（方法论文档）——任务相关时先调用 use_skill(\"<name>\") 获取指引，"
+            "再用常规工具按指引执行]\n" + lines)
 
 
-async def execute_skill(s: SkillDef, params: dict, mode: str = "full") -> dict:
-    """执行技能单动作。
-
-    mode=dry：仅实际执行 risk=readonly 的动作，其余跳过（演练语义）。
-    返回 {ok, executed, output}。
-    """
-    merged = s.fill_defaults(params)
-    if s.exec:
-        et = s.exec.get("type", "shell")
-        # {{params.x}} 与裸 {{x}} 两种占位都支持
-        variables = {**{f"params.{k}": v for k, v in merged.items()}, **merged}
-        script = render(s.exec.get("script_text", ""), variables)
-        risk = s.exec.get("risk", "write")
-        if mode == "dry" and risk != "readonly":
-            return {"ok": None, "executed": False,
-                    "output": f"[演练跳过 risk={risk}] {script[:200]}"}
-        result = await run_spec(ExecSpec(kind=et, script_text=script,
-                                          timeout=int(s.manifest.get("timeout", 120))))
-        return {"ok": result.ok, "executed": True, "output": result.brief(limit=1500),
-                "stdout": result.stdout.strip()[-2000:],  # 模板注入用纯 stdout
-                "exit_code": result.exit_code, "duration_ms": result.duration_ms}
-    # legacy entry 文件
-    script_path = s.root / s.entry
-    runner = f'python3 "{script_path}"' if script_path.suffix == ".py" else f'bash "{script_path}"'
-    env_prefix = f"JARVIS_PARAMS='{json.dumps(merged, ensure_ascii=False)}' "
-    result = await run_spec(ExecSpec(kind="shell", script_text=env_prefix + runner,
-                                     timeout=int(s.manifest.get("timeout", 300))))
-    return {"ok": result.ok, "executed": True, "output": result.brief(limit=1500),
-            "stdout": result.stdout.strip()[-2000:],
-            "exit_code": result.exit_code, "duration_ms": result.duration_ms}
+def read_skill_file(name: str, rel_path: str) -> str | None:
+    """读取技能 bundle 内附件（use_skill 返回清单后 agent 可 cat）。"""
+    s = get_skill(name)
+    if s is None:
+        return None
+    f = (s.root / rel_path).resolve()
+    if not str(f).startswith(str(s.root.resolve())) or f.suffix not in _DOC_EXTS:
+        return None  # 越界或非文本类型拒绝
+    return f.read_text() if f.exists() else None

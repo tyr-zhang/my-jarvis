@@ -104,8 +104,8 @@ class TestRegistry:
 
 
 class TestPromoteLoop:
-    def test_promote_candidate_creates_skill(self, tmp_path, monkeypatch):
-        """沉淀闭环：DB 单命令候选 → 技能目录（exec 形态）→ 统一加载可见且 active。"""
+    def test_promote_candidate_creates_workflow(self, tmp_path, monkeypatch):
+        """沉淀闭环：DB 单命令候选 → 单步 inline 工作流 → 统一加载可见且 active。"""
         import my_jarvis.gateway.paths as paths
         import my_jarvis.scripts.registry as reg
         from my_jarvis.gateway.store import Store
@@ -117,14 +117,15 @@ class TestPromoteLoop:
         cid = s.add_candidate("run_command", "echo hello-promoted",
                               "create a test dir named promoted")
         sd = reg.promote_candidate(s, cid)
-        assert sd.is_active() and sd.kind == "skill"
-        # 文件落盘（技能 exec 形态）
-        d = tmp_path / "skills" / sd.id
+        assert sd.is_active() and sd.kind == "workflow"
+        # 文件落盘（单步 inline 工作流形态）
+        d = tmp_path / "workflows" / sd.id
         assert (d / "manifest.yaml").exists()
         assert "hello-promoted" in (d / "manifest.yaml").read_text()
+        assert len(sd.steps) == 1 and sd.steps[0]["inline"]["script_text"] == "echo hello-promoted"
         # 统一加载可见
         found = [x for x in reg.load_scripts() if x.id == sd.id]
-        assert found and found[0].is_active() and found[0].kind == "skill"
+        assert found and found[0].is_active() and found[0].kind == "workflow"
         # DB 状态翻转
         assert s.candidates("active") and not s.candidates("candidate")
 
@@ -132,7 +133,7 @@ class TestPromoteLoop:
         from my_jarvis.scripts.registry import _slugify
         a = _slugify("列出最新文件")
         b = _slugify("list newest files")
-        assert a != b and a.startswith("script-")
+        assert a != b and a.startswith("flow-")
         assert b.startswith("list-newest-files")
 
 

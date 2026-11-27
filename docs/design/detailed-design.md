@@ -1,7 +1,7 @@
 # my-jarvis 详细设计文档
 
-> 版本：v2.0 · 日期：2026-11-27 · 状态：已交付（v2.0：SOP 拆分为**技能 + 工作流**双体系——技能为原子能力、工作流为多步骤编排（技能引用/agent 步骤/条件/并行/闸门 + 运行历史 + 触发器内聚）；管理台六页；v1.1 数据自动分类迁移。实现对照见文末附录 B）
-> 版本历史：v0.2（三底座分类）→ v1.0（多轮记忆/确认闭环/WS 鉴权/UI 工具/launchd）→ v1.1（SOP 体系/管理台/配置热重载）→ v2.0（本版）
+> 版本：v2.1 · 日期：2026-11-27 · 状态：已交付（v2.1：技能改采用 **Claude Code Skill 形态**——SKILL.md 方法论文档，agent 经 use_skill 按需加载、照做而非执行；可执行编排全部归工作流，单条固化命令=单步 inline 工作流，v2.0 exec 单动作加载期自动合成。实现对照见文末附录 B）
+> 版本历史：v0.2（三底座分类）→ v1.0（多轮记忆/确认闭环/WS 鉴权/UI 工具/launchd）→ v1.1（SOP 体系/管理台/配置热重载）→ v2.0（技能/工作流拆分）→ v2.1（本版）
 > 上游文档：`docs/architecture/gateway.md`（Gateway 架构与决策清单）
 > 技术基线：Python 3.12+ · OpenAI Agents SDK · macOS / Windows 双平台（macOS 先行实现）
 
@@ -447,9 +447,9 @@ my-jarvis/
 | §5.1 统一执行底座 ExecSpec | `tools/base.py` | ✅ 含 jxa 执行载体 |
 | §5.2 工具清单 | `tools/shell.py` `browser.py` `ui.py` `memory.py` | ✅ ui_inspect/ui_click/ui_type/take_screenshot macOS 真实现 |
 | §5.3 Worker 隔离 | — | ⏳ 当前进程内执行，浏览器/UI worker 进程为后续计划 |
-| §6.1-6.3 脚本体系与生命周期 | `skills/registry.py` + `workflow/{registry,runner}.py` + `/api/skills` `/api/workflows` + WebUI/CLI | ✅ v2.0 拆分：**技能**（原子能力，单动作+参数+风险级）；**工作流**（steps：技能引用/agent 步骤（带权限上下文）/条件/并行/闸门；`{{params.x}}`/`{{steps.y.output}}` 数据流；on_failure 策略；runs 运行历史；on.schedule 触发器内聚自动注册）+ 三条训练路径 + 演练语义 + v1.1 数据自动分类迁移（`scripts/registry.py` 为统一加载门面） |
+| §6.1-6.3 脚本体系与生命周期 | `skills/registry.py`（SKILL.md）+ `workflow/{registry,runner}.py` + `/api/skills` `/api/workflows` + WebUI/CLI | ✅ v2.1 概念分野：**技能 = SKILL.md 方法论文档**（Claude Code Skill 形态：frontmatter name/description/triggers/status + markdown 正文 + bundle 附件；系统提示词注入清单，`use_skill`/`read_skill_file` 工具按需加载；管理台 markdown 编辑器）；**工作流 = 可执行编排**（steps：inline/agent（带权限上下文）/confirm/if/parallel/entry；`{{params.x}}`/`{{steps.y.output}}` 数据流；on_failure 策略；runs 运行历史；on.schedule 触发器内聚）+ 三条训练路径 + 演练语义 + v2.0 exec 单动作与 v1.1 单脚本加载期自动合成单步 inline 工作流 |
 | §7.1 CLI | `entrances/cli.py` | ✅ REPL + 单发同步回复 + 全套管理子命令 |
-| §7.2 Web 控制台 | `webui/`（index/style/app/skills/workflows/admin 六文件，哈希路由 SPA） | ✅ v2.0 六页：对话（训练模式/会话固化）、技能（编排/试跑/转正）、工作流（编排/运行/**运行历史**）、定时任务、审计历史、配置 |
+| §7.2 Web 控制台 | `webui/`（index/style/app/skills/workflows/admin 六文件，哈希路由 SPA） | ✅ v2.1 六页：对话（训练模式/会话固化）、技能（SKILL.md markdown 编辑器）、工作流（编排/运行/**运行历史**）、定时任务、审计历史、配置 |
 | §7.3 企微适配 | `entrances/wecom.py` | ✅ 验签解密回调 + 出站（凭据 keyring）；卡片按钮/验证码二次校验 ⏳ |
 | §8 数据模型 | `gateway/store.py` | ✅ 五表全量 |
 | §9 配置体系 | `config/jarvis.yaml` 模板 + `gateway/paths.py` | ✅（workspace 三文件 ⏳） |

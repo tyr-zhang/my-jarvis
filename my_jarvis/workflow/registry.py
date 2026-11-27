@@ -1,11 +1,14 @@
-"""工作流注册器：多步骤编排（技能引用 / agent 步骤 / 条件 / 并行 / 确认闸门）。
+"""工作流注册器：多步骤编排（inline 命令 / agent 步骤 / 条件 / 并行 / 确认闸门）。
 
 manifest.steps 每步为以下之一：
-- {"id", "use": "skill:<id>", "args": {...}}            技能引用（确定性）
+- {"id", "inline": {type, script_text, risk}}            内联命令（确定性；单条固化命令即单步工作流）
 - {"id", "agent": "<提示词>", "output": "<变量名>"}        agentic 步骤（LLM）
 - {"id", "confirm": "<说明>"}                             人工闸门（确认队列）
 - {"id", "if": "<条件>", "then": [...], "else": [...]}    条件分支
 - {"id", "parallel": [...]}                               并行组
+- {"id", "entry": "run.py"}                               legacy 单文件执行（JARVIS_PARAMS 注入）
+技能（SKILL.md 方法论）不属于工作流步骤；旧 v2.0 exec 单动作 manifest 在加载时
+自动合成为单步 inline 工作流。
 触发器内聚于 manifest.on：{schedule, manual, agent, entrance}。
 """
 from __future__ import annotations
@@ -16,7 +19,28 @@ from typing import Any
 
 import yaml
 
-from my_jarvis.skills.registry import classify, _source_dirs
+from my_jarvis.skills.registry import EXEC_TYPES, RISK_LEVELS
+
+
+def _wf_source_dirs() -> list[Path]:
+    """工作流加载源：用户工作流目录 + legacy 脚本目录（v2.0 exec 单动作合成）。"""
+    import my_jarvis.gateway.paths as paths
+    builtin = Path(__file__).parent.parent.parent / "scripts"
+    return [paths.WORKFLOWS_DIR, paths.SCRIPTS_DIR, builtin]
+
+
+def _synthesize_single_action(m: dict, root: Path) -> dict | None:
+    """v2.0 exec 单动作 manifest → 单步 inline 工作流 manifest（加载期合成，不改盘）。"""
+    if m.get("steps"):
+        return None
+    ex = m.get("exec")
+    if ex:
+        m = {**m, "kind": "workflow", "steps": [{"id": "main", "inline": dict(ex)}]}
+        return m
+    if m.get("entry"):
+        m = {**m, "kind": "workflow", "steps": [{"id": "main", "entry": m["entry"]}]}
+        return m
+    return None
 
 ON_FAILURE = ("abort", "continue", "notify")
 
@@ -73,13 +97,19 @@ class WorkflowDef:
 
 def load_workflows() -> list[WorkflowDef]:
     out, seen = [], set()
-    for base in _source_dirs():
+    for base in _wf_source_dirs():
         if not base.exists():
             continue
         for mf in sorted(base.glob("*/manifest.yaml")):
             try:
                 m = yaml.safe_load(mf.read_text())
-                if not m or m.get("id") in seen or classify(m) != "workflow":
+                if not m or m.get("id") in seen:
+                    continue
+                if not m.get("steps"):
+                    m = _synthesize_single_action(m, mf.parent)
+                    if m is None:
+                        continue  # 无 steps 且非单动作（如已被 skills 目录吸收的文档形态）
+                if m.get("kind") not in (None, "workflow"):
                     continue
                 seen.add(m.get("id"))
                 out.append(WorkflowDef(m, mf.parent))
@@ -103,23 +133,22 @@ def _validate_step(st: dict, errs: list, path: str, seen_ids: set) -> None:
         errs.append(f"{path}.id 重复: {sid}")
     else:
         seen_ids.add(sid)
-    n_keys = sum(1 for k in ("use", "agent", "confirm", "if", "parallel", "inline")
+    n_keys = sum(1 for k in ("agent", "confirm", "if", "parallel", "inline", "entry")
                  if k in st)
     if n_keys == 0:
-        errs.append(f"{path} 须含 use/agent/confirm/if/parallel/inline 之一")
+        errs.append(f"{path} 须含 inline/agent/confirm/if/parallel/entry 之一")
     if n_keys > 1:
-        errs.append(f"{path} 只能含一种动作（use/agent/confirm/if/parallel/inline 互斥）")
-    if "use" in st and not re.fullmatch(r"skill:[A-Za-z0-9_-]+", str(st["use"])):
-        errs.append(f"{path}.use 须形如 skill:<id>")
+        errs.append(f"{path} 只能含一种动作（inline/agent/confirm/if/parallel/entry 互斥）")
     if "inline" in st:
         inline = st["inline"]
-        from my_jarvis.skills.registry import EXEC_TYPES, RISK_LEVELS
         if not isinstance(inline, dict) or inline.get("type") not in EXEC_TYPES:
             errs.append(f"{path}.inline.type 须为 {'/'.join(EXEC_TYPES)}")
         elif not inline.get("script_text"):
             errs.append(f"{path}.inline.script_text 必填")
         elif inline.get("risk") and inline.get("risk") not in RISK_LEVELS:
             errs.append(f"{path}.inline.risk 须为 {'/'.join(RISK_LEVELS)}")
+    if "entry" in st and not re.fullmatch(r"[A-Za-z0-9_.-]+", str(st.get("entry", ""))):
+        errs.append(f"{path}.entry 须为文件名")
     if "if" in st:
         if not st.get("if"):
             errs.append(f"{path}.if 条件必填")

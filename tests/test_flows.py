@@ -44,52 +44,53 @@ def client(tmp_path, monkeypatch):
 # ── 技能注册器 ──
 
 class TestSkillRegistry:
-    def test_validate(self):
-        from my_jarvis.skills import validate_skill
-        assert validate_skill({"description": "x", "exec": {
-            "type": "shell", "script_text": "ls", "risk": "readonly"}}) == []
-        errs = validate_skill({"exec": {"type": "bad", "script_text": ""}})
-        assert any("type" in e for e in errs) and any("script_text" in e for e in errs)
+    def test_parse_render_roundtrip(self):
+        from my_jarvis.skills import parse_skill_md, render_skill_md
+        text = "---\nname: foo\ndescription: 测试\ntriggers:\n  - 整理\n---\n\n# 正文\n步骤一\n"
+        fm, body = parse_skill_md(text)
+        assert fm["name"] == "foo" and "正文" in body
+        out = render_skill_md(fm, body)
+        fm2, body2 = parse_skill_md(out)
+        assert fm2 == fm and body2.strip() == body.strip()
 
-    def test_write_and_load_roundtrip(self, tmp_path, monkeypatch):
+    def test_write_load_update_delete(self, tmp_path, monkeypatch):
         import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")
-        from my_jarvis.skills import get_skill, load_skills, write_skill
-        write_skill("daily-report", {
-            "description": "日报",
-            "exec": {"type": "shell", "script_text": "df -h", "risk": "readonly"},
-            "params": {"top": {"type": "integer", "default": 5}},
-            "status": "candidate"})
+        from my_jarvis.skills import (delete_skill_doc, get_skill, load_skills,
+                                       update_skill_doc, validate_skill_doc, write_skill_doc)
+        errs = validate_skill_doc({"name": "Bad Name", "description": "", "body": ""})
+        assert len(errs) == 3  # name/description/body
+        write_skill_doc("daily-report", {
+            "name": "daily-report", "description": "日报方法论",
+            "triggers": ["出日报"], "body": "# 日报\n先收集再总结"})
         s = get_skill("daily-report")
-        assert s is not None and s.kind == "skill" and not s.is_active()
-        assert s.exec["risk"] == "readonly" and s.params["top"]["default"] == 5
-        assert s.fill_defaults({})["top"] == 5
+        assert s is not None and s.kind == "skill" and s.is_active()
+        assert "先收集再总结" in s.body and s.triggers == ["出日报"]
+        update_skill_doc("daily-report", {"body": "# v2\n新正文"})
+        assert "新正文" in get_skill("daily-report").body
+        assert delete_skill_doc("daily-report") is True
+        assert "daily-report" not in [x.name for x in load_skills()]
 
-    def test_render_template(self):
-        from my_jarvis.skills import render
-        assert render("echo {{params.x}}", {"params.x": "hi"}) == "echo hi"
-
-    def test_execute_skill_dry_skips_write(self, tmp_path, monkeypatch):
+    def test_skill_prompt_section_and_status(self, tmp_path, monkeypatch):
         import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")
-        from my_jarvis.skills import execute_skill, write_skill
-        write_skill("t-w", {"description": "x", "exec": {
-            "type": "shell", "script_text": "touch /tmp/jarvis-skill-x", "risk": "write"}})
-        r = asyncio.run(execute_skill(
-            __import__("my_jarvis.skills", fromlist=["get_skill"]).get_skill("t-w"),
-            {}, "dry"))
-        assert r["executed"] is False and "跳过" in r["output"]
+        from my_jarvis.skills import (load_skills, set_skill_status, skill_prompt_section,
+                                       write_skill_doc)
+        assert "t-skill" not in skill_prompt_section()  # 初始仅内置示例
+        write_skill_doc("t-skill", {"name": "t-skill", "description": "做某事", "body": "how"})
+        assert "use_skill" in skill_prompt_section() and "t-skill" in skill_prompt_section()
+        set_skill_status("t-skill", "disabled")
+        assert "t-skill" not in skill_prompt_section()  # 禁用即不再注入
+        assert any(x.status == "disabled" for x in load_skills())
 
-    def test_update_bumps_version_delete(self, tmp_path, monkeypatch):
+    def test_read_skill_file_guard(self, tmp_path, monkeypatch):
         import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")
-        from my_jarvis.skills import delete_skill, get_skill, update_skill, write_skill
-        write_skill("t-ver", {"description": "v1", "exec": {
-            "type": "shell", "script_text": "ls", "risk": "readonly"}})
-        update_skill("t-ver", {"description": "v2"})
-        assert get_skill("t-ver").manifest["version"] == 2
-        assert delete_skill("t-ver") is True
-        assert get_skill("t-ver") is None
+        from my_jarvis.skills import read_skill_file, write_skill_doc
+        write_skill_doc("t-files", {"name": "t-files", "description": "x", "body": "见附件"})
+        (tmp_path / "skills/t-files/ref.md").write_text("参考资料")
+        assert read_skill_file("t-files", "ref.md") == "参考资料"
+        assert read_skill_file("t-files", "../../etc/passwd") is None  # 越界拒绝
 
 
 # ── 工作流注册器 ──
@@ -98,21 +99,22 @@ class TestWorkflowRegistry:
     def test_validate_step_kinds(self):
         from my_jarvis.workflow import validate_workflow
         ok = {"description": "x", "steps": [
-            {"id": "a", "use": "skill:foo"},
+            {"id": "a", "inline": {"type": "shell", "script_text": "ls", "risk": "readonly"}},
             {"id": "b", "agent": "总结"},
             {"id": "c", "confirm": "批准？"},
             {"id": "d", "if": "{{steps.a.output}} == 1",
              "then": [{"id": "d1", "inline": {"type": "shell", "script_text": "ls",
                                               "risk": "readonly"}}]},
-            {"id": "e", "parallel": [{"id": "e1", "use": "skill:bar"}]}]}
+            {"id": "e", "parallel": [{"id": "e1", "agent": "x"}]},
+            {"id": "f", "entry": "run.py"}]}
         assert validate_workflow(ok) == []
         bad = {"description": "x", "steps": [
-            {"id": "a", "use": "not-a-skill-ref"},
+            {"id": "a", "use": "skill:foo"},
             {"id": "a", "agent": "x", "confirm": "y"},
             {}]}
         errs = validate_workflow(bad)
-        assert any("use" in e for e in errs) and any("重复" in e for e in errs)
-        assert any("须为对象" in e or "id 必填" in e for e in errs)
+        assert any("须含 inline" in e for e in errs) and any("重复" in e for e in errs)
+        assert any("id 必填" in e for e in errs)
 
     def test_validate_on_schedule_cron(self):
         from my_jarvis.workflow import validate_workflow
@@ -135,7 +137,7 @@ class TestWorkflowRegistry:
         update_workflow("wf-a", {"on_failure": "continue"})
         assert get_workflow("wf-a").on_failure == "continue"
         assert delete_workflow("wf-a") is True
-        assert load_workflows() == []
+        assert "wf-a" not in [w.id for w in load_workflows()]
 
 
 # ── 执行器 ──
@@ -265,6 +267,21 @@ class TestRunner:
         gate = {s["id"]: s for s in r["steps"]}["gate"]
         assert gate["status"] == "failed"
 
+    def test_entry_step_legacy_file(self, monkeypatch, tmp_path):
+        import my_jarvis.gateway.paths as paths
+        monkeypatch.setattr(paths, "WORKFLOWS_DIR", tmp_path / "wfs")
+        from my_jarvis.workflow import write_workflow, get_workflow, make_runner
+        write_workflow("wf-entry", {"description": "x", "status": "active",
+            "params": {"k": {"type": "string"}}, "steps": [{"id": "main", "entry": "run.py"}]})
+        d = tmp_path / "wfs/wf-entry"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "run.py").write_text(
+            "import os,json\nprint(json.loads(os.environ.get('JARVIS_PARAMS','{}')).get('k','none'))")
+        r = asyncio.run(make_runner(store=None).run(
+            get_workflow("wf-entry"), {"k": "v"}, "full"))
+        st = {s["id"]: s for s in r["steps"]}
+        assert st["main"]["status"] == "ok" and "v" in st["main"]["output"]
+
     def test_runs_recorded(self, monkeypatch, tmp_path):
         import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "WORKFLOWS_DIR", tmp_path / "wfs")
@@ -286,44 +303,32 @@ class TestRunner:
 # ── API ──
 
 class TestSkillAPI:
-    def test_crud_and_test(self, client):
+    def test_crud_doc_form(self, client):
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
-        body = {"description": "回显技能", "params": {"x": {"type": "string", "default": "hi"}},
-                "exec": {"type": "shell", "script_text": "echo {{x}}", "risk": "write"}}
+        body = {"name": "echo-guide", "description": "回显方法论",
+                "triggers": ["怎么做回显"], "body": "# 回显\n1. 确认内容\n2. echo"}
         r = c.post("/api/skills", headers=h, json=body)
         assert r.status_code == 200, r.text
-        sid = r.json()["id"]
-        assert c.post("/api/skills", headers=h, json={"description": "坏",
-                      "exec": {"type": "nope"}}).status_code == 400
-        got = c.get(f"/api/skills/{sid}", headers=h).json()
-        assert got["kind"] == "skill" and got["exec"]["risk"] == "write"
-        # dry 演练：write 跳过
-        d = c.post(f"/api/skills/{sid}/test", headers=h,
-                   json={"params": {}, "mode": "dry"}).json()
-        assert d["executed"] is False
-        # 转正后 full 执行
-        c.post(f"/api/scripts/{sid}/status", headers=h, json={"status": "active"})
-        d = c.post(f"/api/skills/{sid}/test", headers=h,
-                   json={"params": {}, "mode": "full"}).json()
-        assert d["ok"] and d["executed"] and "hi" in d["output"]
-        # 更新 + 删除
-        body["description"] = "回显 v2"
-        assert c.put(f"/api/skills/{sid}", headers=h, json=body).status_code == 200
-        assert c.delete(f"/api/skills/{sid}", headers=h).status_code == 200
-        assert c.get(f"/api/skills/{sid}", headers=h).status_code == 404
+        got = c.get("/api/skills/echo-guide", headers=h).json()
+        assert "回显" in got["body"] and got["status"] == "active"
+        # 非法结构 / 重名
+        assert c.post("/api/skills", headers=h, json={"name": "bad name",
+                      "description": "", "body": ""}).status_code == 400
+        assert c.post("/api/skills", headers=h, json=body).status_code == 409
+        # 更新 + 禁用 + 删除
+        body2 = dict(body); body2["body"] = "# v2\n新步骤"
+        assert c.put("/api/skills/echo-guide", headers=h, json=body2).status_code == 200
+        assert c.post("/api/skills/echo-guide/status", headers=h,
+                      json={"status": "disabled"}).status_code == 200
+        assert c.delete("/api/skills/echo-guide", headers=h).status_code == 200
+        assert c.get("/api/skills/echo-guide", headers=h).status_code == 404
 
-    def test_conflict_and_builtin(self, client):
+    def test_builtin_skill_visible(self, client):
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
-        r = c.post("/api/skills", headers=h, json={
-            "id": "cleanup_downloads", "description": "撞内置",
-            "exec": {"type": "shell", "script_text": "ls", "risk": "readonly"}})
-        assert r.status_code == 409
-        # 内置技能可见（v1.1 脚本自动迁移为技能）
-        scripts = c.get("/api/scripts", headers=h).json()
-        assert any(s["id"] == "cleanup_downloads" and s["kind"] == "skill"
-                   for s in scripts)
+        skills = c.get("/api/skills", headers=h).json()
+        assert any(s["name"] == "organize-downloads" for s in skills)
 
 
 class TestWorkflowAPI:

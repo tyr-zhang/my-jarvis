@@ -7,6 +7,7 @@ full 全量执行（仅限 active 工作流）；confirm 闸门走现有确认�
 """
 from __future__ import annotations
 import asyncio
+import json
 import logging
 import re
 import time
@@ -14,11 +15,17 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from my_jarvis.skills.registry import execute_skill, get_skill, render
-
 log = logging.getLogger("jarvis.workflow")
 
 _OPS = ("<", "<=", ">", ">=", "==", "!=")
+
+
+def render(text: str, variables: dict) -> str:
+    """{{params.x}} / {{steps.y.output}} 模板注入（未知变量原样保留）。"""
+    out = text
+    for k, v in variables.items():
+        out = out.replace("{{" + k + "}}", str(v))
+    return out
 
 
 def _eval_condition(cond: str, variables: dict) -> bool:
@@ -59,6 +66,9 @@ class WorkflowRunner:
         if mode == "full" and not wf.is_active():
             return {"error": "full 运行仅限已转正的工作流（candidate 无执行权限）"}
         self._wf_on_failure = wf.on_failure  # manifest 声明优先于构造默认
+        self.wf_root = wf.root               # entry 步骤文件定位
+        self.wf_params = wf.fill_defaults(params)
+        self.wf_timeout = wf.manifest.get("timeout", 1800)
         run_id = uuid.uuid4().hex[:12]
         started = datetime.now()
         record = {"run_id": run_id, "workflow_id": wf.id, "description": wf.description,
@@ -113,29 +123,6 @@ class WorkflowRunner:
         base = {"id": sid, "status": "skipped", "output": "", "duration_ms": 0}
         t0 = time.monotonic()
 
-        if "use" in st:  # 技能引用
-            skill_id = str(st["use"])[len("skill:"):]
-            s = get_skill(skill_id)
-            if s is None or not s.is_active():
-                base.update(status="failed",
-                            output=f"技能 {skill_id} 不存在或未转正")
-                return base
-            args = {k: render(str(v), variables) for k, v in (st.get("args") or {}).items()}
-            miss = s.missing_required(args)
-            if miss:
-                base.update(status="failed", output=f"技能 {skill_id} 缺少必填参数 {miss}")
-                return base
-            r = await execute_skill(s, args, mode="full" if mode == "full" else "dry")
-            out = r["output"]
-            if mode == "dry" and not r.get("executed"):
-                base.update(status="skipped", output=out)
-            else:
-                base.update(status="ok" if r["ok"] else "failed", output=out)
-            # 模板注入用纯 stdout（记录里保留完整 brief）
-            variables[f"steps.{sid}.output"] = r.get("stdout") or out[:2000]
-            base["duration_ms"] = int((time.monotonic() - t0) * 1000)
-            return base
-
         if "inline" in st:  # 内联命令（v1.1 SOP 迁移形态）
             inline = st["inline"]
             script = render(inline.get("script_text", ""), variables)
@@ -148,6 +135,25 @@ class WorkflowRunner:
             r = await run_spec(ExecSpec(kind=inline.get("type", "shell"),
                                         script_text=script, timeout=120))
             base.update(status="ok" if r.ok else "failed", output=r.brief(limit=1500),
+                        duration_ms=int((time.monotonic() - t0) * 1000))
+            variables[f"steps.{sid}.output"] = r.stdout.strip()[-2000:]
+            return base
+
+        if "entry" in st:  # legacy 单文件执行（params 经 JARVIS_PARAMS 注入）
+            entry = str(st["entry"])
+            script_path = self.wf_root / entry
+            if not script_path.exists():
+                base.update(status="failed", output=f"entry 文件不存在: {entry}")
+                return base
+            merged = self.wf_params
+            runner = f'python3 "{script_path}"' if script_path.suffix == ".py" \
+                else f'bash "{script_path}"'
+            env_prefix = f"JARVIS_PARAMS='{json.dumps(merged, ensure_ascii=False)}' "
+            from my_jarvis.tools.base import ExecSpec, run_spec
+            r = await run_spec(ExecSpec(kind="shell", script_text=env_prefix + runner,
+                                        timeout=int(self.wf_timeout or 300)))
+            base.update(status="ok" if r.ok else "failed",
+                        output=r.brief(limit=1500),
                         duration_ms=int((time.monotonic() - t0) * 1000))
             variables[f"steps.{sid}.output"] = r.stdout.strip()[-2000:]
             return base
