@@ -38,7 +38,12 @@ function route(){
   document.querySelectorAll("#nav a").forEach(function(a){
     a.classList.toggle("active",a.dataset.route===name)});
   var el=document.getElementById("view");el.innerHTML="";
-  r.render(el);
+  Promise.resolve(r.render(el)).catch(function(e){
+    // 渲染异常显式呈现，不再无声卡在加载中
+    el.innerHTML='<div class="panel"><h3>视图渲染失败</h3><pre style="color:var(--red)">'+
+      esc((e&&e.stack)||String(e))+'</pre><div class="empty">刷新重试；持续报错请检查 gateway 日志</div></div>';
+    console.error("view render failed:",e);
+  });
 }
 window.addEventListener("hashchange",route);
 

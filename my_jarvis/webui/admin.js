@@ -108,7 +108,7 @@ register("config",{title:"配置",render:async function(el){
    '<div class="page-head"><h1>配置</h1>'+
    '<button class="btn primary" id=cf-reload>热重载（权限/模型/SOP）</button>'+
    '<div class="sub">模型与权限保存后点热重载即时生效；端口与心跳修改需重启 Gateway（jarvis install 后为 launchctl kickstart）</div></div>'+
-   '<div id=cf-body">加载中…</div>';
+   '<div id=cf-body>加载中…</div>';
   var cfg=await api("GET","/api/config").catch(function(){return{}});
   var perm=await api("GET","/api/permissions").catch(function(){return{yaml:""}});
 
