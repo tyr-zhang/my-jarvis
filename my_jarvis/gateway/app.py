@@ -182,9 +182,7 @@ async def confirm_list(_: None = Depends(auth)) -> list:
 @app.get("/api/scripts")
 async def scripts_list(_: None = Depends(auth)) -> list:
     from my_jarvis.scripts import load_scripts
-    return [{"id": s.id, "description": s.description, "status": s.manifest.get("status"),
-             "params": s.params, "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin"}
-            for s in load_scripts()]
+    return [_flow_brief(s) for s in load_scripts()]
 
 
 class ScriptStatusIn(BaseModel):
@@ -216,17 +214,31 @@ async def candidates(status: str | None = None, _: None = Depends(auth)) -> list
     return store.candidates(status)
 
 
+@app.post("/api/candidates/from-session")
+async def candidates_from_session(body: SessionIn2, _: None = Depends(auth)) -> dict:
+    """从历史会话提炼候选：审计库中执行成功的命令 → 多步候选（转正为工作流）。"""
+    from my_jarvis.scripts import candidate_from_session
+    cand = candidate_from_session(store, body.session_id)
+    if not cand:
+        raise HTTPException(404, "该会话无可提炼的成功步骤（命令执行成功才有记录）")
+    return {"ok": True, "candidate": cand}
+
+
 @app.post("/api/candidates/{cid}/promote")
 async def promote_candidate(cid: str, _: None = Depends(auth)) -> dict:
-    """候选模板转正：写入用户脚本目录 + 热加载注册。"""
-    from my_jarvis.scripts.registry import promote_candidate as do_promote
+    """候选转正：有步骤 → 工作流；单命令 → 技能。写入用户目录 + 热加载。"""
+    from my_jarvis.scripts import promote_candidate as do_promote
     try:
         s = do_promote(store, cid)
     except KeyError:
         raise HTTPException(404, "candidate not found")
     router.reload_scripts()
-    return {"ok": True, "script_id": s.id, "description": s.description,
-            "status": s.manifest.get("status")}
+    try:
+        scheduler.sync_workflow_triggers()
+    except Exception:  # noqa: BLE001
+        log.warning("workflow trigger sync skipped", exc_info=True)
+    return {"ok": True, "script_id": s.id, "kind": s.kind,
+            "description": s.description, "status": s.manifest.get("status")}
 
 
 @app.delete("/api/candidates/{cid}")
@@ -240,118 +252,223 @@ class SessionIn2(BaseModel):
     session_id: str
 
 
-@app.post("/api/sops/from-session")
-async def sop_from_session(body: SessionIn2, _: None = Depends(auth)) -> dict:
-    """从历史会话提炼候选 SOP：审计库中执行成功的命令 → steps。"""
-    from my_jarvis.scripts.registry import candidate_from_session
-    cand = candidate_from_session(store, body.session_id)
-    if not cand:
-        raise HTTPException(404, "该会话无可提炼的成功步骤（命令执行成功才有记录）")
-    return {"ok": True, "candidate": cand}
+# ── 技能 / 工作流管理 ──
+
+def _flow_brief(s) -> dict:
+    common = {"id": s.id, "kind": s.kind, "description": s.description,
+              "status": s.manifest.get("status"), "params": s.params,
+              "trigger_examples": s.manifest.get("trigger_examples") or [],
+              "timeout": s.manifest.get("timeout", 120),
+              "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin"}
+    if s.kind == "skill":
+        common["exec"] = s.exec or {"entry": s.entry}
+    else:
+        common["steps"] = s.steps
+        common["on"] = s.on
+        common["on_failure"] = s.on_failure
+    return common
 
 
-# ── SOP 流程管理（多步骤编排 + 试跑 + 训练）──
-
-def _sop_brief(s) -> dict:
-    return {"id": s.id, "kind": s.kind, "description": s.description,
-            "status": s.manifest.get("status"),
-            "steps": [{"name": st.get("name", ""), "kind": st.get("kind", "shell"),
-                       "risk": st.get("risk", "write"),
-                       "script_text": st.get("script_text", "")} for st in s.steps],
-            "params": s.params,
-            "trigger_examples": s.manifest.get("trigger_examples") or [],
-            "timeout": s.manifest.get("timeout", 300),
-            "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin"}
+class FlowTestIn(BaseModel):
+    params: dict = {}
+    mode: str = "dry"
 
 
-@app.get("/api/sops")
-async def sops_list(_: None = Depends(auth)) -> list:
-    from my_jarvis.scripts import load_scripts
-    return [_sop_brief(s) for s in load_scripts()]
+@app.get("/api/skills")
+async def skills_list(_: None = Depends(auth)) -> list:
+    from my_jarvis.skills import load_skills
+    return [_flow_brief(s) for s in load_skills()]
 
 
-@app.get("/api/sops/{script_id}")
-async def sop_get(script_id: str, _: None = Depends(auth)) -> dict:
-    from my_jarvis.scripts.registry import get_script
-    s = get_script(script_id)
+@app.get("/api/skills/{skill_id}")
+async def skill_get(skill_id: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.skills import get_skill
+    s = get_skill(skill_id)
     if s is None:
-        raise HTTPException(404, "sop not found")
-    return _sop_brief(s)
+        raise HTTPException(404, "skill not found")
+    return _flow_brief(s)
 
 
-class SopIn(BaseModel):
-    id: str | None = None              # 更新时指定；新建时可指定（须合法目录名）
+class SkillIn(BaseModel):
+    id: str | None = None
     description: str
     trigger_examples: list[str] = []
     params: dict = {}
-    steps: list[dict] = []
-    timeout: int = 300
+    exec: dict = {}
+    timeout: int = 120
 
 
-@app.post("/api/sops")
-async def sop_create(body: SopIn, _: None = Depends(auth)) -> dict:
-    """手动编排新建 SOP（默认 candidate 状态，试跑审核后转正）。"""
-    from my_jarvis.scripts.registry import get_script, validate_sop, write_sop
-    errs = validate_sop(body.model_dump())
-    if errs:
-        raise HTTPException(400, "; ".join(errs))
-    sid = body.id or _new_sop_id(body.description)
+def _valid_flow_id(sid: str | None) -> str:
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{2,63}", sid or ""):
         raise HTTPException(400, "id 须为 3-64 位小写字母/数字/连字符/下划线")
-    if get_script(sid):
-        raise HTTPException(409, f"SOP {sid} 已存在")
-    s = write_sop(sid, {**body.model_dump(), "status": "candidate", "created_from": "manual"})
+    return sid
+
+
+@app.post("/api/skills")
+async def skill_create(body: SkillIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.skills import get_skill, validate_skill, write_skill
+    from my_jarvis.workflow import get_workflow
+    errs = validate_skill(body.model_dump())
+    if errs:
+        raise HTTPException(400, "; ".join(errs))
+    sid = _valid_flow_id(body.id or _new_flow_id(body.description))
+    if get_skill(sid) or get_workflow(sid):
+        raise HTTPException(409, f"{sid} 已存在")
+    write_skill(sid, {**body.model_dump(), "status": "candidate", "created_from": "manual"})
     router.reload_scripts()
     return {"ok": True, "id": sid, "status": "candidate"}
 
 
-@app.put("/api/sops/{script_id}")
-async def sop_update(script_id: str, body: SopIn, _: None = Depends(auth)) -> dict:
-    from my_jarvis.scripts.registry import update_sop
+@app.put("/api/skills/{skill_id}")
+async def skill_update(skill_id: str, body: SkillIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.skills import update_skill
     try:
-        s = update_sop(script_id, body.model_dump())
+        s = update_skill(skill_id, body.model_dump())
     except ValueError as e:
         raise HTTPException(400, str(e))
     if s is None:
-        raise HTTPException(404, "sop not found")
+        raise HTTPException(404, "skill not found")
     router.reload_scripts()
-    return {"ok": True, "id": script_id, "version": s.manifest.get("version")}
+    return {"ok": True, "id": skill_id, "version": s.manifest.get("version")}
 
 
-@app.delete("/api/sops/{script_id}")
-async def sop_delete(script_id: str, _: None = Depends(auth)) -> dict:
-    from my_jarvis.scripts.registry import delete_sop
-    if not delete_sop(script_id):
-        raise HTTPException(400, "仅用户目录 SOP 可删除（内置请用禁用）")
+@app.delete("/api/skills/{skill_id}")
+async def skill_delete(skill_id: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.skills import delete_skill
+    if not delete_skill(skill_id):
+        raise HTTPException(400, "仅用户目录技能可删除（内置请用禁用）")
     router.reload_scripts()
     return {"ok": True}
 
 
-class SopTestIn(BaseModel):
-    params: dict = {}
-    mode: str = "dry"                  # dry | full
-
-
-@app.post("/api/sops/{script_id}/test")
-async def sop_test(script_id: str, body: SopTestIn, _: None = Depends(auth)) -> dict:
-    """试跑：dry=只执行 readonly 步骤；full=全量（仅 active SOP）。"""
-    from my_jarvis.scripts.registry import get_script, test_sop
-    s = get_script(script_id)
-    if s is None:
-        raise HTTPException(404, "sop not found")
-    if not s.steps:
-        raise HTTPException(400, "legacy 单文件脚本暂不支持结构化试跑，请转正后直接执行")
+@app.post("/api/skills/{skill_id}/test")
+async def skill_test(skill_id: str, body: FlowTestIn, _: None = Depends(auth)) -> dict:
+    """技能试跑：dry 只执行 risk=readonly；full 全量（仅 active）。"""
+    from my_jarvis.skills import execute_skill, get_skill
     if body.mode not in ("dry", "full"):
         raise HTTPException(400, "mode 须为 dry|full")
-    log.info("sop test: %s mode=%s", script_id, body.mode)
-    return await test_sop(s, body.params, body.mode)
+    s = get_skill(skill_id)
+    if s is None:
+        raise HTTPException(404, "skill not found")
+    if body.mode == "full" and not s.is_active():
+        return {"ok": False, "error": "full 试跑仅限已转正技能（candidate 无执行权限）"}
+    log.info("skill test: %s mode=%s", skill_id, body.mode)
+    r = await execute_skill(s, body.params, body.mode)
+    r["mode"] = body.mode
+    return r
 
 
-def _new_sop_id(description: str) -> str:
+@app.get("/api/workflows")
+async def workflows_list(_: None = Depends(auth)) -> list:
+    from my_jarvis.workflow import load_workflows
+    return [_flow_brief(w) for w in load_workflows()]
+
+
+@app.get("/api/workflows/{wf_id}")
+async def workflow_get(wf_id: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.workflow import get_workflow
+    w = get_workflow(wf_id)
+    if w is None:
+        raise HTTPException(404, "workflow not found")
+    return _flow_brief(w)
+
+
+class WorkflowIn(BaseModel):
+    id: str | None = None
+    description: str
+    trigger_examples: list[str] = []
+    params: dict = {}
+    steps: list[dict] = []
+    on: dict = {}
+    on_failure: str = "abort"
+    timeout: int = 1800
+
+
+def _validate_wf_body(body: WorkflowIn) -> None:
+    from my_jarvis.workflow import validate_workflow
+    errs = validate_workflow(body.model_dump())
+    if errs:
+        raise HTTPException(400, "; ".join(errs))
+
+
+@app.post("/api/workflows")
+async def workflow_create(body: WorkflowIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.skills import get_skill
+    from my_jarvis.workflow import get_workflow, write_workflow
+    _validate_wf_body(body)
+    wid = _valid_flow_id(body.id or _new_flow_id(body.description))
+    if get_workflow(wid) or get_skill(wid):
+        raise HTTPException(409, f"{wid} 已存在")
+    write_workflow(wid, {**body.model_dump(), "status": "candidate", "created_from": "manual"})
+    router.reload_scripts()
+    return {"ok": True, "id": wid, "status": "candidate"}
+
+
+@app.put("/api/workflows/{wf_id}")
+async def workflow_update(wf_id: str, body: WorkflowIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.workflow import update_workflow
+    _validate_wf_body(body)
+    try:
+        w = update_workflow(wf_id, body.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if w is None:
+        raise HTTPException(404, "workflow not found")
+    router.reload_scripts()
+    scheduler.sync_workflow_triggers()
+    return {"ok": True, "id": wf_id, "version": w.manifest.get("version")}
+
+
+@app.delete("/api/workflows/{wf_id}")
+async def workflow_delete(wf_id: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.workflow import delete_workflow
+    if not delete_workflow(wf_id):
+        raise HTTPException(400, "仅用户目录工作流可删除（内置请用禁用）")
+    router.reload_scripts()
+    scheduler.sync_workflow_triggers()
+    return {"ok": True}
+
+
+@app.post("/api/workflows/{wf_id}/run")
+async def workflow_run(wf_id: str, body: FlowTestIn, _: None = Depends(auth)) -> dict:
+    """运行工作流：dry 演练（只读步骤）；full 全量（仅 active）。结果入 runs 历史。"""
+    from my_jarvis.workflow import get_workflow, make_runner
+    if body.mode not in ("dry", "full"):
+        raise HTTPException(400, "mode 须为 dry|full")
+    w = get_workflow(wf_id)
+    if w is None:
+        raise HTTPException(404, "workflow not found")
+    if body.mode == "full" and not w.is_active():
+        return {"error": "full 运行仅限已转正的工作流（candidate 无执行权限）"}
+    runner = make_runner(store=store, send=broadcast, entrance="web",
+                         on_failure=w.on_failure, engine=engine,
+                         confirm_timeout_min=int(CFG.get("confirm", {}).get(
+                             "default_timeout_min", 10)))
+    record = await runner.run(w, body.params, body.mode)
+    store.audit("web", "workflow-run", "run_workflow",
+                {"workflow_id": wf_id, "mode": body.mode}, "allow", "workflow")
+    return record
+
+
+@app.get("/api/workflows/{wf_id}/runs")
+async def workflow_runs(wf_id: str, limit: int = 20, _: None = Depends(auth)) -> list:
+    return store.list_runs(wf_id, limit)
+
+
+@app.get("/api/runs/{run_id}")
+async def run_detail(run_id: str, _: None = Depends(auth)) -> dict:
+    r = store.get_run(run_id)
+    if r is None:
+        raise HTTPException(404, "run not found")
+    return r
+
+
+def _new_flow_id(description: str) -> str:
     import hashlib
     ascii_part = re.sub(r"[^a-zA-Z0-9]+", "-", description).strip("-").lower()[:24]
     digest = hashlib.md5((description + str(time.time())).encode()).hexdigest()[:6]
-    return f"{ascii_part or 'sop'}-{digest}"
+    return f"{ascii_part or 'flow'}-{digest}"
+
 
 
 # ── 调度管理 ──
@@ -381,7 +498,10 @@ async def schedules_add(body: ScheduleIn, _: None = Depends(auth)) -> dict:
 
 @app.post("/api/schedules/{sid}/toggle")
 async def schedules_toggle(sid: str, _: None = Depends(auth)) -> dict:
-    state = scheduler.toggle(sid)
+    try:
+        state = scheduler.toggle(sid)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     if state is None:
         raise HTTPException(404, "schedule not found")
     return {"ok": True, "state": state}
@@ -389,8 +509,11 @@ async def schedules_toggle(sid: str, _: None = Depends(auth)) -> dict:
 
 @app.delete("/api/schedules/{sid}")
 async def schedules_rm(sid: str, _: None = Depends(auth)) -> dict:
-    if not scheduler.remove(sid):
-        raise HTTPException(404, "schedule not found")
+    try:
+        if not scheduler.remove(sid):
+            raise HTTPException(404, "schedule not found")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     return {"ok": True}
 
 
@@ -522,9 +645,14 @@ async def reload_all(_: None = Depends(auth)) -> dict:
     build_agents.cache_clear()
     core_mod._CLIENTS.clear()
     router.reload_scripts()
+    try:
+        scheduler.sync_workflow_triggers()
+    except Exception:  # noqa: BLE001
+        log.warning("workflow trigger sync failed", exc_info=True)
     # 确认超时可能变了
     router.confirm_timeout_min = int(CFG.get("confirm", {}).get("default_timeout_min", 10))
-    return {"ok": True, "reloaded": ["permissions", "models", "scripts", "confirm-timeout"]}
+    return {"ok": True, "reloaded": ["permissions", "models", "scripts",
+                                     "workflow-triggers", "confirm-timeout"]}
 
 
 # ── 审计 ──

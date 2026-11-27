@@ -29,6 +29,11 @@ CREATE TABLE IF NOT EXISTS candidate_templates (
 CREATE TABLE IF NOT EXISTS schedules (
   id TEXT PRIMARY KEY, cron TEXT, target TEXT,
   push_entrance TEXT, enabled INTEGER DEFAULT 1, created_at TEXT);
+CREATE TABLE IF NOT EXISTS workflow_runs (
+  run_id TEXT PRIMARY KEY, workflow_id TEXT, description TEXT,
+  status TEXT, mode TEXT, params_json TEXT, steps_json TEXT,
+  error TEXT, started_at TEXT, finished_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_runs_wf ON workflow_runs(workflow_id, started_at DESC);
 """
 
 
@@ -188,6 +193,47 @@ class Store:
                                 (cid,))
         self.conn.commit()
         return cur.rowcount > 0
+
+    # ── 工作流运行历史 ──
+    def create_run(self, record: dict) -> None:
+        self.conn.execute(
+            "INSERT INTO workflow_runs (run_id, workflow_id, description, status, mode,"
+            " params_json, steps_json, error, started_at, finished_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (record["run_id"], record["workflow_id"], record.get("description", ""),
+             record["status"], record["mode"], _json(record.get("params", {})),
+             _json(record.get("steps", [])), record.get("error"),
+             record.get("started_at"), record.get("finished_at")))
+        self.conn.commit()
+
+    def finish_run(self, record: dict) -> None:
+        self.conn.execute(
+            "UPDATE workflow_runs SET status=?, steps_json=?, error=?, finished_at=?"
+            " WHERE run_id=?",
+            (record["status"], _json(record.get("steps", [])), record.get("error"),
+             record.get("finished_at"), record["run_id"]))
+        self.conn.commit()
+
+    def list_runs(self, workflow_id: str, limit: int = 20) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT run_id, workflow_id, description, status, mode, params_json,"
+            " error, started_at, finished_at FROM workflow_runs WHERE workflow_id=?"
+            " ORDER BY started_at DESC LIMIT ?", (workflow_id, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_run(self, run_id: str) -> Optional[dict]:
+        row = self.conn.execute("SELECT * FROM workflow_runs WHERE run_id=?",
+                                (run_id,)).fetchone()
+        if not row:
+            return None
+        import json as _jsonlib
+        d = dict(row)
+        for k in ("params_json", "steps_json"):
+            try:
+                d[k] = _jsonlib.loads(d.get(k) or ("{}" if k == "params_json" else "[]"))
+            except Exception:
+                d[k] = {} if k == "params_json" else []
+        return d
 
 
 def _json(o: Any) -> str:

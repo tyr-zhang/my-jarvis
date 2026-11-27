@@ -104,26 +104,27 @@ class TestRegistry:
 
 
 class TestPromoteLoop:
-    def test_promote_candidate_creates_script(self, tmp_path, monkeypatch):
-        """沉淀闭环：DB 候选 → 脚本目录 → load_scripts 可见且 active。"""
+    def test_promote_candidate_creates_skill(self, tmp_path, monkeypatch):
+        """沉淀闭环：DB 单命令候选 → 技能目录（exec 形态）→ 统一加载可见且 active。"""
         import my_jarvis.gateway.paths as paths
         import my_jarvis.scripts.registry as reg
         from my_jarvis.gateway.store import Store
+        monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")
+        monkeypatch.setattr(paths, "WORKFLOWS_DIR", tmp_path / "workflows")
         monkeypatch.setattr(paths, "SCRIPTS_DIR", tmp_path / "scripts")
-        reg.load_scripts.cache_clear() if hasattr(reg.load_scripts, "cache_clear") else None
 
         s = Store(tmp_path / "t.db")
         cid = s.add_candidate("run_command", "echo hello-promoted",
                               "create a test dir named promoted")
         sd = reg.promote_candidate(s, cid)
-        assert sd.is_active()
-        # 文件落盘
-        d = tmp_path / "scripts" / sd.id
+        assert sd.is_active() and sd.kind == "skill"
+        # 文件落盘（技能 exec 形态）
+        d = tmp_path / "skills" / sd.id
         assert (d / "manifest.yaml").exists()
-        assert "hello-promoted" in (d / "run.sh").read_text()
-        # load_scripts 能从用户目录加载
+        assert "hello-promoted" in (d / "manifest.yaml").read_text()
+        # 统一加载可见
         found = [x for x in reg.load_scripts() if x.id == sd.id]
-        assert found and found[0].is_active()
+        assert found and found[0].is_active() and found[0].kind == "skill"
         # DB 状态翻转
         assert s.candidates("active") and not s.candidates("candidate")
 

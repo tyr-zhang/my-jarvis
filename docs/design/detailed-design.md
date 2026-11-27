@@ -1,7 +1,7 @@
 # my-jarvis 详细设计文档
 
-> 版本：v1.1 · 日期：2026-11-26 · 状态：已交付（v1.1：固化脚本升级为 SOP 流程体系——多步骤 manifest/参数模板/三条训练路径/试跑审核；管理台拆分为五页；配置热重载；审计含执行结果。实现对照见文末附录 B）
-> 版本历史：v0.2（2026-11-13，子 Agent 改为三底座分类，增加 Windows 双平台支持）→ v1.0（多轮记忆/确认闭环/WS 鉴权/调度管理/UI 工具/launchd）→ v1.1（本版）
+> 版本：v2.0 · 日期：2026-11-27 · 状态：已交付（v2.0：SOP 拆分为**技能 + 工作流**双体系——技能为原子能力、工作流为多步骤编排（技能引用/agent 步骤/条件/并行/闸门 + 运行历史 + 触发器内聚）；管理台六页；v1.1 数据自动分类迁移。实现对照见文末附录 B）
+> 版本历史：v0.2（三底座分类）→ v1.0（多轮记忆/确认闭环/WS 鉴权/UI 工具/launchd）→ v1.1（SOP 体系/管理台/配置热重载）→ v2.0（本版）
 > 上游文档：`docs/architecture/gateway.md`（Gateway 架构与决策清单）
 > 技术基线：Python 3.12+ · OpenAI Agents SDK · macOS / Windows 双平台（macOS 先行实现）
 
@@ -447,9 +447,9 @@ my-jarvis/
 | §5.1 统一执行底座 ExecSpec | `tools/base.py` | ✅ 含 jxa 执行载体 |
 | §5.2 工具清单 | `tools/shell.py` `browser.py` `ui.py` `memory.py` | ✅ ui_inspect/ui_click/ui_type/take_screenshot macOS 真实现 |
 | §5.3 Worker 隔离 | — | ⏳ 当前进程内执行，浏览器/UI worker 进程为后续计划 |
-| §6.1-6.3 脚本体系与生命周期 | `scripts/registry.py` + `/api/sops` + `/api/candidates` + WebUI/CLI | ✅ v1.1 升级为 SOP：steps 多步骤 + `{{参数}}` 模板 + 三条训练路径（对话 propose_sop / 审计库会话提炼 / 管理台手动编排）+ 演练试跑（readonly 实跑、写类跳过）+ dry_run 默认演练 |
+| §6.1-6.3 脚本体系与生命周期 | `skills/registry.py` + `workflow/{registry,runner}.py` + `/api/skills` `/api/workflows` + WebUI/CLI | ✅ v2.0 拆分：**技能**（原子能力，单动作+参数+风险级）；**工作流**（steps：技能引用/agent 步骤（带权限上下文）/条件/并行/闸门；`{{params.x}}`/`{{steps.y.output}}` 数据流；on_failure 策略；runs 运行历史；on.schedule 触发器内聚自动注册）+ 三条训练路径 + 演练语义 + v1.1 数据自动分类迁移（`scripts/registry.py` 为统一加载门面） |
 | §7.1 CLI | `entrances/cli.py` | ✅ REPL + 单发同步回复 + 全套管理子命令 |
-| §7.2 Web 控制台 | `webui/`（index/style/app/sop/admin 五文件，哈希路由 SPA） | ✅ v1.1 五页：对话（训练模式/会话固化）、SOP 流程（编排/试跑/转正）、定时任务（增删启停+下次执行）、审计历史（过滤/分页）、配置（模型/心跳/权限 yaml/热重载） |
+| §7.2 Web 控制台 | `webui/`（index/style/app/skills/workflows/admin 六文件，哈希路由 SPA） | ✅ v2.0 六页：对话（训练模式/会话固化）、技能（编排/试跑/转正）、工作流（编排/运行/**运行历史**）、定时任务、审计历史、配置 |
 | §7.3 企微适配 | `entrances/wecom.py` | ✅ 验签解密回调 + 出站（凭据 keyring）；卡片按钮/验证码二次校验 ⏳ |
 | §8 数据模型 | `gateway/store.py` | ✅ 五表全量 |
 | §9 配置体系 | `config/jarvis.yaml` 模板 + `gateway/paths.py` | ✅（workspace 三文件 ⏳） |
@@ -457,11 +457,11 @@ my-jarvis/
 | §11 部署运维 | `gateway/deploy.py` + `gateway/logsetup.py` | ✅ launchd install/uninstall + 按天滚动日志 |
 | §12 代码目录结构 | — | ✅ 一致 |
 
-测试：`tests/test_gateway.py` + `tests/test_gateway_v1.py` + `tests/test_sop.py`（51 项单元测试，无需 API key）；
+测试：`tests/test_gateway.py` + `tests/test_gateway_v1.py` + `tests/test_flows.py`（67 项单元测试，无需 API key）；
 `tests/e2e/test_smoke.py`（4 场景真实 LLM 回归：只读命令 / SOP 命中演练 / 确认流 / 多轮记忆，
 `JARVIS_E2E=1` 显式开启）。
 
-v1.1 新增管理面 API：`/api/sops`（CRUD+试跑）、`/api/sops/from-session`（会话提炼）、
-`/api/config`（GET/PUT 白名单段）、`/api/permissions`（yaml 全文替换+校验+热重载）、
-`/api/reload`（权限/模型/SOP 注册表）、`/api/audit` 过滤参数（decision/tool/entrance/session）、
-`/api/schedules` 列表含 next_run_at；审计行回填执行 exit_code/duration（exec_guarded）。
+v2.0 新增管理面 API：`/api/skills`（CRUD+试跑）、`/api/workflows`（CRUD+运行）、
+`/api/workflows/{id}/runs` + `/api/runs/{run_id}`（运行历史）、`/api/candidates/from-session`（会话提炼）、
+scheduler `workflow:<id>` 直跑目标 + `wf:` 触发器同步保护；key 三源解析（env > env > keyring）+ `/api/config/test-model` 连通测试。
+v1.1 遗产：`/api/config`、`/api/permissions`、`/api/reload`、审计过滤、exec_guarded 结果回填。

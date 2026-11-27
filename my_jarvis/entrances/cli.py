@@ -175,7 +175,8 @@ async def _cmd_status() -> None:
 def main() -> None:
     # 自由文本与子命令在 argparse 中互斥冲突：按首个非选项参数分派到对应解析器
     SUBCOMMANDS = {"status", "token", "config", "install", "uninstall",
-                   "scripts", "candidates", "confirm", "schedule"}
+                   "scripts", "skills", "workflows", "runs", "candidates",
+                   "confirm", "schedule"}
     argv = sys.argv[1:]
     first = next((a for a in argv if not a.startswith("-")), None)
 
@@ -204,14 +205,28 @@ def main() -> None:
     sub.add_parser("install", help="安装 launchd 常驻（开机自启）")
     sub.add_parser("uninstall", help="卸载 launchd 常驻")
 
-    # scripts [list|promote|disable]
-    sp = sub.add_parser("scripts", help="固化脚本管理")
+    # scripts [list|promote|disable]（技能+工作流统一视图）
+    sp = sub.add_parser("scripts", help="技能/工作流统一列表")
     ssub = sp.add_subparsers(dest="action")
-    ssub.add_parser("list", help="脚本列表")
-    spm = ssub.add_parser("promote", help="转正/启用脚本")
+    ssub.add_parser("list", help="统一列表")
+    spm = ssub.add_parser("promote", help="转正/启用")
     spm.add_argument("script_id")
-    spd = ssub.add_parser("disable", help="禁用脚本")
+    spd = ssub.add_parser("disable", help="禁用")
     spd.add_argument("script_id")
+
+    # skills [list]
+    skp = sub.add_parser("skills", help="技能列表")
+    sub_sk = skp.add_subparsers(dest="action")
+    sub_sk.add_parser("list", help="技能列表")
+
+    # workflows [list]
+    wfp = sub.add_parser("workflows", help="工作流列表")
+    sub_wf = wfp.add_subparsers(dest="action")
+    sub_wf.add_parser("list", help="工作流列表")
+
+    # runs <workflow_id>
+    rp = sub.add_parser("runs", help="工作流运行历史")
+    rp.add_argument("workflow_id")
 
     # candidates [list|promote]
     cp = sub.add_parser("candidates", help="候选模板管理")
@@ -272,6 +287,12 @@ def main() -> None:
                                   {"status": "disabled"}))
             else:
                 _print(await _api("GET", "/api/scripts"))
+        elif args.cmd == "skills":
+            _print(await _api("GET", "/api/skills"))
+        elif args.cmd == "workflows":
+            _print(await _api("GET", "/api/workflows"))
+        elif args.cmd == "runs":
+            _print(await _api("GET", f"/api/workflows/{args.workflow_id}/runs"))
         elif args.cmd == "candidates":
             if args.action == "promote":
                 _print(await _api("POST", f"/api/candidates/{args.cid}/promote"))

@@ -21,7 +21,7 @@ register("schedules",{title:"定时任务",render:async function(el){
     if(this.value!=="custom")el.querySelector("#sc-cron").value=this.value};
 
   async function load(){
-    var sops=await api("GET","/api/sops").catch(function(){return[]});
+    var sops=(await api("GET","/api/skills").catch(function(){return[]})).concat(await api("GET","/api/workflows").catch(function(){return[]}));
     el.querySelector("#sop-list").innerHTML=sops.filter(function(s){return s.status==="active"})
       .map(function(s){return "<option value='"+esc(s.id)+"'>"+esc(s.id)+" · "+esc(s.description.slice(0,30))+"</option>"}).join("");
     var d=await api("GET","/api/schedules");

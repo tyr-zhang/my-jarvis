@@ -132,8 +132,8 @@ register("chat",{title:"对话",render:function(el){
   el.querySelector("#btn-capture").onclick=async function(){
     if(!currentSession){toast("还没有会话",true);return}
     try{
-      var d=await api("POST","/api/sops/from-session",{session_id:currentSession});
-      toast("已提炼候选 SOP（"+d.candidate.steps_json.length+" 步），到 SOP 流程页审核");
+      var d=await api("POST","/api/candidates/from-session",{session_id:currentSession});
+      toast("已提炼候选（"+d.candidate.steps_json.length+" 步），到工作流页审核");
     }catch(e){toast(e.message,true)}
   };
 
