@@ -29,6 +29,7 @@ class InboundMessage(BaseModel):
     msg_id: str = Field(default_factory=_uuid)
     entrance: Entrance
     session_id: Optional[str] = None
+    workspace_id: Optional[str] = None
     text: str
     attachments: list[str] = []
     reply_to: Optional[str] = None

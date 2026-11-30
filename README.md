@@ -1,25 +1,32 @@
 # my jarvis
 
-运行于 macOS / Windows 的私人 AI 助手：自然语言驱动网页操作、软件控制、命令执行，常用操作固化为免确认的 **SOP 流程**。
+运行于 macOS / Windows 的私人 AI 助手：自然语言驱动网页操作、软件控制、命令执行，常用操作固化为可编排的流程。
 
-> v2.1 —— 技能 + 工作流双体系（概念分野）：**技能 = Claude Code Skill 形态的 SKILL.md 方法论文档**（教 jarvis 怎么做，agent 对话中 use_skill 按需加载）；**工作流 = 可执行编排**（inline 命令 / agent 步骤 / 条件 / 并行 / 闸门 + 运行历史 + 触发器）。多轮记忆 · 确认闭环 · 训练闭环 · 六页管理台 · launchd 常驻
+> v3.0 —— 重构：**工作区**（临时会话 / 项目）· **技能**（Claude Code Skill 形态的方法论包，含市场与 Git 更新）· **工作流**（JBPM 风格节点流程）· **定时任务**（技能/脚本/流程/LLM）· **多 Tab 配置** · **4 套界面主题**
 
-- 设计文档：`docs/architecture/gateway.md`（决策清单）· `docs/design/detailed-design.md`（详细设计 + 实现对照）
-- 产品页：`docs/product/index.html`
+- 设计文档：`docs/design/detailed-design.md` · 产品页：`docs/product/index.html`
 
 ## 架构一图
 
 ```
 CLI / Web 管理台 / 企微 ──→ Gateway (127.0.0.1:8787, token 鉴权)
-   MessageRouter · SQLiteSession(多轮记忆) · PermissionEngine
-   ConfirmQueue(闭环流转) · Scheduler(cron+心跳+过期扫描) · AuditLog(含执行结果)
-        ──→ 主 Agent jarvis-core (意图分发, SOP 命中优先)
-              ├ shell-agent  (run_command / propose_sop)
-              ├ browser-agent(browser_explore / solidify_browser)
-              └ ui-agent     (run_applescript / ui_inspect / ui_click / ui_type / 截图)
-        ──→ 技能/工作流 function tools ({{参数}} 模板, 免确认重放)
+   工作区(临时/项目) · MessageRouter · SQLiteSession(按工作区隔离记忆)
+   PermissionEngine · ConfirmQueue · Scheduler(技能/脚本/流程/LLM) · AuditLog
+        ──→ 主 Agent jarvis-core  ├ shell-agent ├ browser-agent └ ui-agent
+        ──→ 技能（use_skill 按需加载方法论文档）
+        ──→ 工作流（节点图执行：脚本/LLM/技能/人工/排他/并行）
 SQLite (~/.my-jarvis/) · 滚动日志 · launchd KeepAlive
 ```
+
+## 五大模块
+
+| 模块 | 说明 |
+|------|------|
+| **工作区** | 多会话管理，区分**临时会话**（轻量、自动清理）与**项目**（工作目录/项目笔记/固定技能注入上下文）；对话记忆按工作区隔离 |
+| **技能** | 只做管理：新建 / 从 Git 仓库创建（浅克隆、自动定位 SKILL.md、记录 commit 可检测更新）/ 上传 zip / 启停 / 删除；另有**技能市场**（builtin/git/local 多源） |
+| **工作流** | JBPM 风格流程定义：节点 + 连线。节点类型：脚本 / LLM 推理 / 技能 / 人工任务 / 排他网关 / 并行网关；人工配置，运行入历史 |
+| **定时任务** | cron 调度，执行技能 / 脚本 / 工作流 / LLM 推理；结果推送入口，状态与下次执行时间可视化 |
+| **配置** | 多 Tab：模型 / 调度与确认 / 权限 YAML / 技能市场 / 界面主题（4 套风格） |
 
 ## 快速开始
 

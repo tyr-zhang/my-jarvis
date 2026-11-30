@@ -122,7 +122,8 @@ class TestPromoteLoop:
         d = tmp_path / "workflows" / sd.id
         assert (d / "manifest.yaml").exists()
         assert "hello-promoted" in (d / "manifest.yaml").read_text()
-        assert len(sd.steps) == 1 and sd.steps[0]["inline"]["script_text"] == "echo hello-promoted"
+        scripts = [n for n in sd.nodes if n.get("type") == "script"]
+        assert len(scripts) == 1 and scripts[0]["script"]["text"] == "echo hello-promoted"
         # 统一加载可见
         found = [x for x in reg.load_scripts() if x.id == sd.id]
         assert found and found[0].is_active() and found[0].kind == "workflow"

@@ -122,11 +122,14 @@ def promote_candidate(store, cid: str) -> WorkflowDef:
     if not steps:
         steps = [{"id": "main", "inline": {
             "type": "shell", "script_text": row["script_text"], "risk": "write"}}]
+    from my_jarvis.workflow.graph import normalize_manifest
+    norm = normalize_manifest({"steps": _candidate_steps_to_wf(steps),
+                               "description": row["description"]})
     data = {
         "id": sid, "description": row["description"],
         "trigger_examples": [row["description"]],
         "params": row.get("params_json") or {},
-        "steps": _candidate_steps_to_wf(steps),
+        "nodes": norm["nodes"], "start": norm.get("start", "start"),
         "on": {}, "on_failure": "abort",
         "status": "active", "created_from": f"candidate:{cid}",
     }

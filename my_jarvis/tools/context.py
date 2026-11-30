@@ -20,6 +20,7 @@ class ToolContext:
     send: Callable[[Any], Awaitable[None]]      # 发 OutboundMessage
     confirm_timeout_min: int = 10
     msg_id: str = ""
+    workspace_id: str = ""
 
 
 CURRENT_CTX: contextvars.ContextVar[ToolContext | None] = contextvars.ContextVar("jarvis_ctx", default=None)
@@ -41,7 +42,8 @@ async def guard(tool_call: dict[str, Any], summary: str) -> int | None:
     v: Verdict = ctx.engine.judge(tool_call, ctx.entrance)
     risk = ctx.engine._risk_of(tool_call)
     row_id = ctx.store.audit(ctx.entrance.value, ctx.session_id, tool_call.get("tool", "unknown"),
-                             tool_call, v.decision.value, v.matched_rule, msg_id=ctx.msg_id)
+                             tool_call, v.decision.value, v.matched_rule, msg_id=ctx.msg_id,
+                             workspace_id=ctx.workspace_id)
 
     if v.decision == Decision.deny:
         raise PermissionDenied(f"denied by {v.matched_rule}")

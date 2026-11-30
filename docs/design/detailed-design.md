@@ -1,7 +1,7 @@
 # my-jarvis 详细设计文档
 
-> 版本：v2.1 · 日期：2026-11-27 · 状态：已交付（v2.1：技能改采用 **Claude Code Skill 形态**——SKILL.md 方法论文档，agent 经 use_skill 按需加载、照做而非执行；可执行编排全部归工作流，单条固化命令=单步 inline 工作流，v2.0 exec 单动作加载期自动合成。实现对照见文末附录 B）
-> 版本历史：v0.2（三底座分类）→ v1.0（多轮记忆/确认闭环/WS 鉴权/UI 工具/launchd）→ v1.1（SOP 体系/管理台/配置热重载）→ v2.0（技能/工作流拆分）→ v2.1（本版）
+> 版本：v3.0 · 日期：2026-11-30 · 状态：已交付（v3.0 重构：**工作区**（临时/项目，记忆按工作区隔离）· **技能**（仅管理：新建/from-git/上传/启停/删除，git 溯源可检测更新，市场多源）· **工作流升级为 JBPM 风格节点图**（脚本/LLM/技能/人工/排他/并行，人工配置，兼容旧 steps）· **定时任务结构化**（kind: skill/script/workflow/llm）· **配置多 Tab** · **4 套界面主题**）
+> 版本历史：v0.2 → v1.0（记忆/确认闭环/WS 鉴权/UI 工具/launchd）→ v1.1（SOP/管理台/配置热重载）→ v2.0（技能/工作流拆分）→ v2.1（技能=SKILL.md/市场）→ v3.0（本版）
 > 上游文档：`docs/architecture/gateway.md`（Gateway 架构与决策清单）
 > 技术基线：Python 3.12+ · OpenAI Agents SDK · macOS / Windows 双平台（macOS 先行实现）
 

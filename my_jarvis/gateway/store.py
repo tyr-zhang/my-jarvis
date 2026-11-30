@@ -34,6 +34,12 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
   status TEXT, mode TEXT, params_json TEXT, steps_json TEXT,
   error TEXT, started_at TEXT, finished_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_runs_wf ON workflow_runs(workflow_id, started_at DESC);
+CREATE TABLE IF NOT EXISTS workspaces (
+  id TEXT PRIMARY KEY, name TEXT, type TEXT, description TEXT,
+  workdir TEXT, notes TEXT, pinned_skills TEXT,
+  status TEXT DEFAULT 'active', entrance TEXT,
+  message_count INTEGER DEFAULT 0, created_at TEXT, last_active_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_ws_type ON workspaces(type, last_active_at DESC);
 """
 
 
@@ -48,11 +54,131 @@ class Store:
         self.conn.commit()
 
     def _migrate(self) -> None:
-        """轻量迁移：v1.1 candidate_templates 增加 steps/params/kind 列。"""
-        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(candidate_templates)")}
-        for col, ddl in (("params_json", "TEXT"), ("steps_json", "TEXT"), ("kind", "TEXT DEFAULT 'script'")):
-            if col not in cols:
-                self.conn.execute(f"ALTER TABLE candidate_templates ADD COLUMN {col} {ddl}")
+        """轻量迁移：按需补列（历史库原地升级）。"""
+        def add_cols(table: str, cols: list[tuple[str, str]]) -> None:
+            have = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            for col, ddl in cols:
+                if col not in have:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+
+        # v1.1：候选模板步骤/参数/类型
+        add_cols("candidate_templates", [("params_json", "TEXT"), ("steps_json", "TEXT"),
+                                         ("kind", "TEXT DEFAULT 'script'")])
+        # v3：定时任务结构化（kind + payload）与运行结果回写
+        add_cols("schedules", [("kind", "TEXT"), ("payload_json", "TEXT"), ("name", "TEXT"),
+                               ("last_run_at", "TEXT"), ("last_status", "TEXT")])
+        # v3：工作流运行归属与触发来源
+        add_cols("workflow_runs", [("workspace_id", "TEXT"), ("trigger", "TEXT")])
+        # v3：审计归属工作区
+        add_cols("audit_log", [("workspace_id", "TEXT")])
+        self._migrate_legacy_schedules()
+
+    def _migrate_legacy_schedules(self) -> None:
+        """v2 target 字符串 → v3 kind/payload（幂等）。"""
+        rows = self.conn.execute(
+            "SELECT id, target FROM schedules WHERE kind IS NULL").fetchall()
+        for r in rows:
+            t = r["target"] or ""
+            if t.startswith("workflow:"):
+                kind, payload = "workflow", {"workflow": t[len("workflow:"):]}
+            elif t.startswith("agent:"):
+                kind, payload = "llm", {"prompt": t[len("agent:"):]}
+            else:
+                kind, payload = "llm", {"prompt": t}
+            self.conn.execute(
+                "UPDATE schedules SET kind=?, payload_json=?, name=?"
+                " WHERE id=?", (kind, _json(payload), r["id"], r["id"]))
+        if rows:
+            self.conn.commit()
+
+    # ── 工作区（workspace：临时会话 / 项目）──
+    def create_workspace(self, name: str, ws_type: str = "ephemeral", description: str = "",
+                         workdir: str = "", notes: str = "", pinned_skills: list | None = None,
+                         entrance: str = "web", ws_id: str | None = None) -> dict:
+        wid = ws_id or f"{'proj' if ws_type == 'project' else 'tmp'}-{uuid.uuid4().hex[:8]}"
+        now = datetime.now().isoformat()
+        self.conn.execute(
+            "INSERT INTO workspaces (id, name, type, description, workdir, notes,"
+            " pinned_skills, status, entrance, message_count, created_at, last_active_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (wid, name, ws_type, description, workdir, notes,
+             _json(pinned_skills or []), "active", entrance, 0, now, now))
+        self.conn.commit()
+        return self.workspace(wid)
+
+    def workspace(self, ws_id: str) -> Optional[dict]:
+        row = self.conn.execute("SELECT * FROM workspaces WHERE id=?", (ws_id,)).fetchone()
+        return self._ws_row(row) if row else None
+
+    def list_workspaces(self, ws_type: Optional[str] = None,
+                        status: str = "active") -> list[dict]:
+        sql = "SELECT * FROM workspaces WHERE status=?"
+        args: list = [status]
+        if ws_type:
+            sql += " AND type=?"
+            args.append(ws_type)
+        sql += " ORDER BY last_active_at DESC"
+        return [self._ws_row(r) for r in self.conn.execute(sql, args).fetchall()]
+
+    def update_workspace(self, ws_id: str, **fields) -> Optional[dict]:
+        allowed = {"name", "description", "workdir", "notes", "pinned_skills",
+                   "status", "type"}
+        sets, args = [], []
+        for k, v in fields.items():
+            if k not in allowed or v is None:
+                continue
+            sets.append(f"{k}=?")
+            args.append(_json(v) if k == "pinned_skills" else v)
+        if not sets:
+            return self.workspace(ws_id)
+        args.append(ws_id)
+        cur = self.conn.execute(f"UPDATE workspaces SET {', '.join(sets)} WHERE id=?", args)
+        self.conn.commit()
+        return self.workspace(ws_id) if cur.rowcount else None
+
+    def touch_workspace(self, ws_id: str) -> None:
+        self.conn.execute(
+            "UPDATE workspaces SET last_active_at=?, message_count=message_count+1"
+            " WHERE id=?", (datetime.now().isoformat(), ws_id))
+        self.conn.commit()
+
+    def delete_workspace(self, ws_id: str) -> bool:
+        cur = self.conn.execute("DELETE FROM workspaces WHERE id=?", (ws_id,))
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    def default_workspace(self, entrance: str) -> dict:
+        """入口默认临时工作区（CLI/企微等无显式工作区时使用）。"""
+        wid = f"tmp-default-{entrance}"
+        ws = self.workspace(wid)
+        if ws is None:
+            ws = self.create_workspace(f"{entrance} 临时会话", "ephemeral",
+                                        description="入口默认会话（自动创建）",
+                                        entrance=entrance, ws_id=wid)
+        return ws
+
+    def sweep_ephemeral(self, retention_days: int = 30) -> list[str]:
+        """清理空闲超期的临时会话（项目永不自动清理）。返回被删 id。"""
+        cutoff = (datetime.now() - timedelta(days=max(1, retention_days))).isoformat()
+        rows = self.conn.execute(
+            "SELECT id FROM workspaces WHERE type='ephemeral' AND last_active_at < ?"
+            " AND id NOT LIKE 'tmp-default-%'", (cutoff,)).fetchall()
+        ids = [r["id"] for r in rows]
+        for wid in ids:
+            self.conn.execute("DELETE FROM workspaces WHERE id=?", (wid,))
+        if ids:
+            self.conn.commit()
+        return ids
+
+    @staticmethod
+    def _ws_row(row) -> dict:
+        import json as _jsonlib
+        d = dict(row)
+        try:
+            d["pinned_skills"] = _jsonlib.loads(d.get("pinned_skills") or "[]")
+        except Exception:
+            d["pinned_skills"] = []
+        return d
 
     # ── sessions ──
     def get_or_create_session(self, session_id: Optional[str], entrance: Entrance) -> str:
@@ -121,13 +247,15 @@ class Store:
     # ── audit ──
     def audit(self, entrance: str, session_id: str, tool_name: str, params: dict,
               decision: str, matched_rule: str, exit_code: Optional[int] = None,
-              duration_ms: Optional[int] = None, msg_id: str = "") -> int:
+              duration_ms: Optional[int] = None, msg_id: str = "",
+              workspace_id: str = "") -> int:
         """写入审计行，返回行 id（供执行结果回填）。"""
         cur = self.conn.execute(
             "INSERT INTO audit_log (ts, entrance, session_id, tool_name, params_json,"
-            " decision, matched_rule, exit_code, duration_ms, msg_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            " decision, matched_rule, exit_code, duration_ms, msg_id, workspace_id)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (datetime.now().isoformat(), entrance, session_id, tool_name, _json(params),
-             decision, matched_rule, exit_code, duration_ms, msg_id))
+             decision, matched_rule, exit_code, duration_ms, msg_id, workspace_id))
         self.conn.commit()
         return cur.lastrowid
 
@@ -198,12 +326,13 @@ class Store:
     def create_run(self, record: dict) -> None:
         self.conn.execute(
             "INSERT INTO workflow_runs (run_id, workflow_id, description, status, mode,"
-            " params_json, steps_json, error, started_at, finished_at)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            " params_json, steps_json, error, started_at, finished_at, workspace_id, trigger)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (record["run_id"], record["workflow_id"], record.get("description", ""),
              record["status"], record["mode"], _json(record.get("params", {})),
              _json(record.get("steps", [])), record.get("error"),
-             record.get("started_at"), record.get("finished_at")))
+             record.get("started_at"), record.get("finished_at"),
+             record.get("workspace_id", ""), record.get("trigger", "manual")))
         self.conn.commit()
 
     def finish_run(self, record: dict) -> None:
@@ -217,7 +346,8 @@ class Store:
     def list_runs(self, workflow_id: str, limit: int = 20) -> list[dict]:
         rows = self.conn.execute(
             "SELECT run_id, workflow_id, description, status, mode, params_json,"
-            " error, started_at, finished_at FROM workflow_runs WHERE workflow_id=?"
+            " error, started_at, finished_at, trigger, workspace_id"
+            " FROM workflow_runs WHERE workflow_id=?"
             " ORDER BY started_at DESC LIMIT ?", (workflow_id, limit)).fetchall()
         return [dict(r) for r in rows]
 

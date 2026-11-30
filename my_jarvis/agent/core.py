@@ -189,17 +189,38 @@ def build_agents() -> tuple[Agent, dict[str, Agent]]:
     return main, {"shell": shell_agent, "browser": browser_agent, "ui": ui_agent}
 
 
+def _workspace_section(workspace: dict | None) -> str:
+    """工作区上下文：项目类型注入工作目录/说明/固定技能；临时会话轻量。"""
+    if not workspace:
+        return ""
+    kind = "项目" if workspace.get("type") == "project" else "临时会话"
+    lines = [f"\n[工作区 · {kind}] {workspace.get('name', '')}（id: {workspace.get('id', '')}）"]
+    if workspace.get("description"):
+        lines.append(f"说明: {workspace['description']}")
+    if workspace.get("type") == "project":
+        if workspace.get("workdir"):
+            lines.append(f"工作目录: {workspace['workdir']}（文件类操作优先在此目录内进行）")
+        if workspace.get("notes"):
+            lines.append(f"项目笔记:\n{workspace['notes'][:2000]}")
+        pinned = workspace.get("pinned_skills") or []
+        if pinned:
+            lines.append(f"固定技能（相关任务先 use_skill）: {', '.join(pinned)}")
+    return "\n".join(lines)
+
+
 async def run_agent(text: str, script_tools: list | None = None,
-                    session: "object | None" = None) -> str:
+                    session: "object | None" = None,
+                    workspace: dict | None = None) -> str:
     """执行一轮主 agent（Gateway MessageRouter 调用）。
 
     script_tools: 注册器动态生成的固化脚本 function tools（命中优先）。
     session: Agents SDK Session（SQLiteSession），传入即获得跨轮对话记忆。
+    workspace: 工作区（临时会话 / 项目），注入上下文（目录/说明/固定技能）。
     """
     main, _ = build_agents()
     # 指令每次运行时重拼：工作流清单、技能清单与长期记忆在变更后立即生效
-    instructions = (IDENTITY + _script_section() + "\n" + skill_prompt_section()
-                    + "\n" + memory_prompt())
+    instructions = (IDENTITY + _workspace_section(workspace) + _script_section()
+                    + "\n" + skill_prompt_section() + "\n" + memory_prompt())
     main = main.clone(tools=[*main.tools, *(script_tools or [])],
                       instructions=instructions)
     # handoff + 多步工具调用会消耗轮次，默认 10 轮不够

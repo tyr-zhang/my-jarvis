@@ -175,7 +175,7 @@ async def _cmd_status() -> None:
 def main() -> None:
     # 自由文本与子命令在 argparse 中互斥冲突：按首个非选项参数分派到对应解析器
     SUBCOMMANDS = {"status", "token", "config", "install", "uninstall",
-                   "scripts", "skills", "workflows", "runs", "market",
+                   "scripts", "skills", "workflows", "runs", "market", "workspaces",
                    "candidates", "confirm", "schedule"}
     argv = sys.argv[1:]
     first = next((a for a in argv if not a.startswith("-")), None)
@@ -253,18 +253,27 @@ def main() -> None:
     cfd.add_argument("action_id")
     cfd.add_argument("decision", choices=["approve", "reject"])
 
-    # schedule [list|add|rm|toggle]
+    # schedule [list|add|rm|toggle|run]
     sa = sub.add_parser("schedule", help="定时任务管理")
     sasub = sa.add_subparsers(dest="action")
     sasub.add_parser("list", help="任务列表")
     saa = sasub.add_parser("add", help="添加任务")
     saa.add_argument("cron", help="cron 表达式，如 \"0 8 * * *\"")
-    saa.add_argument("target", help="脚本 id 或 \"agent:<提示词>\"")
+    saa.add_argument("kind", choices=["llm", "skill", "workflow", "script"])
+    saa.add_argument("target", help="llm:提示词 / skill:技能名 / workflow:流程id / script:命令")
+    saa.add_argument("--name", default="", help="任务名")
     saa.add_argument("--entrance", default="web", help="推送入口（默认 web）")
     sar = sasub.add_parser("rm", help="删除任务")
     sar.add_argument("sid")
     sat = sasub.add_parser("toggle", help="启用/停用切换")
     sat.add_argument("sid")
+    sarun = sasub.add_parser("run", help="立即执行一次")
+    sarun.add_argument("sid")
+
+    # workspaces [list]
+    wsp = sub.add_parser("workspaces", help="工作区列表")
+    wssub = wsp.add_subparsers(dest="action")
+    wssub.add_parser("list", help="工作区列表")
 
     args = p.parse_args(argv)
 
@@ -322,11 +331,21 @@ def main() -> None:
                                   {"action_id": args.action_id, "decision": args.decision}))
             else:
                 _print(await _api("GET", "/api/confirm"))
+        elif args.cmd == "workspaces":
+            _print(await _api("GET", "/api/workspaces"))
         elif args.cmd == "schedule":
             if args.action == "add":
+                payload = {"llm": {"prompt": args.target},
+                           "skill": {"skill": args.target},
+                           "workflow": {"workflow": args.target},
+                           "script": {"kind": "shell", "text": args.target,
+                                      "risk": "write"}}[args.kind]
                 _print(await _api("POST", "/api/schedules",
-                                  {"cron": args.cron, "target": args.target,
+                                  {"cron": args.cron, "kind": args.kind,
+                                   "payload": payload, "name": args.name,
                                    "push_entrance": args.entrance}))
+            elif args.action == "run":
+                _print(await _api("POST", f"/api/schedules/{args.sid}/run"))
             elif args.action == "rm":
                 _print(await _api("DELETE", f"/api/schedules/{args.sid}"))
             elif args.action == "toggle":

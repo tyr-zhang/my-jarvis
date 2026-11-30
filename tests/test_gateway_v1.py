@@ -44,7 +44,7 @@ def client(tmp_path, monkeypatch):
     import my_jarvis.gateway.app as app_mod
     importlib.reload(app_mod)
 
-    async def fake_run_agent(text, script_tools=None, session=None):
+    async def fake_run_agent(text, script_tools=None, session=None, workspace=None):
         return f"echo: {text}"
 
     monkeypatch.setattr(router_mod, "run_agent", fake_run_agent)
@@ -96,28 +96,33 @@ class TestSchedulesAPI:
     def test_crud(self, client):
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
-        # add
+        # 新增（LLM 推理）
         r = c.post("/api/schedules", headers=h,
-                   json={"cron": "0 8 * * *", "target": "agent:早报"})
-        assert r.status_code == 200 and r.json()["ok"]
+                   json={"name": "早报", "cron": "0 8 * * *", "kind": "llm",
+                         "payload": {"prompt": "早报"}})
+        assert r.status_code == 200 and r.json()["ok"], r.text
         sid = r.json()["id"]
-        # list
         items = c.get("/api/schedules", headers=h).json()["items"]
-        assert any(s["id"] == sid for s in items)
-        # toggle → disabled → enabled
+        row = next(s for s in items if s["id"] == sid)
+        assert row["kind"] == "llm" and row["payload"]["prompt"] == "早报"
+        # 启停
         assert c.post(f"/api/schedules/{sid}/toggle", headers=h).json()["state"] == "disabled"
         assert c.post(f"/api/schedules/{sid}/toggle", headers=h).json()["state"] == "enabled"
-        # invalid cron
+        # 非法 cron / kind / 空 payload
         assert c.post("/api/schedules", headers=h,
-                      json={"cron": "not-a-cron", "target": "x"}).status_code == 400
-        # invalid entrance
+                      json={"cron": "not-a-cron", "kind": "llm",
+                            "payload": {"prompt": "x"}}).status_code == 400
         assert c.post("/api/schedules", headers=h,
-                      json={"cron": "0 8 * * *", "target": "x",
-                            "push_entrance": "sms"}).status_code == 400
-        # rm
+                      json={"cron": "0 8 * * *", "kind": "bogus",
+                            "payload": {}}).status_code == 400
+        assert c.post("/api/schedules", headers=h,
+                      json={"cron": "0 8 * * *", "kind": "script",
+                            "payload": {}}).status_code == 400
+        # 立即执行（投递）
+        assert c.post(f"/api/schedules/{sid}/run", headers=h).status_code == 200
+        # 删除
         assert c.delete(f"/api/schedules/{sid}", headers=h).status_code == 200
         assert c.delete(f"/api/schedules/{sid}", headers=h).status_code == 404
-
 
 class TestScriptsAPI:
     def test_status_toggle_and_list(self, client):

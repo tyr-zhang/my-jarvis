@@ -66,6 +66,12 @@ async def _lifespan(app: FastAPI):
         scheduler.start()
     except Exception:  # noqa: BLE001  # 无事件循环环境（测试）下降级
         log.warning("scheduler not started in this environment", exc_info=True)
+    # 默认工作区（各入口的临时会话容器）
+    for ent in ("web", "cli", "wecom"):
+        try:
+            store.default_workspace(ent)
+        except Exception:  # noqa: BLE001
+            log.warning("default workspace init failed for %s", ent, exc_info=True)
     # 心跳：jarvis.yaml heartbeat 段开启即自动注册（固定 id，配置覆盖）
     hb = CFG.get("heartbeat") or {}
     if hb.get("enabled") and hb.get("prompt") and hb.get("cron"):
@@ -144,16 +150,78 @@ async def ws_endpoint(ws: WebSocket) -> None:
 
 class ChatIn(BaseModel):
     text: str
-    session_id: str | None = None
+    workspace_id: str | None = None
+    session_id: str | None = None      # 兼容旧客户端（同 workspace_id 语义）
     entrance: str = "web"
 
 
 @app.post("/api/chat")
 async def chat(body: ChatIn, _: None = Depends(auth)) -> dict:
     """同步单发：等 agent 跑完（含确认等待）并返回回复，便于脚本化集成。"""
-    msg = InboundMessage(entrance=Entrance(body.entrance), session_id=body.session_id, text=body.text)
+    msg = InboundMessage(entrance=Entrance(body.entrance),
+                         workspace_id=body.workspace_id or body.session_id,
+                         text=body.text)
     out = await router.handle(msg)
-    return {"ok": True, "reply": out.text, "session_id": out.session_id}
+    return {"ok": True, "reply": out.text, "workspace_id": out.session_id,
+            "session_id": out.session_id}
+
+
+# ── 工作区（临时会话 / 项目）──
+class WorkspaceIn(BaseModel):
+    name: str = ""
+    type: str = "ephemeral"
+    description: str = ""
+    workdir: str = ""
+    notes: str = ""
+    pinned_skills: list[str] = []
+
+
+def _ws_brief(ws: dict) -> dict:
+    return {k: ws.get(k) for k in ("id", "name", "type", "description", "workdir",
+                                    "notes", "pinned_skills", "status", "message_count",
+                                    "created_at", "last_active_at")}
+
+
+@app.get("/api/workspaces")
+async def workspaces_list(type: str | None = None, _: None = Depends(auth)) -> list:
+    return [_ws_brief(w) for w in store.list_workspaces(type)]
+
+
+@app.post("/api/workspaces")
+async def workspace_create(body: WorkspaceIn, _: None = Depends(auth)) -> dict:
+    if body.type not in ("ephemeral", "project"):
+        raise HTTPException(400, "type 须为 ephemeral|project")
+    ws = store.create_workspace(
+        body.name or ("新项目" if body.type == "project" else "新会话"),
+        body.type, description=body.description, workdir=body.workdir,
+        notes=body.notes, pinned_skills=body.pinned_skills, entrance="web")
+    return {"ok": True, "workspace": _ws_brief(ws)}
+
+
+@app.get("/api/workspaces/{ws_id}")
+async def workspace_get(ws_id: str, _: None = Depends(auth)) -> dict:
+    ws = store.workspace(ws_id)
+    if ws is None:
+        raise HTTPException(404, "workspace not found")
+    return _ws_brief(ws)
+
+
+@app.put("/api/workspaces/{ws_id}")
+async def workspace_update(ws_id: str, body: WorkspaceIn, _: None = Depends(auth)) -> dict:
+    ws = store.update_workspace(
+        ws_id, name=body.name or None, description=body.description or None,
+        workdir=body.workdir or None, notes=body.notes or None,
+        pinned_skills=body.pinned_skills or None)
+    if ws is None:
+        raise HTTPException(404, "workspace not found")
+    return {"ok": True, "workspace": _ws_brief(ws)}
+
+
+@app.delete("/api/workspaces/{ws_id}")
+async def workspace_delete(ws_id: str, _: None = Depends(auth)) -> dict:
+    if not store.delete_workspace(ws_id):
+        raise HTTPException(404, "workspace not found")
+    return {"ok": True}
 
 
 # ── 确认 ──
@@ -263,7 +331,9 @@ def _flow_brief(s) -> dict:
     if s.kind == "skill":
         common["params"] = {}
     else:
-        common["steps"] = s.steps
+        common["nodes"] = s.nodes
+        common["start"] = s.manifest.get("start") or "start"
+        common["steps"] = []
         common["on"] = s.on
         common["on_failure"] = s.on_failure
         common["params"] = s.params
@@ -367,6 +437,51 @@ async def skill_status(name: str, body: ScriptStatusIn, _: None = Depends(auth))
         raise HTTPException(404, "skill not found")
     router.reload_scripts()
     return {"ok": True, "name": name, "status": body.status}
+
+
+# ── 技能：git 仓库创建与更新 ──
+
+class SkillFromGitIn(BaseModel):
+    url: str
+    ref: str = ""
+    path: str = ""
+    name: str = ""
+    force: bool = False
+
+
+@app.post("/api/skills/from-git")
+async def skill_from_git(body: SkillFromGitIn, _: None = Depends(auth)) -> dict:
+    """从 git 仓库创建技能（整包安装，记录 url/ref/commit 供后续更新）。"""
+    from my_jarvis.skills.gitops import install_from_git
+    try:
+        r = await asyncio.to_thread(install_from_git, body.url, body.ref or None,
+                                    body.path or None, body.name or None, body.force)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, f"安装失败: {e}")
+    router.reload_scripts()
+    return {"ok": True, **r}
+
+
+@app.get("/api/skills/{name}/update-check")
+async def skill_update_check(name: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.skills.gitops import check_update
+    try:
+        return await asyncio.to_thread(check_update, name)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.post("/api/skills/{name}/update")
+async def skill_update_from_git(name: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.skills.gitops import update_from_git
+    try:
+        r = await asyncio.to_thread(update_from_git, name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    router.reload_scripts()
+    return {"ok": True, **r}
 
 
 # ── 技能市场 ──
@@ -501,28 +616,37 @@ class WorkflowIn(BaseModel):
     description: str
     trigger_examples: list[str] = []
     params: dict = {}
-    steps: list[dict] = []
+    nodes: list[dict] = []          # 流程图定义（JBPM 风格）
+    start: str = "start"
+    steps: list[dict] = []          # 旧格式（自动转换，前端不再提交）
     on: dict = {}
     on_failure: str = "abort"
     timeout: int = 1800
 
 
-def _validate_wf_body(body: WorkflowIn) -> None:
+def _validate_wf_body(body: WorkflowIn) -> dict:
+    """校验并返回规整后的 manifest 数据（旧 steps 自动转 nodes）。"""
     from my_jarvis.workflow import validate_workflow
-    errs = validate_workflow(body.model_dump())
+    from my_jarvis.workflow.graph import normalize_manifest
+    data = body.model_dump()
+    # 先按原始形态校验（旧的未知 steps 动作在此报错，不被静默丢弃）
+    errs = validate_workflow(data)
     if errs:
         raise HTTPException(400, "; ".join(errs))
+    if not data.get("nodes") and data.get("steps"):
+        data = normalize_manifest(data)
+    return data
 
 
 @app.post("/api/workflows")
 async def workflow_create(body: WorkflowIn, _: None = Depends(auth)) -> dict:
     from my_jarvis.skills import get_skill
     from my_jarvis.workflow import get_workflow, write_workflow
-    _validate_wf_body(body)
+    data = _validate_wf_body(body)
     wid = _valid_flow_id(body.id or _new_flow_id(body.description))
     if get_workflow(wid) or get_skill(wid):
         raise HTTPException(409, f"{wid} 已存在")
-    write_workflow(wid, {**body.model_dump(), "status": "candidate", "created_from": "manual"})
+    write_workflow(wid, {**data, "status": "candidate", "created_from": "manual"})
     router.reload_scripts()
     return {"ok": True, "id": wid, "status": "candidate"}
 
@@ -530,9 +654,9 @@ async def workflow_create(body: WorkflowIn, _: None = Depends(auth)) -> dict:
 @app.put("/api/workflows/{wf_id}")
 async def workflow_update(wf_id: str, body: WorkflowIn, _: None = Depends(auth)) -> dict:
     from my_jarvis.workflow import update_workflow
-    _validate_wf_body(body)
+    data = _validate_wf_body(body)
     try:
-        w = update_workflow(wf_id, body.model_dump())
+        w = update_workflow(wf_id, data)
     except ValueError as e:
         raise HTTPException(400, str(e))
     if w is None:
@@ -594,7 +718,7 @@ def _new_flow_id(description: str) -> str:
 
 
 
-# ── 调度管理 ──
+# ── 调度管理（技能 / 脚本 / 工作流 / LLM 推理）──
 @app.get("/api/schedules")
 async def schedules_list(_: None = Depends(auth)) -> dict:
     return {"items": scheduler.list_schedules()}
@@ -602,8 +726,10 @@ async def schedules_list(_: None = Depends(auth)) -> dict:
 
 class ScheduleIn(BaseModel):
     cron: str
-    target: str            # 脚本 id 或 "agent:<提示词>"
+    kind: str                       # skill | script | workflow | llm
+    payload: dict = {}              # 依 kind：{skill,task} {kind,text,risk} {workflow,params} {prompt}
     push_entrance: str = "web"
+    name: str = ""
 
 
 @app.post("/api/schedules")
@@ -612,10 +738,25 @@ async def schedules_add(body: ScheduleIn, _: None = Depends(auth)) -> dict:
         Entrance(body.push_entrance)
     except ValueError:
         raise HTTPException(400, f"invalid entrance: {body.push_entrance}")
+    if body.kind == "skill":
+        from my_jarvis.skills.registry import get_skill
+        if get_skill(str(body.payload.get("skill") or "")) is None:
+            raise HTTPException(400, "技能不存在")
+    elif body.kind == "workflow":
+        from my_jarvis.workflow import get_workflow
+        if get_workflow(str(body.payload.get("workflow") or "")) is None:
+            raise HTTPException(400, "工作流不存在")
+    elif body.kind == "script":
+        if not body.payload.get("text"):
+            raise HTTPException(400, "脚本内容不能为空")
+    elif body.kind == "llm":
+        if not body.payload.get("prompt"):
+            raise HTTPException(400, "提示词不能为空")
     try:
-        sid = scheduler.add(body.cron, body.target, body.push_entrance)
+        sid = scheduler.add(body.cron, body.kind, body.payload,
+                            body.push_entrance, name=body.name)
     except ValueError as e:
-        raise HTTPException(400, f"invalid cron: {e}")
+        raise HTTPException(400, f"{e}")
     return {"ok": True, "id": sid}
 
 
@@ -628,6 +769,14 @@ async def schedules_toggle(sid: str, _: None = Depends(auth)) -> dict:
     if state is None:
         raise HTTPException(404, "schedule not found")
     return {"ok": True, "state": state}
+
+
+@app.post("/api/schedules/{sid}/run")
+async def schedules_run_now(sid: str, _: None = Depends(auth)) -> dict:
+    try:
+        return {"ok": True, "state": scheduler.run_now(sid)}
+    except KeyError:
+        raise HTTPException(404, "schedule not found")
 
 
 @app.delete("/api/schedules/{sid}")
@@ -643,14 +792,14 @@ async def schedules_rm(sid: str, _: None = Depends(auth)) -> dict:
 # ── 配置管理（jarvis.yaml / permissions.yaml / 热重载）──
 
 _CONFIG_KEYS = ("server", "confirm", "heartbeat", "models", "wecom", "session",
-                 "skill_market")
+                "skill_market")
 
 
 @app.get("/api/config")
 async def config_get(_: None = Depends(auth)) -> dict:
     from my_jarvis.agent.core import model_route
     out = {k: CFG.get(k) for k in _CONFIG_KEYS if CFG.get(k) is not None}
-    out["key_status"] = model_route("strong")  # key 来源/是否可用（不含 key 本体）
+    out["key_status"] = model_route("strong")
     return out
 
 
@@ -664,28 +813,22 @@ class ConfigIn(BaseModel):
 
 
 def _apply_models_update(models: dict) -> dict:
-    """models 段落盘前处理：摘出 api_key 存钥匙串；合并保留别名内的附加键。
-
-    返回去掉 api_key 的 models（可安全写 yaml）。
-    """
+    """models 段落盘前处理：api_key 存钥匙串；保留别名内附加键。"""
     models = dict(models)
     api_key = models.pop("api_key", None)
     if api_key is not None:
         import keyring
         if api_key:
             keyring.set_password("my-jarvis", "openai_api_key", api_key)
-            log.info("api key saved to keyring (my-jarvis/openai_api_key)")
+            log.info("api key saved to keyring")
         else:
             try:
                 keyring.delete_password("my-jarvis", "openai_api_key")
-                log.info("api key cleared from keyring")
-            except Exception:  # noqa: BLE001  # 本就没有
+            except Exception:  # noqa: BLE001
                 pass
-    # 保留别名内既有附加键（provider / base_url / api_key_env 覆盖等）
     existing = (CFG.get("models") or {})
     for alias in ("strong", "light"):
-        new = models.get(alias)
-        old = existing.get(alias)
+        new, old = models.get(alias), existing.get(alias)
         if isinstance(new, dict) and isinstance(old, dict):
             models[alias] = {**old, **new}
     return models
@@ -693,10 +836,6 @@ def _apply_models_update(models: dict) -> dict:
 
 @app.put("/api/config")
 async def config_put(body: ConfigIn, _: None = Depends(auth)) -> dict:
-    """合并写入 jarvis.yaml（仅白名单段）。models.api_key 存钥匙串不落盘。
-
-    端口/心跳变更需重启进程生效；权限/模型/SOP 可随后热重载。
-    """
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
     if not updates:
         raise HTTPException(400, "无可更新段")
@@ -706,19 +845,18 @@ async def config_put(body: ConfigIn, _: None = Depends(auth)) -> dict:
     raw.update(updates)
     (CONFIG_DIR / "jarvis.yaml").write_text(
         yaml.safe_dump(raw, allow_unicode=True, sort_keys=False))
-    CFG.update(updates)  # 内存配置同步（GET /api/config 与热重载即见新值）
+    CFG.update(updates)
     log.info("config updated: %s", ", ".join(updates))
     return {"ok": True, "restart_hint": "server.port 与 heartbeat 修改需重启 Gateway 生效"}
 
 
 @app.post("/api/config/test-model")
 async def config_test_model(alias: str = "strong", _: None = Depends(auth)) -> dict:
-    """连通性测试：按当前路由发一次 max_tokens=1 的最小请求。"""
     if alias not in ("strong", "light"):
         raise HTTPException(400, "alias 须为 strong|light")
     from my_jarvis.agent.core import test_model_route
     result = await test_model_route(alias)
-    result["route"]["base_url"] = result["route"]["base_url"][:80]
+    result["route"]["base_url"] = str(result["route"]["base_url"])[:80]
     log.info("model route test (%s): ok=%s", alias, result.get("ok"))
     return result
 
@@ -734,17 +872,16 @@ class PermissionsIn(BaseModel):
 
 @app.put("/api/permissions")
 async def permissions_put(body: PermissionsIn, _: None = Depends(auth)) -> dict:
-    """整份替换 permissions.yaml；先验证可解析、引擎可加载再落盘。"""
     try:
         data = yaml.safe_load(body.yaml_text)
         if not isinstance(data, dict):
             raise ValueError("顶层须为映射")
-        from my_jarvis.gateway.permission import PermissionEngine
+        from my_jarvis.gateway.permission import PermissionEngine as _PE
         import tempfile
         with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
             f.write(body.yaml_text)
             tmp = f.name
-        PermissionEngine(Path(tmp))  # 试加载（rules/categories/contexts 解析）
+        _PE(Path(tmp))
         Path(tmp).unlink()
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, f"权限配置不合法: {e}")
@@ -754,7 +891,6 @@ async def permissions_put(body: PermissionsIn, _: None = Depends(auth)) -> dict:
 
 
 def _reload_engine() -> None:
-    """热重载权限引擎（router 后续请求即用新规则）。"""
     global engine
     engine = PermissionEngine(CONFIG_DIR / "permissions.yaml")
     router.engine = engine
@@ -763,7 +899,6 @@ def _reload_engine() -> None:
 
 @app.post("/api/reload")
 async def reload_all(_: None = Depends(auth)) -> dict:
-    """热重载：权限 + 模型路由 + SOP/脚本注册表。"""
     _reload_engine()
     from my_jarvis.agent.core import build_agents
     import my_jarvis.agent.core as core_mod
@@ -774,7 +909,6 @@ async def reload_all(_: None = Depends(auth)) -> dict:
         scheduler.sync_workflow_triggers()
     except Exception:  # noqa: BLE001
         log.warning("workflow trigger sync failed", exc_info=True)
-    # 确认超时可能变了
     router.confirm_timeout_min = int(CFG.get("confirm", {}).get("default_timeout_min", 10))
     return {"ok": True, "reloaded": ["permissions", "models", "scripts",
                                      "workflow-triggers", "confirm-timeout"]}

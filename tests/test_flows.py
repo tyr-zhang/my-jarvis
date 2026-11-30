@@ -24,7 +24,7 @@ def client(tmp_path, monkeypatch):
     import my_jarvis.gateway.app as app_mod
     importlib.reload(app_mod)
 
-    async def fake_run_agent(text, script_tools=None, session=None):
+    async def fake_run_agent(text, script_tools=None, session=None, workspace=None):
         return f"agent: {text}"
 
     monkeypatch.setattr(router_mod, "run_agent", fake_run_agent)
@@ -96,25 +96,42 @@ class TestSkillRegistry:
 # ── 工作流注册器 ──
 
 class TestWorkflowRegistry:
-    def test_validate_step_kinds(self):
+    def test_validate_node_graph(self):
+        from my_jarvis.workflow import validate_workflow
+        ok = {"description": "x", "nodes": [
+            {"id": "start", "type": "start", "next": "a"},
+            {"id": "a", "type": "script", "next": "gw",
+             "script": {"kind": "shell", "text": "ls", "risk": "readonly"}},
+            {"id": "gw", "type": "exclusive", "transitions": [
+                {"when": "{{steps.a.output}} == 1", "to": "b"},
+                {"default": True, "to": "c"}]},
+            {"id": "b", "type": "llm", "prompt": "总结", "next": "p"},
+            {"id": "c", "type": "human", "summary": "批准？", "next": "p"},
+            {"id": "p", "type": "parallel", "branches": ["d", "e"], "join": "join"},
+            {"id": "d", "type": "skill", "skill": "docx", "next": "join"},
+            {"id": "e", "type": "script", "next": "join",
+             "script": {"kind": "entry", "text": "run.py"}},
+            {"id": "join", "type": "end"}, {"id": "end", "type": "end"}]}
+        assert validate_workflow(ok) == []
+        bad = {"description": "x", "nodes": [
+            {"id": "a", "type": "bogus"},
+            {"id": "a", "type": "llm", "prompt": "x"},
+            {"id": "s", "type": "script", "script": {"kind": "nope", "text": ""}},
+            {"id": "x", "type": "exclusive", "transitions": [{"to": "missing"}]}]}
+        errs = validate_workflow(bad)
+        assert any("type 须为" in e for e in errs)
+        assert any("重复" in e for e in errs)
+        assert any("script.kind" in e for e in errs)
+        assert any("不存在的节点" in e for e in errs)
+
+    def test_validate_legacy_steps(self):
         from my_jarvis.workflow import validate_workflow
         ok = {"description": "x", "steps": [
             {"id": "a", "inline": {"type": "shell", "script_text": "ls", "risk": "readonly"}},
-            {"id": "b", "agent": "总结"},
-            {"id": "c", "confirm": "批准？"},
-            {"id": "d", "if": "{{steps.a.output}} == 1",
-             "then": [{"id": "d1", "inline": {"type": "shell", "script_text": "ls",
-                                              "risk": "readonly"}}]},
-            {"id": "e", "parallel": [{"id": "e1", "agent": "x"}]},
-            {"id": "f", "entry": "run.py"}]}
+            {"id": "b", "agent": "总结"}]}
         assert validate_workflow(ok) == []
-        bad = {"description": "x", "steps": [
-            {"id": "a", "use": "skill:foo"},
-            {"id": "a", "agent": "x", "confirm": "y"},
-            {}]}
-        errs = validate_workflow(bad)
-        assert any("须含 inline" in e for e in errs) and any("重复" in e for e in errs)
-        assert any("id 必填" in e for e in errs)
+        bad = {"description": "x", "steps": [{"id": "x", "use": "skill:foo"}]}
+        assert any("未知步骤动作" in e for e in validate_workflow(bad))
 
     def test_validate_on_schedule_cron(self):
         from my_jarvis.workflow import validate_workflow
@@ -247,7 +264,7 @@ class TestRunner:
         w = self._wf(monkeypatch, tmp_path, [
             {"id": "think", "agent": "说你好", "output": "msg"}])
         import my_jarvis.workflow.runner as runner_mod
-        async def fake_run_agent(text, script_tools=None, session=None):
+        async def fake_run_agent(text, script_tools=None, session=None, workspace=None):
             return "你好，agent"
         monkeypatch.setattr("my_jarvis.agent.core.run_agent", fake_run_agent)
         from my_jarvis.workflow import make_runner
@@ -349,7 +366,9 @@ class TestWorkflowAPI:
         assert c.post("/api/workflows", headers=h, json={
             "description": "坏", "steps": [{"id": "x", "use": "bogus"}]}).status_code == 400
         got = c.get(f"/api/workflows/{wid}", headers=h).json()
-        assert got["kind"] == "workflow" and len(got["steps"]) == 3
+        assert got["kind"] == "workflow"
+        task_nodes = [n for n in got["nodes"] if n["type"] in ("script", "human", "llm")]
+        assert len(task_nodes) == 3
         # dry：readonly 实跑，confirm/agent 跳过，入 runs 历史
         r = c.post(f"/api/workflows/{wid}/run", headers=h,
                    json={"params": {}, "mode": "dry"})
@@ -428,8 +447,9 @@ class TestCandidates:
         d = r.json()
         assert d["kind"] == "workflow"
         got = c.get(f"/api/workflows/{d['script_id']}", headers=h).json()
-        assert len(got["steps"]) == 2
-        assert got["steps"][0]["inline"]["script_text"] == "echo x"
+        scripts = [n for n in got["nodes"] if n["type"] == "script"]
+        assert len(scripts) == 2
+        assert scripts[0]["script"]["text"] == "echo x"
 
 
 class TestExecGuardedBackfill:

@@ -1,83 +1,64 @@
-/* workflows.js — 工作流管理：编排（技能引用/agent/条件/并行/闸门）+ 运行 + 运行历史 */
+/* workflows.js — 工作流：流程定义（节点+连线）编排、运行、历史 */
 "use strict";
 
-var ACTIVE_SKILLS=[];  // 工作流编辑器引用下拉用
+var WF_SKILLS=[];
 
 register("workflows",{title:"工作流",render:async function(el){
   el.innerHTML=
    '<div class="page-head"><h1>工作流</h1>'+
-   '<button class="btn primary" id="wf-new">新建工作流</button>'+
-   '<button class="btn" id="wf-from-session">从会话提炼</button>'+
-   '<div class="sub">多步骤编排：inline 命令（确定性，单条固化命令=单步工作流）· agent 步骤（LLM）· 条件分支 · 并行 · 人工闸门 · entry（legacy 文件）。每次运行入历史，可演练后转正。技能是方法论文档，不属于步骤。</div></div>'+
+   '<button class="btn primary" id="wf-new">新建流程</button>'+
+   '<div class="sub">流程式编排（JBPM 风格）：节点 = 脚本 / LLM 推理 / 技能 / 人工任务 / 排他网关 / 并行网关；连线决定流转。保存后可在对话中命中执行，或由定时任务触发。</div></div>'+
    '<div class="tabs" id="wf-tabs">'+
-   '<button data-f="all" class="on">全部</button><button data-f="active">已转正</button>'+
-   '<button data-f="candidate">候选</button><button data-f="disabled">已禁用</button></div>'+
-   '<div id="wf-list"></div><div id="wf-cand-list"></div>';
+   '<button data-f="all" class="on">全部</button><button data-f="active">已启用</button>'+
+   '<button data-f="candidate">草稿</button><button data-f="disabled">已禁用</button></div>'+
+   '<div id="wf-list"></div>';
 
-  ACTIVE_SKILLS=(await api("GET","/api/skills").catch(function(){return[]}))
-    .filter(function(s){return s.status==="active"});
+  WF_SKILLS=await api("GET","/api/skills").catch(function(){return[]});
   var filter="all";
   el.querySelectorAll("#wf-tabs button").forEach(function(b){
     b.onclick=function(){filter=b.dataset.f;
-      el.querySelectorAll("#wf-tabs button").forEach(function(x){x.classList.toggle("on",x===b)});
-      load();};
+      el.querySelectorAll("#wf-tabs button").forEach(function(x){x.classList.toggle("on",x===b)});load();};
   });
   el.querySelector("#wf-new").onclick=function(){openEditor(null)};
-  el.querySelector("#wf-from-session").onclick=async function(){
-    var sid=prompt("会话 id（对话页左上角可见）：");
-    if(!sid)return;
-    try{
-      var d=await api("POST","/api/candidates/from-session",{session_id:sid.trim()});
-      toast("已提炼候选（"+d.candidate.steps_json.length+" 步）");
-      filter="candidate";load();
-    }catch(e){toast(e.message,true)}
-  };
 
   async function load(){
     var wfs=await api("GET","/api/workflows").catch(function(){return[]});
-    var cands=await api("GET","/api/candidates?status=candidate").catch(function(){return[]});
     var rows=filter==="all"?wfs:wfs.filter(function(w){return w.status===filter});
-    el.querySelector("#wf-list").innerHTML=rows.length?rows.map(card).join(""):"<div class=empty>(无)</div>";
-    var flowCands=cands.filter(function(c){return (c.kind||"")==="workflow"||c.steps_json.length});
-    el.querySelector("#wf-cand-list").innerHTML=(filter==="all"||filter==="candidate")&&flowCands.length?
-      '<div class="panel"><h3>流程候选（对话沉淀，转正为工作流）</h3>'+flowCands.map(candCard).join("")+'</div>':"";
+    el.querySelector("#wf-list").innerHTML=rows.length?rows.map(card).join(""):
+      "<div class=empty>(无流程——点「新建流程」开始编排)</div>";
     bind();
   }
 
+  function nodeLabel(n){
+    var t=n.type||"?";
+    if(t==="script")return "脚本";
+    if(t==="llm")return "LLM";
+    if(t==="skill")return "技能:"+esc(n.skill||"?");
+    if(t==="human")return "人工";
+    if(t==="exclusive")return "排他网关";
+    if(t==="parallel")return "并行";
+    return t;
+  }
   function card(w){
-    var on=w.on||{};
+    var strip=(w.nodes||[]).filter(function(n){
+      return ["script","llm","skill","human","exclusive","parallel"].indexOf(n.type)>=0;
+    }).slice(0,8).map(function(n){
+      return "<span class='n'>"+esc(n.id)+"·"+nodeLabel(n)+"</span>";
+    }).join("<span class=arr>→</span>");
     return "<div class=item data-id='"+esc(w.id)+"'>"+
      "<b>"+esc(w.id)+"</b> <span class='badge "+esc(w.status)+"'>"+esc(w.status)+"</span>"+
-     " <span class=badge readonly>工作流·"+(w.steps||[]).length+"步</span> <span class=meta>"+esc(w.source)+"</span><br>"+
+     " <span class=meta>v"+(w.version||1)+" · "+(w.nodes||[]).length+" 节点 · 失败策略 "+
+     esc(w.on_failure)+((w.on||{}).schedule?" · 定时 "+esc(w.on.schedule):"")+"</span><br>"+
      esc(w.description)+
-     "<div class=meta>"+(w.steps||[]).map(stepBrief).join(" → ")+"</div>"+
-     (on.schedule?"<div class=meta>⏰ 触发: "+esc(on.schedule)+" · 推送 "+esc(on.entrance||"web")+"</div>":"")+
+     "<div class=flow-strip>"+(strip||"<span class=meta>(空流程)</span>")+"</div>"+
      "<div class=actions>"+
-     "<button class='btn sm' data-act=edit>编排/编辑</button>"+
+     "<button class='btn sm' data-act=edit>编排</button>"+
      "<button class='btn sm' data-act=run>运行</button>"+
-     "<button class='btn sm' data-act=history>运行历史</button>"+
-     (w.status!=="active"?"<button class='btn sm primary' data-act=promote>转正</button>":
+     "<button class='btn sm' data-act=history>历史</button>"+
+     (w.status!=="active"?"<button class='btn sm primary' data-act=promote>启用</button>":
        "<button class='btn sm danger' data-act=disable>禁用</button>")+
      (w.source==="user"?"<button class='btn sm danger' data-act=del>删除</button>":"")+
      "</div></div>";
-  }
-  function stepBrief(st){
-    if(st.entry)return "📄 "+esc(st.entry);
-    if(st.agent)return "🤖 "+esc((st.agent||"").slice(0,16));
-    if(st.confirm)return "🔒 确认";
-    if(st.if)return "⑂ "+esc((st.if||"").slice(0,14));
-    if(st.parallel)return "⇶ 并行×"+(st.parallel||[]).length;
-    if(st.inline)return "▸ "+esc((st.inline.script_text||"").slice(0,14));
-    return "?";
-  }
-  function candCard(c){
-    var steps=c.steps_json||[];
-    return "<div class=item><b>"+esc(c.description)+"</b> <span class=meta>· "+esc(c.origin_tool)+"</span>"+
-     (steps.length?"<pre class=test-out>"+esc(steps.map(function(st){
-        return "["+esc(st.kind)+"/"+esc(st.risk)+"] "+esc(st.script_text)}).join("\n"))+"</pre>":"")+
-     "<div class=actions><button class='btn sm primary' data-cid='"+esc(c.id)+"' data-cact=promote>转正为工作流</button>"+
-     "<button class='btn sm' data-cid='"+esc(c.id)+"' data-cact=edit>编排后转正</button>"+
-     "<button class='btn sm danger' data-cid='"+esc(c.id)+"' data-cact=del>丢弃</button></div></div>";
   }
 
   function bind(){
@@ -85,252 +66,291 @@ register("workflows",{title:"工作流",render:async function(el){
       b.onclick=async function(){
         var id=b.closest(".item").dataset.id,act=b.dataset.act;
         try{
-          if(act==="edit"){var w=await api("GET","/api/workflows/"+id);openEditor(w)}
-          else if(act==="run"){var w2=await api("GET","/api/workflows/"+id);openRun(w2)}
+          if(act==="edit"){openEditor(await api("GET","/api/workflows/"+id))}
+          else if(act==="run"){openRun(await api("GET","/api/workflows/"+id))}
           else if(act==="history"){openHistory(id)}
-          else if(act==="promote"){await api("POST","/api/scripts/"+id+"/status",{status:"active"});toast("已转正");load()}
-          else if(act==="disable"){await api("POST","/api/scripts/"+id+"/status",{status:"disabled"});toast("已禁用");load()}
-          else if(act==="del"){if(!confirm("删除工作流 "+id+"？"))return;
+          else if(act==="promote"){
+            await api("POST","/api/scripts/"+id+"/status",{status:"active"});toast("已启用");load()}
+          else if(act==="disable"){
+            await api("POST","/api/scripts/"+id+"/status",{status:"disabled"});toast("已禁用");load()}
+          else if(act==="del"){if(!confirm("删除流程 "+id+"？"))return;
             await api("DELETE","/api/workflows/"+id);toast("已删除");load()}
-        }catch(e){toast(e.message,true)}
-      };
-    });
-    el.querySelectorAll("[data-cact]").forEach(function(b){
-      b.onclick=async function(){
-        var cid=b.dataset.cid;
-        try{
-          if(b.dataset.cact==="promote"){var d=await api("POST","/api/candidates/"+cid+"/promote");
-            toast("已转正工作流: "+d.script_id);load()}
-          else if(b.dataset.cact==="del"){if(!confirm("丢弃该候选？"))return;
-            await api("DELETE","/api/candidates/"+cid);toast("已丢弃");load()}
-          else{
-            var c=(await api("GET","/api/candidates")).find(function(x){return x.id===cid});
-            openEditor({id:null,description:c.description,steps:(c.steps_json||[]).map(function(st,i){
-              return {id:(st.name||"step")+"-"+(i+1),inline:{type:st.kind,script_text:st.script_text,risk:st.risk}}
-            }),params:c.params_json||{},trigger_examples:[],on:{},on_failure:"abort"});
-          }
         }catch(e){toast(e.message,true)}
       };
     });
   }
 
-  /* ── 编辑器 ── */
+  /* ══ 编排器 ══ */
   function openEditor(w){
     var isNew=!w;
-    w=w||{id:null,description:"",steps:[],params:{},trigger_examples:[],on:{},on_failure:"abort",timeout:1800};
+    w=w||{id:null,description:"",trigger_examples:[],params:{},on_failure:"abort",
+      on:{},start:"start",status:"candidate",nodes:[]};
     var draft=JSON.parse(JSON.stringify(w));
-    var dw=document.createElement("div");dw.className="drawer";
-    dw.innerHTML="<div class=drawer-body>"+
-     "<div class=drawer-head><h2>"+(isNew?"新建工作流":"编排 · "+esc(w.id))+"</h2>"+
-     "<span class='badge "+esc(w.status||"candidate")+"'>"+esc(w.status||"candidate")+"</span>"+
-     "<button class='btn' id=dw-close>关闭</button><button class='btn primary' id=dw-save>保存</button></div>"+
-     "<label>用途描述</label><input type=text id=dw-desc value=\""+esc(w.description)+"\">"+
-     "<label>触发说法（每行一条）</label><textarea id=dw-trig rows=2>"+esc((w.trigger_examples||[]).join("\n"))+"</textarea>"+
-     "<div class=form-row><div><label>失败策略</label><select id=dw-onfail>"+
-     ["abort","continue","notify"].map(function(x){return "<option"+(w.on_failure===x?" selected":"")+">"+x+"</option>"}).join("")+
-     "</select></div><div><label>定时触发 cron（留空不触发）</label><input type=text id=dw-cron value=\""+esc((w.on||{}).schedule||"")+"\"></div>"+
-     "<div><label>触发推送入口</label><select id=dw-entrance><option>web</option><option>cli</option><option>wecom</option></select></div></div>"+
-     "<h3 style='font:600 13px var(--mono);color:var(--cyan);letter-spacing:.18em;margin:18px 0 8px'>全局参数（{{params.x}} / {{steps.y.output}} 注入）</h3>"+
-     "<div id=dw-params></div><button class='btn sm' id=dw-addparam>+ 参数</button>"+
-     "<h3 style='font:600 13px var(--mono);color:var(--cyan);letter-spacing:.18em;margin:18px 0 8px'>步骤</h3>"+
-     "<div id=dw-steps></div><button class='btn sm' id=dw-addstep>+ 步骤</button></div>";
-    document.body.appendChild(dw);
-    dw.querySelector("#dw-close").onclick=function(){dw.remove()};
-    if((w.on||{}).entrance)dw.querySelector("#dw-entrance").value=w.on.entrance;
+    if(!draft.nodes||!draft.nodes.length){
+      draft.nodes=[{id:"start",type:"start",next:"end"},{id:"end",type:"end"}];
+    }
+    var d=document.createElement("div");d.className="drawer";
+    d.innerHTML="<div class=drawer-body>"+
+     "<div class=drawer-head><h2>"+(isNew?"新建流程":"编排 · "+esc(w.id))+"</h2>"+
+     "<span class='badge "+esc(draft.status||"candidate")+"'>"+esc(draft.status||"candidate")+"</span>"+
+     "<button class=btn id=wz-close>关闭</button><button class='btn primary' id=wz-save>保存</button></div>"+
+     "<label>流程说明</label><input type=text id=wz-desc value=\""+esc(draft.description)+"\">"+
+     "<label>触发说法（每行一条，供对话命中）</label><textarea id=wz-trig rows=2>"+esc((draft.trigger_examples||[]).join("\n"))+"</textarea>"+
+     "<div class=form-row>"+
+     "<div><label>失败策略</label><select id=wz-onfail>"+
+     ["abort","continue","notify"].map(function(x){
+       return "<option "+(draft.on_failure===x?"selected":"")+">"+x+"</option>"}).join("")+"</select></div>"+
+     "<div><label>定时触发 cron（留空不触发）</label><input type=text id=wz-cron value=\""+esc((draft.on||{}).schedule||"")+"\"></div>"+
+     "<div><label>触发推送入口</label><select id=wz-entrance>"+
+     ["web","cli","wecom"].map(function(x){
+       return "<option "+(draft.on.entrance===x?"selected":"")+">"+x+"</option>"}).join("")+"</select></div></div>"+
+     "<h3 style='font:600 12.5px var(--mono);color:var(--accent);letter-spacing:.16em;margin:18px 0 8px'>全局参数</h3>"+
+     "<div id=wz-params></div><button class='btn sm' id=wz-addparam>+ 参数</button>"+
+     "<h3 style='font:600 12.5px var(--mono);color:var(--accent);letter-spacing:.16em;margin:18px 0 8px'>节点定义</h3>"+
+     "<div id=wz-nodes></div><button class='btn sm' id=wz-addnode>+ 节点</button>"+
+     "</div>";
+    document.body.appendChild(d);
+    d.querySelector("#wz-close").onclick=function(){d.remove()};
+    if((draft.on||{}).entrance)d.querySelector("#wz-entrance").value=draft.on.entrance;
+
+    var TYPES=["script","llm","skill","human","exclusive","parallel","start","end"];
+    function nodeIds(){return draft.nodes.map(function(n){return n.id})}
 
     function renderParams(){
-      var box=dw.querySelector("#dw-params");box.innerHTML="";
+      var box=d.querySelector("#wz-params");box.innerHTML="";
       Object.keys(draft.params||{}).forEach(function(k){
-        var p=draft.params[k];
+        var p=draft.params[k]||{};
         var row=document.createElement("div");row.className="param-row";
         row.innerHTML="<input data-pk value=\""+esc(k)+"\">"+
          "<select data-pt>"+["string","integer","number","boolean"].map(function(t){
-           return "<option"+(p.type===t?" selected":"")+">"+t+"</option>"}).join("")+"</select>"+
+           return "<option "+(p.type===t?"selected":"")+">"+t+"</option>"}).join("")+"</select>"+
          "<input data-pd value=\""+esc(p.default!=null?p.default:"")+"\" placeholder=默认值>"+
-         "<label style='margin:0;display:flex;align-items:center;gap:4px'><input type=checkbox data-pr "+(p.required?" checked":"")+" style=width:auto>必填</label>"+
+         "<label style='margin:0;display:flex;align-items:center;gap:4px'><input type=checkbox data-pr "+
+         (p.required?"checked":"")+" style=width:auto>必填</label>"+
          "<input data-pdesc value=\""+esc(p.description||"")+"\" placeholder=说明><button data-prm>×</button>";
         row.querySelector("[data-prm]").onclick=function(){delete draft.params[k];renderParams()};
         box.appendChild(row);
       });
     }
-    dw.querySelector("#dw-addparam").onclick=function(){
+    d.querySelector("#wz-addparam").onclick=function(){
       draft.params=draft.params||{};
-      draft.params["param_"+(Object.keys(draft.params).length+1)]={type:"string"};renderParams()};
-    renderParams();
+      draft.params["param_"+(Object.keys(draft.params).length+1)]={type:"string"};renderParams();};
 
-    function renderSteps(){
-      var box=dw.querySelector("#dw-steps");box.innerHTML="";
-      renderStepList(draft.steps,box,false);
+    function nextSelect(cur){
+      return "<select data-next>"+[""].concat(nodeIds()).map(function(x){
+        return "<option value='"+esc(x)+"' "+(cur===x?"selected":"")+">→ "+(x||"(无)")+"</option>";
+      }).join("")+"</select>";
     }
-    function renderStepList(steps,box,nested){
-      steps.forEach(function(st,i){
-        var c=document.createElement("div");c.className="step-card";
-        var type=st.agent?"agent":st.confirm?"confirm":st.if?"if":st.parallel?"parallel":st.entry?"entry":st.inline?"inline":"inline";
-        var html="<div class=step-head><span class=idx>"+(nested?"·":"#")+(i+1)+"</span>"+
-         "<select data-stype>"+["use","agent","confirm","if","parallel","inline"].map(function(t){
-           return "<option value='"+t+"'"+(t===type?" selected":"")+">"+t+"</option>"}).join("")+"</select>"+
-         "<input data-sid value=\""+esc(st.id||"")+"\" placeholder=步骤id>"+
-         "<button class='btn sm danger' data-sdel>删除</button></div><div class=step-body></div>";
+
+    function renderNodes(){
+      var box=d.querySelector("#wz-nodes");box.innerHTML="";
+      draft.nodes.forEach(function(n,i){
+        var c=document.createElement("div");c.className="node-card";
+        var isTask=["script","llm","skill","human"].indexOf(n.type)>=0;
+        var html="<div class=node-head><span class=idx>"+(i+1)+"</span>"+
+         "<input data-nid value=\""+esc(n.id)+"\" style='max-width:180px' placeholder=节点id>"+
+         "<select data-ntype>"+TYPES.map(function(t){
+           return "<option value='"+t+"' "+(n.type===t?"selected":"")+">"+
+             ({script:"脚本",llm:"LLM 推理",skill:"技能",human:"人工任务",
+               exclusive:"排他网关",parallel:"并行网关",start:"开始",end:"结束"})[t]+"</option>";
+         }).join("")+"</select>"+
+         "<div class=spacer></div><button class='btn sm danger' data-ndel>删除</button></div>";
+        // 类型专属字段
+        if(n.type==="script"){
+          var sc=n.script||{};
+          html+="<div class=node-grid>"+
+           "<select data-skind>"+["shell","applescript","jxa","browser"].map(function(k){
+             return "<option "+(sc.kind===k?"selected":"")+">"+k+"</option>"}).join("")+"</select>"+
+           "<select data-srisk>"+["readonly","write","destructive"].map(function(r){
+             return "<option "+(sc.risk===r?"selected":"")+">"+r+"</option>"}).join("")+"</select></div>"+
+           "<textarea data-stext rows=3 placeholder='脚本内容，可用 {{params.x}} / {{steps.节点id.output}}'>"+
+           esc(sc.text||"")+"</textarea>";
+        } else if(n.type==="llm"){
+          html+="<textarea data-prompt rows=3 placeholder='提示词，可用变量'>"+esc(n.prompt||"")+"</textarea>"+
+           "<input data-nout value=\""+esc(n.output||"")+"\" placeholder='输出变量名（可选）' style='margin-top:6px'>";
+        } else if(n.type==="skill"){
+          var opts=WF_SKILLS.map(function(s){
+            return "<option value='"+esc(s.name)+"' "+(n.skill===s.name?"selected":"")+">"+
+              esc(s.name)+" · "+esc(String(s.description).slice(0,24))+"</option>"}).join("");
+          html+="<select data-skill>"+(opts||"<option>(无可用技能)</option>")+"</select>"+
+           "<textarea data-stask rows=2 placeholder='交给技能执行的任务（可选，默认“按方法论完成”）' style='margin-top:6px'>"+
+           esc(n.task||"")+"</textarea>"+
+           "<input data-nout value=\""+esc(n.output||"")+"\" placeholder='输出变量名（可选）' style='margin-top:6px'>";
+        } else if(n.type==="human"){
+          html+="<input data-summary value=\""+esc(n.summary||"")+"\" placeholder='确认说明（发给用户）'>"+
+           "<input data-hto type=number value=\""+(n.timeout_min||10)+"\" placeholder='超时分钟' style='margin-top:6px'>";
+        } else if(n.type==="exclusive"){
+          html+="<div class=meta style='margin-top:6px'>条件分支（按序求值，默认分支兜底）</div>";
+          (n.transitions||[]).forEach(function(tr,j){
+            html+="<div class=node-grid><input data-when value=\""+esc(tr.when||"")+"\" placeholder='条件 如 {{params.n}} > 10'>"+
+             "<select data-to>"+nodeIds().map(function(x){
+               return "<option value='"+esc(x)+"' "+(tr.to===x?"selected":"")+">→ "+esc(x)+"</option>"}).join("")+"</select></div>"+
+             "<div class=meta><label style='display:inline'><input type=checkbox data-default "+
+             (tr.default?"checked":"")+" style=width:auto> 默认分支</label> "+
+             "<button class='btn sm danger' data-trdel='"+j+"'>删除分支</button></div>";
+          });
+          html+="<button class='btn sm' data-tr add style='margin-top:6px'>+ 分支</button>";
+        } else if(n.type==="parallel"){
+          html+="<div class=meta style='margin-top:6px'>并行分支起点（选中多个）</div>"+
+           "<select data-branches multiple size=4>"+nodeIds().map(function(x){
+             return "<option value='"+esc(x)+"' "+((n.branches||[]).indexOf(x)>=0?"selected":"")+">"+esc(x)+"</option>"
+           }).join("")+"</select>"+
+           "<div class=meta style='margin-top:6px'>汇合节点（各分支走到它时暂停并汇集）</div>"+
+           nextSelect(n.join);
+        } else if(n.type==="start"){
+          html+="<div class=meta style='margin-top:6px'>起始节点 → 第一跳</div>"+nextSelect(n.next);
+        } else if(n.type==="end"){
+          html+="<div class=meta style='margin-top:6px'>流程结束</div>";
+        }
+        if(isTask){
+          html+="<div class=meta style='margin-top:6px'>后继节点</div>"+nextSelect(n.next);
+        }
         c.innerHTML=html;
-        var body=c.querySelector(".step-body");
-        if(type==="agent"){
-          body.innerHTML="<textarea data-sagent rows=2 placeholder='提示词（可含 {{...}} 变量）'>"+esc(st.agent||"")+"</textarea>"+
-          "<input data-sout placeholder='产出变量名（可选）' value=\""+esc(st.output||"")+"\">";
-        }else if(type==="confirm"){
-          body.innerHTML="<input data-sconfirm placeholder='闸门说明（发给用户批准）' value=\""+esc(st.confirm||"")+"\">";
-        }else if(type==="if"){
-          body.innerHTML="<input data-sif placeholder='条件，如 {{steps.a.output}} < 15' value=\""+esc(st.if||"")+"\">"+
-          "<div class=meta style='margin:6px 0 2px'>then 步骤</div><div data-then></div><button class='btn sm' data-addthen>+ then 步骤</button>";
-        }else if(type==="parallel"){
-          body.innerHTML="<div class=meta style='margin:6px 0 2px'>并行分支</div><div data-par></div><button class='btn sm' data-addpar>+ 分支</button>";
-        }else if(type==="inline"){
-          body.innerHTML="<div class=step-grid><select data-itype>"+["shell","applescript","jxa","browser"].map(function(t){
-            return "<option"+((st.inline||{}).type===t?" selected":"")+">"+t+"</option>"}).join("")+"</select>"+
-          "<select data-irisk>"+["readonly","write","destructive"].map(function(r){
-            return "<option"+((st.inline||{}).risk===r?" selected":"")+">"+r+"</option>"}).join("")+"</select>"+
-          "<span class=meta style='align-self:center'>{{...}} 变量注入</span></div>"+
-          "<textarea data-iscript rows=3 placeholder='脚本文本'>"+esc((st.inline||{}).script_text||"")+"</textarea>";
-        }
-        // 子步骤（if/parallel，一层嵌套）
-        if(type==="if"){
-          st.then=st.then||[];
-          renderStepList(st.then,body.querySelector("[data-then]"),true);
-          body.querySelector("[data-addthen]").onclick=function(){st.then.push({id:"t"+st.then.length,agent:""});renderSteps()};
-        }
-        if(type==="parallel"){
-          st.parallel=st.parallel||[];
-          renderStepList(st.parallel,body.querySelector("[data-par]"),true);
-          body.querySelector("[data-addpar]").onclick=function(){st.parallel.push({id:"p"+st.parallel.length,agent:""});renderSteps()};
-        }
-        // 事件绑定
-        c.querySelector("[data-sdel]").onclick=function(){steps.splice(i,1);renderSteps()};
-        c.querySelector("[data-stype]").onchange=function(){
-          var nid=st.id||("s"+(i+1));
-          var fresh={id:nid};
-          if(this.value==="agent")fresh.agent="";
-          else if(this.value==="confirm")fresh.confirm="";
-          else if(this.value==="if")fresh={id:nid,if:"",then:[]};
-          else if(this.value==="parallel")fresh={id:nid,parallel:[]};
-          else if(this.value==="entry")fresh={id:nid,entry:"run.sh"};
-          else fresh={id:nid,inline:{type:"shell",script_text:"",risk:"readonly"}};
-          steps[i]=fresh;renderSteps()};
-        c.querySelector("[data-sid]").oninput=function(){st.id=this.value.trim()};
-        if(type==="agent"){
-          body.querySelector("[data-sagent]").oninput=function(){st.agent=this.value};
-          body.querySelector("[data-sout]").oninput=function(){st.output=this.value.trim()||undefined};
-        }else if(type==="confirm"){
-          body.querySelector("[data-sconfirm]").oninput=function(){st.confirm=this.value};
-        }else if(type==="if"){
-          body.querySelector("[data-sif]").oninput=function(){st.if=this.value};
-        }else if(type==="inline"){
-          body.querySelector("[data-itype]").onchange=function(){st.inline.type=this.value};
-          body.querySelector("[data-irisk]").onchange=function(){st.inline.risk=this.value};
-          body.querySelector("[data-iscript]").oninput=function(){st.inline.script_text=this.value};
+        // 绑定
+        c.querySelector("[data-ndel]").onclick=function(){draft.nodes.splice(i,1);renderNodes()};
+        c.querySelector("[data-nid]").oninput=function(){
+          var old=n.id;n.id=this.value.trim()||old;};
+        c.querySelector("[data-ntype]").onchange=function(){
+          var t=this.value;var fresh={id:n.id,type:t};
+          if(t==="script")fresh.script={kind:"shell",text:"",risk:"readonly"};
+          if(t==="llm")fresh.prompt="";
+          if(t==="skill")fresh.skill=(WF_SKILLS[0]||{}).name||"";
+          if(t==="human")fresh.summary="";
+          if(t==="exclusive")fresh.transitions=[{when:"",to:nodeIds()[0]||""},{default:true,to:nodeIds()[0]||""}];
+          if(t==="parallel")fresh.branches=[],fresh.join="end";
+          draft.nodes[i]=fresh;renderNodes();
+        };
+        var nx=c.querySelector("[data-next]");
+        if(nx)nx.onchange=function(){n.next=this.value};
+        if(n.type==="script"){
+          c.querySelector("[data-skind]").onchange=function(){n.script.kind=this.value};
+          c.querySelector("[data-srisk]").onchange=function(){n.script.risk=this.value};
+          c.querySelector("[data-stext]").oninput=function(){n.script.text=this.value};
+        } else if(n.type==="llm"){
+          c.querySelector("[data-prompt]").oninput=function(){n.prompt=this.value};
+          c.querySelector("[data-nout]").oninput=function(){n.output=this.value.trim()};
+        } else if(n.type==="skill"){
+          c.querySelector("[data-skill]").onchange=function(){n.skill=this.value};
+          c.querySelector("[data-stask]").oninput=function(){n.task=this.value};
+          c.querySelector("[data-nout]").oninput=function(){n.output=this.value.trim()};
+        } else if(n.type==="human"){
+          c.querySelector("[data-summary]").oninput=function(){n.summary=this.value};
+          c.querySelector("[data-hto]").oninput=function(){n.timeout_min=parseInt(this.value||10)};
+        } else if(n.type==="exclusive"){
+          var whens=c.querySelectorAll("[data-when]"),tos=c.querySelectorAll("[data-to]"),
+              defs=c.querySelectorAll("[data-default]");
+          whens.forEach(function(inp,j){inp.oninput=function(){n.transitions[j].when=this.value}});
+          tos.forEach(function(sel,j){sel.onchange=function(){n.transitions[j].to=this.value}});
+          defs.forEach(function(cb,j){cb.onchange=function(){
+            n.transitions.forEach(function(t,k){t.default=(k===j&&this.checked)}.bind(this))}});
+          var addBtn=c.querySelector("[data-tr]");
+          if(addBtn)addBtn.onclick=function(){
+            n.transitions=n.transitions||[];
+            n.transitions.push({when:"",to:nodeIds()[0]||""});renderNodes()};
+          c.querySelectorAll("[data-trdel]").forEach(function(b){
+            b.onclick=function(){n.transitions.splice(parseInt(b.dataset.trdel),1);renderNodes()}});
+        } else if(n.type==="parallel"){
+          var sel=c.querySelector("[data-branches]");
+          sel.onchange=function(){
+            n.branches=Array.from(this.selectedOptions).map(function(o){return o.value})};
         }
         box.appendChild(c);
       });
     }
-    dw.querySelector("#dw-addstep").onclick=function(){
-      draft.steps.push({id:"s"+(draft.steps.length+1),agent:""});renderSteps()};
-    renderSteps();
+    d.querySelector("#wz-addnode").onclick=function(){
+      var n=0;while(nodeIds().indexOf("node-"+(++n))>=0){}
+      draft.nodes.push({id:"node-"+n,type:"script",
+        script:{kind:"shell",text:"",risk:"readonly"},next:"end"});renderNodes();};
+    renderParams();renderNodes();
 
-    dw.querySelector("#dw-save").onclick=async function(){
-      // 参数收集
+    d.querySelector("#wz-save").onclick=async function(){
       var params={};
-      dw.querySelectorAll("#dw-params .param-row").forEach(function(row){
-        var k=row.querySelector("[data-pk]").value.trim();
-        if(!k)return;
+      d.querySelectorAll("#wz-params .param-row").forEach(function(row){
+        var k=row.querySelector("[data-pk]").value.trim();if(!k)return;
         params[k]={type:row.querySelector("[data-pt]").value,
           default:row.querySelector("[data-pd]").value||undefined,
           required:row.querySelector("[data-pr]").checked,
           description:row.querySelector("[data-pdesc]").value};
       });
       var on={};
-      if(dw.querySelector("#dw-cron").value.trim())on={schedule:dw.querySelector("#dw-cron").value.trim(),
-        entrance:dw.querySelector("#dw-entrance").value};
-      // 清理子步骤里的临时空值（agent 空提示词会被校验拒绝）
-      function clean(steps){return steps.filter(function(st){return st&&(st.use||st.agent||st.confirm||st.if||st.parallel||st.inline)}).map(function(st){
-        if(st.if){st.then=clean(st.then||[]);st.else=clean(st.else||[])}
-        if(st.parallel)st.parallel=clean(st.parallel);
-        return st})}
-      var body={description:dw.querySelector("#dw-desc").value.trim(),
-        trigger_examples:dw.querySelector("#dw-trig").value.split("\n").map(function(x){return x.trim()}).filter(Boolean),
-        params:params,steps:clean(draft.steps),on:on,
-        on_failure:dw.querySelector("#dw-onfail").value};
+      var cron=d.querySelector("#wz-cron").value.trim();
+      if(cron)on={schedule:cron,entrance:d.querySelector("#wz-entrance").value};
+      var body={description:d.querySelector("#wz-desc").value.trim(),
+        trigger_examples:d.querySelector("#wz-trig").value.split("\n").map(function(x){return x.trim()}).filter(Boolean),
+        params:params,nodes:draft.nodes,
+        start:(draft.nodes.find(function(n){return n.type==="start"})||{}).id||"start",
+        on:on,on_failure:d.querySelector("#wz-onfail").value};
       try{
-        if(isNew){var d=await api("POST","/api/workflows",body);toast("已创建候选工作流: "+d.id)}
+        if(isNew){var r=await api("POST","/api/workflows",body);toast("已创建流程: "+r.id)}
         else{await api("PUT","/api/workflows/"+w.id,body);toast("已保存（版本+1）")}
-        dw.remove();load();
+        d.remove();load();
       }catch(e){toast(e.message,true)}
     };
   }
 
-  /* ── 运行 ── */
+  /* 运行 */
   function openRun(w){
-    var dw=document.createElement("div");dw.className="drawer";
-    dw.innerHTML="<div class=drawer-body>"+
-     "<div class=drawer-head><h2>运行 · "+esc(w.id)+"</h2><span class='badge "+esc(w.status)+"'>"+esc(w.status)+"</span>"+
-     "<button class='btn' id=rw-close>关闭</button></div>"+
+    var d=document.createElement("div");d.className="drawer";
+    d.innerHTML="<div class=drawer-body>"+
+     "<div class=drawer-head><h2>运行 · "+esc(w.id)+"</h2><span class='badge "+esc(w.status)+"'>"+
+     esc(w.status)+"</span><button class=btn id=wr-close>关闭</button></div>"+
      (Object.keys(w.params||{}).length?Object.keys(w.params).map(function(k){
        var p=w.params[k];
        return "<label>"+esc(k)+(p.description?" · "+esc(p.description):"")+"</label>"+
-         "<input type=text data-pk='"+esc(k)+"' value=\""+esc(p.default!=null?p.default:"")+"\">"}).join(""):"")+
-     "<div style='margin:14px 0'><button class='btn primary' id=rw-dry>演练运行</button> "+
-     (w.status==="active"?"<button class='btn danger' id=rw-full>全量运行</button>":"")+
-     " <span id=rw-state class=meta></span></div><div class=test-out id=rw-out></div></div>";
-    document.body.appendChild(dw);
-    dw.querySelector("#rw-close").onclick=function(){dw.remove()};
+         "<input type=text data-pk='"+esc(k)+"' value=\""+esc(p.default!=null?p.default:"")+"\">";
+     }).join(""):"")+
+     "<div style='margin:14px 0'><button class='btn primary' id=wr-dry>演练（只读）</button> "+
+     (w.status==="active"?"<button class='btn danger' id=wr-full>全量运行</button>":"")+
+     " <span id=wr-state class=meta></span></div><div class=test-out id=wr-out></div></div>";
+    document.body.appendChild(d);
+    d.querySelector("#wr-close").onclick=function(){d.remove()};
     async function run(mode){
       var params={};
-      dw.querySelectorAll("[data-pk]").forEach(function(i){params[i.dataset.pk]=i.value});
-      dw.querySelector("#rw-out").textContent="运行中…";
+      d.querySelectorAll("[data-pk]").forEach(function(i){params[i.dataset.pk]=i.value});
+      d.querySelector("#wr-out").textContent="运行中…";
       try{
-        var d=await api("POST","/api/workflows/"+w.id+"/run",{params:params,mode:mode});
-        if(d.error){dw.querySelector("#rw-out").textContent=d.error;return}
-        dw.querySelector("#rw-state").textContent="run "+d.run_id+" · "+d.status;
-        dw.querySelector("#rw-out").innerHTML=(d.steps||[]).map(function(st){
+        var rec=await api("POST","/api/workflows/"+w.id+"/run",{params:params,mode:mode});
+        if(rec.error){d.querySelector("#wr-out").textContent=rec.error;return}
+        d.querySelector("#wr-state").textContent="run "+rec.run_id+" · "+rec.status;
+        d.querySelector("#wr-out").innerHTML=(rec.steps||[]).map(function(st){
           var cls=st.status==="ok"?"ok":(st.status==="failed"?"fail":"skip");
-          return "<div class='"+cls+"'>◆ "+esc(st.id)+" "+({ok:"✔",failed:"✘",skipped:"⏭"}[st.status]||"?")+
-            (st.branch?"（分支 "+esc(st.branch)+"）":"")+"\n"+esc((st.output||"").slice(0,400))+"</div>";
+          var icon={ok:"✔",failed:"✘",skipped:"⏭"}[st.status]||"?";
+          return "<div class='"+cls+"'>◆ "+esc(st.id)+" ["+esc(st.type||"")+"] "+icon+"\n"+
+            esc(String(st.output||"").slice(0,400))+"</div>";
         }).join("\n");
-      }catch(e){dw.querySelector("#rw-out").textContent="错误: "+e.message}
+      }catch(e){d.querySelector("#wr-out").textContent="错误: "+e.message}
     }
-    dw.querySelector("#rw-dry").onclick=function(){run("dry")};
-    var f=dw.querySelector("#rw-full");if(f)f.onclick=function(){if(confirm("全量运行将真实执行全部步骤，继续？"))run("full")};
+    d.querySelector("#wr-dry").onclick=function(){run("dry")};
+    var f=d.querySelector("#wr-full");
+    if(f)f.onclick=function(){if(confirm("全量运行将真实执行全部节点，继续？"))run("full")};
   }
 
-  /* ── 运行历史 ── */
+  /* 历史 */
   async function openHistory(id){
-    var dw=document.createElement("div");dw.className="drawer";
-    dw.innerHTML="<div class=drawer-body>"+
-     "<div class=drawer-head><h2>运行历史 · "+esc(id)+"</h2><button class='btn' id=hw-close>关闭</button></div>"+
-     "<div id=hw-list>加载中…</div></div>";
-    document.body.appendChild(dw);
-    dw.querySelector("#hw-close").onclick=function(){dw.remove()};
+    var d=document.createElement("div");d.className="drawer";
+    d.innerHTML="<div class=drawer-body><div class=drawer-head><h2>运行历史 · "+esc(id)+"</h2>"+
+      "<button class=btn id=wh-close>关闭</button></div><div id=wh-list>加载中…</div></div>";
+    document.body.appendChild(d);
+    d.querySelector("#wh-close").onclick=function(){d.remove()};
     var runs=await api("GET","/api/workflows/"+id+"/runs?limit=30").catch(function(){return[]});
-    dw.querySelector("#hw-list").innerHTML=runs.length?
-     "<table><tr><th>run</th><th>状态</th><th>模式</th><th>开始</th><th>耗时</th><th></th></tr>"+
+    d.querySelector("#wh-list").innerHTML=runs.length?
+     "<table><tr><th>run</th><th>状态</th><th>模式</th><th>触发</th><th>开始</th><th>耗时</th><th></th></tr>"+
      runs.map(function(r){
        var cls=r.status==="succeeded"?"active":(r.status==="failed"?"destructive":"candidate");
-       var dur=r.finished_at&&r.started_at?
-         Math.round((new Date(r.finished_at)-new Date(r.started_at))/1000)+"s":"—";
-       return "<tr><td class=mono>"+esc(r.run_id)+"</td>"+
-        "<td><span class='badge "+cls+"'>"+esc(r.status)+"</span></td>"+
-        "<td class=mono>"+esc(r.mode)+"</td><td class=mono>"+esc((r.started_at||"").slice(5,19))+"</td>"+
-        "<td class=mono>"+dur+"</td>"+
-        "<td><button class='btn sm' data-run='"+esc(r.run_id)+"'>详情</button></td></tr>"}).join("")+"</table>"
-     :"<div class=empty>(还没有运行记录)</div>";
-    dw.querySelectorAll("[data-run]").forEach(function(b){
+       var dur=r.finished_at&&r.started_at?Math.round((new Date(r.finished_at)-new Date(r.started_at))/1000)+"s":"—";
+       return "<tr><td class=mono>"+esc(r.run_id)+"</td><td><span class='badge "+cls+"'>"+esc(r.status)+
+         "</span></td><td class=mono>"+esc(r.mode)+"</td><td class=mono>"+esc(r.trigger||"")+
+         "</td><td class=mono>"+esc(fmtTime(r.started_at).slice(5))+"</td><td class=mono>"+dur+
+         "</td><td><button class='btn sm' data-run='"+esc(r.run_id)+"'>详情</button></td></tr>";
+     }).join("")+"</table>":"<div class=empty>(无运行记录)</div>";
+    d.querySelectorAll("[data-run]").forEach(function(b){
       b.onclick=async function(){
-        var d=await api("GET","/api/runs/"+b.dataset.run);
-        dw.querySelector("#hw-list").innerHTML=
-         "<button class='btn sm' id=hw-back>‹ 返回列表</button>"+
-         "<div class=test-out>"+(d.steps_json||[]).map(function(st){
-           var cls=st.status==="ok"?"ok":(st.status==="failed"?"fail":"skip");
-           return "<div class='"+cls+"'>◆ "+esc(st.id)+" "+({ok:"✔",failed:"✘",skipped:"⏭"}[st.status]||"?")+
-             "\n"+esc((st.output||"").slice(0,500))+"</div>"}).join("\n")+
-         (d.error?"\n<div class=fail>中止: "+esc(d.error)+"</div>":"")+"</div>";
-        dw.querySelector("#hw-back").onclick=function(){openHistory(id);dw.remove()};
+        var det=await api("GET","/api/runs/"+b.dataset.run);
+        d.querySelector("#wh-list").innerHTML="<div class=test-out>"+(det.steps_json||[]).map(function(st){
+          var cls=st.status==="ok"?"ok":(st.status==="failed"?"fail":"skip");
+          return "<div class='"+cls+"'>◆ "+esc(st.id)+" "+esc(st.type||"")+"\n"+
+            esc(String(st.output||"").slice(0,500))+"</div>";
+        }).join("\n")+(det.error?"\n<div class=fail>中止: "+esc(det.error)+"</div>":"")+"</div>";
       };
     });
   }
