@@ -1,0 +1,293 @@
+"""技能市场：多源（builtin / git / local）浏览、安装、更新。
+
+源配置在 jarvis.yaml skill_market.sources；安装 = 拷贝到用户技能目录
+（用户目录同名优先，加载器已保证）；git 源缓存在 ~/.my-jarvis/market/<name>/。
+"""
+from __future__ import annotations
+import logging
+import shutil
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+from my_jarvis.skills.registry import SkillDoc, load_skills, write_skill_doc
+
+log = logging.getLogger("jarvis.market")
+
+SOURCE_TYPES = ("builtin", "git", "local")
+MARKET_CACHE = None  # 延迟初始化（JARVIS_HOME）
+
+
+def _market_cache() -> Path:
+    global MARKET_CACHE
+    if MARKET_CACHE is None:
+        import my_jarvis.gateway.paths as paths
+        MARKET_CACHE = paths.DATA_DIR / "market"
+    return MARKET_CACHE
+
+
+def _cfg() -> dict:
+    from my_jarvis.gateway.app import CFG  # 避免循环：运行期读取
+    return CFG.get("skill_market") or {}
+
+
+def market_sources() -> list[dict]:
+    """配置源 + 恒定的 builtin 源（去重）。"""
+    out = [{"name": "builtin", "type": "builtin", "enabled": True,
+            "detail": "随包分发的示例技能"}]
+    seen = {"builtin"}
+    for s in _cfg().get("sources") or []:
+        if not isinstance(s, dict) or s.get("type") not in SOURCE_TYPES or s.get("name") in seen:
+            continue
+        seen.add(s.get("name"))
+        out.append({**s, "enabled": bool(s.get("enabled", True))})
+    return out
+
+
+def _source_dir(src: dict) -> Path | None:
+    """源对应的本地目录（builtin=包内；local=配置路径；git=缓存目录）。"""
+    t, name = src.get("type"), src.get("name")
+    if t == "builtin":
+        return Path(__file__).parent.parent.parent / "skills"
+    if t == "local":
+        p = Path(str(src.get("path", ""))).expanduser()
+        return p if p.is_dir() else None
+    if t == "git":
+        d = _market_cache() / name
+        return d if d.is_dir() else None
+    return None
+
+
+async def refresh_source(source_name: str) -> dict:
+    """刷新 git 源（首次克隆 / 之后 pull）。返回 {ok, detail}。"""
+    src = next((s for s in market_sources() if s["name"] == source_name), None)
+    if src is None:
+        return {"ok": False, "detail": f"源 {source_name} 不存在"}
+    if src["type"] != "git":
+        return {"ok": False, "detail": f"源 {source_name} 是 {src['type']} 类型，无需刷新"}
+    url = src.get("url")
+    if not url:
+        return {"ok": False, "detail": "git 源缺少 url"}
+    cache = _market_cache() / source_name
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    if cache.exists():
+        cmd = ["git", "-C", str(cache), "pull", "--ff-only"]
+    else:
+        cmd = ["git", "clone", "--depth", "1", str(url), str(cache)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "detail": "git 操作超时（300s）"}
+    if r.returncode != 0:
+        return {"ok": False, "detail": (r.stderr or r.stdout or "git 失败")[:300]}
+    n = len(scan_dir(cache))
+    log.info("market source %s refreshed: %d skills", source_name, n)
+    return {"ok": True, "detail": f"已同步，{n} 个技能"}
+
+
+def _refetch(s: SkillDoc) -> SkillDoc:
+    """重读磁盘（附件拷贝后刷新 files 快照）。"""
+    from my_jarvis.skills.registry import get_skill
+    return get_skill(s.name) or s
+
+
+def scan_dir(d: Path) -> list[SkillDoc]:
+    """扫描市场目录下的技能包：rglob SKILL.md（浅层优先，支持 skills/<name>/SKILL.md
+    等嵌套布局；跳过 .git；深度 ≤4 层防误扫）。"""
+    from my_jarvis.skills.registry import _skill_from_dir
+    out, seen = [], set()
+    if not d or not d.exists():
+        return out
+    for md in sorted(d.rglob("SKILL.md"), key=lambda m: len(m.parts)):
+        rel = md.relative_to(d)
+        if len(rel.parts) > 4 or any(part == ".git" for part in rel.parts[:-1]):
+            continue
+        s = _skill_from_dir(md.parent)
+        if s and s.name not in seen:
+            seen.add(s.name)
+            out.append(s)
+    return out
+
+
+@dataclass
+class MarketEntry:
+    skill: SkillDoc
+    source: dict
+    installed: bool
+    updatable: bool = False
+
+
+def scan_market() -> list[MarketEntry]:
+    """全源扫描（git 源仅读缓存，不主动联网）。"""
+    user = {s.name for s in load_skills()}
+    entries = []
+    for src in market_sources():
+        if not src.get("enabled", True):
+            continue
+        d = _source_dir(src)
+        for s in scan_dir(d):
+            entries.append(MarketEntry(
+                skill=s, source={"name": src["name"], "type": src["type"]},
+                installed=s.name in user))
+    # 用户目录已装的优先展示 installed 标记
+    return entries
+
+
+def install_from_market(name: str, source_name: str, force: bool = False) -> SkillDoc:
+    """安装：市场源目录 → 用户技能目录（frontmatter 记录来源，更新溯源用）。"""
+    src = next((s for s in market_sources() if s["name"] == source_name), None)
+    if src is None:
+        raise ValueError(f"源 {source_name} 不存在")
+    d = _source_dir(src)
+    market_skill = next((s for s in scan_dir(d) if s.name == name), None)
+    if market_skill is None:
+        raise ValueError(f"市场源 {source_name} 中没有技能 {name}")
+    existing = next((s for s in load_skills() if s.name == name), None)
+    if existing and not force:
+        import my_jarvis.gateway.paths as paths
+        if existing.root.parent == paths.SKILLS_DIR:
+            raise ValueError(f"技能 {name} 已安装（用户目录），如需覆盖请用更新/force")
+
+    data = {"name": name, "description": market_skill.description,
+            "triggers": market_skill.triggers, "status": "active",
+            "body": market_skill.body}
+    s = write_skill_doc(name, data)
+    # 拷贝 bundle 附件（保留完整技能包）
+    for f in market_skill.files:
+        src_f = market_skill.root / f
+        dst = s.root / f
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_f, dst)
+    s = _refetch(s)
+    # frontmatter 记市场来源
+    from my_jarvis.skills.registry import render_skill_md
+    (s.root / "SKILL.md").write_text(render_skill_md(
+        {"name": name, "description": market_skill.description,
+         "triggers": market_skill.triggers, "status": "active",
+         "market_source": source_name}, market_skill.body))
+    log.info("skill %s installed from market:%s", name, source_name)
+    return s
+
+
+def update_installed(name: str) -> SkillDoc:
+    """更新：按 frontmatter market_source 溯源重装。"""
+    from my_jarvis.skills.registry import get_skill, parse_skill_md
+    s = get_skill(name)
+    if s is None:
+        raise ValueError(f"技能 {name} 不存在")
+    text = (s.root / "SKILL.md").read_text()
+    fm, _ = parse_skill_md(text)
+    origin = fm.get("market_source")
+    if not origin:
+        raise ValueError(f"技能 {name} 非市场安装，无来源可更新")
+    return install_from_market(name, str(origin), force=True)
+
+
+def uninstall(name: str) -> bool:
+    """卸载：删除用户目录技能包。"""
+    from my_jarvis.skills.registry import delete_skill_doc
+    return delete_skill_doc(name)
+
+
+# ── 自定义上传（zip 技能包）──
+
+MAX_ZIP_SIZE = 20 * 1024 * 1024   # 解压总量上限 20MB
+MAX_ZIP_FILES = 100
+
+
+def _safe_extract(zip_path: Path, dest: Path) -> list[str]:
+    """安全解压：拒绝绝对路径/../、symlink 条目、超限文件数与总量。"""
+    import zipfile
+    total = 0
+    names = []
+    with zipfile.ZipFile(zip_path) as z:
+        infos = [i for i in z.infolist() if not i.is_dir()]
+        if len(infos) > MAX_ZIP_FILES:
+            raise ValueError(f"zip 内文件过多（>{MAX_ZIP_FILES}）")
+        for i in infos:
+            n = i.filename
+            if n.startswith("/") or ".." in Path(n).parts or n.startswith("~"):
+                raise ValueError(f"非法路径条目: {n}")
+            # symlink 检测（unix 模式位）
+            mode = (i.external_attr >> 16) & 0o170000
+            if mode == 0o120000:
+                raise ValueError(f"拒绝符号链接条目: {n}")
+            total += i.file_size
+            if total > MAX_ZIP_SIZE:
+                raise ValueError(f"解压总量超限（>{MAX_ZIP_SIZE // 1024 // 1024}MB）")
+            names.append(n)
+        z.extractall(dest)
+    return names
+
+
+def install_from_zip(zip_path: Path, force: bool = False) -> SkillDoc:
+    """安装 zip 技能包：根（或唯一顶层目录）须含 SKILL.md。"""
+    import tempfile
+    from my_jarvis.skills.registry import validate_skill_doc, write_skill_doc, parse_skill_md
+    import my_jarvis.gateway.paths as paths
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _safe_extract(zip_path, root)
+        # 定位 SKILL.md：根目录或唯一顶层目录
+        candidates = [root] if (root / "SKILL.md").exists() else \
+            [d for d in root.iterdir() if d.is_dir() and (d / "SKILL.md").exists()]
+        if len(candidates) != 1:
+            raise ValueError("zip 根目录（或唯一顶层目录）必须恰好包含一个 SKILL.md")
+        skill_dir = candidates[0]
+        fm, body = parse_skill_md((skill_dir / "SKILL.md").read_text())
+        name = str(fm.get("name") or skill_dir.name)
+        data = {"name": name, "description": str(fm.get("description", "")),
+                "triggers": [str(t) for t in (fm.get("triggers") or [])],
+                "status": str(fm.get("status", "active")),
+                "body": body}
+        errs = validate_skill_doc(data)
+        if errs:
+            raise ValueError("; ".join(errs))
+        s = write_skill_doc(name, data)
+        # 拷贝 bundle 附件
+        for f in sorted(skill_dir.rglob("*")):
+            if f.is_file() and f.name != "SKILL.md":
+                rel = f.relative_to(skill_dir)
+                dst = s.root / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, dst)
+        s = _refetch(s)
+        log.info("skill %s installed from zip upload", name)
+        return s
+
+
+def add_bundle_file(name: str, rel_path: str, content: bytes) -> str:
+    """向技能包添加/替换附件文件（防穿越）。"""
+    from my_jarvis.skills.registry import get_skill
+    import my_jarvis.gateway.paths as paths
+    s = get_skill(name)
+    if s is None:
+        raise ValueError(f"技能 {name} 不存在")
+    if s.root.parent != paths.SKILLS_DIR:
+        raise ValueError("仅用户目录技能可添加附件（内置请先安装副本）")
+    p = Path(rel_path)
+    if p.is_absolute() or ".." in p.parts or not p.name:
+        raise ValueError("非法附件路径")
+    if len(content) > MAX_ZIP_SIZE:
+        raise ValueError("附件过大")
+    dst = s.root / p
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_bytes(content)
+    return str(p)
+
+
+def remove_bundle_file(name: str, rel_path: str) -> bool:
+    """删除技能包附件（防穿越，不可删 SKILL.md）。"""
+    from my_jarvis.skills.registry import get_skill
+    s = get_skill(name)
+    if s is None:
+        raise ValueError(f"技能 {name} 不存在")
+    p = Path(rel_path)
+    if p.is_absolute() or ".." in p.parts or p.name == "SKILL.md" or len(p.parts) == 0:
+        raise ValueError("非法附件路径")
+    f = s.root / p
+    if f.exists() and f.is_file():
+        f.unlink()
+        return True
+    return False

@@ -57,10 +57,19 @@ export OPENAI_API_KEY=...        # 可选：也可稍后在 Web 配置页把 key
 | 形态 | `SKILL.md`（frontmatter: name/description/triggers/status + markdown 正文 + 可选附件） | `manifest.yaml` steps |
 | 执行 | agent 对话中 `use_skill` 按需加载指引 → 用常规工具照做（**灵活适应情境**，权限引擎全程管控） | runner 顺序/并行/分支执行（**精确重放**，转正后免确认） |
 | 适用 | 教做法：整理下载的正确姿势、写周报的步骤 | 固化流程：每日巡检、单条固化命令 |
-| 管理 | 管理台技能页（markdown 编辑器）/ `jarvis skills list` | 管理台工作流页（编排/运行/历史）/ `jarvis workflows list` |
+| 管理 | 管理台技能页（markdown 编辑器 + **技能市场** + zip 上传 + 附件管理）/ `jarvis skills list` · `jarvis market list/install/refresh` | 管理台工作流页（编排/运行/历史）/ `jarvis workflows list` |
 
 工作流步骤类型：`inline`（内联命令，单条固化命令=单步工作流）· `agent`（LLM，带权限上下文）· `confirm`（人工闸门）· `if`（条件分支）· `parallel`（并行）· `entry`（legacy 单文件）；数据流 `{{params.x}}`/`{{steps.y.output}}`；失败策略 abort/continue/notify；**每次运行入历史**；`on.schedule` 触发器内聚。
 v2.0 的 exec 单动作与 v1.1 单脚本在加载期自动合成为单步 inline 工作流。
+
+### 技能市场与技能包
+
+技能是**完整方法论包**：`SKILL.md`（frontmatter + 正文）+ 附件（`scripts/` 可执行辅助脚本、`references/` 参考资料，正文可引用，agent 可 cat）。
+
+- **市场源**（配置页/`jarvis.yaml skill_market.sources` 可管理）：`builtin`（随包示例）；`git`（技能仓库，浅克隆缓存到 `~/.my-jarvis/market/<name>/`，点「刷新」同步）；`local`（本地目录直读）。默认内置 anthropic-skills（官方技能仓库：docx/pdf/xlsx 等 21 个）与 superpowers 两个公共市场，可增删自定义
+- **市场操作**：技能页「技能市场」面板浏览（含已装标记）→ 安装/更新（frontmatter 记录来源可溯源）/ 卸载；市场扫描支持 `skills/<name>/SKILL.md` 嵌套布局
+- **自定义上传**：技能页「上传技能包 (zip)」——zip 根（或唯一顶层目录）须含 SKILL.md，附件随包入库；解包带安全校验（拒路径穿越/symlink/超限）
+- **附件管理**：技能编辑器内上传/删除附件文件（防越界）
 
 **三条训练路径：**
 

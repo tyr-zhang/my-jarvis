@@ -34,6 +34,18 @@ wecom:
   agent_id: ""
   allowed_userids: []        # 绑定用户，其他用户消息忽略
 
+# 技能市场（SKILL.md 方法论包多源分发）：builtin 随包示例；git 源克隆到
+# ~/.my-jarvis/market/<name>/（管理台「技能」页浏览/安装/更新）；local 直读本地目录。
+# zip 技能包可在技能页直接上传安装。
+skill_market:
+  sources:
+    - { name: builtin, type: builtin }
+    # 公共技能仓库（联网刷新后安装；按需增删自己的市场）：
+    - { name: anthropic-skills, type: git, url: "https://github.com/anthropics/skills" }
+    - { name: superpowers, type: git, url: "https://github.com/obra/superpowers" }
+    # 本地市场示例：
+    # - { name: my-market, type: local, path: "~/.my-jarvis/market-src" }
+
 session:
   idle_timeout_min: 30
   retention_days: 30

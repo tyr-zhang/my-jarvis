@@ -143,6 +143,14 @@ register("config",{title:"配置",render:async function(el){
    '<div class="panel"><h3>权限规则（permissions.yaml 全文）</h3>'+
      '<textarea id=cf-perm rows=16>'+esc(perm.yaml||"")+'</textarea>'+
      '<div style="margin-top:12px"><button class="btn primary" id=cf-perm-save>校验并保存（即时热重载）</button></div></div>'+
+   '<div class="panel"><h3>技能市场</h3>'+
+     '<div id=cf-market>加载中…</div>'+
+     '<div class=form-row style="margin-top:10px">'+
+     '<div><label>源名</label><input type=text id=cf-mk-name placeholder=my-market></div>'+
+     '<div><label>类型</label><select id=cf-mk-type><option>git</option><option>local</option></select></div>'+
+     '<div style="grid-column:span 2"><label>URL / 本地路径</label><input type=text id=cf-mk-url placeholder="https://github.com/user/skills 或 ~/market-src"></div></div>'+
+     '<button class="btn primary" id=cf-mk-add style="margin-top:12px">添加市场源</button>'+
+     '<div class=meta style="margin-top:8px">git 源在「技能」页刷新同步后即可浏览安装；builtin 源不可删。</div></div>'+
    '<div class="panel"><h3>本地凭据</h3>'+
      '<label>API token（REST/WS 鉴权，0600 文件）</label><code id=cf-token>•••••</code> '+
      '<button class="btn sm" id=cf-token-show>显示</button>'+
@@ -187,6 +195,44 @@ register("config",{title:"配置",render:async function(el){
     try{await api("PUT","/api/permissions",{yaml_text:el.querySelector("#cf-perm").value});
       toast("权限已保存并热重载")}catch(e){toast(e.message,true)}
   };
+  // 技能市场源管理
+  async function renderMarket(){
+    var m=(cfg.skill_market||{}).sources||[];
+    var rows=m.map(function(x,i){
+      return "<div class=item style='padding:8px 14px'><b>"+esc(x.name)+"</b> <span class=badge readonly>"+esc(x.type)+"</span>"+
+        (x.url?" <span class=meta>"+esc(String(x.url).slice(0,60))+"</span>":"")+
+        (x.path?" <span class=meta>"+esc(x.path)+"</span>":"")+
+        " <button class='btn sm danger' data-mdel='"+i+"'>移除</button></div>";
+    }).join("")||"<div class=empty>(仅 builtin)</div>";
+    el.querySelector("#cf-market").innerHTML=rows;
+    el.querySelectorAll("[data-mdel]").forEach(function(b){
+      b.onclick=async function(){
+        var cur=((await api("GET","/api/config")).skill_market||{}).sources||[];
+        cur.splice(parseInt(b.dataset.mdel),1);
+        await api("PUT","/api/config",{skill_market:{sources:cur}});
+        await api("POST","/api/reload");
+        cfg.skill_market={sources:cur};renderMarket();toast("已移除市场源");
+      };
+    });
+  }
+  renderMarket();
+  el.querySelector("#cf-mk-add").onclick=async function(){
+    var name=el.querySelector("#cf-mk-name").value.trim();
+    var type=el.querySelector("#cf-mk-type").value;
+    var url=el.querySelector("#cf-mk-url").value.trim();
+    if(!name||!url){toast("源名与 URL/路径必填",true);return}
+    var cur=((await api("GET","/api/config")).skill_market||{}).sources||[];
+    if(cur.some(function(x){return x.name===name})){toast("源名已存在",true);return}
+    var src={name:name,type:type};
+    if(type==="git")src.url=url;else src.path=url;
+    cur.push(src);
+    await api("PUT","/api/config",{skill_market:{sources:cur}});
+    await api("POST","/api/reload");
+    cfg.skill_market={sources:cur};renderMarket();
+    el.querySelector("#cf-mk-name").value="";el.querySelector("#cf-mk-url").value="";
+    toast("已添加市场源（git 源请到技能页刷新同步）");
+  };
+
   el.querySelector("#cf-reload").onclick=async function(){
     try{var d=await api("POST","/api/reload");toast("已热重载: "+d.reloaded.join(", "))}catch(e){toast(e.message,true)}
   };

@@ -18,7 +18,8 @@ if _base_url and "api.openai.com" not in _base_url:
 from contextlib import asynccontextmanager
 
 import yaml
-from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import (Depends, FastAPI, File, Form, Header, HTTPException,
+                      UploadFile, WebSocket, WebSocketDisconnect)
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
@@ -368,6 +369,118 @@ async def skill_status(name: str, body: ScriptStatusIn, _: None = Depends(auth))
     return {"ok": True, "name": name, "status": body.status}
 
 
+# ── 技能市场 ──
+
+@app.get("/api/market")
+async def market_list(_: None = Depends(auth)) -> dict:
+    """市场：源清单 + 全源技能扫描（git 源只读本地缓存，刷新需显式调用）。"""
+    from my_jarvis.skills.market import market_sources, scan_market
+    entries = scan_market()
+    return {"sources": market_sources(),
+            "skills": [{"name": e.skill.name, "description": e.skill.description,
+                        "source": e.source["name"], "source_type": e.source["type"],
+                        "triggers": e.skill.triggers, "files": e.skill.files,
+                        "installed": e.installed} for e in entries]}
+
+
+class MarketRefreshIn(BaseModel):
+    source: str
+
+
+@app.post("/api/market/refresh")
+async def market_refresh(body: MarketRefreshIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.skills.market import refresh_source
+    return await refresh_source(body.source)
+
+
+class MarketInstallIn(BaseModel):
+    name: str
+    source: str
+    force: bool = False
+
+
+@app.post("/api/market/install")
+async def market_install(body: MarketInstallIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.skills.market import install_from_market
+    try:
+        s = install_from_market(body.name, body.source, force=body.force)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    router.reload_scripts()
+    return {"ok": True, "name": s.name}
+
+
+class MarketUpdateIn(BaseModel):
+    name: str
+
+
+@app.post("/api/market/update")
+async def market_update(body: MarketUpdateIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.skills.market import update_installed
+    try:
+        s = update_installed(body.name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    router.reload_scripts()
+    return {"ok": True, "name": s.name}
+
+
+@app.post("/api/skills/upload")
+async def skill_upload(file: "UploadFile" = File(...), _: None = Depends(auth)) -> dict:
+    """上传 zip 技能包安装（根或唯一顶层目录须含 SKILL.md；附件随包入库）。"""
+    import tempfile
+    from pathlib import Path as _P
+    from my_jarvis.skills.market import install_from_zip
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "空文件")
+    with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as f:
+        f.write(data)
+        tmp = _P(f.name)
+    try:
+        s = install_from_zip(tmp)
+    except ValueError as e:
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        tmp.unlink(missing_ok=True)
+        raise HTTPException(400, f"解包失败: {e}")
+    finally:
+        tmp.unlink(missing_ok=True)
+    router.reload_scripts()
+    return {"ok": True, "name": s.name, "files": s.files}
+
+
+@app.post("/api/skills/{name}/files")
+async def skill_add_file(name: str, file: "UploadFile" = File(...),
+                         path: str = Form(""), _: None = Depends(auth)) -> dict:
+    """向技能包添加附件（脚本/参考资料）。path 留空用上传文件名。"""
+    from my_jarvis.skills.market import add_bundle_file
+    rel = path.strip() or file.filename or "attachment.bin"
+    content = await file.read()
+    try:
+        added = add_bundle_file(name, rel, content)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    router.reload_scripts()
+    return {"ok": True, "path": added}
+
+
+class BundleFileIn(BaseModel):
+    path: str
+
+
+@app.delete("/api/skills/{name}/files")
+async def skill_del_file(name: str, body: BundleFileIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.skills.market import remove_bundle_file
+    try:
+        ok = remove_bundle_file(name, body.path)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    router.reload_scripts()
+    return {"ok": ok}
+
+
 @app.get("/api/workflows")
 async def workflows_list(_: None = Depends(auth)) -> list:
     from my_jarvis.workflow import load_workflows
@@ -529,7 +642,8 @@ async def schedules_rm(sid: str, _: None = Depends(auth)) -> dict:
 
 # ── 配置管理（jarvis.yaml / permissions.yaml / 热重载）──
 
-_CONFIG_KEYS = ("server", "confirm", "heartbeat", "models", "wecom", "session")
+_CONFIG_KEYS = ("server", "confirm", "heartbeat", "models", "wecom", "session",
+                 "skill_market")
 
 
 @app.get("/api/config")
@@ -546,6 +660,7 @@ class ConfigIn(BaseModel):
     heartbeat: dict | None = None
     models: dict | None = None
     session: dict | None = None
+    skill_market: dict | None = None
 
 
 def _apply_models_update(models: dict) -> dict:

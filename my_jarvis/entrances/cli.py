@@ -175,8 +175,8 @@ async def _cmd_status() -> None:
 def main() -> None:
     # 自由文本与子命令在 argparse 中互斥冲突：按首个非选项参数分派到对应解析器
     SUBCOMMANDS = {"status", "token", "config", "install", "uninstall",
-                   "scripts", "skills", "workflows", "runs", "candidates",
-                   "confirm", "schedule"}
+                   "scripts", "skills", "workflows", "runs", "market",
+                   "candidates", "confirm", "schedule"}
     argv = sys.argv[1:]
     first = next((a for a in argv if not a.startswith("-")), None)
 
@@ -227,6 +227,16 @@ def main() -> None:
     # runs <workflow_id>
     rp = sub.add_parser("runs", help="工作流运行历史")
     rp.add_argument("workflow_id")
+
+    # market [list|refresh|install]
+    mp = sub.add_parser("market", help="技能市场")
+    msub = mp.add_subparsers(dest="action")
+    msub.add_parser("list", help="市场技能列表")
+    mrf = msub.add_parser("refresh", help="刷新 git 市场源")
+    mrf.add_argument("source")
+    msi = msub.add_parser("install", help="安装市场技能")
+    msi.add_argument("name")
+    msi.add_argument("source")
 
     # candidates [list|promote]
     cp = sub.add_parser("candidates", help="候选模板管理")
@@ -293,6 +303,14 @@ def main() -> None:
             _print(await _api("GET", "/api/workflows"))
         elif args.cmd == "runs":
             _print(await _api("GET", f"/api/workflows/{args.workflow_id}/runs"))
+        elif args.cmd == "market":
+            if args.action == "refresh":
+                _print(await _api("POST", "/api/market/refresh", {"source": args.source}))
+            elif args.action == "install":
+                _print(await _api("POST", "/api/market/install",
+                                  {"name": args.name, "source": args.source}))
+            else:
+                _print(await _api("GET", "/api/market"))
         elif args.cmd == "candidates":
             if args.action == "promote":
                 _print(await _api("POST", f"/api/candidates/{args.cid}/promote"))

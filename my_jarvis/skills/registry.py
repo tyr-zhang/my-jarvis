@@ -148,6 +148,10 @@ def update_skill_doc(name: str, data: dict) -> SkillDoc | None:
     s = get_skill(name)
     if s is None:
         return None
+    # 保留未知 frontmatter 键（market_source 等溯源信息不在编辑表单里）
+    fm, _ = parse_skill_md((s.root / "SKILL.md").read_text())
+    extra = {k: v for k, v in (fm or {}).items()
+             if k not in ("name", "description", "triggers", "status")}
     merged = {"name": name,
               "description": data.get("description", s.description),
               "triggers": data.get("triggers", s.triggers),
@@ -156,7 +160,13 @@ def update_skill_doc(name: str, data: dict) -> SkillDoc | None:
     errs = validate_skill_doc(merged)
     if errs:
         raise ValueError("; ".join(errs))
-    return write_skill_doc(name, merged)
+    doc = write_skill_doc(name, merged)
+    if extra:  # 追加回溯源键
+        from my_jarvis.skills.registry import parse_skill_md as _p
+        _fm, body = _p((doc.root / "SKILL.md").read_text())
+        (doc.root / "SKILL.md").write_text(render_skill_md({**_fm, **extra}, body))
+        doc = get_skill(name) or doc
+    return doc
 
 
 def set_skill_status(name: str, status: str) -> SkillDoc | None:
