@@ -291,3 +291,91 @@ def remove_bundle_file(name: str, rel_path: str) -> bool:
         f.unlink()
         return True
     return False
+
+
+# ── 技能文件读/写（编辑器内管理包内文件）──
+
+EDIT_EXTS = {".md", ".txt", ".sh", ".py", ".js", ".ts", ".json", ".yaml", ".yml",
+             ".toml", ".ini", ".cfg", ".csv", ".html", ".css", ".sql"}
+EDIT_MAX_BYTES = 512 * 1024
+
+
+def _skill_root(name: str, allow_builtin: bool = False) -> Path:
+    from my_jarvis.skills.registry import get_skill
+    import my_jarvis.gateway.paths as paths
+    s = get_skill(name)
+    if s is None:
+        raise ValueError(f"技能 {name} 不存在")
+    if not allow_builtin and s.root.parent != paths.SKILLS_DIR:
+        raise ValueError("内置技能只读；请先「另存为副本」或在市场安装后再编辑")
+    return s.root
+
+
+def _safe_rel(rel: str) -> Path:
+    p = Path(rel)
+    if p.is_absolute() or ".." in p.parts or not p.name:
+        raise ValueError("非法文件路径")
+    return p
+
+
+def read_skill_file_content(name: str, rel: str) -> dict:
+    """读取技能包内文件：文本返回 content；二进制返回 base64（前端提示不可编辑）。"""
+    import base64
+    root = _skill_root(name, allow_builtin=True)
+    f = root / _safe_rel(rel)
+    if not f.exists() or not f.is_file():
+        raise ValueError(f"文件不存在: {rel}")
+    raw = f.read_bytes()
+    editable = f.suffix.lower() in EDIT_EXTS and len(raw) <= EDIT_MAX_BYTES
+    out = {"path": rel, "size": len(raw), "editable": editable,
+           "is_skill_md": rel == "SKILL.md"}
+    if editable:
+        try:
+            out["content"] = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            out["editable"] = False
+            out["content"] = base64.b64encode(raw).decode()
+    else:
+        out["content"] = base64.b64encode(raw).decode()
+    return out
+
+
+def write_skill_file_content(name: str, rel: str, content: str) -> dict:
+    """写入技能包内文本文件（新建或修改）。SKILL.md 需符合 frontmatter 结构。"""
+    from my_jarvis.skills.registry import (get_skill, parse_skill_md, render_skill_md,
+                                           validate_skill_doc)
+    root = _skill_root(name)
+    f = root / _safe_rel(rel)
+    if f.suffix.lower() not in EDIT_EXTS and f.name != "SKILL.md":
+        raise ValueError(f"不支持编辑的类型: {f.suffix}（支持 {', '.join(sorted(EDIT_EXTS))}）")
+    data = content.encode("utf-8")
+    if len(data) > EDIT_MAX_BYTES:
+        raise ValueError(f"文件过大（上限 {EDIT_MAX_BYTES // 1024}KB）")
+    if f.name == "SKILL.md":
+        fm, body = parse_skill_md(content)
+        s = get_skill(name)
+        errs = validate_skill_doc({"name": fm.get("name") or name,
+                                   "description": fm.get("description", ""),
+                                   "body": body})
+        if errs:
+            raise ValueError("SKILL.md 结构不合法: " + "; ".join(errs))
+        # 保留既有溯源键（git_url 等）
+        old_fm, _ = parse_skill_md((root / "SKILL.md").read_text() or "")
+        merged = {**old_fm, **fm}
+        content = render_skill_md(merged, body)
+        data = content.encode("utf-8")
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(data)
+    log.info("skill %s file written: %s (%d bytes)", name, rel, len(data))
+    return {"path": rel, "size": len(data)}
+
+
+def mark_skill_dirty(name: str) -> None:
+    """手工修改后标记本地已改（相对仓库版本），供 UI 提示。"""
+    from my_jarvis.skills.registry import parse_skill_md, render_skill_md
+    root = _skill_root(name)
+    md = root / "SKILL.md"
+    fm, body = parse_skill_md(md.read_text())
+    if fm.get("git_url"):
+        fm["local_modified"] = True
+        md.write_text(render_skill_md(fm, body))

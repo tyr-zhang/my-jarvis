@@ -247,3 +247,105 @@ class TestScheduleExecution:
         assert status == "succeeded" and "a" in out
         runs = c.get(f"/api/workflows/{wid}/runs", headers=h).json()
         assert runs and runs[0]["trigger"].startswith("schedule:")
+
+
+# ── 技能包文件管理 ──
+
+class TestSkillFiles:
+    def _mk(self, c, h, name="file-skill"):
+        r = c.post("/api/skills", headers=h, json={
+            "name": name, "description": "文件管理测试", "body": "# 正文\n做法"})
+        assert r.status_code == 200, r.text
+        return name
+
+    def test_read_edit_create_and_guard(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        name = self._mk(c, h)
+        # 新建文件
+        r = c.put(f"/api/skills/{name}/file", headers=h,
+                  json={"path": "scripts/run.sh", "content": "echo hi\n"})
+        assert r.status_code == 200 and r.json()["size"] > 0
+        # 读取
+        d = c.get(f"/api/skills/{name}/file", headers=h,
+                  params={"path": "scripts/run.sh"}).json()
+        assert d["content"] == "echo hi\n" and d["editable"] is True
+        # 修改
+        c.put(f"/api/skills/{name}/file", headers=h,
+              json={"path": "scripts/run.sh", "content": "echo v2\n"})
+        assert "v2" in c.get(f"/api/skills/{name}/file", headers=h,
+                             params={"path": "scripts/run.sh"}).json()["content"]
+        # 读 SKILL.md（保留 frontmatter）
+        d = c.get(f"/api/skills/{name}/file", headers=h, params={"path": "SKILL.md"}).json()
+        assert d["is_skill_md"] and "description:" in d["content"]
+        # 越界 / 不支持类型 / 不存在
+        assert c.get(f"/api/skills/{name}/file", headers=h,
+                     params={"path": "../x.md"}).status_code == 400
+        assert c.put(f"/api/skills/{name}/file", headers=h,
+                     json={"path": "a.exe", "content": "x"}).status_code == 400
+        assert c.get(f"/api/skills/{name}/file", headers=h,
+                     params={"path": "nope.md"}).status_code == 400
+
+    def test_skill_md_requires_frontmatter(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        name = self._mk(c, h, "fm-skill")
+        r = c.put(f"/api/skills/{name}/file", headers=h,
+                  json={"path": "SKILL.md", "content": "no frontmatter"})
+        assert r.status_code == 400
+        r = c.put(f"/api/skills/{name}/file", headers=h,
+                  json={"path": "SKILL.md",
+                        "content": "---\nname: fm-skill\ndescription: 改过的\n---\n\n# 新正文\n"})
+        assert r.status_code == 200
+        d = c.get(f"/api/skills/{name}", headers=h).json()
+        assert d["description"] == "改过的" and "新正文" in d["body"]
+
+    def test_builtin_skill_readonly(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        r = c.put("/api/skills/organize-downloads/file", headers=h,
+                  json={"path": "x.md", "content": "x"})
+        assert r.status_code == 400 and "内置" in r.text
+
+
+# ── 自然语言建流程 ──
+
+class TestNLWorkflow:
+    def test_draft_parsed_and_validated(self, client, monkeypatch):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        import my_jarvis.workflow.nl as nl
+
+        draft = {"description": "磁盘巡检", "trigger_examples": ["巡检"],
+                 "params": {"top": {"type": "integer", "default": 3}},
+                 "on_failure": "abort", "start": "start", "nodes": [
+                     {"id": "start", "type": "start", "next": "chk"},
+                     {"id": "chk", "type": "script", "next": "gate",
+                      "script": {"kind": "shell", "text": "df -h", "risk": "readonly"}},
+                     {"id": "gate", "type": "human", "summary": "确认清理？", "next": "end"},
+                     {"id": "end", "type": "end"}]}
+
+        async def fake_draft(prompt):
+            return draft
+        monkeypatch.setattr(nl, "draft_from_nl", fake_draft)
+        r = c.post("/api/workflows/draft-from-nl", headers=h, json={"prompt": "巡检磁盘"})
+        assert r.status_code == 200, r.text
+        assert len(r.json()["draft"]["nodes"]) == 4
+        # save=true 直接建草稿流程
+        r = c.post("/api/workflows/draft-from-nl", headers=h,
+                   json={"prompt": "巡检磁盘", "save": True})
+        assert r.status_code == 200
+        wid = r.json()["id"]
+        wf = c.get(f"/api/workflows/{wid}", headers=h).json()
+        assert wf["status"] == "candidate" and len(wf["nodes"]) == 4
+
+    def test_invalid_draft_rejected(self, client, monkeypatch):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        import my_jarvis.workflow.nl as nl
+
+        async def bad(prompt):
+            raise ValueError("模型返回的不是合法 JSON")
+        monkeypatch.setattr(nl, "draft_from_nl", bad)
+        assert c.post("/api/workflows/draft-from-nl", headers=h,
+                      json={"prompt": "x"}).status_code == 400

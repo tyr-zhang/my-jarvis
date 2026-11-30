@@ -31,7 +31,7 @@ register("config",{title:"配置",render:async function(el){
 
     if(tab==="model"){
       el.querySelector("#cf-body").innerHTML=
-       '<div class="grid2"><div class="panel"><h3>模型路由</h3>'+
+       '<div class="panel"><h3>模型路由</h3>'+
        '<div style="margin-bottom:10px">API Key：<span class="badge '+(ks.has_key?"active":"destructive")+'">'+
        (ks.has_key?"已配置 · "+esc(ks.key_source):"缺失")+'</span> '+
        '<button class="btn sm" id=cf-test>测试连接</button> <span class="meta" id=cf-test-out></span></div>'+
@@ -42,10 +42,14 @@ register("config",{title:"配置",render:async function(el){
        '<label style="display:flex;align-items:center;gap:6px"><input type=checkbox id=cf-keyclear style="width:auto">清除钥匙串 Key</label>'+
        '<div class=form-row><div><label>strong（跑 agent）</label><input type=text id=cf-strong value="'+esc(aliasModel("strong"))+'"></div>'+
        '<div><label>light（轻量）</label><input type=text id=cf-light value="'+esc(aliasModel("light"))+'"></div></div>'+
-       '<button class="btn primary" id=cf-models-save style="margin-top:14px">保存并热重载</button></div>'+
-       '<div class=panel><h3>当前生效路由</h3><div id=cf-route class=meta style="line-height:2">'+
-       "网关: "+esc(ks.base_url||"(官方端点)")+"<br>strong: "+esc(ks.model||"—")+
-       "<br>key 来源: "+esc(ks.key_source||"—")+"</div></div></div>";
+       '<button class="btn primary" id=cf-models-save style="margin-top:14px">保存并热重载</button>'+
+       '<h3 style="margin-top:20px">当前生效路由</h3>'+
+       '<table style="max-width:560px"><tr><th style="width:110px">网关</th>'+
+       '<td class="mono">'+esc(ks.base_url||"（官方端点）")+'</td></tr>'+
+       '<tr><th>strong</th><td class="mono">'+esc(ks.model||"—")+'</td></tr>'+
+       '<tr><th>light</th><td class="mono">'+esc(aliasModel("light")||"—")+'</td></tr>'+
+       '<tr><th>key 来源</th><td class="mono">'+esc(ks.key_source||"—")+'</td></tr></table>'+
+       '</div>';
       el.querySelector("#cf-test").onclick=async function(){
         var o=el.querySelector("#cf-test-out");o.textContent="测试中…";
         try{var d=await api("POST","/api/config/test-model");

@@ -71,7 +71,8 @@ register("skills",{title:"技能",render:async function(el){
      (s.git_url?"<div class=meta>仓库: "+esc(s.git_url)+(s.git_commit?" @"+esc(s.git_commit.slice(0,8)):"")+"</div>":"")+
      "<div class=actions>"+
      "<button class='btn sm' data-act=edit>编辑</button>"+
-     (s.git_url?"<button class='btn sm' data-act=gitupdate>检查/更新</button>":"")+
+     (s.git_url?"<button class='btn sm' data-act=gitupdate>检查更新</button>"+
+       "<button class='btn sm' data-act=gitreinstall>从仓库重装</button>":"")+
      (s.status!=="active"?"<button class='btn sm primary' data-act=enable>启用</button>":
        "<button class='btn sm danger' data-act=disable>禁用</button>")+
      (s.source==="user"?"<button class='btn sm danger' data-act=del>删除</button>":"")+
@@ -89,6 +90,10 @@ register("skills",{title:"技能",render:async function(el){
             toast("已"+(act==="enable"?"启用":"禁用"));load()}
           else if(act==="del"){if(!confirm("删除技能 "+name+"？"))return;
             await api("DELETE","/api/skills/"+name);toast("已删除");load()}
+          else if(act==="gitreinstall"){
+            if(!confirm("从仓库重新拉取，覆盖本地所有修改？"))return;
+            var r2=await api("POST","/api/skills/"+name+"/update");
+            toast("已重装（commit "+String(r2.commit||"").slice(0,8)+"）");load()}
           else if(act==="gitupdate"){
             var u=await api("GET","/api/skills/"+name+"/update-check");
             if(!u.tracked){toast("非 git 来源");return}
@@ -147,23 +152,99 @@ register("skills",{title:"技能",render:async function(el){
      "<label>触发说法（每行一条，可选）</label><textarea id=dk-trig rows=2>"+esc((s.triggers||[]).join("\n"))+"</textarea>"+
      "<label>正文（markdown 方法论）</label>"+
      "<textarea id=dk-body rows=16>"+esc(s.body||"")+"</textarea>"+
-     "<h3 style='font:600 12.5px var(--mono);color:var(--accent);letter-spacing:.16em;margin:18px 0 8px'>附件（脚本/参考资料）</h3>"+
-     "<div id=dk-files>"+((s.files||[]).map(function(f){
-       return "<div class=item style='padding:6px 12px'><span class=mono>"+esc(f)+"</span> "+
-         "<button class='btn sm danger' data-fdel='"+esc(f)+"'>删除</button></div>";
-     }).join("")||"<div class=empty style='padding:4px 0'>(无附件)</div>")+"</div>"+
-     "<input type=file id=dk-file multiple style='margin-top:8px'>"+
+     "<h3 style='font:600 12.5px var(--mono);color:var(--accent);letter-spacing:.16em;margin:18px 0 8px'>技能包文件</h3>"+
+     "<div id=dk-files></div>"+
+     "<div style='margin-top:8px;display:flex;gap:8px;flex-wrap:wrap'>"+
+     "<button class='btn sm' id=dk-newfile>+ 新建文件</button>"+
+     "<label class='btn sm' style='margin:0;cursor:pointer'>上传文件"+
+     "<input type=file id=dk-file multiple style='display:none'></label>"+
+     (s.git_url?"<button class='btn sm' id=dk-reinstall>从仓库重装（覆盖本地）</button>":"")+
+     "</div>"+
+     "<div class=meta style='margin-top:6px'>文本文件（md/txt/sh/py/json/yaml…）可在线查看与修改；SKILL.md 需保留合法 frontmatter。</div>"+
      "</div>";
     document.body.appendChild(w);
     w.querySelector("#dk-close").onclick=function(){w.remove()};
-    w.querySelectorAll("[data-fdel]").forEach(function(b){
-      b.onclick=async function(){
-        if(!confirm("删除附件 "+b.dataset.fdel+"？"))return;
-        try{await api("DELETE","/api/skills/"+(s.name||w.querySelector("#dk-name").value.trim())+"/files",
-          {path:b.dataset.fdel});toast("已删除");w.remove();load()}
-        catch(e){toast(e.message,true)}
+
+    function curName(){return s.name||w.querySelector("#dk-name").value.trim()}
+    function renderFiles(files){
+      var box=w.querySelector("#dk-files");
+      var rows=["SKILL.md"].concat(files||[]);
+      box.innerHTML=rows.map(function(f){
+        return "<div class='item' style='padding:6px 12px;display:flex;align-items:center;gap:8px'>"+
+          "<span class=mono style='flex:1'>"+esc(f)+"</span>"+
+          "<button class='btn sm' data-vedit='"+esc(f)+"'>"+(f==="SKILL.md"?"编辑正文":"编辑")+"</button>"+
+          (f!=="SKILL.md"?"<button class='btn sm danger' data-fdel='"+esc(f)+"'>删除</button>":"")+
+        "</div>";
+      }).join("");
+      box.querySelectorAll("[data-vedit]").forEach(function(b){
+        b.onclick=function(){openFileEditor(b.dataset.vedit)};
+      });
+      box.querySelectorAll("[data-fdel]").forEach(function(b){
+        b.onclick=async function(){
+          if(!confirm("删除文件 "+b.dataset.fdel+"？"))return;
+          try{await api("DELETE","/api/skills/"+curName()+"/files",{path:b.dataset.fdel});
+            s.files=(s.files||[]).filter(function(x){return x!==b.dataset.fdel});
+            renderFiles(s.files);toast("已删除")}
+          catch(e){toast(e.message,true)}
+        };
+      });
+    }
+    renderFiles(s.files);
+
+    function openFileEditor(rel){
+      var fd=document.createElement("div");fd.className="drawer";
+      fd.innerHTML="<div class=drawer-body style='max-width:900px'>"+
+       "<div class=drawer-head><h2>"+esc(rel)+"</h2><span class=meta id=fe-size></span>"+
+       "<button class='btn' id=fe-close>关闭</button><button class='btn primary' id=fe-save>保存</button></div>"+
+       "<textarea id=fe-content rows=24 style='font-family:var(--mono);font-size:12.5px' readonly>加载中…</textarea>"+
+       "</div>";
+      document.body.appendChild(fd);
+      fd.querySelector("#fe-close").onclick=function(){fd.remove()};
+      (async function(){
+        try{
+          var d=await api("GET","/api/skills/"+curName()+"/file?path="+encodeURIComponent(rel));
+          var ta=fd.querySelector("#fe-content");
+          if(!d.editable){
+            ta.value="（二进制或过大文件，不支持在线编辑）";
+            fd.querySelector("#fe-save").disabled=true;
+          }else{ta.readOnly=false;ta.value=d.content}
+          fd.querySelector("#fe-size").textContent=d.size+" 字节";
+        }catch(e){fd.querySelector("#fe-content").value="读取失败: "+e.message}
+      })();
+      fd.querySelector("#fe-save").onclick=async function(){
+        try{
+          await api("PUT","/api/skills/"+curName()+"/file",
+            {path:rel, content:fd.querySelector("#fe-content").value});
+          toast("已保存 "+rel);fd.remove();load();
+        }catch(e){toast(e.message,true)}
       };
-    });
+    }
+
+    w.querySelector("#dk-newfile").onclick=function(){
+      var name=prompt("新文件名（含扩展名，如 scripts/run.sh）：");
+      if(!name)return;
+      var fd=document.createElement("div");fd.className="drawer";
+      fd.innerHTML="<div class=drawer-body style='max-width:900px'>"+
+       "<div class=drawer-head><h2>新建 "+esc(name)+"</h2>"+
+       "<button class='btn' id=nf-close>关闭</button><button class='btn primary' id=nf-save>创建</button></div>"+
+       "<textarea id=nf-content rows=20 style='font-family:var(--mono);font-size:12.5px'></textarea></div>";
+      document.body.appendChild(fd);
+      fd.querySelector("#nf-close").onclick=function(){fd.remove()};
+      fd.querySelector("#nf-save").onclick=async function(){
+        try{
+          await api("PUT","/api/skills/"+curName()+"/file",
+            {path:name, content:fd.querySelector("#nf-content").value});
+          toast("已创建 "+name);fd.remove();w.remove();load();
+        }catch(e){toast(e.message,true)}
+      };
+    };
+    var ri=w.querySelector("#dk-reinstall");
+    if(ri)ri.onclick=async function(){
+      if(!confirm("从仓库重新拉取，覆盖本地所有修改？"))return;
+      try{var r=await api("POST","/api/skills/"+curName()+"/update");
+        toast("已重装（commit "+String(r.commit||"").slice(0,8)+"）");w.remove();load()}
+      catch(e){toast(e.message,true)}
+    };
     w.querySelector("#dk-file").onchange=async function(){
       var name=s.name||w.querySelector("#dk-name").value.trim();
       if(!name){toast("先填技能名",true);return}
@@ -175,7 +256,10 @@ register("skills",{title:"技能",render:async function(el){
           if(!r.ok){var d=await r.json();throw new Error(d.detail||r.status)}
         }catch(e){toast("附件上传失败: "+e.message,true)}
       }
-      this.value="";toast("附件已上传");w.remove();load();
+      this.value="";toast("文件已上传");
+      try{var sc=await api("GET","/api/skills/"+curName());
+        s.files=sc.files||[];renderFiles(s.files)}catch(e){}
+      load();
     };
     w.querySelector("#dk-save").onclick=async function(){
       var body={name:w.querySelector("#dk-name").value.trim(),

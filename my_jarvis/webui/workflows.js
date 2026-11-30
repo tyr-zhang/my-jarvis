@@ -7,7 +7,8 @@ register("workflows",{title:"工作流",render:async function(el){
   el.innerHTML=
    '<div class="page-head"><h1>工作流</h1>'+
    '<button class="btn primary" id="wf-new">新建流程</button>'+
-   '<div class="sub">流程式编排（JBPM 风格）：节点 = 脚本 / LLM 推理 / 技能 / 人工任务 / 排他网关 / 并行网关；连线决定流转。保存后可在对话中命中执行，或由定时任务触发。</div></div>'+
+   '<button class="btn" id="wf-nl">自然语言创建</button>'+
+   '<div class="sub">流程式编排（JBPM 风格）：节点 = 脚本 / LLM 推理 / 技能 / 人工任务 / 排他网关 / 并行网关；连线决定流转。可用<b>流程图</b>直观维护，也可用一句话让 AI 生成草稿。保存后可在对话中命中执行，或由定时任务触发。</div></div>'+
    '<div class="tabs" id="wf-tabs">'+
    '<button data-f="all" class="on">全部</button><button data-f="active">已启用</button>'+
    '<button data-f="candidate">草稿</button><button data-f="disabled">已禁用</button></div>'+
@@ -20,6 +21,7 @@ register("workflows",{title:"工作流",render:async function(el){
       el.querySelectorAll("#wf-tabs button").forEach(function(x){x.classList.toggle("on",x===b)});load();};
   });
   el.querySelector("#wf-new").onclick=function(){openEditor(null)};
+  el.querySelector("#wf-nl").onclick=openNL;
 
   async function load(){
     var wfs=await api("GET","/api/workflows").catch(function(){return[]});
@@ -53,6 +55,7 @@ register("workflows",{title:"工作流",render:async function(el){
      "<div class=flow-strip>"+(strip||"<span class=meta>(空流程)</span>")+"</div>"+
      "<div class=actions>"+
      "<button class='btn sm' data-act=edit>编排</button>"+
+     "<button class='btn sm' data-act=diagram>流程图</button>"+
      "<button class='btn sm' data-act=run>运行</button>"+
      "<button class='btn sm' data-act=history>历史</button>"+
      (w.status!=="active"?"<button class='btn sm primary' data-act=promote>启用</button>":
@@ -67,6 +70,7 @@ register("workflows",{title:"工作流",render:async function(el){
         var id=b.closest(".item").dataset.id,act=b.dataset.act;
         try{
           if(act==="edit"){openEditor(await api("GET","/api/workflows/"+id))}
+          else if(act==="diagram"){openDiagram(await api("GET","/api/workflows/"+id))}
           else if(act==="run"){openRun(await api("GET","/api/workflows/"+id))}
           else if(act==="history"){openHistory(id)}
           else if(act==="promote"){
@@ -78,6 +82,120 @@ register("workflows",{title:"工作流",render:async function(el){
         }catch(e){toast(e.message,true)}
       };
     });
+  }
+
+  /* ══ 流程图（SVG 分层布局）══ */
+  function diagramSVG(nodes,start){
+    nodes=nodes||[];
+    var byId={};nodes.forEach(function(n){byId[n.id]=n});
+    var edges=[];
+    nodes.forEach(function(n){
+      if(n.type==="parallel"){
+        (n.branches||[]).forEach(function(b){edges.push({from:n.id,to:b,kind:"branch"})});
+      }else if(n.type==="exclusive"){
+        (n.transitions||[]).forEach(function(t){
+          if(t.to)edges.push({from:n.id,to:t.to,kind:t.default?"default":"cond"});
+        });
+      }else if(n.next){
+        edges.push({from:n.id,to:n.next,kind:"next"});
+      }
+    });
+    // BFS 分层
+    var depth={},startId=start||(nodes.find(function(n){return n.type==="start"})||{}).id;
+    var adj={};edges.forEach(function(e){(adj[e.from]=adj[e.from]||[]).push(e.to)});
+    var q=startId?[startId]:[];
+    if(startId)depth[startId]=0;
+    while(q.length){
+      var cur=q.shift();
+      (adj[cur]||[]).forEach(function(nx){
+        if(depth[nx]===undefined){depth[nx]=depth[cur]+1;q.push(nx)}
+      });
+    }
+    var maxD=0;Object.keys(depth).forEach(function(k){maxD=Math.max(maxD,depth[k])});
+    nodes.forEach(function(n){if(depth[n.id]===undefined){depth[n.id]=maxD+1}});
+    // 坐标
+    var layers={};
+    nodes.forEach(function(n){(layers[depth[n.id]]=layers[depth[n.id]]||[]).push(n)});
+    var W=180,H=54,GX=90,GY=26,PX=30,PY=24;
+    var pos={},maxRow=0;
+    Object.keys(layers).forEach(function(d){
+      layers[d].forEach(function(n,i){
+        pos[n.id]={x:PX+parseInt(d)*(W+GX), y:PY+i*(H+GY)};
+        maxRow=Math.max(maxRow,i);
+      });
+    });
+    var width=PX*2+(maxD+2)*(W+GX), height=PY*2+(maxRow+1)*(H+GY);
+    function color(t){
+      return {start:"var(--ok)",end:"var(--bad)",script:"var(--accent)",
+        llm:"var(--warn)",skill:"var(--ok)",human:"var(--warn)",
+        exclusive:"var(--dim)",parallel:"var(--dim)"}[t]||"var(--dim)";
+    }
+    var svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="'+height+
+      '" style="max-width:100%;height:auto;background:var(--input);border:1px solid var(--line);border-radius:6px">';
+    svg+='<defs><marker id="ah" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">'+
+      '<path d="M0,0 L9,4.5 L0,9 z" fill="var(--dim)"/></marker></defs>';
+    // 边
+    edges.forEach(function(e){
+      var a=pos[e.from],b=pos[e.to];if(!a||!b)return;
+      var dash=e.kind==="cond"?" stroke-dasharray='4 3'":"";
+      svg+='<line x1="'+(a.x+W)+'" y1="'+(a.y+H/2)+'" x2="'+(b.x-2)+'" y2="'+(b.y+H/2)+
+        '" stroke="var(--dim)" stroke-width="1.4"'+dash+' marker-end="url(#ah)"/>';
+    });
+    // 节点
+    nodes.forEach(function(n){
+      var p=pos[n.id];if(!p)return;
+      var label={script:"脚本",llm:"LLM",skill:"技能",human:"人工",
+        exclusive:"排他",parallel:"并行",start:"开始",end:"结束"}[n.type]||n.type;
+      var sub=n.type==="script"?((n.script||{}).text||"").slice(0,18):
+        n.type==="skill"?(n.skill||""):n.type==="llm"?(n.prompt||"").slice(0,18):
+        n.type==="human"?(n.summary||"").slice(0,18):"";
+      svg+='<g class="dg" data-node="'+esc(n.id)+'" style="cursor:pointer">'+
+        '<rect x="'+p.x+'" y="'+p.y+'" width="'+W+'" height="'+H+'" rx="6" '+
+        'fill="var(--panel2)" stroke="'+color(n.type)+'" stroke-width="1.6"/>'+
+        '<text x="'+(p.x+10)+'" y="'+(p.y+20)+'" fill="var(--bright)" font-size="12" '+
+        'font-family="ui-monospace,monospace">'+esc(n.id)+' · '+label+'</text>'+
+        '<text x="'+(p.x+10)+'" y="'+(p.y+38)+'" fill="var(--dim)" font-size="10.5" '+
+        'font-family="ui-monospace,monospace">'+esc(sub)+'</text></g>';
+    });
+    svg+="</svg>";
+    return svg;
+  }
+
+  function openDiagram(w){
+    var d=document.createElement("div");d.className="drawer";
+    d.innerHTML="<div class=drawer-body><div class=drawer-head><h2>流程图 · "+esc(w.id)+"</h2>"+
+      "<button class=btn id=wd-close>关闭</button></div>"+
+      "<div class=meta style='margin-bottom:10px'>"+esc(w.description||"")+"</div>"+
+      "<div style='overflow:auto'>"+diagramSVG(w.nodes,w.start)+"</div></div>";
+    document.body.appendChild(d);
+    d.querySelector("#wd-close").onclick=function(){d.remove()};
+  }
+
+  /* ══ 自然语言创建 ══ */
+  function openNL(){
+    var d=document.createElement("div");d.className="drawer";
+    d.innerHTML="<div class=drawer-body style='max-width:640px'>"+
+     "<div class=drawer-head><h2>自然语言创建流程</h2>"+
+     "<button class=btn id=nl-close>关闭</button><button class='btn primary' id=nl-go>生成草稿</button></div>"+
+     "<label>描述你想要的流程（越具体越好：做什么、何时确认、用哪些技能/命令）</label>"+
+     "<textarea id=nl-prompt rows=7 placeholder='例：每天检查磁盘空间，若使用率超过 85% 先让我确认，再清理下载目录中 30 天前的安装包，最后生成一份简报'></textarea>"+
+     "<div class=meta style='margin-top:8px'>生成的是草稿流程（不执行），可在编排器中调整后再启用。</div>"+
+     "<div class=test-out id=nl-out style='display:none'></div></div>";
+    document.body.appendChild(d);
+    d.querySelector("#nl-close").onclick=function(){d.remove()};
+    d.querySelector("#nl-go").onclick=async function(){
+      var out=d.querySelector("#nl-out");out.style.display="block";
+      out.textContent="生成中…（模型规划节点与连线）";
+      try{
+        var r=await api("POST","/api/workflows/draft-from-nl",
+          {prompt:d.querySelector("#nl-prompt").value.trim()});
+        out.textContent="✔ 已生成草稿，正在打开编排器…";
+        d.remove();
+        openEditor({id:null,description:r.draft.description,trigger_examples:r.draft.trigger_examples||[],
+          params:r.draft.params||{},nodes:r.draft.nodes,start:r.draft.start||"start",
+          on:r.draft.on||{},on_failure:r.draft.on_failure||"abort",status:"candidate"});
+      }catch(e){out.textContent="✘ "+e.message}
+    };
   }
 
   /* ══ 编排器 ══ */

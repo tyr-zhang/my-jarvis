@@ -31,7 +31,6 @@ function applyTheme(name){
   if(THEMES.indexOf(name)<0)name="night";
   document.documentElement.setAttribute("data-theme",name);
   localStorage.setItem("jarvis-theme",name);
-  var p=document.getElementById("theme-pick");if(p)p.value=name;
 }
 
 /* ── token gate ── */
@@ -68,7 +67,6 @@ async function pollStatus(){
 
 function boot(){
   applyTheme(localStorage.getItem("jarvis-theme")||"night");
-  document.getElementById("theme-pick").onchange=function(){applyTheme(this.value)};
   document.getElementById("gate-btn").onclick=async function(){
     TOKEN=document.getElementById("gate-input").value.trim();
     try{await api("GET","/api/status");localStorage.setItem("jarvis-token",TOKEN);

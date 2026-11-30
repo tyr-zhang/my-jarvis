@@ -439,6 +439,35 @@ async def skill_status(name: str, body: ScriptStatusIn, _: None = Depends(auth))
     return {"ok": True, "name": name, "status": body.status}
 
 
+# ── 技能文件（读取/编辑/新建）──
+
+@app.get("/api/skills/{name}/file")
+async def skill_file_get(name: str, path: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.skills.market import read_skill_file_content
+    try:
+        return await asyncio.to_thread(read_skill_file_content, name, path)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class SkillFileIn(BaseModel):
+    path: str
+    content: str
+
+
+@app.put("/api/skills/{name}/file")
+async def skill_file_put(name: str, body: SkillFileIn, _: None = Depends(auth)) -> dict:
+    """新建或修改技能包内文本文件（SKILL.md 要求合法 frontmatter）。"""
+    from my_jarvis.skills.market import mark_skill_dirty, write_skill_file_content
+    try:
+        r = await asyncio.to_thread(write_skill_file_content, name, body.path, body.content)
+        await asyncio.to_thread(mark_skill_dirty, name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    router.reload_scripts()
+    return {"ok": True, **r}
+
+
 # ── 技能：git 仓库创建与更新 ──
 
 class SkillFromGitIn(BaseModel):
@@ -674,6 +703,32 @@ async def workflow_delete(wf_id: str, _: None = Depends(auth)) -> dict:
     router.reload_scripts()
     scheduler.sync_workflow_triggers()
     return {"ok": True}
+
+
+class NlWorkflowIn(BaseModel):
+    prompt: str
+    save: bool = False
+    id: str | None = None
+
+
+@app.post("/api/workflows/draft-from-nl")
+async def workflow_draft_from_nl(body: NlWorkflowIn, _: None = Depends(auth)) -> dict:
+    """自然语言 → 流程草稿（LLM 生成节点图，校验后返回；save=true 直接建草稿流程）。"""
+    from my_jarvis.workflow.nl import draft_from_nl
+    try:
+        draft = await draft_from_nl(body.prompt)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not body.save:
+        return {"ok": True, "draft": draft}
+    from my_jarvis.workflow import validate_workflow, write_workflow
+    errs = validate_workflow({**draft, "description": draft.get("description") or body.prompt})
+    if errs:
+        raise HTTPException(400, "; ".join(errs))
+    wid = _valid_flow_id(body.id or _new_flow_id(draft.get("description") or body.prompt))
+    write_workflow(wid, {**draft, "status": "candidate", "created_from": "nl"})
+    router.reload_scripts()
+    return {"ok": True, "id": wid, "draft": draft}
 
 
 @app.post("/api/workflows/{wf_id}/run")
