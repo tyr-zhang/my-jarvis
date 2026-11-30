@@ -201,3 +201,27 @@ td .mono{font-family:var(--mono,monospace);font-size:11.5px}
   background:var(--panel2);border:1px solid var(--accent-dim);color:var(--bright);
   padding:9px 22px;border-radius:6px;z-index:120;font-size:13px;box-shadow:var(--shadow)}
 .toast.err{border-color:var(--bad);color:var(--bad)}
+
+/* ── 可视化流程编排（flowcanvas）── */
+.fe-drawer{width:min(1500px,98vw);padding:16px 18px;display:flex;flex-direction:column;overflow:hidden}
+.fe-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+  padding:8px 0 10px;border-bottom:1px solid var(--line);margin-bottom:10px}
+.fe-hint{font-size:11.5px;color:var(--dim)}
+.fe-main{flex:1;display:grid;grid-template-columns:1fr 320px;gap:12px;min-height:0}
+@media(max-width:1000px){.fe-main{grid-template-columns:1fr;grid-template-rows:1fr 260px}}
+.fe-canvas{position:relative;border:1px solid var(--line);border-radius:6px;
+  background:var(--input);overflow:hidden;min-height:420px;cursor:grab}
+.fe-canvas:active{cursor:grabbing}
+#fe-svg{width:100%;height:100%;display:block;user-select:none;touch-action:none}
+.fe-node text{user-select:none;pointer-events:none}
+.fe-inspector{border:1px solid var(--line);border-radius:6px;background:var(--panel);
+  padding:12px 14px;overflow-y:auto;min-height:0}
+.fe-inspector h3{font:600 12.5px var(--mono,monospace);color:var(--accent);
+  letter-spacing:.16em;margin-bottom:8px}
+.fe-inspector label{margin-top:10px}
+.fe-tr{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:6px 0;align-items:center}
+.fe-tr .fe-def{display:flex;align-items:center;gap:4px;margin:0;font-size:11px;white-space:nowrap}
+.fe-tr .fe-def input{width:auto}
+.fe-param{display:grid;grid-template-columns:1fr 90px 1fr 32px;gap:6px;margin:6px 0;align-items:center}
+.fe-err{margin:0 0 10px;padding:8px 12px;border:1px solid var(--bad);border-radius:5px;
+  color:var(--bad);background:color-mix(in srgb, var(--bad) 8%, transparent);font-size:12.5px}
