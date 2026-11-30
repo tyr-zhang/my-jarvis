@@ -1,10 +1,10 @@
-# my-jarvis
+# 我的贾维斯（my-jarvis）
 
 [English](README.md) · **简体中文**
 
 > 本地优先的个人 AI 助手：真正替你操作电脑——内置权限引擎、审计日志，以及可复用的 SOP 工作流。
 
-![my-jarvis 工作区](docs/images/workspaces.png)
+![我的贾维斯工作区](docs/images/workspaces.png)
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
@@ -17,7 +17,7 @@
 
 ## 为什么是另一个助手？
 
-聊天助手会告诉你"怎么清理下载目录"。my-jarvis **直接做**——然后告诉你它跑了什么命令、为什么被允许、以及如何把整个过程沉淀成一条可一键重放的工作流。
+聊天助手会告诉你"怎么清理下载目录"。我的贾维斯 **直接做**——然后告诉你它跑了什么命令、为什么被允许、以及如何把整个过程沉淀成一条可一键重放的工作流。
 
 - **本地优先**：全部运行在 `127.0.0.1`，没有云端后端，文件不出本机。
 - **真正能动手**：主 agent 通过 [OpenAI Agents SDK](https://github.com/openai/openai-agents-python) 的 handoff 分发给 shell / 浏览器 / 桌面 UI 三个子 agent。
@@ -116,7 +116,7 @@ CLI / Web 控制台 / 企微  ──►  Gateway（FastAPI · 127.0.0.1:8787 · 
 
 ## 安全
 
-my-jarvis 会在你的机器上执行命令——请按此对待：
+我的贾维斯会在你的机器上执行命令——请按此对待：
 
 - 网关只监听 `127.0.0.1`，所有请求校验 token（token 文件权限 `0600`）。
 - 权限引擎默认 `confirm`；`destructive` 类别**永远**需要确认，任何规则都无法降级。

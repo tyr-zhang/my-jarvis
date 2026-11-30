@@ -4,6 +4,8 @@
 
 > A local-first personal AI assistant that actually operates your computer —
 > with a permission engine, an audit trail, and repeatable SOP workflows.
+>
+> Also known in Chinese as **我的贾维斯**.
 
 ![my-jarvis workspace](docs/images/workspaces.png)
 
