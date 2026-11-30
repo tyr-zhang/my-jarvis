@@ -61,5 +61,5 @@ the same codebase, renumbered for a public launch and documented from scratch.
 - **1.x** — gateway, permission engine, confirmation queue, audit, SOP training,
   admin pages.
 
-[Unreleased]: https://github.com/<owner>/my-jarvis/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/<owner>/my-jarvis/releases/tag/v1.0.0
+[Unreleased]: https://github.com/tyr-zhang/my-jarvis/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/tyr-zhang/my-jarvis/releases/tag/v1.0.0

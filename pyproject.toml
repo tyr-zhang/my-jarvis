@@ -34,10 +34,10 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/<owner>/my-jarvis"
-Documentation = "https://github.com/<owner>/my-jarvis/tree/main/docs"
-Changelog = "https://github.com/<owner>/my-jarvis/blob/main/CHANGELOG.md"
-Issues = "https://github.com/<owner>/my-jarvis/issues"
+Homepage = "https://github.com/tyr-zhang/my-jarvis"
+Documentation = "https://github.com/tyr-zhang/my-jarvis/tree/main/docs"
+Changelog = "https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md"
+Issues = "https://github.com/tyr-zhang/my-jarvis/issues"
 
 [project.scripts]
 jarvis = "my_jarvis.entrances.cli:main"
