@@ -1,0 +1,139 @@
+# my-jarvis
+
+[English](README.md) · **简体中文**
+
+> 本地优先的个人 AI 助手：真正替你操作电脑——内置权限引擎、审计日志，以及可复用的 SOP 工作流。
+
+![my-jarvis 工作区](docs/images/workspaces.png)
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+  <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-3776AB">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-96%20passing-brightgreen">
+</p>
+
+---
+
+## 为什么是另一个助手？
+
+聊天助手会告诉你"怎么清理下载目录"。my-jarvis **直接做**——然后告诉你它跑了什么命令、为什么被允许、以及如何把整个过程沉淀成一条可一键重放的工作流。
+
+- **本地优先**：全部运行在 `127.0.0.1`，没有云端后端，文件不出本机。
+- **真正能动手**：主 agent 通过 [OpenAI Agents SDK](https://github.com/openai/openai-agents-python) 的 handoff 分发给 shell / 浏览器 / 桌面 UI 三个子 agent。
+- **有护栏**：三层权限引擎对**每一次**工具调用判定 `allow / confirm / deny`；破坏性操作永不可被降级。
+- **可审计**：每次调用（参数、判定、命中规则、退出码、耗时）落 SQLite，控制台可查。
+- **可组合**：技能教"怎么做"（方法论文档），工作流定"按什么顺序跑、在哪要人确认"（画布编排）。
+- **会成长**：成功会话可提炼为候选工作流，审核转正后免确认重放。
+
+## 功能一览
+
+| 模块 | 能力 |
+|------|------|
+| **工作区** | 多会话，区分*临时会话*与*项目*；项目把工作目录、项目笔记、固定技能注入 agent 上下文；记忆按工作区隔离 |
+| **技能** | Claude Code 风格 `SKILL.md` 方法论包（说明 + 脚本 + 参考资料）；新建 / **从 Git 仓库安装**（跟踪上游更新）/ 上传 zip / 在线编辑包内文件 / 启停 / 删除；内置 **技能市场**（builtin / git / local 多源） |
+| **工作流** | JBPM 风格流程定义，**画布式所见即所得编排**：拖拽节点、拉线连接、属性面板。节点类型：脚本 / LLM / 技能 / 人工审批 / 排他网关 / 并行网关；每次运行留下逐节点记录；支持**自然语言生成**流程草稿 |
+| **定时任务** | cron 调度，可执行**技能 / 脚本 / 工作流 / LLM 推理**，结果推送到任意入口，回显上次状态 |
+| **控制台** | 六页（工作区 / 技能 / 工作流 / 定时 / 审计 / 配置），四套主题（含明暗） |
+| **安全** | Token 鉴权的 API、规则级权限覆盖、确认队列（CLI / Web / 企微）、工作流演练模式、全量审计 |
+| **运维** | 一条命令装成 launchd 常驻（`jarvis install`）、日志按天滚动、配置/权限/工作流热重载 |
+
+<table>
+<tr>
+<td><img src="docs/images/workflow-canvas.png" alt="工作流画布"></td>
+<td><img src="docs/images/skills.png" alt="技能与市场"></td>
+</tr>
+<tr>
+<td align="center"><sub>工作流画布编辑器</sub></td>
+<td align="center"><sub>技能与技能市场</sub></td>
+</tr>
+</table>
+
+## 快速开始
+
+环境：**Python 3.12+**，macOS 或 Windows，一个 OpenAI 兼容的模型端点。
+
+```bash
+git clone <this-repo> my-jarvis && cd my-jarvis
+
+# 1. 依赖
+uv venv --python 3.12 .venv
+uv pip install -p .venv/bin/python -e ".[dev]"
+
+# 2. 凭据——环境变量或系统钥匙串，绝不写入配置文件
+export OPENAI_API_KEY=sk-...
+# 或指向任意 OpenAI 兼容网关：
+export OPENAI_BASE_URL=https://your-relay.example.com/v1
+
+# 3. 启动网关（首次启动自动创建 ~/.my-jarvis/）
+.venv/bin/python -m my_jarvis.gateway.app
+
+# 4. 对话（另开终端）
+.venv/bin/jarvis                                  # 交互 REPL
+.venv/bin/jarvis "看看磁盘都被什么占满了"
+```
+
+打开控制台 <http://127.0.0.1:8787/web>，粘入 `jarvis token` 输出的 token 即可。
+
+后台常驻：
+
+```bash
+jarvis install    # macOS launchd：开机自启、崩溃拉起
+jarvis status
+```
+
+## 架构
+
+```
+CLI / Web 控制台 / 企微  ──►  Gateway（FastAPI · 127.0.0.1:8787 · token 鉴权）
+                              │  工作区 · 消息路由 · 会话
+                              │  权限引擎 · 确认队列
+                              │  调度器 · 审计日志
+                              ▼
+                         jarvis-core（OpenAI Agents SDK）
+                           ├─ shell-agent    命令与文件
+                           ├─ browser-agent  网页自动化
+                           └─ ui-agent       桌面 UI（AppleScript / 辅助功能）
+                              │
+             ┌────────────────┼────────────────┐
+             ▼                ▼                ▼
+        技能（SKILL.md）   工作流（节点图）   定时任务（cron）
+             └────────► 统一执行底座（ExecSpec → 子进程 → 审计）◄────────┘
+```
+
+所有可执行动作都收敛到**同一个**执行原语、**同一个**权限判定点、**同一条**审计记录——这是系统可预期、可复核的根基。
+
+## 核心概念
+
+| 概念 | 回答的问题 | 存放位置 |
+|------|-----------|----------|
+| **工作区** | 我在哪里干活？（临时会话 vs 项目） | `~/.my-jarvis/jarvis.db` |
+| **技能** | 这类事该怎么做？（方法论） | `~/.my-jarvis/skills/<name>/SKILL.md` |
+| **工作流** | 跑什么、什么顺序、哪里要人确认？（流程） | `~/.my-jarvis/workflows/<id>/manifest.yaml` |
+| **定时任务** | 什么时候跑？ | `~/.my-jarvis/jarvis.db` |
+
+完整模型见 [中文文档索引](docs/index.zh-CN.md)。
+
+## 安全
+
+my-jarvis 会在你的机器上执行命令——请按此对待：
+
+- 网关只监听 `127.0.0.1`，所有请求校验 token（token 文件权限 `0600`）。
+- 权限引擎默认 `confirm`；`destructive` 类别**永远**需要确认，任何规则都无法降级。
+- 模型 API key 只来自环境变量或系统钥匙串，不落 `jarvis.yaml`、数据库或日志。
+- 工作流演练模式只执行 `readonly` 节点，可安全预演。
+
+威胁模型与漏洞上报见 [SECURITY.md](SECURITY.md)。
+
+## 参与贡献
+
+欢迎 issue 与 PR，先读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+```bash
+.venv/bin/python -m pytest tests/ -q                    # 96 个单测，无需 API key
+JARVIS_E2E=1 .venv/bin/python -m pytest tests/e2e/ -v   # 真实 LLM 回归
+```
+
+## 许可
+
+[MIT](LICENSE)。

@@ -1,0 +1,216 @@
+# HTTP API
+
+[English](api.md) · **简体中文**
+
+网关提供一组小型 REST API 和一个 WebSocket。控制台能做的事这里都能做，便于脚本化与 CI 集成。
+
+```
+Base URL   http://127.0.0.1:8787
+鉴权       X-Jarvis-Token: <token>       （WebSocket 用 ?token=）
+Token 文件 ~/.my-jarvis/token            （0600；jarvis token 可打印）
+```
+
+没有有效 token 的请求返回 `401 {"detail": "invalid token"}`。服务默认只监听回环地址；没有 TLS 与鉴权代理时不要对外暴露。
+
+## 约定
+
+- JSON 进，JSON 出。错误为 FastAPI 风格：`{"detail": "..."}`，`400`（输入错）、`404`（不存在）、`409`（重复）、`500`（意外）。
+- 列表直接返回 `[...]`；分页结果为 `{total, items}`。
+- 时间为 ISO-8601 UTC 字符串。
+- 有实际工作的接口是同步的：`POST /api/chat` 等 agent 跑完（含确认等待）才返回。
+
+## 对话与推送
+
+### `POST /api/chat`
+
+```bash
+curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8787/api/chat \
+  -H 'content-type: application/json' \
+  -d '{"text": "按大小列出下载目录", "workspace_id": "ws_ab12"}'
+```
+
+```json
+{"ok": true, "reply": "...", "workspace_id": "ws_ab12", "session_id": "ws_ab12"}
+```
+
+`workspace_id` 可省略——消息会落到入口的默认临时工作区。`entrance` 默认 `web`。
+
+### `WS /api/ws?token=<token>`
+
+token 无效时握手直接关闭（代码 `4401`）。发送入站消息：
+
+```json
+{"entrance": "web", "workspace_id": "ws_ab12", "text": "读一下构建日志"}
+```
+
+接收出站消息：
+
+| `type` | 含义 | 附加字段 |
+|--------|------|----------|
+| `reply` | agent 回答 | `text`、`session_id` |
+| `confirm_request` | 需要批准 | `confirm: {action_id, summary, risk_level, expires_at}` |
+| `task_progress` | 长任务进度 | `text` |
+| `push` | 定时任务输出 | `text`、`entrance` |
+
+`confirm_request` 用下面的 REST 接口回应，不走 socket。可连接多个客户端，推送会发给所有客户端。
+
+## 工作区
+
+| 方法 | 路径 | 请求 | 结果 |
+|------|------|------|------|
+| GET | `/api/workspaces?type=` | `ephemeral` \| `project` | 列表 |
+| POST | `/api/workspaces` | `{name, type, description, workdir, notes, pinned_skills}` | `{workspace}` |
+| GET | `/api/workspaces/{id}` | — | 工作区 |
+| PUT | `/api/workspaces/{id}` | 同 POST，空字段忽略 | `{workspace}` |
+| DELETE | `/api/workspaces/{id}` | — | `{ok}` |
+
+## 确认
+
+| 方法 | 路径 | 请求 | 结果 |
+|------|------|------|------|
+| GET | `/api/confirm` | — | 待确认列表 |
+| POST | `/api/confirm` | `{action_id, decision: "approve"\|"reject"}` | `{status}` |
+
+`status ∈ pending | executing | done | rejected`。批准会唤醒挂起的工具调用；拒绝则让调用以明确信息失败。待确认项在 `confirm.default_timeout_min`（破坏性为 `destructive_timeout_min`）后过期。
+
+## 技能
+
+| 方法 | 路径 | 用途 |
+|------|------|------|
+| GET | `/api/skills` | 列表（`name, description, status, triggers, files, source`） |
+| GET | `/api/skills/{name}` | 详情（含 `body`） |
+| POST | `/api/skills` | 新建 `{name, description, triggers, status, body}` |
+| PUT | `/api/skills/{name}` | 更新 |
+| DELETE | `/api/skills/{name}` | 删除（仅用户技能） |
+| POST | `/api/skills/{name}/status` | `{status: "active"\|"disabled"}` |
+| GET | `/api/skills/{name}/file?path=` | 读取包内文件 |
+| PUT | `/api/skills/{name}/file` | `{path, content}` 新建或覆盖文本 |
+| POST | `/api/skills/{name}/files` | multipart `file` + 可选 `path` |
+| DELETE | `/api/skills/{name}/files` | `{path}` |
+| POST | `/api/skills/from-git` | `{url, ref?, path?, name?, force?}` |
+| GET | `/api/skills/{name}/update-check` | 远端 commit 与已安装版本对比 |
+| POST | `/api/skills/{name}/update` | 按记录的 ref 重装 |
+| POST | `/api/skills/upload` | multipart zip 技能包 |
+
+## 技能市场
+
+| 方法 | 路径 | 请求 |
+|------|------|------|
+| GET | `/api/market` | — → `{sources, skills[]}`（含 `installed`） |
+| POST | `/api/market/refresh` | `{source}` |
+| POST | `/api/market/install` | `{name, source, force?}` |
+| POST | `/api/market/update` | `{name}` |
+
+## 工作流
+
+| 方法 | 路径 | 用途 |
+|------|------|------|
+| GET | `/api/workflows` | 列表 |
+| GET | `/api/workflows/{id}` | 完整 manifest |
+| POST | `/api/workflows` | 创建（状态为 `candidate`） |
+| PUT | `/api/workflows/{id}` | 更新（校验并递增 `version`） |
+| DELETE | `/api/workflows/{id}` | 删除（仅用户工作流） |
+| POST | `/api/workflows/draft-from-nl` | `{prompt, save?}` → 节点图草稿 |
+| POST | `/api/workflows/{id}/run` | `{mode: "dry"\|"full", params}` → 运行记录 |
+| GET | `/api/workflows/{id}/runs?limit=20` | 历史 |
+| GET | `/api/runs/{run_id}` | 单次运行（含逐节点结果） |
+
+创建请求体：
+
+```json
+{
+  "description": "磁盘巡检",
+  "trigger_examples": ["检查磁盘"],
+  "params": {"threshold": {"type": "integer", "default": 85}},
+  "on_failure": "notify",
+  "on": {"schedule": "0 8 * * *"},
+  "start": "start",
+  "nodes": [
+    {"id": "start", "type": "start", "next": "check"},
+    {"id": "check", "type": "script", "next": "end",
+     "script": {"kind": "shell", "text": "df / | tail -1 | awk '{print $5}'", "risk": "readonly"}},
+    {"id": "end", "type": "end"}
+  ]
+}
+```
+
+`candidate` 工作流拒绝 `full` 模式（响应带 `error`），未经审核的流程不会无人值守地跑。
+
+### 统一列表（兼容旧路径）
+
+| 方法 | 路径 | 用途 |
+|------|------|------|
+| GET | `/api/scripts` | 所有流程（技能 + 工作流） |
+| POST | `/api/scripts/{id}/status` | `{status}` |
+| POST | `/api/scripts/{id}/promote` | 启用 |
+
+## 候选
+
+| 方法 | 路径 | 请求 |
+|------|------|------|
+| GET | `/api/candidates` | — |
+| POST | `/api/candidates/from-session` | `{session_id}` 或 `{workspace_id}`——从成功会话挖掘 |
+| POST | `/api/candidates/{id}/promote` | `{}`——写出并启用工作流 |
+| DELETE | `/api/candidates/{id}` | — |
+
+## 定时任务
+
+| 方法 | 路径 | 请求 |
+|------|------|------|
+| GET | `/api/schedules` | — → `{items}` |
+| POST | `/api/schedules` | `{cron, kind, payload, push_entrance, name}` |
+| POST | `/api/schedules/{id}/toggle` | — |
+| POST | `/api/schedules/{id}/run` | —（立即执行） |
+| DELETE | `/api/schedules/{id}` | — |
+
+`kind` 与 `payload`：
+
+| kind | payload |
+|------|---------|
+| `llm` | `{"prompt": "..."}` |
+| `skill` | `{"skill": "weekly-report", "task": "..."}` |
+| `script` | `{"kind": "shell", "text": "...", "risk": "readonly"}` |
+| `workflow` | `{"workflow": "daily-inspection", "params": {}}` |
+
+受保护的 `wf:<id>` 条目由工作流 `on.schedule` 镜像而来，不能在此启停或删除。
+
+## 配置
+
+| 方法 | 路径 | 用途 |
+|------|------|------|
+| GET | `/api/config` | 生效配置 + `key_status`（路由、has_key、来源） |
+| PUT | `/api/config` | 部分更新一个或多个段 |
+| POST | `/api/config/test-model?alias=strong\|light` | 真实一 token 调用 |
+| GET | `/api/permissions` | `{yaml}` |
+| PUT | `/api/permissions` | `{yaml_text}`——写入前校验 |
+| POST | `/api/reload` | 重载权限、模型、脚本、触发器、超时 |
+
+`models` 中的 `api_key` 会存入系统钥匙串，绝不写 YAML；传空字符串则删除。
+
+## 审计与状态
+
+### `GET /api/audit`
+
+查询参数：`page`（从 1 开始）、`size`（≤200）、`decision`、`tool_name`（子串）、`entrance`、`session_id`。
+
+```json
+{"total": 1284, "items": [{"id": 1284, "ts": "2026-11-30T08:00:00Z",
+  "entrance": "web", "session_id": "ws_ab12", "tool_name": "run_command",
+  "decision": "confirm", "risk_level": "write", "exit_code": 0,
+  "duration_ms": 412, "params": "...", "rule": "categories.write"}]}
+```
+
+### `GET /api/status`
+
+```json
+{"ok": true, "version": "1.0.0", "uptime_s": 5123, "workspaces": 4,
+ "pending": 0, "schedules": 3, "model": {"has_key": true, "key_source": "env:OPENAI_API_KEY"}}
+```
+
+## 企微回调
+
+`GET /wecom/callback` 校验 URL 签名；`POST /wecom/callback` 接收加密消息。两者按设计公开，用企微签名而非 JSON token 鉴权。不用企微就关掉。
+
+## 限流与大小限制
+
+没有限流——这是本地单用户服务。上传（zip 技能包与附件）有大小上限，审计分页每次最多 200 行。

@@ -1,0 +1,24 @@
+# my-jarvis 文档
+
+[English](index.md) · **简体中文**
+
+| 文档 | 内容 |
+|------|------|
+| [快速上手](getting-started.zh-CN.md) | 安装、首次运行、第一次对话、第一个工作流、常见问题 |
+| [架构](architecture.zh-CN.md) | 分层、数据流、信任边界、执行链路 |
+| [核心概念](concepts.zh-CN.md) | 工作区、技能、工作流、定时任务、候选 |
+| [工作流](workflows.zh-CN.md) | 节点参考、变量、条件、失败策略、示例 |
+| [技能](skills.zh-CN.md) | `SKILL.md` 格式、技能包、Git 安装、市场、文件编辑 |
+| [配置](configuration.zh-CN.md) | `jarvis.yaml`、`permissions.yaml`、环境变量、钥匙串 |
+| [HTTP API](api.zh-CN.md) | 全部 REST 端点与 WebSocket 协议 |
+| [安全模型](../SECURITY.md) | 威胁模型、安全保证、漏洞上报（英文） |
+| [参与贡献](../CONTRIBUTING.md) | 设计不变量、开发环境、PR 流程（英文） |
+| [更新日志](../CHANGELOG.md) | 发布历史与已知限制（英文） |
+
+## 历史设计文档
+
+以下为项目早期的中文设计文档，保留作背景参考，可能滞后于代码：
+
+- [`design/detailed-design.md`](design/detailed-design.md) — 详细设计（附实现对照表）
+- [`architecture/gateway.md`](architecture/gateway.md) — Gateway 架构与决策记录
+- [`product/index.html`](product/index.html) — 产品介绍页（静态 HTML）

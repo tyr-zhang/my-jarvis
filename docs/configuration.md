@@ -1,0 +1,246 @@
+# Configuration
+
+**English** · [简体中文](configuration.zh-CN.md)
+
+Everything configurable lives in two YAML files:
+
+| File | Controls |
+|------|----------|
+| `~/.my-jarvis/config/jarvis.yaml` | server, models, confirmations, heartbeat, WeCom, skill market, sessions, logging |
+| `~/.my-jarvis/config/permissions.yaml` | what the agent may do without asking |
+
+Both are created from the templates in the repository's `config/` directory on
+first start. `JARVIS_HOME` relocates the whole data directory.
+
+The console's **Config** page edits the same files through the API. Changes to
+`server.port` and `heartbeat` need a gateway restart; everything else takes
+effect immediately (`POST /api/reload` forces a full reload).
+
+## `jarvis.yaml`
+
+```yaml
+server:
+  host: 127.0.0.1
+  port: 8787
+
+models:
+  base_url: ""                 # optional relay; empty = official / OPENAI_BASE_URL
+  api_key_env: OPENAI_API_KEY
+  strong: {model: "gpt-4.1"}   # agent + workflow llm/skill nodes
+  light:  {model: "gpt-4.1-mini"}  # cheap utility calls
+
+confirm:
+  default_timeout_min: 10
+  destructive_timeout_min: 30
+  broadcast: false             # send confirmation requests to every entrance
+
+heartbeat:
+  enabled: false
+  cron: "0 8 * * *"
+  prompt: "Daily brief: date, Desktop and Downloads state, log highlights"
+  entrance: web                # web | cli | wecom
+
+wecom:
+  enabled: false
+  corp_id_ref: "my-jarvis/wecom/corp_id"
+  secret_ref: "my-jarvis/wecom/secret"
+  token_ref: "my-jarvis/wecom/callback_token"
+  aes_key_ref: "my-jarvis/wecom/aes_key"
+  agent_id: ""
+  allowed_userids: []
+
+skill_market:
+  sources:
+    - {name: builtin, type: builtin}
+    - {name: anthropic-skills, type: git, url: "https://github.com/anthropics/skills"}
+
+session:
+  idle_timeout_min: 30
+  retention_days: 30
+
+log:
+  dir: "~/.my-jarvis/logs"
+```
+
+### `server`
+
+| Key | Default | Notes |
+|-----|---------|-------|
+| `host` | `127.0.0.1` | do not expose without a reverse proxy and TLS |
+| `port` | `8787` | `JARVIS_PORT` overrides it for the CLI; restart required |
+
+### `models`
+
+Two aliases:
+
+- **strong** — the main agent, handoffs, and `llm` / `skill` workflow nodes.
+- **light** — small utility calls (parameter filling, summaries).
+
+Each alias may be a string (`strong: gpt-4.1`) or a mapping. A mapping can
+override `base_url` and `api_key_env` per alias, which is how you mix providers:
+
+```yaml
+models:
+  strong: {model: "deepseek-chat", base_url: "https://api.deepseek.com/v1", api_key_env: DEEPSEEK_KEY}
+  light:  {model: "gpt-4.1-mini"}
+```
+
+**Route resolution.** `base_url`: alias value → `models.base_url` →
+`OPENAI_BASE_URL`. **Key**: `api_key_env` (alias, then global) → `OPENAI_API_KEY`
+→ keyring entry `my-jarvis/openai_api_key`.
+
+**Keys are never written to `jarvis.yaml`, the database or the logs.** Enter one
+in the console (stored in the OS keychain) or export it in the environment of the
+gateway process. The console shows only *has key* and *key source*.
+
+`POST /api/config/test-model?alias=strong` performs a real one-token call and
+returns latency or the error — use it before blaming the agent.
+
+### `confirm`
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `default_timeout_min` | 10 | pending confirmations expire after this |
+| `destructive_timeout_min` | 30 | longer window for destructive actions |
+| `broadcast` | false | ask all entrances instead of only the originating one |
+
+Expired confirmations become `rejected`, never silently `allowed`.
+
+### `heartbeat`
+
+A single built-in recurring agent task. Equivalent to creating a schedule with
+`kind: llm`, but declared in config so a fresh install has one exemplar. Results
+are pushed to `entrance`.
+
+### `wecom`
+
+References, not secrets: `*_ref` values are keyring service/account names. Leave
+`allowed_userids` empty to accept nobody, or list the user ids allowed to talk to
+the agent. The callback endpoint verifies the WeCom signature.
+
+### `skill_market`
+
+See [Skills → Marketplace](skills.md#marketplace). Source types: `builtin`,
+`git`, `local`.
+
+### `session`
+
+Ephemeral workspaces idle longer than `idle_timeout_min` are marked inactive;
+records older than `retention_days` are cleaned up. Project workspaces are never
+removed automatically.
+
+## `permissions.yaml`
+
+```yaml
+version: 1
+default_policy: confirm          # allow | confirm | deny
+
+categories:
+  script:      {policy: allow}
+  readonly:    {policy: allow}
+  write:       {policy: confirm}
+  destructive: {policy: confirm, always: true}
+  network:     {policy: confirm}
+
+rules:
+  - match: {type: command, pattern: "git status|git log|git diff"}
+    policy: allow
+  - match: {type: path, pattern: "~/Downloads/**"}
+    policy: allow
+    action: move_organize
+  - match: {type: script, id: "cleanup_downloads"}
+    policy: allow
+    # expires: "2026-12-31"
+
+contexts:
+  entrances:
+    cli:   {trust: full}
+    web:   {trust: full}
+    wecom: {trust: partial}
+  schedules:
+    - {range: "23:00-07:00", override: {default_policy: confirm}}
+```
+
+### Evaluation order
+
+```
+classify ─► rules (first match wins) ─► categories ─► default_policy
+         ─► time window override ─► always:true guard ─► decision
+```
+
+1. **Classify** the call: `readonly`, `write`, `destructive`, `network` or
+   `script` (a registered script/workflow entry point).
+2. **Rules**, in file order. `match.type` is `command` (regex on the command
+   text), `path` (glob) or `script` (exact id). `policy` is
+   `allow`/`confirm`/`deny`. Optional `action` labels the grant for auditing;
+   `expires` expires it.
+3. **Categories** apply when no rule matches.
+4. **`default_policy`** applies if the category is absent.
+5. **Context overrides**: a schedule time window can force `confirm` at night
+   (default: `23:00–07:00`).
+6. **`always: true`** on a category (destructive) means no rule, time window or
+   context can downgrade it to `allow`. It can still be denied.
+
+The file is validated by constructing a fresh permission engine before it is
+written; a malformed YAML is rejected with the parse error and the old file is
+kept.
+
+### Writing rules that stay safe
+
+- Prefer **specific** commands (`git status|git log`) over `git .*`.
+- Allow **paths**, not verbs: `~/Downloads/**` rather than `rm`.
+- Put exceptions **above** broad rules — first match wins.
+- Leave destructive at `confirm` with `always: true`. If a flow needs
+  unattended destructive work, gate it with a `human` node in a workflow instead
+  of weakening the policy.
+- `expires` is your friend for temporary grants.
+
+## Environment variables
+
+| Variable | Effect |
+|----------|--------|
+| `JARVIS_HOME` | data directory (default `~/.my-jarvis`) |
+| `JARVIS_PORT` | port used by the CLI to reach the gateway |
+| `OPENAI_API_KEY` | API key (fallback after `api_key_env`) |
+| `OPENAI_BASE_URL` | endpoint (fallback after `models.base_url`) |
+| `<api_key_env>` | any variable named by config (e.g. `DEEPSEEK_KEY`) |
+| `OPENAI_AGENTS_DISABLE_TRACING` | set to `1` by the gateway at import |
+
+## Theme
+
+Four themes — **night** (default), **paper**, **amber**, **forest** — are chosen
+in **Config → UI**. The choice is stored in the browser; there is no toggle in
+the top bar.
+
+![Paper theme](images/theme-paper.png)
+
+## Files and permissions
+
+| Path | Mode | Contents |
+|------|------|----------|
+| `~/.my-jarvis/token` | `0600` | gateway API token |
+| `~/.my-jarvis/config/jarvis.yaml` | user | configuration (no secrets) |
+| `~/.my-jarvis/config/permissions.yaml` | user | permission policy |
+| `~/.my-jarvis/jarvis.db` | user | workspaces, audit, schedules, runs, candidates |
+| `~/.my-jarvis/skills/`, `workflows/` | user | definitions |
+| `~/.my-jarvis/logs/` | user | rotating logs |
+
+The token authenticates every HTTP request (`X-Jarvis-Token`) and the WebSocket
+handshake (`?token=`). Rotate it by deleting the file and restarting.
+
+## CLI helpers
+
+```bash
+jarvis status                 # gateway health, token, model route
+jarvis token                  # print the API token
+jarvis config                 # print the effective config (routes, key status, heartbeat)
+jarvis install | uninstall    # launchd service (macOS)
+```
+
+## Reloading
+
+| Change | Action |
+|--------|--------|
+| skills, workflows, schedules, permissions | saved through the console — effective immediately |
+| `models`, `confirm` | saved then `POST /api/reload` (console does this for you) |
+| `server.port`, `heartbeat` | restart the gateway (`jarvis restart` / stop-start the service) |

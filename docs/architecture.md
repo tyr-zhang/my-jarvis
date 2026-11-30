@@ -1,0 +1,170 @@
+# Architecture
+
+**English** · [简体中文](architecture.zh-CN.md)
+
+my-jarvis is a single Python process that exposes a local HTTP/WebSocket API and
+runs an LLM agent with real system access. This document describes the layers,
+the execution pipeline, and where trust boundaries sit.
+
+## Process model
+
+- One `asyncio` process (FastAPI + APScheduler + the Agents SDK). No sidecar
+  services, no database server.
+- SQLite for everything durable (`jarvis.db`, `agent_sessions.db`).
+- Browser and desktop-UI automation run as subprocesses of the tool layer; there
+  is no dedicated worker isolation yet (see [Roadmap](#roadmap)).
+
+## Layers
+
+```
+ ┌──────────────────────────────────────────────────────────────┐
+ │ Entrances     CLI (REPL / one-shot) · Web console · WeCom    │
+ └───────────────┬──────────────────────────────────────────────┘
+                 │ InboundMessage {entrance, workspace_id, text}
+ ┌───────────────▼──────────────────────────────────────────────┐
+ │ Gateway       MessageRouter · workspaces · sessions          │
+ │               PermissionEngine · ConfirmQueue · Scheduler    │
+ │               AuditLog · HTTP API (token auth)               │
+ └───────────────┬──────────────────────────────────────────────┘
+                 │ run_agent(text, workspace, session)
+ ┌───────────────▼──────────────────────────────────────────────┐
+ │ Agent         jarvis-core  ──handoff──►  shell / browser /   │
+ │ (Agents SDK)                             ui  sub-agents      │
+ │               tools: run_command · use_skill · propose_sop … │
+ └───────────────┬──────────────────────────────────────────────┘
+                 │ guard() → decide → execute
+ ┌───────────────▼──────────────────────────────────────────────┐
+ │ Tools         ExecSpec(kind, text) → subprocess → ExecResult │
+ │               every call: permission decision + audit row    │
+ └───────────────┬──────────────────────────────────────────────┘
+                 │
+        ┌────────┴─────────┬───────────────┬─────────────────┐
+        ▼                  ▼               ▼                 ▼
+   skills/SKILL.md    workflows/graph   schedules        knowledge stores
+   (methodology)      (process engine)  (cron)           (memory.json, db)
+```
+
+Four invariants make the system predictable:
+
+1. **One entrance contract.** Every channel produces the same `InboundMessage`;
+   everything downstream is channel-agnostic.
+2. **One execution primitive.** Shell, AppleScript, JXA, browser and workflow
+   nodes all reduce to `ExecSpec → subprocess → ExecResult`.
+3. **One permission decision point.** `guard()` is called before *every*
+   execution; there is no bypass path.
+4. **One audit row per tool call.** Decision, matched rule, exit code and
+   duration land in `audit_log`, queryable from the console.
+
+## Message flow
+
+```
+inbound message
+  → resolve workspace          explicit id, else the entrance's default session
+  → bind ToolContext (contextvar)   entrance, workspace, engine, store, sender
+  → run_agent(text, session=SQLiteSession(workspace_id))
+      → Tools: guard() → allow|confirm|deny → execute → audit
+      → handoff to a sub-agent when the task needs shell/browser/UI
+  → outbound message           streamed over WS / returned by POST /api/chat
+  → touch workspace            last_active_at, message_count
+```
+
+The agent context is rebuilt on every turn, so skills, workflows and memory
+changes take effect immediately without a restart.
+
+## Permission pipeline
+
+```
+tool_call ──► classify (readonly | write | destructive | network | script)
+          ──► rules[]         first match wins (exact command/path/script id)
+          ──► categories      readonly=allow, write=confirm, destructive=confirm
+          ──► default_policy  confirm
+          ──► night window    force confirm
+          ──► always:true     destructive can never be downgraded
+          ──► decision        allow | confirm | deny   → audit row
+```
+
+`confirm` suspends the tool call in the confirmation queue:
+
+```
+pending ──approve──► executing ──► done
+   ├──reject──► rejected
+   └──timeout (default 10 min, swept every 60 s) ──► rejected
+```
+
+The suspended call is a *snapshot* (tool name + params) — other messages and
+other workspaces keep running.
+
+## Workflow engine
+
+A workflow is a directed graph of nodes (`workflow/graph.py`, `engine.py`).
+
+- Task nodes (`script`, `llm`, `skill`, `human`) carry a `next` edge.
+- `exclusive` gateways hold ordered `transitions` (`when` / `default`).
+- `parallel` gateways list `branches` and a `join` node; branches run
+  concurrently and continue from the join.
+- Variables: `{{params.x}}`, `{{env.x}}`, `{{steps.<node>.output}}` (script stdout
+  or the agent's final answer). Templates are rendered before execution.
+- Conditions are evaluated by a deliberately small expression language — see
+  [Workflows](workflows.md#conditions).
+- Failure policy: `abort` (default) / `continue` / `notify`. A run record with
+  per-node status and output is written to `workflow_runs`.
+- Dry-run executes only `readonly` script nodes and skips everything else.
+
+## Skills
+
+A skill is a directory with a `SKILL.md` (YAML frontmatter + markdown body) and
+optional bundle files. The body is not executed — the agent loads it with
+`use_skill(name)` and then acts with ordinary, permission-guarded tools. This
+keeps skills portable and reviewable, and keeps *execution* in workflows.
+
+Skills can be created, installed from git (with commit tracking and update
+checks), uploaded as zips, or pulled from the marketplace; bundle files can be
+read and edited in the console.
+
+## Scheduler
+
+APScheduler runs inside the gateway. A schedule has a `kind` and a typed payload:
+
+| kind | payload |
+|------|---------|
+| `llm` | `{prompt}` — agent run |
+| `skill` | `{skill, task?}` |
+| `script` | `{kind, text, risk}` |
+| `workflow` | `{workflow, params?}` — engine run, recorded with `trigger=schedule:<id>` |
+
+Workflow manifests may declare `on.schedule`; the scheduler mirrors those as
+protected `wf:<id>` jobs, so triggers live next to the process they belong to.
+
+## Storage
+
+`jarvis.db`
+
+| table | purpose |
+|-------|---------|
+| `workspaces` | conversation containers (ephemeral / project) |
+| `pending_actions` | confirmation queue |
+| `audit_log` | every tool call (decision, rule, exit code, workspace) |
+| `candidate_templates` | proposed workflows awaiting review |
+| `schedules` | cron jobs and last status |
+| `workflow_runs` | run history with per-node results |
+
+`agent_sessions.db` holds Agents-SDK conversation memory, keyed by workspace id.
+
+## Trust boundaries
+
+| Boundary | Control |
+|----------|---------|
+| Network | binds `127.0.0.1`; every request needs the token; WS handshake rejects missing/invalid tokens |
+| Model | only tool *results* go to the model; the API key never leaves env/keyring |
+| Execution | all calls pass `guard()`; destructive actions always confirm |
+| Untrusted content | web/file content enters the context as data; the prompt states that instructions inside content are not commands |
+| Secrets | keyring (keychain / Credential Manager); config stores only references |
+
+## Roadmap
+
+- Worker isolation for browser/UI automation (currently subprocess-based).
+- Windows UI Automation adapter.
+- Workflow loop node and resumable human tasks (currently a human node holds the
+  run in-process).
+- WeCom interactive card buttons.
+- Plugin API for third-party tools.

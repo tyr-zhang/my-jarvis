@@ -1,8 +1,23 @@
 [project]
 name = "my-jarvis"
-version = "3.0.0"
-description = "Personal AI assistant - my jarvis"
+version = "1.0.0"
+description = "A local personal AI assistant that drives your computer — with permissions, skills and auditable workflows"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
+authors = [{name = "my-jarvis contributors"}]
+keywords = ["ai", "agent", "assistant", "automation", "workflow", "openai-agents"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Desktop Environment",
+    "Topic :: System :: Systems Administration",
+]
 dependencies = [
     "openai-agents>=0.2",
     "fastapi>=0.115",
@@ -17,6 +32,12 @@ dependencies = [
     "cryptography>=43",
     "python-multipart>=0.0.9",
 ]
+
+[project.urls]
+Homepage = "https://github.com/<owner>/my-jarvis"
+Documentation = "https://github.com/<owner>/my-jarvis/tree/main/docs"
+Changelog = "https://github.com/<owner>/my-jarvis/blob/main/CHANGELOG.md"
+Issues = "https://github.com/<owner>/my-jarvis/issues"
 
 [project.scripts]
 jarvis = "my_jarvis.entrances.cli:main"

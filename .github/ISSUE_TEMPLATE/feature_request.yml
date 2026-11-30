@@ -1,0 +1,54 @@
+name: Feature request
+description: Suggest a capability or a change in behaviour
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        my-jarvis favours small, predictable surfaces over breadth. Describe the
+        problem first — a concrete workflow you cannot express today is the most
+        persuasive form of request.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Workspaces
+        - Skills
+        - Skill marketplace
+        - Workflows / canvas
+        - Schedules
+        - Permissions / confirmations
+        - Entrances (CLI / WeCom / other)
+        - Config / models
+        - Web console UI
+        - Audit / observability
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and where does it break down?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How would you like it to work? Include YAML, a sketch, or an API shape if you have one.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Existing skills, workflows, schedules, or permission rules you tried.
+  - type: checkboxes
+    id: invariants
+    attributes:
+      label: Design invariants
+      description: Read CONTRIBUTING.md first.
+      options:
+        - label: The proposal keeps every execution behind the permission engine.
+        - label: The proposal does not make skills executable.
+        - label: The proposal does not weaken destructive-action confirmation.

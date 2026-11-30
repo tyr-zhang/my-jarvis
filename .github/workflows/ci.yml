@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: pytest (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run tests
+        env:
+          OPENAI_API_KEY: test-key-not-used
+          OPENAI_AGENTS_DISABLE_TRACING: "1"
+        run: pytest -q
+
+  docs:
+    name: docs links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check bilingual docs are paired
+        run: |
+          fail=0
+          for f in README.md docs/index.md docs/getting-started.md docs/architecture.md \
+                   docs/concepts.md docs/workflows.md docs/skills.md docs/configuration.md \
+                   docs/api.md; do
+            zh="${f%.md}.zh-CN.md"
+            [ -f "$zh" ] || { echo "::error file=$f::missing Chinese mirror $zh"; fail=1; }
+          done
+          [ -f SECURITY.md ] || { echo "::error::missing SECURITY.md"; fail=1; }
+          [ -f CONTRIBUTING.md ] || { echo "::error::missing CONTRIBUTING.md"; fail=1; }
+          [ -f LICENSE ] || { echo "::error::missing LICENSE"; fail=1; }
+          exit $fail

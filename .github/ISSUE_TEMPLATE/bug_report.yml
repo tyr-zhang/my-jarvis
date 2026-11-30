@@ -1,0 +1,70 @@
+name: Bug report
+description: Something behaved differently from what the documentation says
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please remove tokens, API keys, personal paths and private data from logs
+        before posting. For security issues use the private advisory channel
+        described in SECURITY.md, not this form.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `jarvis status` or `GET /api/status`
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Chat / agent behaviour
+        - Workspaces
+        - Skills
+        - Skill marketplace
+        - Workflows / canvas
+        - Schedules
+        - Permissions / confirmations
+        - Config / models
+        - Web console UI
+        - CLI / service install
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Include the exact error text and, if relevant, the audit row.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Create a workflow with a script node ...
+        2. Run it in dry-run mode ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant configuration
+      description: Model alias, permission rules involved, workflow YAML (redact secrets).
+      render: yaml
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "macOS 15.3, Python 3.12.8, Chrome 132"

@@ -1,0 +1,26 @@
+# my-jarvis documentation
+
+**English** · [简体中文](index.zh-CN.md)
+
+| Document | What it covers |
+|----------|----------------|
+| [Getting started](getting-started.md) | Install, first run, first conversation, first workflow, troubleshooting |
+| [Architecture](architecture.md) | Layers, data flow, trust boundaries, execution pipeline |
+| [Concepts](concepts.md) | Workspaces, skills, workflows, schedules, candidates |
+| [Workflows](workflows.md) | Node reference, variables, conditions, failure policies, examples |
+| [Skills](skills.md) | `SKILL.md` format, bundles, git installs, marketplace, file editing |
+| [Configuration](configuration.md) | `jarvis.yaml`, `permissions.yaml`, environment variables, keyring |
+| [HTTP API](api.md) | Every REST endpoint and the WebSocket protocol |
+| [Security model](../SECURITY.md) | Threat model, guarantees, reporting |
+| [Contributing](../CONTRIBUTING.md) | Invariants, dev setup, PR process |
+| [Changelog](../CHANGELOG.md) | Release history and known limitations |
+
+## Internal design notes
+
+These are the original design documents (Chinese). They are kept for historical
+context and may lag behind the code.
+
+- [`design/detailed-design.md`](design/detailed-design.md) — detailed design with a
+  feature-to-implementation mapping appendix
+- [`architecture/gateway.md`](architecture/gateway.md) — gateway architecture and decision log
+- [`product/index.html`](product/index.html) — product page (static HTML)

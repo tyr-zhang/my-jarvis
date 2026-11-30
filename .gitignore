@@ -1,4 +1,19 @@
 .venv/
 __pycache__/
 *.pyc
+*.pyo
 .DS_Store
+
+# local/editor state
+.idea/
+.vscode/
+.pytest_cache/
+.ruff_cache/
+*.log
+
+# environment and local data (never commit)
+.env
+.env.*
+*.db
+*.sqlite3
+.ceb_requirements.json
