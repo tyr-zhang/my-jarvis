@@ -1,7 +1,7 @@
 /* flowcanvas.js — 工作流可视化编排：拖拽节点 / 拉线连接 / 属性面板 */
 "use strict";
 
-var FE = {W: 176, H: 60, GAPX: 78, GAPY: 26};
+var FE = {W: 176, H: 60, R: 28, GAPX: 78, GAPY: 26};
 
 var FE_COLORS = {
   start: "var(--ok)", end: "var(--bad)", script: "var(--accent)",
@@ -13,6 +13,27 @@ var FE_LABELS = {
   exclusive: "排他网关", parallel: "并行网关", start: "开始", end: "结束"
 };
 var FE_TASK = ["script", "llm", "skill", "human"];
+
+/* ── 形状：开始=圆，结束=双圆，排他网关=菱形，其余=矩形 ── */
+function feShape(n) {
+  return n && (n.type === "start" || n.type === "end" || n.type === "exclusive") ? n.type : "rect";
+}
+function feCenterY(n) { return n.pos.y + FE.H / 2; }
+function feRound(n) { return n && (n.type === "start" || n.type === "end"); }
+function feOutX(n) { return feRound(n) ? n.pos.x + FE.W / 2 + FE.R : n.pos.x + FE.W; }
+function feInX(n) { return feRound(n) ? n.pos.x + FE.W / 2 - FE.R : n.pos.x; }
+function feShort(s, max) { s = String(s || ""); return s.length > max ? s.slice(0, max - 1) + "…" : s; }
+function feHit(n, x, y) {
+  var cx = n.pos.x + FE.W / 2, cy = feCenterY(n);
+  if (feRound(n)) {
+    var dx = x - cx, dy = y - cy, r = FE.R + 8;
+    return dx * dx + dy * dy <= r * r;
+  }
+  if (feShape(n) === "exclusive") {
+    return Math.abs(x - cx) / (FE.W / 2 + 6) + Math.abs(y - cy) / (FE.H / 2 + 6) <= 1;
+  }
+  return x >= n.pos.x && x <= n.pos.x + FE.W && y >= n.pos.y && y <= n.pos.y + FE.H;
+}
 
 /* ── 位置初始化（按连线分层，缺省自动布局）── */
 function feLayout(nodes, startId) {
@@ -115,7 +136,7 @@ function openFlowEditor(wf, onSaved) {
         return '<button class="btn sm" data-add="' + x[0] + '">' + x[1] + '</button>';
       }).join("") +
     '<span class="spacer"></span>' +
-    '<span class="fe-hint">拖动节点移动 · 从右侧圆点拉线连接 · 选中后按 Delete 删除</span>';
+    '<span class="fe-hint">菱形=排他网关 · 圆形=开始 · 双圆=结束 · 拖动节点移动 · 从右侧圆点拉线连接 · 选中后按 Delete 删除</span>';
   pal.querySelectorAll("[data-add]").forEach(function (b) {
     b.onclick = function () { addNode(b.dataset.add); };
   });
@@ -198,8 +219,8 @@ function openFlowEditor(wf, onSaved) {
     edgeList().forEach(function (e) {
       var a = nodeById(e.from), b = nodeById(e.to);
       if (!a || !b) return;
-      var x1 = a.pos.x + FE.W, y1 = a.pos.y + FE.H / 2;
-      var x2 = b.pos.x, y2 = b.pos.y + FE.H / 2;
+      var x1 = feOutX(a), y1 = feCenterY(a);
+      var x2 = feInX(b), y2 = feCenterY(b);
       var mx = (x1 + x2) / 2;
       var p = document.createElementNS("http://www.w3.org/2000/svg", "path");
       p.setAttribute("d", "M" + x1 + "," + y1 + " C" + mx + "," + y1 + " " + mx + "," + y2 + " " + x2 + "," + y2);
@@ -253,28 +274,53 @@ function openFlowEditor(wf, onSaved) {
       g.dataset.node = n.id;
       g.style.cursor = "move";
       var isSel = st.sel === n.id;
-      var rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-      rect.setAttribute("x", n.pos.x); rect.setAttribute("y", n.pos.y);
-      rect.setAttribute("width", FE.W); rect.setAttribute("height", FE.H);
-      rect.setAttribute("rx", "7");
-      rect.setAttribute("fill", "var(--panel2)");
-      rect.setAttribute("stroke", isSel ? "var(--accent)" : (FE_COLORS[n.type] || "var(--dim)"));
-      rect.setAttribute("stroke-width", isSel ? "2.4" : "1.6");
-      g.appendChild(rect);
+      var shape = feShape(n);
+      var stroke = isSel ? "var(--accent)" : (FE_COLORS[n.type] || "var(--dim)");
+      var cx = n.pos.x + FE.W / 2, cy = feCenterY(n);
+      var outline;
+      if (shape === "exclusive") {
+        outline = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+        outline.setAttribute("points", cx + "," + n.pos.y + " " + (n.pos.x + FE.W) + "," + cy +
+          " " + cx + "," + (n.pos.y + FE.H) + " " + n.pos.x + "," + cy);
+      } else if (shape === "start" || shape === "end") {
+        outline = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+        outline.setAttribute("cx", cx); outline.setAttribute("cy", cy);
+        outline.setAttribute("r", FE.R);
+      } else {
+        outline = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        outline.setAttribute("x", n.pos.x); outline.setAttribute("y", n.pos.y);
+        outline.setAttribute("width", FE.W); outline.setAttribute("height", FE.H);
+        outline.setAttribute("rx", "7");
+      }
+      outline.setAttribute("fill", "var(--panel2)");
+      outline.setAttribute("stroke", stroke);
+      outline.setAttribute("stroke-width", isSel ? "2.4" : "1.6");
+      g.appendChild(outline);
+      if (shape === "end") {
+        var inner = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+        inner.setAttribute("cx", cx); inner.setAttribute("cy", cy);
+        inner.setAttribute("r", FE.R - 7);
+        inner.setAttribute("fill", "none");
+        inner.setAttribute("stroke", stroke);
+        inner.setAttribute("stroke-width", "1.2");
+        g.appendChild(inner);
+      }
 
+      var special = shape !== "rect";
       var t1 = document.createElementNS("http://www.w3.org/2000/svg", "text");
-      t1.setAttribute("x", n.pos.x + 11); t1.setAttribute("y", n.pos.y + 22);
       t1.setAttribute("fill", "var(--bright)");
-      t1.setAttribute("font-size", "12.5");
       t1.setAttribute("font-family", "ui-monospace,monospace");
-      t1.textContent = n.id;
+      if (special) {
+        t1.setAttribute("x", cx); t1.setAttribute("y", cy - (shape === "exclusive" ? 8 : 6));
+        t1.setAttribute("text-anchor", "middle"); t1.setAttribute("font-size", "11.5");
+        t1.textContent = feShort(n.id, shape === "exclusive" ? 14 : 10);
+      } else {
+        t1.setAttribute("x", n.pos.x + 11); t1.setAttribute("y", n.pos.y + 22);
+        t1.setAttribute("font-size", "12.5");
+        t1.textContent = n.id;
+      }
       g.appendChild(t1);
 
-      var t2 = document.createElementNS("http://www.w3.org/2000/svg", "text");
-      t2.setAttribute("x", n.pos.x + 11); t2.setAttribute("y", n.pos.y + 41);
-      t2.setAttribute("fill", "var(--dim)");
-      t2.setAttribute("font-size", "10.5");
-      t2.setAttribute("font-family", "ui-monospace,monospace");
       var sub = "";
       if (n.type === "script") sub = (n.script || {}).kind + " · " + ((n.script || {}).text || "").slice(0, 22);
       else if (n.type === "llm") sub = (n.prompt || "").slice(0, 24);
@@ -283,22 +329,35 @@ function openFlowEditor(wf, onSaved) {
       else if (n.type === "exclusive") sub = (n.transitions || []).length + " 个分支";
       else if (n.type === "parallel") sub = (n.branches || []).length + " 路并行";
       else sub = FE_LABELS[n.type] || n.type;
+
+      var t2 = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      t2.setAttribute("fill", "var(--dim)");
+      t2.setAttribute("font-family", "ui-monospace,monospace");
+      if (special) {
+        t2.setAttribute("x", cx); t2.setAttribute("y", cy + (shape === "exclusive" ? 11 : 10));
+        t2.setAttribute("text-anchor", "middle"); t2.setAttribute("font-size", "10");
+      } else {
+        t2.setAttribute("x", n.pos.x + 11); t2.setAttribute("y", n.pos.y + 41);
+        t2.setAttribute("font-size", "10.5");
+      }
       t2.textContent = sub;
       g.appendChild(t2);
 
-      // 类型角标
-      var badge = document.createElementNS("http://www.w3.org/2000/svg", "text");
-      badge.setAttribute("x", n.pos.x + FE.W - 9); badge.setAttribute("y", n.pos.y + 20);
-      badge.setAttribute("fill", FE_COLORS[n.type] || "var(--dim)");
-      badge.setAttribute("font-size", "10");
-      badge.setAttribute("text-anchor", "end");
-      badge.textContent = FE_LABELS[n.type] || n.type;
-      g.appendChild(badge);
+      // 类型角标（特殊形状本身已表达类型，不再重复）
+      if (!special) {
+        var badge = document.createElementNS("http://www.w3.org/2000/svg", "text");
+        badge.setAttribute("x", n.pos.x + FE.W - 9); badge.setAttribute("y", n.pos.y + 20);
+        badge.setAttribute("fill", FE_COLORS[n.type] || "var(--dim)");
+        badge.setAttribute("font-size", "10");
+        badge.setAttribute("text-anchor", "end");
+        badge.textContent = FE_LABELS[n.type] || n.type;
+        g.appendChild(badge);
+      }
 
       // 输出端口（不连到 end 以外都可拖）
       if (n.type !== "end") {
         var port = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-        port.setAttribute("cx", n.pos.x + FE.W); port.setAttribute("cy", n.pos.y + FE.H / 2);
+        port.setAttribute("cx", feOutX(n)); port.setAttribute("cy", feCenterY(n));
         port.setAttribute("r", "6.5");
         port.setAttribute("fill", "var(--bg2)");
         port.setAttribute("stroke", "var(--accent)");
@@ -379,9 +438,7 @@ function openFlowEditor(wf, onSaved) {
     // 逆序遍历（后渲染的在上层）
     for (var i = st.nodes.length - 1; i >= 0; i--) {
       var n = st.nodes[i];
-      if (x >= n.pos.x && x <= n.pos.x + FE.W && y >= n.pos.y && y <= n.pos.y + FE.H) {
-        return n.id;
-      }
+      if (feHit(n, x, y)) return n.id;
     }
     return null;
   }
@@ -391,8 +448,8 @@ function openFlowEditor(wf, onSaved) {
     var r = svg.getBoundingClientRect();
     var line = document.createElementNS("http://www.w3.org/2000/svg", "line");
     line.id = "fe-temp";
-    line.setAttribute("x1", a.pos.x + FE.W);
-    line.setAttribute("y1", a.pos.y + FE.H / 2);
+    line.setAttribute("x1", feOutX(a));
+    line.setAttribute("y1", feCenterY(a));
     line.setAttribute("x2", (ev.clientX - r.left - st.tx) / st.scale);
     line.setAttribute("y2", (ev.clientY - r.top - st.ty) / st.scale);
     line.setAttribute("stroke", "var(--accent)");
