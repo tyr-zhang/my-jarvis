@@ -1,0 +1,9 @@
+{
+  "name": "my-jarvis-whatsapp-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "my-jarvis WhatsApp 通道桥接（Baileys）：stdio JSON 行协议",
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.9"
+  }
+}

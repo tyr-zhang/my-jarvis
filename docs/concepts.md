@@ -148,6 +148,18 @@ per tool with a `type: mcp` rule when you trust one. Every call is audited as
 
 Reference: [Connectors](connectors.md).
 
+## Channels
+
+The binding to a messaging platform — where you talk to jarvis from. The
+counterpart of connectors (which bring data *from external systems*): a bound
+channel becomes an entrance in the message protocol. First channel: the
+**WeCom AI bot** in API mode with a **long connection** (WebSocket, just
+Bot ID + Secret — no public URL needed). Credentials in the system keychain,
+a sender whitelist as the gate. Personal-WeChat unofficial protocols are
+deliberately out.
+
+Reference: [Channels](channels.md).
+
 ## Workflows
 
 A workflow is a process definition: a directed graph of nodes plus a failure policy.

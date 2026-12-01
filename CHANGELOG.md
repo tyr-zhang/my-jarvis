@@ -8,6 +8,47 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Channels** — messaging-platform bindings, the human counterpart of
+  connectors (machine). First channel: the **WeCom AI bot** in API mode with
+  a **long connection** (WebSocket to `openws.work.weixin.qq.com`):
+  - Binding needs just **Bot ID + Secret** — no public URL, no signature
+    verification, no AES; the connection is outbound, so a purely local
+    deployment works with zero tunneling.
+  - The gateway runs an asyncio client with subscribe authentication, 25 s
+    keepalive pings and exponential-backoff reconnect (a new connection
+    supersedes the old one — restarts self-heal). Incoming messages pass the
+    sender whitelist and route to the default wecom workspace; replies within
+    WeCom's ~3-minute window are threaded under the user's message
+    (`aibot_respond_msg`), later replies / progress / scheduled pushes go as
+    markdown (`aibot_send_msg`) to the last chat or a configured default
+    chat id.
+  - Console-managed binding (通道 page, eleven now): a step-by-step drawer,
+    keychain credentials (write-only; even the bot id is masked in status),
+    whitelist, and a **real** connect-and-subscribe test. Binding or
+    credential changes reconnect the client live.
+  - This replaces the pre-channel self-built-app callback mode (corp id /
+    token / AES key, public callback URL) — that code and the `jarvis.yaml`
+    `wecom:` section are gone from the active path (the yaml section is kept
+    but ignored).
+  - Channel registry with planned placeholders (WeChat official account,
+    Telegram); extension path documented.
+  - **WhatsApp channel** (Baileys bridge, unofficial — chosen because the
+    official Cloud API has no long-connection mode and needs a public URL):
+    a Node subprocess (`my_jarvis/whatsapp/bridge.js`) bridged over stdio
+    JSON lines, auto dependency install on first enable, QR code rendered in
+    the console binding drawer (vendored QR generator), disk-persisted
+    session (rescan button), phone-number whitelist (country code included;
+    groups matched by participant), replies back to the originating chat.
+    Deliberate ban-risk warning surfaced in docs and UI.
+  - **WeCom hardening from live use**: a 75 s liveness watchdog (WeCom kicks
+    connections silently — no close frame, only delivery stops), the channel
+    test no longer opens a second connection while the main one is live
+    (each new subscribe kicks the old one, so the test button used to kill
+    the channel it was testing), rejected senders are logged with their
+    userid (so the whitelist can be filled from the log), and unknown frames
+    are logged instead of silently dropped.
+  - Personal-WeChat unofficial protocols are deliberately unsupported.
+
 - **Dev zones** — manage coding agents (CodeBuddy, Claude Code, Codex,
   opencode, Cursor Agent, …) as first-class runs:
   - **Agent profiles** are editable command templates (arrays, exec'd
@@ -37,8 +78,10 @@ All notable changes to this project are documented here. The format follows
     not logged (PTY echo would capture typed secrets). Launch confirmations
     carry a client nonce so abandoned approvals never stack into later
     launches.
-  - Console page (two-pane like workspaces; zone list left, 终端/任务/代理
-    档案 tabs right), REST endpoints, and
+  - Console page (two-pane like workspaces; zone list left, 终端/任务 tabs
+    right; agent profiles live behind a page-head 代理档案 button opening a
+    drawer — same pattern as workspaces' 新建项目 — with create-new support),
+    REST endpoints, and
     `jarvis zones list|run|attach|log|stop` + `jarvis agents list`. `zones run`
     and `zones attach` stream the agent's output live (byte-offset deltas via
     `?since=` on the run endpoint); Ctrl+C asks whether to stop — default stop

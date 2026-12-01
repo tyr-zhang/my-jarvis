@@ -18,9 +18,8 @@ if _base_url and "api.openai.com" not in _base_url:
 from contextlib import asynccontextmanager
 
 import yaml
-from fastapi import (Depends, FastAPI, File, Form, Header, HTTPException,
+from fastapi import (Depends, FastAPI, File, Form, Header, HTTPException, Request,
                       UploadFile, WebSocket, WebSocketDisconnect)
-from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from my_jarvis.gateway.logsetup import setup_logging
@@ -67,7 +66,7 @@ async def _lifespan(app: FastAPI):
     except Exception:  # noqa: BLE001  # 无事件循环环境（测试）下降级
         log.warning("scheduler not started in this environment", exc_info=True)
     # 默认工作区（各入口的临时会话容器）
-    for ent in ("web", "cli", "wecom"):
+    for ent in ("web", "cli", "wecom", "whatsapp"):
         try:
             store.default_workspace(ent)
         except Exception:  # noqa: BLE001
@@ -92,6 +91,19 @@ async def _lifespan(app: FastAPI):
         await _agent_runner.recover(store)
     except Exception:  # noqa: BLE001
         log.warning("agent run recover failed", exc_info=True)
+    # 企微智能机器人长连接：已绑定则拉起（断线自动重连，重连自动踢旧连接）
+    from my_jarvis.entrances.wecom import WECOM_BOT
+    try:
+        if WECOM_BOT.maybe_start(router):
+            log.info("wecom bot long-connection starting")
+    except Exception:  # noqa: BLE001
+        log.warning("wecom bot start failed", exc_info=True)
+    # WhatsApp 桥接（Baileys）：启用则拉起（扫码状态经 /api/channels 呈现）
+    from my_jarvis.entrances.whatsapp import WA_BRIDGE
+    try:
+        WA_BRIDGE.maybe_start(router)
+    except Exception:  # noqa: BLE001
+        log.warning("whatsapp bridge start failed", exc_info=True)
     # 连接器：拉起 active 连接器的 MCP server（失败的记错误，不阻塞启动）
     from my_jarvis.connectors.manager import MANAGER
     try:
@@ -101,6 +113,16 @@ async def _lifespan(app: FastAPI):
     yield
     try:
         await MANAGER.stop()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from my_jarvis.entrances.wecom import WECOM_BOT
+        await WECOM_BOT.stop()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from my_jarvis.entrances.whatsapp import WA_BRIDGE
+        await WA_BRIDGE.stop()
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -129,13 +151,21 @@ async def broadcast(out: OutboundMessage) -> None:
             dead.append(ws)
     for ws in dead:
         _ws_clients.remove(ws)
-    # 企微出口（best effort）
-    if out.entrance == Entrance.wecom:
-        from my_jarvis.entrances.wecom import send_message
+    # 通道出口（best effort；仅绑定启用时，避免报错刷屏）
+    if out.entrance in (Entrance.wecom, Entrance.whatsapp):
         try:
-            await send_message(out.text)
+            if out.entrance == Entrance.wecom:
+                from my_jarvis.channels.registry import bound
+                if bound("wecom"):
+                    from my_jarvis.entrances.wecom import WECOM_BOT
+                    await WECOM_BOT.deliver(out.text, out.session_id or "")
+            else:
+                from my_jarvis.channels.registry import bound
+                if bound("whatsapp"):
+                    from my_jarvis.entrances.whatsapp import WA_BRIDGE
+                    await WA_BRIDGE.deliver(out.text, out.session_id or "")
         except Exception as e:  # noqa: BLE001
-            log.warning("wecom send failed: %s", e)
+            log.warning("channel send failed: %s", e)
 
 
 router = MessageRouter(store, engine, broadcast,
@@ -1159,6 +1189,127 @@ async def agent_run_stop(run_id: str, _: None = Depends(auth)) -> dict:
     return {"ok": True, "status": r["status"]}
 
 
+# ── 通道（IM 平台绑定）──
+
+@app.get("/api/channels")
+async def channels_list(request: "Request", _: None = Depends(auth)) -> list:
+    """通道类型清单 + 绑定状态 + 回调地址（回调地址按请求 host 生成，
+    供粘贴到企微管理后台——本地部署需内网穿透）。"""
+    from my_jarvis.channels import channels_overview
+    from my_jarvis.entrances.wecom import WECOM_BOT
+    host = request.headers.get("x-forwarded-host") or request.url.hostname
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    port = request.headers.get("x-forwarded-port") or request.url.port
+    base = f"{proto}://{host}" + (f":{port}" if port else "")
+    from my_jarvis.entrances.whatsapp import WA_BRIDGE
+    out = channels_overview(base)
+    for c in out:
+        if c["type"] == "wecom":
+            c["wecom"] = WECOM_BOT.status()
+        elif c["type"] == "whatsapp":
+            c["whatsapp"] = WA_BRIDGE.status()
+    return out
+
+
+class ChannelBindingIn(BaseModel):
+    enabled: bool | None = None
+    allowed_userids: list[str] | None = None
+    default_chatid: str | None = None
+    notes: str | None = None
+
+
+@app.put("/api/channels/{ctype}")
+async def channel_binding_put(ctype: str, body: ChannelBindingIn,
+                              _: None = Depends(auth)) -> dict:
+    from my_jarvis.channels import update_binding
+    try:
+        b = update_binding(ctype, **body.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    await _restart_wecom_bot()
+    from my_jarvis.entrances.whatsapp import WA_BRIDGE
+    return {"ok": True, "binding": b.brief(), "wecom": _wecom_status(),
+            "whatsapp": WA_BRIDGE.status()}
+
+
+class ChannelCredIn(BaseModel):
+    name: str
+    value: str = ""
+
+
+@app.put("/api/channels/{ctype}/credentials")
+async def channel_cred_put(ctype: str, body: ChannelCredIn,
+                           _: None = Depends(auth)) -> dict:
+    """写入钥匙串（只写；值不落配置、不入库、不回读）。"""
+    from my_jarvis.channels.registry import _type_meta, cred_status, write_credential
+    if _type_meta(ctype) is None:
+        raise HTTPException(404, "channel type not found")
+    if not any(c["name"] == body.name for c in cred_status(ctype)):
+        raise HTTPException(400, f"凭据名 {body.name} 未在该通道声明")
+    if not body.value:
+        raise HTTPException(400, "凭据值不能为空")
+    try:
+        write_credential(ctype, body.name, body.value)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, f"写入钥匙串失败: {e}")
+    await _restart_wecom_bot()
+    return {"ok": True, "name": body.name}
+
+
+@app.delete("/api/channels/{ctype}/credentials")
+async def channel_cred_delete(ctype: str, body: ChannelCredIn,
+                              _: None = Depends(auth)) -> dict:
+    from my_jarvis.channels import delete_credential
+    delete_credential(ctype, body.name)
+    await _restart_wecom_bot()
+    return {"ok": True}
+
+
+async def _restart_wecom_bot() -> None:
+    """绑定/凭据变更后按最新配置重连（未绑定则停）。"""
+    from my_jarvis.entrances.wecom import WECOM_BOT
+    from my_jarvis.entrances.whatsapp import WA_BRIDGE
+    try:
+        await WECOM_BOT.restart(router)
+    except Exception:  # noqa: BLE001
+        log.warning("wecom bot restart failed", exc_info=True)
+    try:
+        await WA_BRIDGE.restart(router)
+    except Exception:  # noqa: BLE001
+        log.warning("whatsapp bridge restart failed", exc_info=True)
+
+
+def _wecom_status() -> dict:
+    from my_jarvis.entrances.wecom import WECOM_BOT
+    return WECOM_BOT.status()
+
+
+@app.post("/api/channels/whatsapp/reset")
+async def channel_whatsapp_reset(_: None = Depends(auth)) -> dict:
+    """删除 WhatsApp 会话并重启桥接（重新扫码）。"""
+    from my_jarvis.entrances.whatsapp import WA_BRIDGE
+    await WA_BRIDGE.reset_session()
+    WA_BRIDGE.maybe_start(router)
+    return {"ok": True, "state": WA_BRIDGE.status()["state"]}
+
+
+@app.post("/api/channels/wecom/test")
+async def channel_wecom_test(_: None = Depends(auth)) -> dict:
+    """连通性测试。⚠ 主连接在线时不再另开测试连接——新订阅会踢掉在线连接
+    （企微规则），而测试连接随即关闭 = 通道静默死亡。在线即凭据有效。"""
+    from my_jarvis.entrances.wecom import WECOM_BOT
+    if WECOM_BOT.connected:
+        return {"ok": True,
+                "hint": "长连接在线（订阅有效），无需重复测试"}
+    from my_jarvis.entrances.wecom import test_connection
+    r = await test_connection()
+    if r.get("ok"):
+        WECOM_BOT.maybe_start(router)   # 一次性测试成功 → 立即接管为主连接
+    return r
+
+
 # ── 网页终端（PTY 会话）──
 
 class TermSessionIn(BaseModel):
@@ -1756,20 +1907,6 @@ async def audit(page: int = 1, size: int = 50, decision: str | None = None,
         (*args, size, off)).fetchall()
     total = store.conn.execute(f"SELECT COUNT(*) c FROM audit_log {where}", args).fetchone()["c"]
     return {"total": total, "items": [dict(r) for r in rows]}
-
-
-# ── 企微回调 ──
-@app.get("/wecom/callback")
-async def wecom_verify(msg_signature: str, timestamp: str, nonce: str, echostr: str):
-    from my_jarvis.entrances.wecom import verify_url
-    ok, plain = verify_url(msg_signature, timestamp, nonce, echostr)
-    return HTMLResponse(plain if ok else "verify failed")
-
-
-@app.post("/wecom/callback")
-async def wecom_callback(request):
-    from my_jarvis.entrances.wecom import handle_callback
-    return await handle_callback(request, router)
 
 
 @app.get("/api/status")

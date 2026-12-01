@@ -49,7 +49,10 @@ the execution pipeline, and where trust boundaries sit.
 Four invariants make the system predictable:
 
 1. **One entrance contract.** Every channel produces the same `InboundMessage`;
-   everything downstream is channel-agnostic.
+   everything downstream is channel-agnostic. Chat-platform entrances are
+   *bound channels* (`~/.my-jarvis/channels/<type>.yaml` + keychain
+   credentials, console-managed); the wecom driver (an outbound
+   long-connection bot client) is the reference.
 2. **One execution primitive.** Shell, AppleScript, JXA, browser and workflow
    nodes all reduce to `ExecSpec → subprocess → ExecResult`.
 3. **One permission decision point.** `guard()` is called before *every*

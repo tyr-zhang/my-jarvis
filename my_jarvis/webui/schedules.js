@@ -22,7 +22,7 @@ register("schedules",{title:"定时任务",render:async function(el){
    '<option value="llm">LLM 推理</option><option value="skill">技能</option>'+
    '<option value="shortcut">快捷指令</option>'+
    '<option value="workflow">工作流</option><option value="script">脚本</option></select></div>'+
-   '<div><label>推送入口</label><select id=sc-entrance><option>web</option><option>cli</option><option>wecom</option></select></div>'+
+   '<div><label>推送入口</label><select id=sc-entrance><option>web</option><option>cli</option><option>wecom</option><option>whatsapp</option></select></div>'+
    '</div><div id="sc-payload" style="margin-top:6px"></div>';
 
   var payloadBox=form.querySelector("#sc-payload");

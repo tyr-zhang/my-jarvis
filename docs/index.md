@@ -12,6 +12,7 @@
 | [Shortcuts](shortcuts.md) | Saved scripts, two-level categories, parameters, recording browser and desktop operations |
 | [Connectors](connectors.md) | MCP servers, transports, credentials in the keychain, per-tool permissions |
 | [Dev zones](devzones.md) | Code directories, coding-agent profiles (CodeBuddy/Claude/Codex…), managed runs with completion push |
+| [Channels](channels.md) | Messaging-platform bindings (WeCom first — talk to jarvis from WeChat), credentials in the keychain, sender whitelist |
 | [Configuration](configuration.md) | `jarvis.yaml`, `permissions.yaml`, environment variables, keyring |
 | [HTTP API](api.md) | Every REST endpoint and the WebSocket protocol |
 | [Security model](../SECURITY.md) | Threat model, guarantees, reporting |

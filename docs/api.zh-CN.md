@@ -206,6 +206,16 @@ curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8787/api/shortcuts/disk-usage/run 
 | POST | `/api/candidates/{id}/promote` | `{}`——写出并启用工作流 |
 | DELETE | `/api/candidates/{id}` | — |
 
+## 通道
+
+| 方法 | 路径 | 用途 |
+|------|------|------|
+| GET | `/api/channels` | 通道类型清单（含绑定状态；wecom 附实时连接状态） |
+| PUT | `/api/channels/{type}` | `{enabled, agent_id?, allowed_userids?, notes?}` |
+| PUT | `/api/channels/{type}/credentials` | `{name, value}` → 钥匙串（只写） |
+| DELETE | `/api/channels/{type}/credentials` | `{name}` → 清除 |
+| POST | `/api/channels/wecom/test` | 真实建 WebSocket 并订阅——校验 Bot ID + Secret `{ok, error?}` |
+
 ## 开发区
 
 | 方法 | 路径 | 用途 |

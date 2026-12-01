@@ -733,7 +733,7 @@ function openFlowEditor(wf, onSaved) {
       '<label>定时触发 cron（留空不触发）</label>' +
       '<input type="text" id="fv-cron" value="' + esc((w.on || {}).schedule || "") + '">' +
       '<label>触发推送入口</label><select id="fv-entrance">' +
-      ["web", "cli", "wecom"].map(function (x) {
+      ["web", "cli", "wecom", "whatsapp"].map(function (x) {
         return '<option' + (((w.on || {}).entrance || "web") === x ? " selected" : "") + '>' + x + '</option>';
       }).join("") + '</select>' +
       '<h3 style="margin-top:18px">全局参数</h3><div id="fv-params"></div>' +

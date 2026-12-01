@@ -235,6 +235,16 @@ so nothing un-reviewed runs unattended.
 | POST | `/api/candidates/{id}/promote` | `{}` — write and enable a workflow |
 | DELETE | `/api/candidates/{id}` | — |
 
+## Channels
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/api/channels` | channel types with binding status (wecom includes live connection state) |
+| PUT | `/api/channels/{type}` | `{enabled, agent_id?, allowed_userids?, notes?}` |
+| PUT | `/api/channels/{type}/credentials` | `{name, value}` → keychain (write-only) |
+| DELETE | `/api/channels/{type}/credentials` | `{name}` → clear |
+| POST | `/api/channels/wecom/test` | opens the WebSocket and subscribes — validates Bot ID + Secret `{ok, error?}` |
+
 ## Dev zones
 
 | Method | Path | Purpose |

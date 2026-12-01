@@ -42,7 +42,9 @@ the console.
 ## Two ways to run an agent
 
 The zone page is a two-pane layout (zone list on the left, like the workspaces
-page); the selected zone has three tabs:
+page); the selected zone has two tabs — agent profiles live behind a page-head
+**代理档案** button that opens a drawer (the same pattern as workspaces'
+新建项目), including create-new:
 
 - **终端 (Terminal)** — an interactive PTY session in the zone's directory:
   click 启动代理 to start the agent in its TUI form (like running it in your
@@ -52,8 +54,6 @@ page); the selected zone has three tabs:
 - **任务 (Task)** — one-shot dispatch: the agent's `-p` command form with a
   task description, running in the background with completion push, full run
   history below.
-- **代理档案 (Profiles)** — command-template editing.
-
 From chat or the CLI:
 
 ```bash

@@ -15,6 +15,7 @@ class Entrance(str, Enum):
     cli = "cli"
     web = "web"
     wecom = "wecom"
+    whatsapp = "whatsapp"
 
 
 class RiskLevel(str, Enum):

@@ -15,11 +15,12 @@ CONNECTORS_DIR = DATA_DIR / "connectors"  # v4 连接器（MCP server 注册）
 RECORDINGS_DIR = DATA_DIR / "recordings"  # v4 录制草稿（未落盘的脚本）
 DEVZONES_DIR = DATA_DIR / "devzones"    # v4 开发区（代码目录 + 代理运行日志）
 AGENTS_DIR = DATA_DIR / "agents"        # v4 编码代理档案（用户覆盖版）
+CHANNELS_DIR = DATA_DIR / "channels"    # v4 通道（IM 平台绑定）
 TOKEN_PATH = DATA_DIR / "token"
 
 def ensure_dirs() -> None:
     for p in (DATA_DIR, CONFIG_DIR, LOG_DIR, WORKSPACE_DIR,
               SCRIPTS_DIR, SKILLS_DIR, WORKFLOWS_DIR,
               SHORTCUTS_DIR, CONNECTORS_DIR, RECORDINGS_DIR,
-              DEVZONES_DIR, AGENTS_DIR):
+              DEVZONES_DIR, AGENTS_DIR, CHANNELS_DIR):
         p.mkdir(parents=True, exist_ok=True)

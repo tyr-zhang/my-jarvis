@@ -42,7 +42,7 @@
 
 四条不变量让系统可预期：
 
-1. **一个入口契约**：所有渠道产生相同的 `InboundMessage`，下游与渠道无关。
+1. **一个入口契约**：所有渠道产生相同的 `InboundMessage`，下游与渠道无关。聊天平台入口即*已绑定的通道*（`~/.my-jarvis/channels/<type>.yaml` + 钥匙串凭据，控制台管理）；wecom 驱动（外发长连接机器人客户端）是参考实现。
 2. **一个执行原语**：shell、AppleScript、JXA、浏览器、工作流节点统一收敛为 `ExecSpec → 子进程 → ExecResult`。
 3. **一个权限判定点**：**每次**执行前都经过 `guard()`，没有旁路。MCP 工具调用有两条
    抵达它的路：agent 侧经逐工具的 input guardrail，工作流 connector 节点侧由引擎显式

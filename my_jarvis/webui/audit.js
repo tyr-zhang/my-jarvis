@@ -11,7 +11,7 @@ register("audit",{title:"审计",render:function(el){
    '<option>allow</option><option>confirm</option><option>deny</option></select></div>'+
    '<div><label>工具</label><input type=text id=au-tool placeholder=run_command></div>'+
    '<div><label>入口</label><select id=au-entrance><option value="">全部</option>'+
-   '<option>cli</option><option>web</option><option>wecom</option><option>system</option>'+
+   '<option>cli</option><option>web</option><option>wecom</option><option>whatsapp</option><option>system</option>'+
    '</select></div><div><label>工作区</label><input type=text id=au-ws placeholder=proj-xxxx></div></div>'+
    '<div style="margin-top:12px"><button class="btn primary" id=au-query>查询</button> '+
    '<label style="display:inline-flex;align-items:center;gap:6px;margin:0 0 0 10px">'+
