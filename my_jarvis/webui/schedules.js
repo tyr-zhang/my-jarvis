@@ -5,9 +5,10 @@ register("schedules",{title:"定时任务",render:async function(el){
   el.innerHTML=
    '<div class="page-head"><h1>定时任务</h1>'+
    '<div class="sub">按 cron 定时执行：技能（按方法论跑）、脚本、快捷指令、工作流、LLM 推理；结果推送到指定入口，执行状态回写列表。</div></div>'+
+   '<div class=page-body>' +
    '<div class="panel"><h3>新建任务</h3><div id="sc-form"></div>'+
    '<div style="margin-top:12px"><button class="btn primary" id="sc-add">添加任务</button></div></div>'+
-   '<div id="sc-list"></div>';
+   '<div id="sc-list"></div>' + '</div>';
 
   var skills=await api("GET","/api/skills").catch(function(){return[]});
   var flows=await api("GET","/api/workflows").catch(function(){return[]});

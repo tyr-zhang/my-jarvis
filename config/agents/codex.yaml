@@ -1,0 +1,7 @@
+name: codex
+description: OpenAI Codex CLI（exec 非交互执行；未安装时模板仍可用）
+command: ["codex", "exec", "{prompt}"]
+detect: codex
+timeout_min: 30
+risk: write
+interactive: [codex]   # 交互式（TUI）形态

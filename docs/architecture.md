@@ -179,8 +179,14 @@ protected `wf:<id>` jobs, so triggers live next to the process they belong to.
 | `candidate_templates` | proposed workflows awaiting review |
 | `schedules` | cron jobs and last status |
 | `workflow_runs` | run history with per-node results |
+| `memories` | long-term memory (global / workspace scope, pinned, expiry) |
+| `agent_runs` | coding-agent runs in dev zones (status, exit, log path) |
 
 `agent_sessions.db` holds Agents-SDK conversation memory, keyed by workspace id.
+Long-term memory lives in `memories`: the agent writes via `save_memory` (upsert
+by key), reads via `search_memory`, and the prompt injects a budgeted selection
+(pinned first, then most recent; default 100 entries) scoped to global plus the
+active workspace. Workspace deletion cascades to its scoped memories.
 
 ## Trust boundaries
 

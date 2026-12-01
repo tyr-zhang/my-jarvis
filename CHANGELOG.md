@@ -8,6 +8,61 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Dev zones** — manage coding agents (CodeBuddy, Claude Code, Codex,
+  opencode, Cursor Agent, …) as first-class runs:
+  - **Agent profiles** are editable command templates (arrays, exec'd
+    directly, `{prompt}` placeholder) with install detection; five builtin
+    profiles ship, verified against each CLI's flags; user edits override
+    without touching packaged files.
+  - **A dev zone** is a named code directory with its run history — not a
+    workspace subtype; any conversation can dispatch to a zone by name via
+    `run_code_agent` (permission-gated, returns immediately) with
+    `code_agent_status` for on-demand checks.
+  - **Runs** execute in their own process group with stdout/stderr logged
+    directly to file (surviving gateway restarts — recovered by pid check,
+    else marked interrupted), never block the conversation, and push a
+    completion summary (status, exit code, last 20 lines) back to the
+    originating conversation or console. Stop kills the whole group.
+  - Environment inheritance is deliberately the opposite of MCP connectors:
+    coding agents are the user's own CLIs with their own credentials, so they
+    get the full environment (like `run_command`).
+  - **Web terminal** inside the zone page (no separate nav entry): real PTY
+    sessions rendered with vendored xterm.js, bidirectional over a WebSocket
+    (input/resize/output/exit frames). 启动代理 opens the agent in its
+    interactive (TUI) form — profiles declare an `interactive` command
+    separately from the one-shot `{prompt}` form; the one-shot mode is
+    启动任务. Every interactive terminal is gated write-level regardless of
+    the profile's risk label (a PTY is arbitrary execution by definition).
+    Zone-agent sessions log and record like other runs; generic shells are
+    not logged (PTY echo would capture typed secrets). Launch confirmations
+    carry a client nonce so abandoned approvals never stack into later
+    launches.
+  - Console page (two-pane like workspaces; zone list left, 终端/任务/代理
+    档案 tabs right), REST endpoints, and
+    `jarvis zones list|run|attach|log|stop` + `jarvis agents list`. `zones run`
+    and `zones attach` stream the agent's output live (byte-offset deltas via
+    `?since=` on the run endpoint); Ctrl+C asks whether to stop — default stop
+    for runs you launched, default keep for runs you were only watching.
+  - Docs: [Dev zones](docs/devzones.md) with Chinese mirror. Workflow
+    `devagent` node deliberately deferred to the next iteration.
+
+- **Memory management** — long-term memory moves from a flat global
+  `memory.json` (wholesale prompt injection, no visibility) into the `memories`
+  table with real management:
+  - **Scopes**: `global` (all workspaces) and `workspace` (injected only there,
+    cascaded away with the workspace).
+  - **Agent tools**: `save_memory` is now an upsert (same key updates instead
+    of duplicating; global vs workspace scope) and a new read-only
+    `search_memory` recalls budget-excluded entries.
+  - **Budgeted injection**: pinned memories first, then most recently updated,
+    capped at 100 entries (configurable constant) split into global and
+    workspace sections, with an "N more omitted" note.
+  - **Console page** (nine pages now): list/search/edit/pin/archive/delete,
+    plus an injection preview showing exactly what the next turn gets.
+  - **Lifecycle**: optional expiry dates (archived automatically by the
+    existing sweep), soft-delete via archive, migration of the old
+    `memory.json` into the table on first start (original kept as `.bak`).
+
 - **Shortcuts** — a saved, named script as a first-class object
   (`~/.my-jarvis/shortcuts/<id>/{manifest.yaml, script.*}`): fixed top-level
   category plus free second level, typed parameters (`{{params.x}}` for text
@@ -47,6 +102,12 @@ All notable changes to this project are documented here. The format follows
   with Chinese mirrors.
 
 ### Changed
+
+- **Every console page now uses the full-viewport app-shell layout** (like the
+  dev zones page): the top bar and page header stay fixed while the content
+  area scrolls internally — no more browser-level scrolling or the centered
+  1220px column. Two-pane pages (workspaces, dev zones) fill the height via
+  flex.
 
 - `openai-agents` floor raised to `>=0.24` (uses `MCPServerManager` and
   `tool_input_guardrails`).

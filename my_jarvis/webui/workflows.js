@@ -11,10 +11,11 @@ register("workflows",{title:"工作流",render:async function(el){
    '<button class="btn primary" id="wf-new">新建流程</button>'+
    '<button class="btn" id="wf-nl">自然语言创建</button>'+
    '<div class="sub">流程式编排（JBPM 风格）：节点 = 脚本 / LLM 推理 / 技能 / 快捷指令 / 连接器 / 人工任务 / 排他网关 / 并行网关；连线决定流转。可用<b>流程图</b>直观维护，也可用一句话让 AI 生成草稿。保存后可在对话中命中执行，或由定时任务触发。</div></div>'+
+   '<div class=page-body>' +
    '<div class="tabs" id="wf-tabs">'+
    '<button data-f="all" class="on">全部</button><button data-f="active">已启用</button>'+
    '<button data-f="candidate">草稿</button><button data-f="disabled">已禁用</button></div>'+
-   '<div id="wf-list"></div>';
+   '<div id="wf-list"></div>' + '</div>';
 
   WF_SKILLS=await api("GET","/api/skills").catch(function(){return[]});
   WF_SHORTCUTS=await api("GET","/api/shortcuts").catch(function(){return[]});

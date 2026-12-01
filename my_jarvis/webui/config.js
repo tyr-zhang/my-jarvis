@@ -6,13 +6,14 @@ register("config",{title:"配置",render:async function(el){
    '<div class="page-head"><h1>配置</h1>'+
    '<button class="btn primary" id="cf-reload">热重载（权限/模型/流程）</button>'+
    '<div class="sub">修改即时生效（端口与心跳需重启）；密钥只进系统钥匙串，不落配置文件。</div></div>'+
+   '<div class=page-body>' +
    '<div class="tabs" id="cf-tabs">'+
    '<button data-t="model" class="on">模型</button>'+
    '<button data-t="policy">调度与确认</button>'+
    '<button data-t="perm">权限</button>'+
    '<button data-t="market">技能市场</button>'+
    '<button data-t="ui">界面</button></div>'+
-   '<div id="cf-body">加载中…</div>';
+   '<div id="cf-body">加载中…</div>' + '</div>';
 
   var cfg=await api("GET","/api/config").catch(function(){return{}});
   var perm=await api("GET","/api/permissions").catch(function(){return{yaml:""}});

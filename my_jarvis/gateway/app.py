@@ -86,6 +86,12 @@ async def _lifespan(app: FastAPI):
         await _recording.recover()
     except Exception:  # noqa: BLE001
         log.warning("recording recover failed", exc_info=True)
+    # 编码代理运行重挂：子进程日志直写文件，网关死掉后仍活着——pid 校验后接回监控
+    from my_jarvis.devzones.runner import RUNNER as _agent_runner
+    try:
+        await _agent_runner.recover(store)
+    except Exception:  # noqa: BLE001
+        log.warning("agent run recover failed", exc_info=True)
     # 连接器：拉起 active 连接器的 MCP server（失败的记错误，不阻塞启动）
     from my_jarvis.connectors.manager import MANAGER
     try:
@@ -979,6 +985,410 @@ async def shortcut_run(sc_id: str, body: ShortcutRunIn, _: None = Depends(auth))
                 "duration_ms": 0}
     finally:
         CURRENT_CTX.reset(token)
+
+
+# ── 开发区（代码目录 + 编码代理运行）──
+
+@app.get("/api/devzones")
+async def devzones_list(_: None = Depends(auth)) -> list:
+    from my_jarvis.devzones import load_zones
+    out = []
+    for z in load_zones():
+        runs = store.list_agent_runs(zone_id=z.id, limit=1000)
+        d = z.brief()
+        d["running"] = sum(1 for r in runs if r["status"] == "running")
+        d["total_runs"] = len(runs)
+        out.append(d)
+    return out
+
+
+@app.get("/api/devzones/{zid}")
+async def devzone_get(zid: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.devzones import get_zone
+    z = get_zone(zid)
+    if z is None:
+        raise HTTPException(404, "devzone not found")
+    d = z.brief()
+    d["runs"] = store.list_agent_runs(zone_id=z.id, limit=50)
+    return d
+
+
+class DevZoneIn(BaseModel):
+    id: str | None = None
+    name: str = ""
+    workdir: str = ""
+    description: str = ""
+
+
+@app.post("/api/devzones")
+async def devzone_create(body: DevZoneIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.devzones import create_zone
+    try:
+        z = create_zone(body.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "id": z.id}
+
+
+@app.put("/api/devzones/{zid}")
+async def devzone_update(zid: str, body: DevZoneIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.devzones import update_zone
+    data = body.model_dump()
+    data.pop("id", None)
+    try:
+        z = update_zone(zid, data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if z is None:
+        raise HTTPException(404, "devzone not found")
+    return {"ok": True, "id": zid}
+
+
+@app.delete("/api/devzones/{zid}")
+async def devzone_delete(zid: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.devzones import delete_zone
+    running = [r for r in store.list_agent_runs(zone_id=zid, limit=1000)
+               if r["status"] == "running"]
+    if running:
+        raise HTTPException(400, "该开发区有进行中的代理运行，请先停止再删除")
+    if not delete_zone(zid):
+        raise HTTPException(404, "devzone not found")
+    return {"ok": True}
+
+
+@app.get("/api/agents")
+async def agents_list(_: None = Depends(auth)) -> list:
+    from my_jarvis.devzones import load_profiles
+    return [a.brief() for a in load_profiles()]
+
+
+class AgentProfileIn(BaseModel):
+    name: str
+    description: str = ""
+    command: list[str] = []
+    interactive: list[str] = []     # 交互式（TUI）形态；缺省回落去 {prompt} 的单发命令
+    detect: str = ""
+    timeout_min: int = 30
+    risk: str = "write"
+
+
+@app.put("/api/agents/{name}")
+async def agent_profile_save(name: str, body: AgentProfileIn,
+                             _: None = Depends(auth)) -> dict:
+    """新建或覆盖代理档案（写入用户目录，不影响随包内置文件）。"""
+    from my_jarvis.devzones import save_profile
+    data = body.model_dump()
+    if name != data.get("name"):
+        raise HTTPException(400, "路径名与 body.name 不一致")
+    try:
+        save_profile(data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "name": name}
+
+
+class AgentRunIn(BaseModel):
+    agent: str
+    prompt: str
+    timeout_min: int = 0          # 0 = 用档案默认
+    launch_id: str = ""           # nonce：确认会话唯一化（同终端）
+
+
+@app.post("/api/devzones/{zid}/run")
+async def devzone_run(zid: str, body: AgentRunIn, _: None = Depends(auth)) -> dict:
+    """启动代理运行：走完整权限路径（写级默认确认），完成后推送摘要。"""
+    from my_jarvis.devzones import get_profile, get_zone
+    from my_jarvis.devzones.runner import RUNNER
+    from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, ToolContext
+    z = get_zone(zid)
+    if z is None:
+        raise HTTPException(404, "devzone not found")
+    p = get_profile(body.agent)
+    if p is None:
+        raise HTTPException(400, f"代理档案 {body.agent} 不存在")
+    if not p.installed():
+        raise HTTPException(400, f"代理 {body.agent} 未安装（{p.detect} 不在 PATH）")
+    ctx = ToolContext(
+        entrance=Entrance.web, session_id=f"devzone-{zid}-{body.launch_id}"
+        if body.launch_id else f"devzone-{zid}", engine=engine,
+        store=store, send=broadcast,
+        confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)),
+        workspace_id="")
+    token = CURRENT_CTX.set(ctx)
+    try:
+        info = await RUNNER.launch(z, p, body.prompt, ctx,
+                                   timeout_min=body.timeout_min or None)
+        return {"ok": True, **info}
+    except PermissionDenied as e:
+        return {"ok": False, "error": f"权限系统拒绝：{e}"}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        CURRENT_CTX.reset(token)
+
+
+@app.get("/api/devzones/{zid}/runs")
+async def devzone_runs(zid: str, limit: int = 50,
+                       _: None = Depends(auth)) -> list:
+    return store.list_agent_runs(zone_id=zid, limit=limit)
+
+
+@app.get("/api/agent-runs/{run_id}")
+async def agent_run_get(run_id: str, since: int = -1,
+                        _: None = Depends(auth)) -> dict:
+    """缺省返回状态 + 输出尾部（控制台用）；带 since=<offset> 返回日志增量
+    （chunk + next=当前总字节）——CLI 的实时跟随靠它。"""
+    from my_jarvis.devzones.runner import RUNNER, read_log_chunk
+    r = RUNNER.status(store, run_id)
+    if r is None:
+        raise HTTPException(404, "run not found")
+    if since >= 0:
+        r.pop("tail", None)
+        chunk, total = read_log_chunk(Path(r["log_path"]), since)
+        r["chunk"] = chunk
+        r["next"] = total
+    return r
+
+
+@app.post("/api/agent-runs/{run_id}/stop")
+async def agent_run_stop(run_id: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.devzones.runner import RUNNER
+    r = await RUNNER.stop(store, run_id)
+    if r is None:
+        raise HTTPException(404, "run not found")
+    return {"ok": True, "status": r["status"]}
+
+
+# ── 网页终端（PTY 会话）──
+
+class TermSessionIn(BaseModel):
+    command: list[str] = []         # 命令数组（与 shell 二选一）
+    shell: bool = False             # true = 起用户默认 shell
+    cwd: str = ""
+    zone: str = ""                  # 开发区 id（与 agent 连用 → 交互式代理）
+    agent: str = ""
+    launch_id: str = ""             # 客户端生成的 nonce：确认会话唯一化，
+                                    # 避免弃置的旧确认叠进后续启动的确认框
+
+
+@app.post("/api/term/sessions")
+async def term_open(body: "TermSessionIn", _: None = Depends(auth)) -> dict:
+    """开一个交互终端会话。走完整权限路径（写级默认确认）。
+
+    - 通用命令：command 数组 + cwd；无日志（pty 回显会把输入也记进日志）
+    - 开发区代理：zone + agent → 用代理档案命令，记 agent_runs、输出落日志
+    """
+    from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, ToolContext
+    from my_jarvis.terminal import MANAGER
+    cwd = body.cwd or str(Path.home())
+    log_path = None
+    zone_id, agent = "", ""
+    if body.zone and body.agent:
+        from my_jarvis.devzones import get_profile, get_zone
+        z = get_zone(body.zone)
+        if z is None:
+            raise HTTPException(400, f"开发区 {body.zone} 不存在")
+        p = get_profile(body.agent)
+        if p is None:
+            raise HTTPException(400, f"代理档案 {body.agent} 不存在")
+        if not p.installed():
+            raise HTTPException(400, f"代理 {body.agent} 未安装（{p.detect} 不在 PATH）")
+        # 交互式：用档案声明的 interactive 形态（TUI），而非单发命令去掉 {prompt}
+        argv = p.interactive_command
+        cwd = z.workdir
+        zone_id, agent = z.id, p.name
+        import uuid as _uuid
+        rid = _uuid.uuid4().hex[:12]
+        log_path = z.runs_dir / f"{rid}.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(log_path, "w") as fh:
+            fh.write(f"# my-jarvis 交互会话 {rid}\n# agent: {' '.join(argv)}\n"
+                     f"# workdir: {cwd}\n\n")
+    else:
+        argv = [str(a) for a in (body.command or [])]
+        if body.shell or not argv:
+            argv = [os.environ.get("SHELL") or "/bin/zsh"]
+    ctx = ToolContext(
+        entrance=Entrance.web, session_id=f"term-launch-{body.launch_id}"
+        if body.launch_id else "term-launch", engine=engine,
+        store=store, send=broadcast,
+        confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)))
+    token = CURRENT_CTX.set(ctx)
+    try:
+        s = await MANAGER.open(argv, cwd, ctx, zone_id=zone_id, agent=agent,
+                               log_path=log_path)
+    except PermissionDenied as e:
+        return {"ok": False, "error": f"权限系统拒绝：{e}"}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        CURRENT_CTX.reset(token)
+    if zone_id:   # 开发区代理会话入运行历史；退出时收尾记录
+        store.create_agent_run({"run_id": s.sid, "zone_id": zone_id,
+                                "agent": agent, "prompt": "（交互会话）",
+                                "workdir": cwd, "command": argv,
+                                "log_path": str(log_path), "pid": s.proc.pid,
+                                "entrance": "web", "workspace_id": "",
+                                "started_at": s.started_at})
+
+        async def _finish(sess) -> None:
+            from datetime import datetime as _dt
+            dur = 0
+            try:
+                dur = int((_dt.now() - _dt.fromisoformat(sess.started_at))
+                          .total_seconds() * 1000)
+            except Exception:  # noqa: BLE001
+                pass
+            store.finish_agent_run(sess.sid,
+                                   "done" if sess.exit_code == 0 else "failed",
+                                   sess.exit_code, dur)
+        s.on_exit = _finish
+    return {"ok": True, "sid": s.sid, "command": argv, "cwd": cwd,
+            "zone_id": zone_id, "agent": agent}
+
+
+
+
+@app.get("/api/term/sessions")
+async def term_list(_: None = Depends(auth)) -> list:
+    from my_jarvis.terminal import MANAGER
+    return MANAGER.list()
+
+
+@app.post("/api/term/sessions/{sid}/kill")
+async def term_kill(sid: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.terminal import MANAGER
+    r = await MANAGER.kill(sid)
+    if r is None:
+        raise HTTPException(404, "session not found")
+    return {"ok": True, "sid": sid}
+
+
+@app.websocket("/api/term/{sid}/ws")
+async def term_ws(ws: WebSocket, sid: str) -> None:
+    import base64 as _b64
+    from my_jarvis.terminal import MANAGER
+    supplied = ws.query_params.get("token", "")
+    if not TOKEN or not secrets.compare_digest(supplied, TOKEN):
+        await ws.close(code=4401)
+        return
+    s = MANAGER.get(sid)
+    if s is None:
+        await ws.accept()
+        await ws.send_json({"t": "e", "code": None, "error": "session not found"})
+        await ws.close()
+        return
+    await ws.accept()
+    s.clients.add(ws)
+    log.info("term ws attach: %s (%d client(s))", sid, len(s.clients))
+    try:
+        while True:
+            raw = await ws.receive_text()
+            try:
+                msg = json.loads(raw)
+            except Exception:  # noqa: BLE001
+                continue
+            if msg.get("t") == "i" and msg.get("d"):
+                s.write_input(_b64.b64decode(msg["d"]))
+            elif msg.get("t") == "r":
+                try:
+                    s.resize(int(msg.get("c", 80)), int(msg.get("w", 24)))
+                except (TypeError, ValueError):
+                    pass
+    except WebSocketDisconnect:
+        pass
+    finally:
+        s.clients.discard(ws)
+        log.info("term ws detach: %s (%d client(s))", sid, len(s.clients))
+
+
+# ── 长期记忆（global / workspace 作用域）──
+
+@app.get("/api/memories")
+async def memories_list(workspace_id: str | None = None, scope: str | None = None,
+                        status: str = "active", q: str | None = None,
+                        category: str | None = None,
+                        _: None = Depends(auth)) -> list:
+    return store.list_memories(workspace_id=workspace_id, scope=scope,
+                               status=status, q=q, category=category)
+
+
+@app.get("/api/memories/preview")
+async def memories_preview(workspace_id: str = "",
+                           _: None = Depends(auth)) -> dict:
+    """注入预览：当前对话轮实际会注入哪些记忆、多少字符（控制台面板用）。"""
+    from my_jarvis.tools.memory import PROMPT_BUDGET, memory_prompt
+    text = memory_prompt(workspace_id=workspace_id, store=store)
+    rows = store.memories_for_prompt(workspace_id=workspace_id,
+                                     limit=PROMPT_BUDGET)
+    active = store.count_memories()
+    return {"text": text, "injected": len(rows), "active_total": active,
+            "chars": len(text)}
+
+
+class MemoryIn(BaseModel):
+    key: str
+    value: str
+    scope: str = "global"            # global | workspace
+    workspace_id: str = ""           # scope=workspace 时必填
+    category: str = ""
+    pinned: bool = False
+    expires_at: str | None = None
+
+
+@app.post("/api/memories")
+async def memory_create(body: MemoryIn, _: None = Depends(auth)) -> dict:
+    if body.scope not in ("global", "workspace"):
+        raise HTTPException(400, "scope 须为 global|workspace")
+    if body.scope == "workspace":
+        if not body.workspace_id:
+            raise HTTPException(400, "scope=workspace 时 workspace_id 必填")
+        if store.workspace(body.workspace_id) is None:
+            raise HTTPException(400, "工作区不存在")
+    ws = "" if body.scope == "global" else body.workspace_id
+    existing = store.conn.execute(
+        "SELECT id FROM memories WHERE scope=? AND workspace_id=? AND key=?"
+        " AND status='active'", (body.scope, ws, body.key)).fetchone()
+    if existing:
+        raise HTTPException(409, f"同键记忆已存在 (id={existing['id']})，请编辑或删除")
+    now = time.strftime("%Y-%m-%dT%H:%M:%S")
+    cur = store.conn.execute(
+        "INSERT INTO memories (key, value, scope, workspace_id, category,"
+        " pinned, status, expires_at, created_at, updated_at, created_from)"
+        " VALUES (?,?,?,?,?,?,'active',?,?,?,'manual')",
+        (body.key, body.value, body.scope, ws, body.category,
+         1 if body.pinned else 0, body.expires_at, now, now))
+    store.conn.commit()
+    return {"ok": True, "id": cur.lastrowid}
+
+
+class MemoryPatchIn(BaseModel):
+    key: str | None = None
+    value: str | None = None
+    category: str | None = None
+    pinned: bool | None = None
+    status: str | None = None        # active | archived
+    expires_at: str | None = None
+
+
+@app.put("/api/memories/{mid}")
+async def memory_update(mid: int, body: MemoryPatchIn,
+                        _: None = Depends(auth)) -> dict:
+    fields = body.model_dump()
+    try:
+        row = store.update_memory(mid, **fields)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    if row is None:
+        raise HTTPException(404, "memory not found")
+    return {"ok": True, "memory": row}
+
+
+@app.delete("/api/memories/{mid}")
+async def memory_delete(mid: int, _: None = Depends(auth)) -> dict:
+    if not store.delete_memory(mid):
+        raise HTTPException(404, "memory not found")
+    return {"ok": True}
 
 
 # ── 连接器（MCP server 接入）──

@@ -10,13 +10,14 @@ register("skills",{title:"技能",render:async function(el){
    '<button class="btn" id="sk-market-toggle">技能市场</button>'+
    '<input type="file" id="sk-zip" accept=".zip" class="hidden">'+
    '<div class="sub">技能 = 方法论包（SKILL.md + 附件）。只做管理：新建/启停/删除/上传/从仓库安装。<b>可执行编排请用工作流</b>。</div></div>'+
+   '<div class=page-body>' +
    '<div id="sk-market" class="panel hidden"><h3>技能市场</h3>'+
    '<div id="sk-market-sources">加载中…</div>'+
    '<div id="sk-market-list" style="margin-top:10px"></div></div>'+
    '<div class="tabs" id="sk-tabs">'+
    '<button data-f="all" class="on">全部</button><button data-f="active">启用</button>'+
    '<button data-f="disabled">禁用</button></div>'+
-   '<div id="sk-list"></div>';
+   '<div id="sk-list"></div>' + '</div>';
 
   el.querySelector("#sk-new").onclick=function(){openEditor(null)};
   el.querySelector("#sk-git").onclick=openGitInstall;

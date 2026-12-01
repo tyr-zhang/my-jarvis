@@ -190,6 +190,37 @@ language and let the model draft the graph.
 
 Reference: [Workflows](workflows.md).
 
+## Memory
+
+Two layers, both scoped:
+
+- **Conversation memory** — per workspace, in `agent_sessions.db`. What was
+  said in this workspace's sessions.
+- **Long-term memory** — the `memories` table. What the agent chose to keep
+  across sessions: preferences, paths, conventions. The agent writes with
+  `save_memory` (same key updates instead of duplicating) and reads with
+  `search_memory`; scope is `global` (every workspace) or `workspace`
+  (injected only there, deleted with the workspace).
+
+Each turn's prompt injects a **budgeted selection** — pinned memories first,
+then most recently updated (default 100 entries) — scoped to global plus the
+current workspace. Console → **Memory** lists, searches, edits, pins, archives
+and deletes entries, and previews exactly what the next turn will inject.
+Entries can carry an expiry date; expired ones are archived automatically.
+
+## Dev zones
+
+A named code directory plus the history of coding-agent runs in it. Agent
+profiles (`~/.my-jarvis/agents/*.yaml`) are editable command templates that
+drive the coding CLIs you already have — CodeBuddy, Claude Code, Codex,
+opencode, Cursor Agent. A run passes the permission engine (write-level,
+confirm by default), executes in its own process group with output logged
+directly to file, never blocks the conversation, and pushes a summary back
+when it finishes. Zones are not workspaces: conversations live in workspaces,
+code lives in zones.
+
+Reference: [Dev zones](devzones.md).
+
 ## Schedules
 
 A cron entry with a typed target:

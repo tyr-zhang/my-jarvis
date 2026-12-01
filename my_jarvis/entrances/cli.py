@@ -120,7 +120,45 @@ async def _api(method: str, path: str, json_body: dict | None = None) -> object:
 
 
 def _print(data, indent: int = 2) -> None:
-    print(json.dumps(data, ensure_ascii=False, indent=indent))
+    import json
+    print(json.dumps(data, ensure_ascii=False, indent=indent, default=str))
+
+
+async def _zones_run_flow(args, holder: dict) -> None:
+    """启动代理并实时跟随输出（增量流；Ctrl+C 的去留在 main 里统一处理）。"""
+    r = await _api("POST", f"/api/devzones/{quote(args.zone)}/run",
+                   {"agent": args.agent, "prompt": args.task,
+                    "timeout_min": args.timeout})
+    if not r.get("ok"):
+        _print(r)
+        return
+    holder["rid"] = r["run_id"]
+    holder["stop_default"] = True          # 自己启动的：中断跟随默认停止
+    print(f"已启动 {r['agent']} @ {args.zone}（运行 {r['run_id']}，"
+          f"超时 {r['timeout_min']} 分钟）—— 实时输出：\n")
+    await _zones_follow(r["run_id"], holder)
+
+
+async def _zones_follow(rid: str, holder: dict) -> None:
+    """跟随一次运行：按字节偏移增量打印日志，直到结束。"""
+    holder["rid"] = rid
+    holder.setdefault("stop_default", False)  # 附加观看：默认只断开不停
+    offset = 0
+    while True:
+        await asyncio.sleep(1)
+        st = await _api("GET", f"/api/agent-runs/{rid}?since={offset}")
+        chunk = st.get("chunk") or ""
+        if chunk:
+            print(chunk, end="", flush=True)
+        offset = st.get("next", offset)
+        if st["status"] != "running":
+            icon = {"done": "✔", "failed": "✘", "stopped": "⏹",
+                    "timeout": "⏱", "interrupted": "✂"}.get(st["status"], "?")
+            print(f"\n—— {icon} {st['status']}"
+                  + (f" · exit {st.get('exit_code')}" if st.get("exit_code") is not None else "")
+                  + (f" · {round((st.get('duration_ms') or 0) / 1000)}s" if st.get("duration_ms") else "")
+                  + " ——")
+            return
 
 
 def _show_config() -> None:
@@ -173,10 +211,15 @@ async def _cmd_status() -> None:
         print(f"  token: {data.get('token_hint')}（完整值: ~/.my-jarvis/token）")
 
 
+# 实时跟随的跨层状态：协程里记 rid，Ctrl+C 在最外层问去留
+_FOLLOW: dict = {}
+
+
 def main() -> None:
     # 自由文本与子命令在 argparse 中互斥冲突：按首个非选项参数分派到对应解析器
     SUBCOMMANDS = {"status", "token", "config", "install", "uninstall",
                    "scripts", "skills", "workflows", "shortcuts", "connectors",
+                   "zones", "agents",
                    "runs", "market", "workspaces",
                    "candidates", "confirm", "schedule"}
     argv = sys.argv[1:]
@@ -238,6 +281,25 @@ def main() -> None:
     scrc = sub_sc.add_parser("record", help="录制人工操作为脚本")
     scrc.add_argument("mode", choices=["browser", "ui"])
     scrc.add_argument("--url", default="", help="browser 模式的起始网址")
+
+    # zones [list|run|log] / agents [list]
+    zp = sub.add_parser("zones", help="开发区（代码目录 + 编码代理运行）")
+    zsub = zp.add_subparsers(dest="action")
+    zsub.add_parser("list", help="开发区列表")
+    zrun = zsub.add_parser("run", help="启动代理运行并实时跟随输出（Ctrl+C 可停止）")
+    zrun.add_argument("zone", help="开发区 id 或名字")
+    zrun.add_argument("agent", help="代理档案名")
+    zrun.add_argument("task", help="给代理的任务")
+    zrun.add_argument("--timeout", type=int, default=0, help="超时分钟（0=档案默认）")
+    zlog = zsub.add_parser("log", help="查看一次运行的输出尾部")
+    zlog.add_argument("run_id")
+    zatt = zsub.add_parser("attach", help="附加到运行中的代理，实时跟随输出")
+    zatt.add_argument("run_id")
+    zstop = zsub.add_parser("stop", help="停止一个运行中的代理")
+    zstop.add_argument("run_id")
+    ap = sub.add_parser("agents", help="编码代理档案")
+    asub = ap.add_subparsers(dest="action")
+    asub.add_parser("list", help="档案列表（含安装状态）")
 
     # connectors [list|test]
     cnp = sub.add_parser("connectors", help="连接器（MCP server 接入）")
@@ -366,51 +428,42 @@ def main() -> None:
                 _print(await _api("POST", f"/api/connectors/{args.connector_id}/test"))
             else:
                 _print(await _api("GET", "/api/connectors"))
-        elif args.cmd == "runs":
-            _print(await _api("GET", f"/api/workflows/{args.workflow_id}/runs"))
-        elif args.cmd == "market":
-            if args.action == "refresh":
-                _print(await _api("POST", "/api/market/refresh", {"source": args.source}))
-            elif args.action == "install":
-                _print(await _api("POST", "/api/market/install",
-                                  {"name": args.name, "source": args.source}))
+        elif args.cmd == "agents":
+            _print(await _api("GET", "/api/agents"))
+        elif args.cmd == "zones":
+            if args.action == "run":
+                await _zones_run_flow(args, _FOLLOW)
+            elif args.action == "attach":
+                await _zones_follow(args.run_id, _FOLLOW)
+            elif args.action == "log":
+                st = await _api("GET", f"/api/agent-runs/{args.run_id}")
+                print(st.get("tail") or "(暂无输出)")
+            elif args.action == "stop":
+                _print(await _api("POST", f"/api/agent-runs/{args.run_id}/stop"))
             else:
-                _print(await _api("GET", "/api/market"))
-        elif args.cmd == "candidates":
-            if args.action == "promote":
-                _print(await _api("POST", f"/api/candidates/{args.cid}/promote"))
-            else:
-                _print(await _api("GET", "/api/candidates"))
-        elif args.cmd == "confirm":
-            if args.action == "decide":
-                _print(await _api("POST", "/api/confirm",
-                                  {"action_id": args.action_id, "decision": args.decision}))
-            else:
-                _print(await _api("GET", "/api/confirm"))
-        elif args.cmd == "workspaces":
-            _print(await _api("GET", "/api/workspaces"))
-        elif args.cmd == "schedule":
-            if args.action == "add":
-                payload = {"llm": {"prompt": args.target},
-                           "skill": {"skill": args.target},
-                           "shortcut": {"shortcut": args.target},
-                           "workflow": {"workflow": args.target},
-                           "script": {"kind": "shell", "text": args.target,
-                                      "risk": "write"}}[args.kind]
-                _print(await _api("POST", "/api/schedules",
-                                  {"cron": args.cron, "kind": args.kind,
-                                   "payload": payload, "name": args.name,
-                                   "push_entrance": args.entrance}))
-            elif args.action == "run":
-                _print(await _api("POST", f"/api/schedules/{args.sid}/run"))
-            elif args.action == "rm":
-                _print(await _api("DELETE", f"/api/schedules/{args.sid}"))
-            elif args.action == "toggle":
-                _print(await _api("POST", f"/api/schedules/{args.sid}/toggle"))
-            else:
-                _print(await _api("GET", "/api/schedules"))
+                _print(await _api("GET", "/api/devzones"))
 
-    asyncio.run(run())
+    try:
+        asyncio.run(run())
+    except KeyboardInterrupt:
+        rid = _FOLLOW.get("rid")
+        if not rid:
+            print()
+            return
+        # run 启动的默认停（自己启动的，中断跟随大概率是不要了）；
+        # attach 附加的默认只断开（你只是在看）
+        default_stop = _FOLLOW.get("stop_default", False)
+        prompt = "停止该代理运行？[Y/n] " if default_stop else "停止该代理运行？[y/N] "
+        ans = input(f"\n中断跟随。{prompt}").strip().lower()
+        want = (ans == "" and default_stop) or ans in ("y", "yes")
+        try:
+            if want:
+                asyncio.run(_api("POST", f"/api/agent-runs/{rid}/stop"))
+                print("已停止。")
+            else:
+                print(f"运行仍在后台（{rid}），jarvis zones attach {rid} 可回来看。")
+        except Exception:  # noqa: BLE001
+            print(f"\n运行仍在后台（{rid}）。")
 
 
 if __name__ == "__main__":

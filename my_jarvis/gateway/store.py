@@ -1,4 +1,4 @@
-"""SQLite 存储：sessions / pending_actions / audit_log / candidate_templates / schedules。"""
+"""SQLite 存储：sessions / pending_actions / audit_log / candidate_templates / schedules / memories。"""
 from __future__ import annotations
 import sqlite3
 from datetime import datetime, timedelta
@@ -40,6 +40,23 @@ CREATE TABLE IF NOT EXISTS workspaces (
   status TEXT DEFAULT 'active', entrance TEXT,
   message_count INTEGER DEFAULT 0, created_at TEXT, last_active_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_ws_type ON workspaces(type, last_active_at DESC);
+CREATE TABLE IF NOT EXISTS memories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, value TEXT NOT NULL,
+  scope TEXT NOT NULL DEFAULT 'global', workspace_id TEXT DEFAULT '',
+  category TEXT DEFAULT '', pinned INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'active', expires_at TEXT, hits INTEGER DEFAULT 0,
+  created_at TEXT, updated_at TEXT, created_from TEXT DEFAULT '');
+-- 同一 (scope, workspace, key) 只允许一条 active（archived 不占位，可被新记忆顶替）
+CREATE UNIQUE INDEX IF NOT EXISTS ux_memories_active
+  ON memories(scope, workspace_id, key) WHERE status='active';
+CREATE INDEX IF NOT EXISTS idx_mem_prompt
+  ON memories(status, pinned DESC, updated_at DESC);
+CREATE TABLE IF NOT EXISTS agent_runs (
+  run_id TEXT PRIMARY KEY, zone_id TEXT, agent TEXT, prompt TEXT,
+  status TEXT DEFAULT 'running', exit_code INTEGER, duration_ms INTEGER,
+  log_path TEXT, pid INTEGER, workdir TEXT, command_json TEXT,
+  entrance TEXT, workspace_id TEXT, started_at TEXT, finished_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_agent_runs_zone ON agent_runs(zone_id, started_at DESC);
 """
 
 
@@ -72,6 +89,33 @@ class Store:
         # v3：审计归属工作区
         add_cols("audit_log", [("workspace_id", "TEXT")])
         self._migrate_legacy_schedules()
+        self._migrate_memory_json()
+
+    def _migrate_memory_json(self) -> None:
+        """旧版全局 memory.json → memories 表（一次性；导入后改名 .bak）。"""
+        import json as _json
+        import my_jarvis.gateway.paths as paths
+        src = paths.DATA_DIR / "memory.json"
+        if not src.exists():
+            return
+        try:
+            data = _json.loads(src.read_text())
+        except Exception:  # noqa: BLE001  # 解析失败：保留原文件，不动
+            return
+        if not isinstance(data, dict):
+            data = {}
+        count = self.conn.execute(
+            "SELECT COUNT(*) c FROM memories").fetchone()["c"]
+        if count == 0 and data:
+            now = datetime.now().isoformat()
+            for k, v in data.items():
+                self.conn.execute(
+                    "INSERT INTO memories (key, value, scope, workspace_id,"
+                    " status, created_at, updated_at, created_from)"
+                    " VALUES (?,?,?,?,?,?,?,?)",
+                    (str(k), str(v), "global", "", "active", now, now, "migrated"))
+            self.conn.commit()
+        src.rename(src.with_name("memory.json.bak"))
 
     def _migrate_legacy_schedules(self) -> None:
         """v2 target 字符串 → v3 kind/payload（幂等）。"""
@@ -144,6 +188,10 @@ class Store:
 
     def delete_workspace(self, ws_id: str) -> bool:
         cur = self.conn.execute("DELETE FROM workspaces WHERE id=?", (ws_id,))
+        # 工作区删除 → 其 scoped 记忆一并清除（全局记忆不受影响）
+        self.conn.execute(
+            "DELETE FROM memories WHERE scope='workspace' AND workspace_id=?",
+            (ws_id,))
         self.conn.commit()
         return cur.rowcount > 0
 
@@ -364,6 +412,202 @@ class Store:
             except Exception:
                 d[k] = {} if k == "params_json" else []
         return d
+
+    # ── 长期记忆（global / workspace 作用域，active | archived）──
+
+    def list_memories(self, workspace_id: str | None = None, scope: str | None = None,
+                      status: str = "active", q: str | None = None,
+                      category: str | None = None) -> list[dict]:
+        """管理面列表：按作用域/状态/关键词过滤，置顶优先、按更新时间倒序。"""
+        conds, args = ["status=?"], [status]
+        if scope == "global":
+            conds.append("scope='global'")
+        elif scope == "workspace":
+            if workspace_id is None:
+                conds.append("scope='workspace'")
+            else:
+                conds.append("scope='workspace' AND workspace_id=?")
+                args.append(workspace_id)
+        if q:
+            conds.append("(key LIKE ? OR value LIKE ? OR category LIKE ?)")
+            args += [f"%{q}%"] * 3
+        if category:
+            conds.append("category=?")
+            args.append(category)
+        rows = self.conn.execute(
+            f"SELECT * FROM memories WHERE {' AND '.join(conds)}"
+            " ORDER BY pinned DESC, updated_at DESC", args).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_memory(self, mid: int) -> dict | None:
+        row = self.conn.execute("SELECT * FROM memories WHERE id=?",
+                                (mid,)).fetchone()
+        return dict(row) if row else None
+
+    def upsert_memory(self, key: str, value: str, scope: str = "global",
+                      workspace_id: str = "", category: str = "",
+                      created_from: str = "") -> tuple[int, bool]:
+        """同 (scope, workspace, key) 的 active 记忆：命中即更新（保 created_at），
+        否则新建。返回 (id, 是否新建)。归档的同键记忆不挡路（可被顶替）。"""
+        now = datetime.now().isoformat()
+        row = self.conn.execute(
+            "SELECT id FROM memories WHERE scope=? AND workspace_id=? AND key=?"
+            " AND status='active'", (scope, workspace_id, key)).fetchone()
+        if row:
+            self.conn.execute(
+                "UPDATE memories SET value=?, category=?, updated_at=? WHERE id=?",
+                (value, category, now, row["id"]))
+            self.conn.commit()
+            return row["id"], False
+        cur = self.conn.execute(
+            "INSERT INTO memories (key, value, scope, workspace_id, category,"
+            " status, created_at, updated_at, created_from)"
+            " VALUES (?,?,?,?,?,'active',?,?,?)",
+            (key, value, scope, workspace_id, category, now, now, created_from))
+        self.conn.commit()
+        return cur.lastrowid, True
+
+    def update_memory(self, mid: int, **fields) -> dict | None:
+        row = self.get_memory(mid)
+        if row is None:
+            return None
+        allowed = {}
+        for k in ("key", "value", "category", "pinned", "status", "expires_at"):
+            if k in fields and fields[k] is not None:
+                allowed[k] = fields[k]
+        if "key" in allowed or "status" in allowed:
+            scope, ws = row["scope"], row["workspace_id"]
+            new_key = allowed.get("key", row["key"])
+            new_status = allowed.get("status", row["status"])
+            clash = self.conn.execute(
+                "SELECT id FROM memories WHERE scope=? AND workspace_id=? AND key=?"
+                " AND status=? AND id<>?", (scope, ws, new_key, new_status, mid)).fetchone()
+            if clash:
+                raise ValueError(f"同键 {new_key!r} 的 {new_status} 记忆已存在 (id={clash['id']})")
+        if allowed:
+            allowed["updated_at"] = datetime.now().isoformat()
+            sets = ", ".join(f"{k}=?" for k in allowed)
+            self.conn.execute(f"UPDATE memories SET {sets} WHERE id=?",
+                              (*allowed.values(), mid))
+            self.conn.commit()
+        return self.get_memory(mid)
+
+    def delete_memory(self, mid: int) -> bool:
+        cur = self.conn.execute("DELETE FROM memories WHERE id=?", (mid,))
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    def search_memories(self, q: str, workspace_id: str = "", limit: int = 8) -> list[dict]:
+        """agent 检索：关键词匹配 global + 指定 workspace 的 active 记忆。"""
+        rows = self.conn.execute(
+            "SELECT * FROM memories WHERE status='active' AND"
+            " (scope='global' OR (scope='workspace' AND workspace_id=?))"
+            " AND (key LIKE ? OR value LIKE ? OR category LIKE ?)"
+            " ORDER BY pinned DESC, hits DESC, updated_at DESC LIMIT ?",
+            (workspace_id, f"%{q}%", f"%{q}%", f"%{q}%", limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def memory_hits(self, ids: list[int]) -> None:
+        if not ids:
+            return
+        self.conn.executemany(
+            "UPDATE memories SET hits=hits+1 WHERE id=?",
+            [(i,) for i in ids])
+        self.conn.commit()
+
+    def memories_for_prompt(self, workspace_id: str = "", limit: int = 100) -> list[dict]:
+        """注入集合：pinned 优先，其后按更新时间；global 与该 workspace 的 active。"""
+        rows = self.conn.execute(
+            "SELECT * FROM memories WHERE status='active' AND"
+            " (scope='global' OR (scope='workspace' AND workspace_id=?))"
+            " ORDER BY pinned DESC, updated_at DESC LIMIT ?",
+            (workspace_id, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_memories(self, status: str = "active",
+                       workspace_id: str | None = None) -> int:
+        """条数。workspace_id 给定时返回"注入候选"（global + 该工作区）的条数，
+        供预算截断的省略提示计算；缺省统计全部。"""
+        if workspace_id is None:
+            row = self.conn.execute(
+                "SELECT COUNT(*) c FROM memories WHERE status=?", (status,)).fetchone()
+        else:
+            row = self.conn.execute(
+                "SELECT COUNT(*) c FROM memories WHERE status=? AND"
+                " (scope='global' OR (scope='workspace' AND workspace_id=?))",
+                (status, workspace_id)).fetchone()
+        return row["c"]
+
+    def expire_memories(self) -> int:
+        """到期的 active 记忆 → archived（sweep 调用，返回条数）。"""
+        now = datetime.now().isoformat()
+        cur = self.conn.execute(
+            "UPDATE memories SET status='archived' WHERE status='active'"
+            " AND expires_at IS NOT NULL AND expires_at < ?", (now,))
+        self.conn.commit()
+        return cur.rowcount
+
+    # ── 编码代理运行（开发区）──
+
+    def create_agent_run(self, record: dict) -> None:
+        self.conn.execute(
+            "INSERT INTO agent_runs (run_id, zone_id, agent, prompt, status,"
+            " log_path, pid, workdir, command_json, entrance, workspace_id,"
+            " started_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (record["run_id"], record["zone_id"], record["agent"],
+             record["prompt"], "running", record["log_path"], record.get("pid"),
+             record["workdir"], _json(record.get("command") or []),
+             record.get("entrance") or "", record.get("workspace_id") or "",
+             record["started_at"]))
+        self.conn.commit()
+
+    def finish_agent_run(self, run_id: str, status: str, exit_code: int | None,
+                         duration_ms: int) -> bool:
+        cur = self.conn.execute(
+            "UPDATE agent_runs SET status=?, exit_code=?, duration_ms=?,"
+            " finished_at=? WHERE run_id=? AND status='running'",
+            (status, exit_code, duration_ms, datetime.now().isoformat(), run_id))
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    def get_agent_run(self, run_id: str) -> dict | None:
+        row = self.conn.execute("SELECT * FROM agent_runs WHERE run_id=?",
+                                (run_id,)).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        try:
+            import json as _jsonlib
+            d["command"] = _jsonlib.loads(d.pop("command_json") or "[]")
+        except Exception:  # noqa: BLE001
+            d["command"] = []
+        return d
+
+    def list_agent_runs(self, zone_id: str | None = None,
+                        limit: int = 50) -> list[dict]:
+        if zone_id:
+            rows = self.conn.execute(
+                "SELECT * FROM agent_runs WHERE zone_id=?"
+                " ORDER BY started_at DESC LIMIT ?", (zone_id, limit)).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM agent_runs ORDER BY started_at DESC LIMIT ?",
+                (limit,)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                import json as _jsonlib
+                d["command"] = _jsonlib.loads(d.pop("command_json") or "[]")
+            except Exception:  # noqa: BLE001
+                d["command"] = []
+            out.append(d)
+        return out
+
+    def running_agent_runs(self) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM agent_runs WHERE status='running'").fetchall()
+        return [self.get_agent_run(r["run_id"]) for r in rows]
 
 
 def _json(o: Any) -> str:

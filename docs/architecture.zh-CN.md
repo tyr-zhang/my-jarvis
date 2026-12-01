@@ -149,8 +149,13 @@ APScheduler 内嵌在网关中。任务有 `kind` 与类型化 `payload`：
 | `candidate_templates` | 待审核的候选流程 |
 | `schedules` | 定时任务与上次状态 |
 | `workflow_runs` | 运行历史与逐节点结果 |
+| `memories` | 长期记忆（global / workspace 作用域、置顶、到期） |
+| `agent_runs` | 开发区代理运行（状态、exit、日志路径） |
 
 `agent_sessions.db` 保存 Agents SDK 的对话记忆，以工作区 id 为键。
+长期记忆存 `memories` 表：agent 经 `save_memory` 写入（同键 upsert）、
+`search_memory` 检索，提示词按预算注入（置顶优先 → 最近更新，默认 100 条），
+范围为全局 + 当前工作区。删除工作区级联删除其 scoped 记忆。
 
 ## 信任边界
 

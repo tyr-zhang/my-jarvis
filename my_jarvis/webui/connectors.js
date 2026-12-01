@@ -9,7 +9,8 @@ register("connectors", {title: "连接器", render: async function (el) {
    '<div class="sub">连接器 = 一个 <b>MCP Server</b>：外部系统的接入点，凭据存系统钥匙串（不落配置文件）。' +
    '连上后对方的工具会自动出现在对话里，<b>每次调用都过权限引擎</b>（默认需确认）并留审计。' +
    '也可作为工作流的连接器节点使用。</div></div>' +
-   '<div id="cn-list">加载中…</div>';
+   '<div class=page-body>' +
+   '<div id="cn-list">加载中…</div>' + '</div>';
 
   el.querySelector("#cn-new").onclick = function () { openEditor(null); };
   el.querySelector("#cn-reload").onclick = async function () {

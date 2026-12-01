@@ -206,6 +206,42 @@ curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8787/api/shortcuts/disk-usage/run 
 | POST | `/api/candidates/{id}/promote` | `{}`——写出并启用工作流 |
 | DELETE | `/api/candidates/{id}` | — |
 
+## 开发区
+
+| 方法 | 路径 | 用途 |
+|------|------|------|
+| GET | `/api/devzones` | 列表（含运行中/历史计数） |
+| GET | `/api/devzones/{id}` | 详情（含最近运行） |
+| POST | `/api/devzones` | 新建 `{id, name, workdir, description}`（workdir 须存在） |
+| PUT | `/api/devzones/{id}` | 更新 |
+| DELETE | `/api/devzones/{id}` | 删除（有运行中时拒绝） |
+| GET | `/api/agents` | 代理档案（含 installed 标记） |
+| PUT | `/api/agents/{name}` | 保存档案（用户副本覆盖内置） |
+| POST | `/api/devzones/{id}/run` | `{agent, prompt, timeout_min?, launch_id?}` → 过权限，`{ok, run_id, …}` |
+| POST | `/api/term/sessions` | 开交互 PTY 会话：`{command?, shell?, cwd?}` 或 `{zone, agent}`（档案交互形态）；过权限，`{ok, sid}` |
+| GET | `/api/term/sessions` | 活跃终端会话 |
+| POST | `/api/term/sessions/{sid}/kill` | 终止进程组 |
+| WS | `/api/term/{sid}/ws?token=` | 终端双向流：客户端发 `{"t":"i","d":<b64>}`（输入）/ `{"t":"r","c":列,"w":行}`（尺寸）；服务端发 `{"t":"o","d":<b64>}`（输出）/ `{"t":"e","code"}`（退出） |
+| GET | `/api/devzones/{id}/runs` | 运行历史 |
+| GET | `/api/agent-runs/{run_id}` | 状态 + 输出尾部；`?since=<offset>` → `{chunk, next}` 字节偏移增量（CLI 实时跟随） |
+| POST | `/api/agent-runs/{run_id}/stop` | 终止进程组 |
+
+run 端点与快捷指令试跑同走完整权限路径——写级启动在控制台就地确认、在对话里
+对话确认。
+
+## 记忆
+
+| 方法 | 路径 | 用途 |
+|------|------|------|
+| GET | `/api/memories` | 列表；`?workspace_id=&scope=&status=&q=&category=` |
+| GET | `/api/memories/preview?workspace_id=` | `{text, injected, active_total, chars}`——下一轮提示词会注入什么 |
+| POST | `/api/memories` | 新建 `{key, value, scope, workspace_id?, category?, pinned?, expires_at?}`；同键冲突返回 409 |
+| PUT | `/api/memories/{id}` | 修改 `{key?, value?, category?, pinned?, status?, expires_at?}` |
+| DELETE | `/api/memories/{id}` | 彻底删除（归档走 `PUT status`） |
+
+agent 侧的 `save_memory`（upsert）与 `search_memory` 不是 REST 端点——它们像
+其他工具一样经 agent 执行。
+
 ## 定时任务
 
 | 方法 | 路径 | 请求 |

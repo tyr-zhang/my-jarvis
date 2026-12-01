@@ -37,13 +37,14 @@ It is:
 
 | Area | What you get |
 |------|--------------|
-| **Workspaces** | Multiple conversations, split into *ephemeral sessions* and *projects*. Projects inject a working directory, project notes, and pinned skills into the agent context. Memory is isolated per workspace. |
+| **Workspaces** | Multiple conversations, split into *ephemeral sessions* and *projects*. Projects inject a working directory, project notes, and pinned skills into the agent context. Memory — both the conversation log and workspace-scoped long-term memories — is isolated per workspace. |
 | **Skills** | Claude-Code-style `SKILL.md` methodology bundles (instructions + scripts + references). Create, install from a **Git repo** (with upstream update tracking), upload a zip, edit files in-browser, enable/disable, delete. A **marketplace** with builtin / git / local sources ships by default. |
 | **Shortcuts** | One saved **script** you name and invoke — filed under a fixed top-level category plus a free second level. Typed parameters, its own risk level, dry run. **Record a manual operation** instead of writing it: a browser session via `playwright codegen`, or your macOS clicks and keystrokes. Passwords typed while recording are replaced with parameter placeholders before anything hits disk. |
 | **Connectors** | One **MCP server** per connector — the access point to an external system, with credentials in the system keychain (never in config). Discovered tools are offered to the agent, but **every call passes the permission engine** and is audited; stdio children never inherit the gateway's environment. |
+| **Dev zones** | Named code directories where my-jarvis drives the coding CLIs you already have (CodeBuddy, Claude Code, Codex, opencode, Cursor Agent) as **managed runs**: launches pass the permission engine, output logs to file, completion summaries push back into the conversation. Agent profiles are editable command templates; runs survive gateway restarts. The zone page also embeds a **web terminal** — real PTY sessions (xterm.js over WebSocket) to run agents interactively, TUI and all, or a plain shell. |
 | **Workflows** | JBPM-style process definitions edited as a **WYSIWYG flow canvas**: drag nodes, pull wires, fill a property panel. Node types: script, LLM, skill, shortcut, connector, human approval, exclusive gateway, parallel gateway. Every run is recorded with per-node output. Draft a workflow from **plain language**. |
 | **Schedules** | Cron jobs that run a **skill, a script, a shortcut, a workflow, or an LLM prompt**, push results to any entrance, and report last status. |
-| **Console** | Eight pages (workspaces, skills, shortcuts, connectors, workflows, schedules, audit, config) with four themes; light and dark. |
+| **Console** | Ten pages (workspaces, dev zones, skills, shortcuts, connectors, workflows, schedules, memory, audit, config) with four themes; light and dark. |
 | **Safety** | Token-authenticated API, permission engine with per-rule overrides, confirmation queue (CLI / web / WeCom), dry-run mode for workflows, full audit log. |
 | **Ops** | One-command launchd service (`jarvis install`), rotating logs, hot reload of config / permissions / workflows. |
 

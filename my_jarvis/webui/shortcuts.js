@@ -12,12 +12,13 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
    '<div class="sub">快捷指令 = 一个<b>脚本</b>（单步到位），按「一级/二级」分类归档。' +
    '可在对话里一句话唤起（run_shortcut）、作为工作流节点编排、也可定时执行。' +
    '多步带闸门的流程请用<b>工作流</b>。</div></div>' +
+   '<div class=page-body>' +
    '<div class="sc-layout">' +
    '<div class="sc-side" id="sc-tree">加载中…</div>' +
    '<div><div class="tabs" id="sc-tabs">' +
    '<button data-f="all" class="on">全部</button><button data-f="active">启用</button>' +
    '<button data-f="disabled">禁用</button></div>' +
-   '<div id="sc-list"></div></div></div>';
+   '<div id="sc-list"></div></div></div>' + '</div>';
 
   var filter = "all", cat = null, sub = null;
 

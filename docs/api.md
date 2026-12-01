@@ -235,6 +235,42 @@ so nothing un-reviewed runs unattended.
 | POST | `/api/candidates/{id}/promote` | `{}` — write and enable a workflow |
 | DELETE | `/api/candidates/{id}` | — |
 
+## Dev zones
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/api/devzones` | list with running/total run counts |
+| GET | `/api/devzones/{id}` | detail including recent runs |
+| POST | `/api/devzones` | create `{id, name, workdir, description}` (workdir must exist) |
+| PUT | `/api/devzones/{id}` | update |
+| DELETE | `/api/devzones/{id}` | delete (refused while runs are live) |
+| GET | `/api/agents` | agent profiles with `installed` flags |
+| PUT | `/api/agents/{name}` | save profile (user copy overrides builtin) |
+| POST | `/api/devzones/{id}/run` | `{agent, prompt, timeout_min?, launch_id?}` → gated, `{ok, run_id, …}` |
+| POST | `/api/term/sessions` | open an interactive PTY: `{command?, shell?, cwd?}` or `{zone, agent}` (interactive profile form); gated, `{ok, sid}` |
+| GET | `/api/term/sessions` | live terminal sessions |
+| POST | `/api/term/sessions/{sid}/kill` | kill the process group |
+| WS | `/api/term/{sid}/ws?token=` | bidirectional terminal: client sends `{"t":"i","d":<b64>}` (input) / `{"t":"r","c":cols,"w":rows}` (resize); server sends `{"t":"o","d":<b64>}` (output) / `{"t":"e","code"}` (exit) |
+| GET | `/api/devzones/{id}/runs` | run history |
+| GET | `/api/agent-runs/{run_id}` | status + output tail; `?since=<offset>` → `{chunk, next}` byte-offset delta (CLI live follow) |
+| POST | `/api/agent-runs/{run_id}/stop` | kill the process group |
+
+The run endpoint takes the full permission path like the shortcut run does —
+a write-level launch confirms inline (console) or in conversation (chat).
+
+## Memory
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/api/memories` | list; `?workspace_id=&scope=&status=&q=&category=` |
+| GET | `/api/memories/preview?workspace_id=` | `{text, injected, active_total, chars}` — what the next prompt injects |
+| POST | `/api/memories` | create `{key, value, scope, workspace_id?, category?, pinned?, expires_at?}`; same-key conflict → 409 |
+| PUT | `/api/memories/{id}` | patch `{key?, value?, category?, pinned?, status?, expires_at?}` |
+| DELETE | `/api/memories/{id}` | hard delete (archiving is `PUT status`) |
+
+The agent-side tools (`save_memory` upsert, `search_memory`) are not REST
+endpoints — they run through the agent like any other tool.
+
 ## Schedules
 
 | Method | Path | Body |

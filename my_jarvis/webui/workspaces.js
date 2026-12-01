@@ -5,15 +5,15 @@ var WS_STATE = {current: localStorage.getItem("jarvis-ws") || null, list: [], fi
 
 register("workspaces",{title:"工作区",full:true,render:async function(el){
   el.innerHTML=
-   '<div style="padding:18px 24px 0"><div class="page-head" style="margin-bottom:12px">'+
+   '<div class="page-head">'+
    '<h1>工作区</h1>'+
    '<button class="btn primary" id="ws-new">新建会话</button>'+
    '<button class="btn" id="ws-new-proj">新建项目</button>'+
    '<div class="spacer"></div>'+
    '<div class="tabs" id="ws-tabs" style="border:none;margin:0">'+
    '<button data-f="all" class="on">全部</button><button data-f="ephemeral">临时会话</button>'+
-   '<button data-f="project">项目</button></div></div></div>'+
-   '<div style="padding:0 24px 24px"><div class="ws-layout">'+
+   '<button data-f="project">项目</button></div></div>'+
+   '<div class="page-body fill"><div class="ws-layout">'+
    '<div class="ws-side"><div class="ws-list" id="ws-list"></div></div>'+
    '<div class="ws-main"><div class="ws-head" id="ws-head"></div>'+
    '<div id="chat-log"></div>'+

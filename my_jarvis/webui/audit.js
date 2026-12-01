@@ -5,6 +5,7 @@ register("audit",{title:"审计",render:function(el){
   var page=1,size=25,timer=null;
   el.innerHTML=
    '<div class="page-head"><h1>审计</h1><div class="sub">全量工具调用：权限判定、命中规则、执行退出码与耗时、所属工作区。</div></div>'+
+   '<div class=page-body>' +
    '<div class="panel"><div class="form-row">'+
    '<div><label>判定</label><select id=au-decision><option value="">全部</option>'+
    '<option>allow</option><option>confirm</option><option>deny</option></select></div>'+
@@ -18,7 +19,7 @@ register("audit",{title:"审计",render:function(el){
    '<span class=meta id=au-total></span></div></div>'+
    '<div id=au-list></div>'+
    '<div style="margin:14px 0"><button class="btn" id=au-prev>‹ 上一页</button> '+
-   '<span class="mono" id=au-page></span> <button class="btn" id=au-next>下一页 ›</button></div>';
+   '<span class="mono" id=au-page></span> <button class="btn" id=au-next>下一页 ›</button></div>' + '</div>';
 
   el.querySelector("#au-auto").onchange=function(){
     if(timer){clearInterval(timer);timer=null}

@@ -13,10 +13,13 @@ WORKFLOWS_DIR = DATA_DIR / "workflows"  # v2 工作流
 SHORTCUTS_DIR = DATA_DIR / "shortcuts"  # v4 快捷指令（脚本本体 + manifest）
 CONNECTORS_DIR = DATA_DIR / "connectors"  # v4 连接器（MCP server 注册）
 RECORDINGS_DIR = DATA_DIR / "recordings"  # v4 录制草稿（未落盘的脚本）
+DEVZONES_DIR = DATA_DIR / "devzones"    # v4 开发区（代码目录 + 代理运行日志）
+AGENTS_DIR = DATA_DIR / "agents"        # v4 编码代理档案（用户覆盖版）
 TOKEN_PATH = DATA_DIR / "token"
 
 def ensure_dirs() -> None:
     for p in (DATA_DIR, CONFIG_DIR, LOG_DIR, WORKSPACE_DIR,
               SCRIPTS_DIR, SKILLS_DIR, WORKFLOWS_DIR,
-              SHORTCUTS_DIR, CONNECTORS_DIR, RECORDINGS_DIR):
+              SHORTCUTS_DIR, CONNECTORS_DIR, RECORDINGS_DIR,
+              DEVZONES_DIR, AGENTS_DIR):
         p.mkdir(parents=True, exist_ok=True)

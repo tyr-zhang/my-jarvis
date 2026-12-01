@@ -45,7 +45,7 @@ function route(){
     a.classList.toggle("active",a.dataset.route===name)});
   var el=document.getElementById("view");
   el.innerHTML="";
-  el.classList.toggle("full",!!(r&&r.full));
+  el.classList.add("full");   // 统一全幅脚手架：顶栏/页头固定，内容区内部滚动
   Promise.resolve(r.render(el)).catch(function(e){
     el.innerHTML='<div class="panel"><h3>视图渲染失败</h3><pre style="color:var(--bad)">'+
       esc((e&&e.stack)||String(e))+'</pre></div>';

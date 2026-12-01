@@ -1,0 +1,413 @@
+"""开发区测试：注册器 / 代理运行（echo 伪造代理）/ 权限 / 推送 / 恢复 / API。"""
+from __future__ import annotations
+import asyncio
+import importlib
+import subprocess
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+
+PERM_YAML = Path(__file__).parent.parent / "config" / "permissions.yaml"
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("JARVIS_HOME", str(tmp_path))
+    import my_jarvis.gateway.paths as paths
+    importlib.reload(paths)
+    import my_jarvis.gateway.session as session_mod
+    importlib.reload(session_mod)
+    import my_jarvis.tools.memory as memory_mod
+    importlib.reload(memory_mod)
+    import my_jarvis.devzones.registry as dz_registry
+    importlib.reload(dz_registry)
+    import my_jarvis.devzones.runner as dz_runner
+    importlib.reload(dz_runner)
+    import my_jarvis.gateway.router as router_mod
+    importlib.reload(router_mod)
+    import my_jarvis.gateway.app as app_mod
+    importlib.reload(app_mod)
+
+    async def fake_run_agent(text, script_tools=None, session=None, workspace=None):
+        return f"agent: {text}"
+
+    monkeypatch.setattr(router_mod, "run_agent", fake_run_agent)
+    import my_jarvis.agent.core as core_mod
+    monkeypatch.setattr(core_mod, "run_agent", fake_run_agent)
+    import my_jarvis.tools.confirmbus as confirmbus
+
+    async def fake_wait(action_id, timeout_min):
+        return False
+    monkeypatch.setattr(confirmbus, "wait_approved", fake_wait)
+    from fastapi.testclient import TestClient
+    with TestClient(app_mod.app) as c:
+        yield c, app_mod
+
+
+@pytest.fixture()
+def zone_dir(tmp_path, monkeypatch):
+    """隔离开发区/代理档案目录 + 一个真实存在的代码目录。"""
+    import my_jarvis.gateway.paths as paths
+    monkeypatch.setattr(paths, "DEVZONES_DIR", tmp_path / "devzones")
+    monkeypatch.setattr(paths, "AGENTS_DIR", tmp_path / "agents")
+    code = tmp_path / "repo"
+    code.mkdir()
+    import my_jarvis.devzones.registry as reg
+    importlib.reload(reg)
+    import my_jarvis.devzones.runner as runner
+    importlib.reload(runner)
+    return code
+
+
+@contextmanager
+def dz_ctx(store, perm=PERM_YAML, workspace_id="ws1"):
+    from my_jarvis.gateway.permission import PermissionEngine
+    from my_jarvis.gateway.protocol import Entrance
+    from my_jarvis.tools.context import CURRENT_CTX, ToolContext
+    pushed = []
+
+    async def send(msg):
+        pushed.append(msg)
+
+    ctx = ToolContext(entrance=Entrance.web, session_id="t",
+                      engine=PermissionEngine(perm), store=store,
+                      send=send, confirm_timeout_min=1, workspace_id=workspace_id)
+    token = CURRENT_CTX.set(ctx)
+    try:
+        yield ctx, pushed
+    finally:
+        CURRENT_CTX.reset(token)
+
+
+def _fresh_runner():
+    """独立 Runner 实例（隔离 _RUNS 内部状态）。"""
+    import my_jarvis.devzones.runner as runner_mod
+    return runner_mod.AgentRunner()
+
+
+def _echo_profile():
+    from my_jarvis.devzones.registry import AgentProfile
+    return AgentProfile(
+        manifest={"name": "echo", "description": "测试代理",
+                  "command": ["echo", "AGENT-DONE: {prompt}"],
+                  "detect": "echo", "timeout_min": 1, "risk": "write"},
+        path=Path("/dev/null"), builtin=False)
+
+
+def _sleep_profile():
+    from my_jarvis.devzones.registry import AgentProfile
+    return AgentProfile(
+        manifest={"name": "sleepy", "description": "长跑代理",
+                  "command": ["sleep", "60"],
+                  "detect": "sleep", "timeout_min": 5, "risk": "write"},
+        path=Path("/dev/null"), builtin=False)
+
+
+def _allow_rules(tmp_path):
+    """放行规则：所有命令 allow（绕开确认挂起，让测试直奔运行语义）。"""
+    import yaml
+    cfg = yaml.safe_load(PERM_YAML.read_text())
+    cfg["rules"] = [{"match": {"type": "command", "pattern": ".*"}, "policy": "allow"}]
+    cfg["contexts"]["schedules"] = []
+    p = tmp_path / "perm.yaml"
+    p.write_text(yaml.safe_dump(cfg, allow_unicode=True))
+    return p
+
+
+def _zone(code_dir: Path):
+    from my_jarvis.devzones.registry import create_zone
+    return create_zone({"id": "zz1", "name": "测试区", "workdir": str(code_dir)})
+
+
+# ── 注册器 ──
+
+class TestRegistry:
+    def test_zone_crud(self, zone_dir):
+        from my_jarvis.devzones.registry import (create_zone, delete_zone,
+                                                 get_zone, update_zone)
+        z = create_zone({"id": "jarvis", "name": "主项目",
+                         "workdir": str(zone_dir), "description": "本仓库"})
+        assert z.workdir == str(zone_dir) and z.runs_dir.is_dir()
+        assert get_zone("jarvis").name == "主项目"
+        assert get_zone("主项目").id == "jarvis"          # 名字也能命中
+        update_zone("jarvis", {"description": "改了"})
+        assert get_zone("jarvis").description == "改了"
+        assert delete_zone("jarvis") is True
+        assert get_zone("jarvis") is None
+
+    def test_zone_validation(self, zone_dir):
+        from my_jarvis.devzones.registry import create_zone
+        with pytest.raises(ValueError, match="workdir"):
+            create_zone({"id": "x-y", "name": "n", "workdir": "/no/such/dir"})
+        with pytest.raises(ValueError, match="id"):
+            create_zone({"id": "X", "name": "n", "workdir": str(zone_dir)})
+        with pytest.raises(ValueError, match="name"):
+            create_zone({"id": "x-y", "name": " ", "workdir": str(zone_dir)})
+
+    def test_builtin_profiles_and_user_override(self, zone_dir):
+        import my_jarvis.devzones.registry as reg
+        profiles = {a.name: a for a in reg.load_profiles()}
+        assert {"codebuddy", "cursor-agent", "opencode", "claude", "codex"} <= set(profiles)
+        assert profiles["codebuddy"].command[:2] == ["codebuddy", "-p"]
+        assert "{prompt}" in profiles["codebuddy"].command[2]
+        # 用户覆盖：同名档案盖过内置
+        reg.save_profile({"name": "codex", "description": "改过的",
+                          "command": ["codex", "exec", "{prompt}", "--x"],
+                          "detect": "codex", "timeout_min": 10, "risk": "readonly"})
+        again = {a.name: a for a in reg.load_profiles()}["codex"]
+        assert again.command[-1] == "--x" and not again.builtin
+
+    def test_profile_validation(self, zone_dir):
+        from my_jarvis.devzones.registry import validate_profile
+        assert not validate_profile({"name": "xy", "command": ["echo", "{prompt}"]})
+        assert any("{prompt}" in e for e in
+                   validate_profile({"name": "xy", "command": ["echo"]}))
+        assert any("command" in e for e in
+                   validate_profile({"name": "xy", "command": "echo {prompt}"}))
+        assert any("risk" in e for e in
+                   validate_profile({"name": "xy", "command": ["echo", "{prompt}"],
+                                     "risk": "yolo"}))
+
+
+# ── 运行器 ──
+
+class TestRunner:
+    def test_run_completes_records_and_pushes(self, zone_dir, tmp_path):
+        from my_jarvis.gateway.store import Store
+        store = Store(tmp_path / "t.db")
+        z = _zone(zone_dir)
+        runner = _fresh_runner()
+        perm = _allow_rules(tmp_path)
+
+        async def scenario():
+            with dz_ctx(store, perm) as (ctx, pushed):
+                info = await runner.launch(z, _echo_profile(), "修复登录 bug", ctx)
+                task = runner._tasks[info["run_id"]]
+                await asyncio.wait_for(task, timeout=20)   # 等监控收尾
+                return info, pushed
+
+        info, pushed = asyncio.run(scenario())
+        run = store.get_agent_run(info["run_id"])
+        assert run["status"] == "done" and run["exit_code"] == 0
+        assert "AGENT-DONE: 修复登录 bug" in Path(run["log_path"]).read_text()
+        # cwd 生效：echo 在 zone 目录里跑
+        # 完成推送：状态 + 尾部 + exit（推回发起工作区）
+        assert pushed and "✔" in pushed[-1].text
+        assert "AGENT-DONE" in pushed[-1].text and pushed[-1].session_id == "ws1"
+
+    def test_stop_kills_process_group(self, zone_dir, tmp_path):
+        from my_jarvis.gateway.store import Store
+        store = Store(tmp_path / "t.db")
+        z = _zone(zone_dir)
+        runner = _fresh_runner()
+        perm = _allow_rules(tmp_path)
+
+        async def scenario():
+            with dz_ctx(store, perm) as (ctx, _):
+                info = await runner.launch(z, _sleep_profile(), "长任务", ctx)
+                r = await runner.stop(store, info["run_id"])
+                return info, r
+
+        info, r = asyncio.run(scenario())
+        assert r["status"] == "stopped"
+        out = subprocess.run(["ps", "-p", str(info["pid"]), "-o", "command="],
+                             capture_output=True, text=True).stdout
+        assert "sleep 60" not in out                    # 进程组已终止
+
+    def test_permission_denied_blocks_launch(self, zone_dir, tmp_path, monkeypatch):
+        from my_jarvis.gateway.store import Store
+        from my_jarvis.tools.context import PermissionDenied
+        import my_jarvis.tools.confirmbus as confirmbus
+
+        async def fake_wait(action_id, timeout_min):
+            return False
+        monkeypatch.setattr(confirmbus, "wait_approved", fake_wait)
+        store = Store(tmp_path / "t.db")
+        z = _zone(zone_dir)
+        runner = _fresh_runner()
+        # 默认规则：write → confirm → 超时 → 拒绝
+        async def scenario():
+            with dz_ctx(store, PERM_YAML) as (ctx, _):
+                with pytest.raises(PermissionDenied):
+                    await runner.launch(z, _echo_profile(), "任务", ctx)
+        asyncio.run(scenario())
+        assert store.list_agent_runs() == []             # 没起进程没建记录
+
+    def test_recover_dead_and_live(self, zone_dir, tmp_path):
+        from my_jarvis.gateway.store import Store
+        store = Store(tmp_path / "t.db")
+        z = _zone(zone_dir)
+        runner = _fresh_runner()
+        # 死 pid → interrupted
+        store.create_agent_run({"run_id": "r-dead", "zone_id": z.id, "agent": "echo",
+                                "prompt": "x", "workdir": z.workdir,
+                                "command": ["echo", "x"], "log_path": "/tmp/x.log",
+                                "pid": 4194304, "started_at": "2026-01-01T00:00:00"})
+        # 活 pid（真实 sleeper）→ 重挂
+        p = subprocess.Popen(["sleep", "120"], stdout=subprocess.DEVNULL)
+        store.create_agent_run({"run_id": "r-live", "zone_id": z.id, "agent": "sleepy",
+                                "prompt": "y", "workdir": z.workdir,
+                                "command": ["sleep", "120"],
+                                "log_path": "/tmp/y.log", "pid": p.pid,
+                                "started_at": "2026-01-01T00:00:00"})
+        try:
+            async def scenario():
+                out = await runner.recover(store)
+                assert [r["run_id"] for r in out] == ["r-live"]
+                assert store.get_agent_run("r-dead")["status"] == "interrupted"
+                r = await runner.stop(store, "r-live")
+                assert r["status"] == "stopped"
+            asyncio.run(scenario())
+        finally:
+            p.terminate(); p.wait(timeout=10)
+
+    def test_status_tail_and_live(self, zone_dir, tmp_path):
+        from my_jarvis.gateway.store import Store
+        store = Store(tmp_path / "t.db")
+        z = _zone(zone_dir)
+        runner = _fresh_runner()
+        perm = _allow_rules(tmp_path)
+
+        async def scenario():
+            with dz_ctx(store, perm) as (ctx, _):
+                info = await runner.launch(z, _echo_profile(), "尾部测试", ctx)
+                await asyncio.wait_for(runner._tasks[info["run_id"]], timeout=20)
+                return info
+
+        info = asyncio.run(scenario())
+        st = runner.status(store, info["run_id"])
+        assert st["status"] == "done" and not st["live"]
+        assert "AGENT-DONE" in st["tail"]
+
+
+# ── agent 工具 ──
+
+class TestTools:
+    def test_run_tool_gates_then_starts(self, zone_dir, tmp_path, monkeypatch):
+        import my_jarvis.tools.confirmbus as confirmbus
+
+        async def fake_wait(action_id, timeout_min):
+            return False
+        monkeypatch.setattr(confirmbus, "wait_approved", fake_wait)
+        from my_jarvis.gateway.store import Store
+        from my_jarvis.tools.devagents import _run_code_agent_impl
+        import my_jarvis.devzones.registry as reg
+        store = Store(tmp_path / "t.db")
+        z = _zone(zone_dir)
+        reg.save_profile({"name": "echo", "description": "测试代理",
+                          "command": ["echo", "AGENT-DONE: {prompt}"],
+                          "detect": "echo", "timeout_min": 1, "risk": "write"})
+        runner = _fresh_runner()
+        import my_jarvis.devzones.runner as runner_mod
+        orig = runner_mod.RUNNER
+        runner_mod.RUNNER = runner
+        try:
+            # 默认 write → 确认超时 → 工具返回拒绝说明（不抛异常）
+            with dz_ctx(store, PERM_YAML) as (ctx, _):
+                out = asyncio.run(_run_code_agent_impl("zz1", "echo", "任务"))
+            assert "权限系统拒绝" in out
+            assert store.list_agent_runs() == []
+            # 放行规则下成功启动
+            perm = _allow_rules(tmp_path)
+            with dz_ctx(store, perm) as (ctx, _):
+                out = asyncio.run(_run_code_agent_impl("zz1", "echo", "任务二"))
+            assert "已在开发区" in out and "推送" in out and "运行" in out
+            # 不存在的区给出可用清单；未安装的代理说明原因
+            with dz_ctx(store, perm) as (ctx, _):
+                assert "不存在" in asyncio.run(_run_code_agent_impl("nope", "echo", "x"))
+                assert "未安装" in asyncio.run(_run_code_agent_impl("zz1", "claude", "x"))
+        finally:
+            runner_mod.RUNNER = orig
+
+    def test_status_tool(self, tmp_path):
+        from my_jarvis.gateway.store import Store
+        from my_jarvis.tools.devagents import _code_agent_status_impl
+        store = Store(tmp_path / "t.db")
+        with dz_ctx(store) as (ctx, _):
+            assert "不存在" in asyncio.run(_code_agent_status_impl("nope"))
+
+
+# ── API ──
+
+class TestApi:
+    def test_zone_crud_agents_and_gated_run(self, client, tmp_path):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        code = tmp_path / "repo"
+        code.mkdir()
+        r = c.post("/api/devzones", headers=h, json={
+            "id": "api-z", "name": "接口区", "workdir": str(code)})
+        assert r.status_code == 200, r.text
+        zones = c.get("/api/devzones", headers=h).json()
+        assert zones[0]["id"] == "api-z" and zones[0]["total_runs"] == 0
+        # 目录校验
+        r = c.post("/api/devzones", headers=h, json={
+            "id": "bad", "name": "x", "workdir": "/no/such"})
+        assert r.status_code == 400 and "workdir" in r.text
+        # 代理档案列表 + 保存
+        agents = c.get("/api/agents", headers=h).json()
+        assert "codebuddy" in {a["name"] for a in agents}
+        assert c.put("/api/agents/echo", headers=h, json={
+            "name": "echo", "command": ["echo", "API-{prompt}"],
+            "detect": "echo", "timeout_min": 1, "risk": "write"}).status_code == 200
+        # 启动：默认 write 级会确认超时 → ok:false（权限路径走得通）
+        r = c.post("/api/devzones/api-z/run", headers=h, json={
+            "agent": "echo", "prompt": "接口任务"})
+        assert r.status_code == 200
+        assert r.json()["ok"] is False and "拒绝" in r.json()["error"]
+        # 未知代理 / 未知区
+        assert c.post("/api/devzones/api-z/run", headers=h, json={
+            "agent": "ghost", "prompt": "x"}).status_code == 400
+        assert c.post("/api/devzones/nope/run", headers=h, json={
+            "agent": "echo", "prompt": "x"}).status_code == 404
+        # 更新 + 删除（无运行中）
+        assert c.put("/api/devzones/api-z", headers=h, json={
+            "name": "接口区", "workdir": str(code),
+            "description": "改"}).status_code == 200
+        assert c.delete("/api/devzones/api-z", headers=h).status_code == 200
+        assert c.get("/api/devzones/api-z", headers=h).status_code == 404
+
+    def test_run_detail_and_stop_404(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.get("/api/agent-runs/nope", headers=h).status_code == 404
+        assert c.post("/api/agent-runs/nope/stop", headers=h).status_code == 404
+        assert c.get("/api/devzones/nope/runs", headers=h).status_code == 200
+
+    def test_run_detail_since_streams_incrementally(self, client, tmp_path,
+                                                     monkeypatch):
+        """?since=<offset> → 增量片段 + next=总字节（CLI 实时跟随的契约）。"""
+        from my_jarvis.gateway.permission import PermissionEngine
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        # 放行引擎（夜间窗口 23:00-07:00 会把 readonly 也强制确认）
+        monkeypatch.setattr(app_mod, "engine", PermissionEngine(_allow_rules(tmp_path)))
+        code = tmp_path / "repo"
+        code.mkdir()
+        assert c.post("/api/devzones", headers=h, json={
+            "id": "stream", "name": "流式", "workdir": str(code)}).status_code == 200
+        c.put("/api/agents/echo", headers=h, json={
+            "name": "echo", "command": ["echo", "STREAM-{prompt}"],
+            "detect": "echo", "timeout_min": 1, "risk": "readonly"})
+        r = c.post("/api/devzones/stream/run", headers=h, json={
+            "agent": "echo", "prompt": "增量"})
+        assert r.json()["ok"]                        # readonly → 直接放行
+        rid = r.json()["run_id"]
+        for _ in range(50):
+            st = c.get(f"/api/agent-runs/{rid}", headers=h).json()
+            if st["status"] != "running":
+                break
+            time.sleep(0.1)
+        assert st["status"] == "done"
+        # 无 since：尾部形态（控制台用）
+        assert "tail" in st and "chunk" not in st
+        # since=0：全量 + next=总字节
+        full = c.get(f"/api/agent-runs/{rid}?since=0", headers=h).json()
+        assert "STREAM-增量" in full["chunk"] and "tail" not in full
+        assert full["next"] == len(full["chunk"].encode())   # 0 起 next 即全长
+        # since=next：无增量、next 不变
+        again = c.get(f"/api/agent-runs/{rid}?since={full['next']}",
+                      headers=h).json()
+        assert again["chunk"] == "" and again["next"] == full["next"]

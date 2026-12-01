@@ -335,3 +335,9 @@ class JarvisScheduler:
                 log.info("ephemeral workspaces swept: %s", removed)
         except Exception:  # noqa: BLE001
             log.warning("workspace sweep failed", exc_info=True)
+        try:
+            expired = self.router.store.expire_memories()
+            if expired:
+                log.info("memories expired: %d", expired)
+        except Exception:  # noqa: BLE001
+            log.warning("memory expire sweep failed", exc_info=True)

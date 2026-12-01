@@ -1,0 +1,181 @@
+/* termpanel.js — 开发区页内嵌终端面板（PTY 会话 + xterm.js 双向流）
+   不注册路由：由 devzones.js 挂载。 */
+"use strict";
+
+/* 面板级单例状态：重新挂载前先清上一轮 */
+var _tp_poller = null, _tp_term = null, _tp_fit = null, _tp_ws = null;
+var _tp_winResize = null;
+
+function _tp_cleanup() {
+  if (_tp_poller) clearInterval(_tp_poller);
+  if (_tp_winResize) window.removeEventListener("resize", _tp_winResize);
+  if (_tp_ws) { try { _tp_ws.onclose = null; _wsCloseQuiet(_tp_ws); } catch (e) {} }
+  if (_tp_term) { try { _tp_term.dispose(); } catch (e) {} }
+  _tp_poller = _tp_term = _tp_fit = _tp_ws = _tp_winResize = null;
+}
+
+function _wsCloseQuiet(ws) {
+  ws.onmessage = null; ws.onerror = null;
+  try { ws.close(); } catch (e) {}
+}
+
+/**
+ * 挂载终端面板。
+ * box: 容器元素（含会话条 + xterm 区 + 操作行）
+ * opts: { zoneId, zoneName, workdir, agents(已安装代理), sessionsChanged 回调 }
+ * 返回 { refresh, connect, currentSid }
+ */
+function mountTermPanel(box, opts) {
+  _tp_cleanup();
+  box.innerHTML =
+    '<div class=dz-term-bar>' +
+    '<select id=dzta-agent class=dz-input>' +
+      opts.agents.map(function (a) {
+        return "<option value='" + esc(a.name) + "'>" + esc(a.name) + "</option>";
+      }).join("") +
+    '</select>' +
+    '<button class="btn sm primary" id=dzta-open>启动代理（交互）</button>' +
+    '<button class="btn sm" id=dzta-shell>Shell</button>' +
+    '<button class="btn sm danger" id=dzta-kill>结束会话</button>' +
+    '<span id=dzta-info class=meta></span></div>' +
+    '<div id=dzta-tabs class=dz-term-tabs></div>' +
+    '<div id=dzta-term class=dz-term-box></div>';
+
+  var sessions = [];
+  var current = null;
+  var zoneSessions = function () {
+    return sessions.filter(function (s) { return s.zone_id === opts.zoneId; });
+  };
+
+  box.querySelector("#dzta-open").onclick = async function () {
+    await launch({zone: opts.zoneId, agent: box.querySelector("#dzta-agent").value});
+  };
+  box.querySelector("#dzta-shell").onclick = async function () {
+    await launch({shell: true, cwd: opts.workdir});
+  };
+  box.querySelector("#dzta-kill").onclick = async function () {
+    if (!current) return;
+    if (!confirm("结束该会话？（进程组终止）")) return;
+    try { await api("POST", "/api/term/sessions/" + current + "/kill"); toast("已结束"); refresh(); }
+    catch (e) { toast(e.message, true); }
+  };
+
+  var pending = null;    // 启动等待时的确认监视
+  async function launch(body) {
+    if (pending) return;
+    var info = box.querySelector("#dzta-info");
+    // nonce：确认框只匹配本次启动（弃置的旧确认不会叠进来）
+    var nonce = Math.random().toString(36).slice(2, 8);
+    body.launch_id = nonce;
+    pending = confirmWatch(info, "term-launch-" + nonce);
+    try {
+      var r = await api("POST", "/api/term/sessions", body);
+      pending.stop(); pending = null;
+      if (r.ok === false) {
+        info.innerHTML = "<span style='color:var(--bad)'>" + esc(r.error) + "</span>";
+        return;
+      }
+      await refresh();
+      connect(r.sid);
+    } catch (e) {
+      if (pending) { pending.stop(); pending = null; }
+      info.innerHTML = "<span style='color:var(--bad)'>" + esc(e.message) + "</span>";
+    }
+  }
+
+  function connect(sid) {
+    if (_tp_ws) _wsCloseQuiet(_tp_ws);
+    if (_tp_term) { try { _tp_term.dispose(); } catch (e) {} }
+    current = sid;
+    var s = zoneSessions().find(function (x) { return x.sid === sid; }) || {};
+    var term = new Terminal({
+      fontFamily: "var(--mono, ui-monospace, monospace)",
+      fontSize: 13, cursorBlink: true,
+      theme: { background: "#000000", foreground: "#e8e8e8" }
+    });
+    var fit = new FitAddon.FitAddon();
+    term.loadAddon(fit);
+    var tbody = box.querySelector("#dzta-term");
+    tbody.innerHTML = "";
+    term.open(tbody);
+    _tp_term = term; _tp_fit = fit;
+    requestAnimationFrame(function () {
+      try { fit.fit(); } catch (e) {}
+      term.focus();          // 新会话直接可打字
+    });
+    box.querySelector("#dzta-info").textContent =
+      (s.agent ? s.agent + " · " : "") +
+      (s.command || []).join(" ").slice(0, 70) + " · " + (s.cwd || "");
+    var ws = new WebSocket("ws://" + location.host + "/api/term/" + sid +
+                           "/ws?token=" + encodeURIComponent(TOKEN));
+    _tp_ws = ws;
+    var opened = false;
+    ws.onopen = function () {
+      opened = true;
+      ws.send(JSON.stringify({t: "r", c: term.cols, w: term.rows}));
+    };
+    ws.onmessage = function (ev) {
+      var m;
+      try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.t === "o") {
+        var bin = atob(m.d);
+        var bytes = new Uint8Array(bin.length);
+        for (var j = 0; j < bin.length; j++) bytes[j] = bin.charCodeAt(j);
+        term.write(new TextDecoder().decode(bytes));
+      } else if (m.t === "e") {
+        term.write("\r\n\x1b[90m—— 会话已结束" +
+                   (m.code != null ? " · exit " + m.code : "") + " ——\x1b[0m\r\n");
+        _wsCloseQuiet(ws);
+      }
+    };
+    ws.onclose = function () {
+      if (opened) return;
+      term.write("\r\n\x1b[31m（连接断开——会话可能在后台运行，稍候刷新会话列表）\x1b[0m\r\n");
+    };
+    term.onData(function (d) {
+      if (ws.readyState === 1) {
+        var bytes = new TextEncoder().encode(d);
+        var bin = "";
+        for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        ws.send(JSON.stringify({t: "i", d: btoa(bin)}));
+      }
+    });
+    function onWin() {
+      if (!fit || !term || ws.readyState !== 1) return;
+      try {
+        fit.fit();
+        ws.send(JSON.stringify({t: "r", c: term.cols, w: term.rows}));
+      } catch (e) {}
+    }
+    if (_tp_winResize) window.removeEventListener("resize", _tp_winResize);
+    _tp_winResize = onWin;
+    window.addEventListener("resize", onWin);
+    renderTabs();
+  }
+
+  function renderTabs() {
+    var tabs = box.querySelector("#dzta-tabs");
+    var mine = zoneSessions();
+    tabs.innerHTML = mine.length ? mine.map(function (s) {
+      var label = s.agent || (s.command || []).slice(0, 2).join(" ") || "shell";
+      return '<button class="btn sm' + (s.sid === current ? " primary" : "") +
+        '" data-sid="' + esc(s.sid) + '">' + esc(label) +
+        " <span class=meta>" + (s.clients ? "●" : "○") + "</span></button>";
+    }).join("") : '<span class="meta">（本区无会话）</span>';
+    tabs.querySelectorAll("[data-sid]").forEach(function (b) {
+      b.onclick = function () { connect(b.dataset.sid); };
+    });
+  }
+
+  async function refresh() {
+    sessions = await api("GET", "/api/term/sessions").catch(function () { return []; });
+    renderTabs();
+    if (current && !zoneSessions().some(function (s) { return s.sid === current; })) {
+      current = null;
+    }
+  }
+
+  _tp_poller = setInterval(refresh, 5000);
+  refresh();
+  return { refresh: refresh, connect: connect, current: function () { return current; } };
+}

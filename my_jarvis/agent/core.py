@@ -9,7 +9,8 @@ log = logging.getLogger("jarvis.agent")
 
 from my_jarvis.skills.registry import skill_prompt_section
 from my_jarvis.tools.browser import browser_explore, solidify_browser
-from my_jarvis.tools.memory import memory_prompt, save_memory
+from my_jarvis.tools.devagents import code_agent_status, run_code_agent
+from my_jarvis.tools.memory import memory_prompt, save_memory, search_memory
 from my_jarvis.tools.shell import make_candidate, run_command
 from my_jarvis.tools.shortcuts import run_shortcut
 from my_jarvis.tools.skills import read_skill_file, use_skill
@@ -24,6 +25,8 @@ IDENTITY = """你是 my jarvis，用户 Mac/Windows 电脑上的私人 AI 助手
    两者都命中时优先快捷指令（单步、更轻）。
 2. 任务与某个技能（方法论文档）相关时，先调用 use_skill 获取指引再执行——技能教你怎么做，工作流是照着跑的固化流程，两者不要混淆。
 3. 未命中则 handoff 给对应底座子 agent：命令/文件 → shell-agent；网页 → browser-agent；桌面软件 → ui-agent。
+   在开发区里写代码/改代码/修测试这类仓库工作，优先用 run_code_agent 派给对应的编码代理
+   （立即返回，结果完成后推送回来），不要自己一行行写大段代码。
 4. 连接器（MCP）工具连接的是外部系统，调用会产生对外副作用：调用前先向用户说明要取什么数据、
    要改什么状态；被权限系统挂起确认属于预期行为。
 5. 多步任务自行编排，逐步汇报进度；完成后汇总结果。
@@ -31,7 +34,9 @@ IDENTITY = """你是 my jarvis，用户 Mac/Windows 电脑上的私人 AI 助手
    把成功步骤逐条整理进 steps_json：每步含 name/kind/script_text/risk；可参数化的值抽成 {{参数}}）。
    用户在【流程训练模式】下时（消息带【SOP 训练】标记），任务成功后必须直接调用 propose_sop 沉淀，
    不要只口头总结。单条命令用 make_candidate 即可。
-7. 任务成功后，若发现值得跨会话记住的用户偏好，调用 save_memory。
+7. 任务成功后，若发现值得跨会话记住的用户偏好，调用 save_memory（用稳定的键名——重复保存
+   同键会更新旧值而非新增；全局偏好存 global，项目约定存 workspace）。
+   用户提到"之前说过/上次定的"之类历史约定时，先调用 search_memory 查旧记忆再询问。
 8. 任何被权限系统拒绝的操作，如实告知原因，不要尝试绕过。"""
 
 SHELL_PROMPT = """你是 shell 底座子 agent，负责命令执行与文件管理。
@@ -181,6 +186,21 @@ def _shortcut_section() -> str:
     return shortcut_prompt_section()
 
 
+def _devzone_section() -> str:
+    """开发区与已安装代理档案清单（派发编码任务的前提）。每次运行时重取。"""
+    from my_jarvis.devzones.registry import load_profiles, load_zones
+    zones = load_zones()
+    agents = [a for a in load_profiles() if a.installed()]
+    if not zones or not agents:
+        return ""
+    zl = "\n".join(f"- {z.id}（{z.name}）: {z.workdir}"
+                   + (f" · {z.description[:60]}" if z.description else "")
+                   for z in zones)
+    al = "\n".join(f"- {a.name}: {a.description}" for a in agents)
+    return ("\n[开发区与编码代理——仓库类任务优先 run_code_agent 派发]\n"
+            f"开发区:\n{zl}\n可用代理:\n{al}")
+
+
 def _mcp_servers() -> list:
     """在线连接器的 MCP server 实例（未配置/未连上时为空，不影响正常对话）。"""
     try:
@@ -207,7 +227,8 @@ def build_agents() -> tuple[Agent, dict[str, Agent]]:
     main = Agent(
         name="jarvis-core",
         instructions=IDENTITY,
-        tools=[save_memory, propose_sop, use_skill, read_skill_file, run_shortcut],
+        tools=[save_memory, search_memory, propose_sop, use_skill,
+               read_skill_file, run_shortcut, run_code_agent, code_agent_status],
         handoffs=[shell_agent, browser_agent, ui_agent],
         model=strong)
     return main, {"shell": shell_agent, "browser": browser_agent, "ui": ui_agent}
@@ -244,8 +265,9 @@ async def run_agent(text: str, script_tools: list | None = None,
     main, _ = build_agents()
     # 指令每次运行时重拼：快捷指令/工作流清单、技能清单与长期记忆在变更后立即生效
     instructions = (IDENTITY + _workspace_section(workspace) + _shortcut_section()
-                    + _script_section() + "\n" + skill_prompt_section() + "\n"
-                    + memory_prompt())
+                    + _script_section() + _devzone_section() + "\n"
+                    + skill_prompt_section() + "\n"
+                    + memory_prompt(workspace_id=(workspace or {}).get("id", "")))
     main = main.clone(tools=[*main.tools, *(script_tools or [])],
                       instructions=instructions,
                       mcp_servers=_mcp_servers())
