@@ -49,9 +49,18 @@ rl.on("line", (line) => {
   let cmd;
   try { cmd = JSON.parse(line); } catch (e) { return; }
   if (cmd.cmd === "send" && sock) {
-    // 裸手机号 → 补全 JID（Baileys 需要完整 user@server 格式才能解码）
     let to = String(cmd.to || "");
     if (to && !to.includes("@")) to = to + "@s.whatsapp.net";
+    // 自聊（to = 自己）：优先用 LID JID 回复——跟入站消息同通道，
+    // 避免发给 phone JID 出现 WhatsApp「正在等待此消息」的 E2E 加密问题
+    if (sock.user) {
+      const mePhone = (sock.user.id || "").split("@")[0].split(":")[0];
+      const meLid = (sock.user.lid || "").split("@")[0].split(":")[0];
+      const toBase = to.split("@")[0].split(":")[0];
+      if (mePhone && toBase === mePhone && meLid && sock.user.lid) {
+        to = sock.user.lid;   // 'xxx:1@lid' 原始格式（带 device 号）
+      }
+    }
     sock.sendMessage(to, { text: String(cmd.text || "") })
       .then(() => emit({ t: "sent", to: to, ok: true }))
       .catch((err) => emit({ t: "sent", to: to, ok: false, error: String(err) }));
