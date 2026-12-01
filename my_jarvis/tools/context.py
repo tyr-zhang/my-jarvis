@@ -56,7 +56,7 @@ async def guard(tool_call: dict[str, Any], summary: str) -> int | None:
         from my_jarvis.gateway.protocol import ConfirmRequest, OutboundMessage, OutboundType
         await ctx.send(OutboundMessage(
             session_id=ctx.session_id, type=OutboundType.confirm_request,
-            text=f"需要确认：{summary}",
+            text=f"需要确认：{summary}\n（回复「确认」批准 /「拒绝」取消，或在管理台处理）",
             confirm=ConfirmRequest(
                 action_id=action_id, summary=summary, risk_level=risk,
                 expires_at=datetime.now() + timedelta(minutes=timeout)),

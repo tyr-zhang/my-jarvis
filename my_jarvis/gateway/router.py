@@ -39,6 +39,38 @@ class MessageRouter:
         build_agents.cache_clear()
         self._script_tools = build_script_tools(load_scripts())
 
+    # 对话内确认关键词（命中且队列里有本工作区的待确认项才拦截）
+    _APPROVE_WORDS = {"确认", "批准", "同意", "是", "yes", "y", "approve", "ok"}
+    _REJECT_WORDS = {"拒绝", "取消", "否", "no", "n", "reject", "cancel"}
+
+    def _try_inline_confirm(self, msg: InboundMessage, workspace_id: str) -> str | None:
+        """入站文本是确认/拒绝关键词、且该工作区有挂起待确认项 → 直接决定。
+
+        返回回复文本（已决定）；None = 不是确认场景，走正常 agent 路由。
+        只匹配 pending 且 session_id 等于本工作区的项——控制台发起的
+        确认（session=shortcut-*/devzone-*）不会被聊天回复误触。
+        """
+        text = msg.text.strip().lower()
+        approve = text in self._APPROVE_WORDS
+        reject = text in self._REJECT_WORDS
+        if not approve and not reject:
+            return None
+        pendings = [a for a in self.store.pending_list()
+                    if a["session_id"] == workspace_id]
+        if not pendings:
+            return None                      # 无挂起 → 正常路由给 agent
+        action = pendings[0]                 # 最旧的先决（guard 按序等待）
+        decision = "approve" if approve else "reject"
+        row = self.store.decide(action["action_id"], decision)
+        if row is None:
+            return None
+        from my_jarvis.tools.confirmbus import notify
+        notify(action["action_id"], approve)
+        summary = (action.get("summary") or action.get("tool_name") or "")[:80]
+        icon = "✔" if approve else "✘"
+        head = "已批准，正在执行…" if approve else "已拒绝。"
+        return f"{icon} {head}\n{summary}"
+
     def resolve_workspace(self, msg: InboundMessage) -> dict:
         ws = self.store.workspace(msg.workspace_id) if msg.workspace_id else None
         if ws is None and msg.session_id:
@@ -50,6 +82,15 @@ class MessageRouter:
         """处理一条入站消息；返回最终出站消息（供 /api/chat 同步返回）。"""
         ws = self.resolve_workspace(msg)
         workspace_id = ws["id"]
+
+        # 对话内确认：聊天里回「确认/拒绝」→ 批准/拒绝该工作区挂起的待确认项
+        # （确认系统原本只认管理台/CLI/API；聊天通道的自然回复没有桥——这里补上）
+        inline = self._try_inline_confirm(msg, workspace_id)
+        if inline is not None:
+            out = OutboundMessage(session_id=workspace_id, text=inline,
+                                   entrance=msg.entrance)
+            await self.send(out)
+            return out
         ctx = ToolContext(
             entrance=msg.entrance, session_id=workspace_id, engine=self.engine,
             store=self.store, send=self.send,

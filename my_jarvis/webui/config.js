@@ -36,9 +36,8 @@ register("config",{title:"配置",render:async function(el){
        '<div style="margin-bottom:10px">API Key：<span class="badge '+(ks.has_key?"active":"destructive")+'">'+
        (ks.has_key?"已配置 · "+esc(ks.key_source):"缺失")+'</span> '+
        '<button class="btn sm" id=cf-test>测试连接</button> <span class="meta" id=cf-test-out></span></div>'+
-       '<label>网关 base_url（留空用官方端点/OPENAI_BASE_URL）</label>'+
+       '<label>网关 base_url（留空用官方端点）</label>'+
        '<input type=text id=cf-base value="'+esc(m.base_url||"")+'">'+
-       '<label>API key 环境变量名</label><input type=text id=cf-keyenv value="'+esc(m.api_key_env||"OPENAI_API_KEY")+'">'+
        '<label>API Key（存系统钥匙串，留空不改动）</label><input type=password id=cf-apikey placeholder="sk-…">'+
        '<label style="display:flex;align-items:center;gap:6px"><input type=checkbox id=cf-keyclear style="width:auto">清除钥匙串 Key</label>'+
        '<div class=form-row><div><label>strong（跑 agent）</label><input type=text id=cf-strong value="'+esc(aliasModel("strong"))+'"></div>'+
@@ -60,7 +59,6 @@ register("config",{title:"配置",render:async function(el){
       };
       el.querySelector("#cf-models-save").onclick=async function(){
         var models={base_url:el.querySelector("#cf-base").value.trim(),
-          api_key_env:el.querySelector("#cf-keyenv").value.trim()||"OPENAI_API_KEY",
           strong:{model:el.querySelector("#cf-strong").value.trim()||"hy4"},
           light:{model:el.querySelector("#cf-light").value.trim()||"hy3"}};
         var key=el.querySelector("#cf-apikey").value.trim();

@@ -41,9 +41,13 @@ def _runtime_dir() -> Path:
     return d
 
 
-def allowed(sender: str, participant: str = "") -> bool:
-    """白名单：手机号匹配（单聊取 from 的手机号，群聊取参与者）。
-    空列表不放行任何人——与 wecom 同语义。"""
+def allowed(sender: str, participant: str = "", me_phone: str = "") -> bool:
+    """白名单：手机号匹配（单聊取 from，群聊取参与者）。
+
+    WhatsApp 的双格式 ID：手机号 JID 和 LID（Linked Device ID）。
+    自聊消息可能带 LID——归一化后跟账号自己的手机号匹配也算过。
+    空列表不放行任何人——与 wecom 同语义。
+    """
     b = _binding()
     if not (b and b.enabled):
         return False
@@ -52,7 +56,8 @@ def allowed(sender: str, participant: str = "") -> bool:
     def _norm(v: str) -> str:
         return v.replace("+", "").split("@")[0].split(":")[0]
 
-    return (bool(sender and _norm(sender) in wl)
+    me = _norm(me_phone) if me_phone else ""
+    return (bool(sender and (_norm(sender) in wl or (me and _norm(sender) == me)))
             or bool(participant and _norm(participant) in wl))
 
 
@@ -125,7 +130,10 @@ class WhatsappBridge:
         self._proc = await asyncio.create_subprocess_exec(
             "node", str(rt / "bridge.js"), "--session", str(rt / "session"),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE)
+            stderr=asyncio.subprocess.DEVNULL)   # Baileys 的 pino 日志走 stderr，
+        # ⚠ 不能 PIPE：读循环只读 stdout，Baileys 每条事件都写日志，64KB 管道
+        # 缓冲填满后子进程写阻塞 → 整个桥接冻结（消息进不来也发不出）。
+        # DEVNULL 丢弃；需要的诊断信息 bridge.js 已转发到 stdout 事件里。
         self._reader = asyncio.get_event_loop().create_task(self._read_loop())
         log.info("whatsapp bridge spawned (pid %d)", self._proc.pid)
 

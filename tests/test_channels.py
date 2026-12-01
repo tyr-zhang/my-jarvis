@@ -481,3 +481,83 @@ class TestOutbound:
             session_id="tmp-default-wecom", text="hi2",
             entrance=Entrance.wecom)))
         assert calls == [("hi2", "tmp-default-wecom")]
+
+
+# ── 对话内确认（聊天回复 → 确认队列）──
+
+class TestInlineConfirm:
+    def test_approve_word_resolves_pending(self, client):
+        """聊天里回「确认」→ 批准该工作区最旧的挂起项，不再路由给 agent。"""
+        c, app_mod = client
+        from my_jarvis.gateway.protocol import InboundMessage, Entrance
+        import my_jarvis.tools.confirmbus as confirmbus
+        notified = []
+        orig_notify = confirmbus.notify
+
+        def spy(action_id, approved):
+            notified.append((action_id, approved))
+            orig_notify(action_id, approved)
+
+        import my_jarvis.tools.confirmbus as cb
+        cb.notify = spy
+        try:
+            router = app_mod.router
+            # 放一条挂起的待确认项（模拟 guard() 挂起）
+            from my_jarvis.gateway.protocol import RiskLevel
+            aid = app_mod.store.add_pending(
+                "tmp-default-wecom", Entrance.wecom, "run_shortcut",
+                {"shortcut_id": "x"}, RiskLevel.write, "执行快捷指令《测试》", 10)
+            # 回「确认」
+            out = asyncio.run(router.handle(InboundMessage(
+                entrance=Entrance.wecom, text="确认")))
+            assert "已批准" in out.text, out.text
+            assert "执行快捷指令《测试》" in out.text
+            assert notified and notified[0][1] is True
+            # 队列清空
+            assert not [a for a in app_mod.store.pending_list()
+                        if a["session_id"] == "tmp-default-wecom"]
+        finally:
+            cb.notify = orig_notify
+
+    def test_reject_word_rejects(self, client):
+        c, app_mod = client
+        from my_jarvis.gateway.protocol import Entrance, InboundMessage
+        router = app_mod.router
+        from my_jarvis.gateway.protocol import RiskLevel
+        aid = app_mod.store.add_pending(
+            "tmp-default-wecom", Entrance.wecom, "run_shortcut",
+            {"shortcut_id": "x"}, RiskLevel.write, "执行快捷指令", 10)
+        out = asyncio.run(router.handle(InboundMessage(
+            entrance=Entrance.wecom, text="取消")))
+        assert "已拒绝" in out.text
+
+    def test_no_pending_routes_to_agent(self, client):
+        """无挂起项时，确认词正常路由给 agent（不当确认拦截）。"""
+        c, app_mod = client
+        from my_jarvis.gateway.protocol import Entrance, InboundMessage
+        router = app_mod.router
+        out = asyncio.run(router.handle(InboundMessage(
+            entrance=Entrance.wecom, text="确认")))
+        assert "agent: 确认" in out.text        # 走了 fake_run_agent
+
+    def test_other_workspace_pending_not_matched(self, client):
+        """别的 session 的挂起项不会被本工作区的确认词误触。"""
+        c, app_mod = client
+        from my_jarvis.gateway.protocol import Entrance, InboundMessage
+        router = app_mod.router
+        from my_jarvis.gateway.protocol import RiskLevel
+        app_mod.store.add_pending(
+            "shortcut-other", Entrance.web, "run_shortcut",
+            {"shortcut_id": "x"}, RiskLevel.write, "控制台发起的", 10)
+        out = asyncio.run(router.handle(InboundMessage(
+            entrance=Entrance.wecom, text="确认")))
+        assert "agent: 确认" in out.text        # 无本工作区挂起 → 正常路由
+        assert len(app_mod.store.pending_list()) == 1  # 别人的还在
+
+    def test_non_keyword_always_routes(self, client):
+        c, app_mod = client
+        from my_jarvis.gateway.protocol import Entrance, InboundMessage
+        router = app_mod.router
+        out = asyncio.run(router.handle(InboundMessage(
+            entrance=Entrance.wecom, text="确认一下今天天气")))
+        assert "agent:" in out.text            # 长句不拦截

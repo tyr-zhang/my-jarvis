@@ -49,9 +49,12 @@ rl.on("line", (line) => {
   let cmd;
   try { cmd = JSON.parse(line); } catch (e) { return; }
   if (cmd.cmd === "send" && sock) {
-    sock.sendMessage(cmd.to, { text: String(cmd.text || "") })
-      .then(() => emit({ t: "sent", to: cmd.to, ok: true }))
-      .catch((err) => emit({ t: "sent", to: cmd.to, ok: false, error: String(err) }));
+    // 裸手机号 → 补全 JID（Baileys 需要完整 user@server 格式才能解码）
+    let to = String(cmd.to || "");
+    if (to && !to.includes("@")) to = to + "@s.whatsapp.net";
+    sock.sendMessage(to, { text: String(cmd.text || "") })
+      .then(() => emit({ t: "sent", to: to, ok: true }))
+      .catch((err) => emit({ t: "sent", to: to, ok: false, error: String(err) }));
   }
 });
 rl.on("close", () => { stopped = true; });   // Python 关 stdin = 停止
@@ -117,11 +120,29 @@ async function connect() {
   });
 
   sock.ev.on("messages.upsert", async ({ messages, type }) => {
+    // debug：先全量报告到达的 upsert（排查期间保留，稳定后降频/移除）
+    emit({ t: "log", message: `upsert type=${type} count=${messages.length} ` +
+      messages.map(m => `jid=${m.key.remoteJid} fromMe=${m.key.fromMe} ` +
+        `msg=${Object.keys(m.message || {}).slice(0, 3).join("/")}`).join("; ").slice(0, 500) });
     if (type !== "notify") return;    // 只处理实时投递
     for (const m of messages) {
       try {
-        if (!m.message || m.key.fromMe) continue;
+        if (!m.message) continue;
         const jid = m.key.remoteJid || "";
+        // WhatsApp 的身份有双格式：手机号 JID (86xxx@s.whatsapp.net) 和
+        // LID (Linked Device ID, xxx@lid)。自聊消息的 remoteJid 可能是
+        // 任一格式，必须两侧都比对——只对手机号会漏掉 LID 格式的自聊。
+        const mePhone = ((sock.user && sock.user.id) || "")
+          .split("@")[0].split(":")[0];
+        const meLid = ((sock.user && sock.user.lid) || "")
+          .split("@")[0].split(":")[0];
+        const jidBase = jid.split("@")[0].split(":")[0];
+        const selfChat = !!jidBase && (!!mePhone || !!meLid)
+          && (jidBase === mePhone || jidBase === meLid);
+        if (m.key.fromMe && !selfChat) {
+          emit({ t: "log", message: `skip outgoing: jid=${jid} selfChat=${selfChat}` });
+          continue;
+        }
         const text = m.message.conversation
           || (m.message.extendedTextMessage && m.message.extendedTextMessage.text)
           || (m.message.imageMessage && m.message.imageMessage.caption)
@@ -130,7 +151,9 @@ async function connect() {
         if (!text.trim()) continue;   // 纯媒体/语音暂不桥接
         // 群消息：参与者手机号（白名单匹配用）；单聊 jid 即对方
         const participant = (m.key.participant || "").split(":")[0].replace("@s.whatsapp.net", "");
-        emit({ t: "message", from: jid, participant: participant,
+        // 自聊消息的 from 统一用手机号（白名单填的是手机号，LID 是内部 ID 匹配不上）
+        const fromId = selfChat ? (mePhone || jid) : jid;
+        emit({ t: "message", from: fromId, participant: participant,
                name: m.pushName || "", text: String(text).slice(0, 4000) });
       } catch (e) { /* 单条消息解析失败不影响整体 */ }
     }
