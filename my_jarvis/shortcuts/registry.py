@@ -1,0 +1,347 @@
+"""快捷指令注册器：用户存下来的、带参数、可一句话唤起的**脚本**。
+
+与既有概念的分工：
+- 技能   = 方法论文档（教 agent 怎么做），不执行
+- 工作流 = 多节点编排 SOP（节点图 + 人工闸门）
+- 快捷指令 = 单个脚本（一步到位），按「一级/二级」分类归档
+
+落盘形态（脚本本体与元数据分离，便于录制产物直接落地）：
+  shortcuts/<id>/
+    manifest.yaml
+      kind: shortcut
+      id / name / description
+      category / subcategory          # 一级预置（CATEGORIES）+ 二级自由
+      script: {kind, file, risk, timeout}
+      params: {name: {type, default, required, description}}
+      triggers: [触发说法…]
+      status: active|disabled
+      recorded_from: manual|browser|ui
+    script.sh | script.js | script.py | script.applescript
+
+脚本文本在执行前按 {{params.x}} 插值（文本类）；python 类通过 JARVIS_PARAMS
+环境变量接收参数 JSON（避免把参数拼进源码）。
+"""
+from __future__ import annotations
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+# 一级分类预置（二级自由填写，前端按现有值聚合成树）
+CATEGORIES = ("办公", "文件", "系统", "网页", "开发", "其他")
+SCRIPT_KINDS = ("shell", "applescript", "jxa", "python", "playwright")
+RISK_LEVELS = ("readonly", "write", "destructive", "network")
+STATUSES = ("active", "disabled")
+RECORDED_FROM = ("manual", "browser", "ui")
+
+_EXT = {"shell": ".sh", "applescript": ".applescript", "jxa": ".js",
+        "python": ".py", "playwright": ".sh"}
+_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
+
+
+@dataclass
+class ShortcutDef:
+    manifest: dict[str, Any]
+    root: Path
+
+    @property
+    def id(self) -> str:
+        return self.manifest["id"]
+
+    @property
+    def name(self) -> str:
+        return self.manifest.get("name") or self.manifest["id"]
+
+    @property
+    def description(self) -> str:
+        return self.manifest.get("description", "")
+
+    @property
+    def category(self) -> str:
+        return self.manifest.get("category") or "其他"
+
+    @property
+    def subcategory(self) -> str:
+        return self.manifest.get("subcategory") or ""
+
+    @property
+    def script(self) -> dict:
+        return self.manifest.get("script") or {}
+
+    @property
+    def script_kind(self) -> str:
+        return self.script.get("kind") or "shell"
+
+    @property
+    def risk(self) -> str:
+        return self.script.get("risk") or "write"
+
+    @property
+    def timeout(self) -> int:
+        return int(self.script.get("timeout") or 120)
+
+    @property
+    def params(self) -> dict:
+        return self.manifest.get("params") or {}
+
+    @property
+    def triggers(self) -> list:
+        return self.manifest.get("triggers") or []
+
+    @property
+    def status(self) -> str:
+        return self.manifest.get("status", "active")
+
+    @property
+    def recorded_from(self) -> str:
+        return self.manifest.get("recorded_from", "manual")
+
+    @property
+    def script_path(self) -> Path:
+        """脚本本体路径。manifest 可被手工编辑，故钉在 root 内——
+        `file: ../../x` 这类相对路径不得逃出快捷指令目录。"""
+        name = self.script.get("file") or f"script{_EXT.get(self.script_kind, '.sh')}"
+        p = (self.root / name).resolve()
+        if p == self.root.resolve() or self.root.resolve() not in p.parents:
+            return self.root / f"script{_EXT.get(self.script_kind, '.sh')}"
+        return p
+
+    def is_active(self) -> bool:
+        return self.status == "active"
+
+    def script_text(self) -> str:
+        p = self.script_path
+        return p.read_text() if p.exists() else ""
+
+    def fill_defaults(self, given: dict) -> dict:
+        merged = {}
+        for name, spec in self.params.items():
+            if name in given:
+                merged[name] = given[name]
+            elif isinstance(spec, dict) and "default" in spec:
+                merged[name] = spec["default"]
+        return merged
+
+    def missing_required(self, given: dict) -> list[str]:
+        return [n for n, s in self.params.items()
+                if isinstance(s, dict) and s.get("required")
+                and n not in given and "default" not in s]
+
+
+def _source_dirs() -> list[Path]:
+    import my_jarvis.gateway.paths as paths
+    builtin = Path(__file__).parent.parent.parent / "shortcuts"   # 随包分发的示例
+    return [paths.SHORTCUTS_DIR, builtin]
+
+
+def _from_dir(root: Path) -> ShortcutDef | None:
+    mf = root / "manifest.yaml"
+    if not mf.exists():
+        return None
+    try:
+        m = yaml.safe_load(mf.read_text()) or {}
+    except Exception:
+        return None
+    if not isinstance(m, dict) or m.get("kind") not in (None, "shortcut"):
+        return None
+    m.setdefault("id", root.name)
+    m.setdefault("kind", "shortcut")
+    return ShortcutDef(manifest=m, root=root)
+
+
+def load_shortcuts() -> list[ShortcutDef]:
+    out, seen = [], set()
+    for base in _source_dirs():
+        if not base.exists():
+            continue
+        for d in sorted(p for p in base.iterdir() if p.is_dir()):
+            s = _from_dir(d)
+            if s and s.id not in seen:
+                seen.add(s.id)
+                out.append(s)
+    return out
+
+
+def get_shortcut(sc_id: str) -> ShortcutDef | None:
+    return next((s for s in load_shortcuts() if s.id == sc_id), None)
+
+
+def category_tree() -> list[dict]:
+    """一级/二级分类树（含计数），供控制台左侧导航。一级始终给全预置项。"""
+    items = load_shortcuts()
+    tree = []
+    for cat in CATEGORIES:
+        subs: dict[str, int] = {}
+        for s in items:
+            if s.category != cat:
+                continue
+            subs[s.subcategory] = subs.get(s.subcategory, 0) + 1
+        tree.append({
+            "category": cat,
+            "count": sum(subs.values()),
+            "subcategories": [{"name": k, "count": v} for k, v in sorted(subs.items())],
+        })
+    return tree
+
+
+def validate_shortcut(data: dict) -> list[str]:
+    errs: list[str] = []
+    if not _ID_RE.match(str(data.get("id") or "")):
+        errs.append("id 须为 3-64 位小写字母/数字/连字符，且以字母或数字开头")
+    if not (data.get("name") or "").strip():
+        errs.append("name 必填（给用户看的名字）")
+    if not (data.get("description") or "").strip():
+        errs.append("description 必填（一句话说明用途，供 agent 命中匹配）")
+    if data.get("category") and data["category"] not in CATEGORIES:
+        errs.append(f"category 须为 {'/'.join(CATEGORIES)}")
+    if len(str(data.get("subcategory") or "")) > 32:
+        errs.append("subcategory 不超过 32 字")
+    script = data.get("script")
+    if not isinstance(script, dict):
+        errs.append("script 须为对象 {kind, risk, timeout}")
+    else:
+        if script.get("kind") not in SCRIPT_KINDS:
+            errs.append(f"script.kind 须为 {'/'.join(SCRIPT_KINDS)}")
+        if script.get("risk") and script["risk"] not in RISK_LEVELS:
+            errs.append(f"script.risk 须为 {'/'.join(RISK_LEVELS)}")
+    if not (data.get("script_text") or "").strip():
+        errs.append("脚本内容必填")
+    if data.get("status") and data["status"] not in STATUSES:
+        errs.append(f"status 须为 {'/'.join(STATUSES)}")
+    params = data.get("params")
+    if params is not None and not isinstance(params, dict):
+        errs.append("params 须为对象")
+    return errs
+
+
+def write_shortcut(sc_id: str, data: dict) -> ShortcutDef:
+    """落盘 manifest + 脚本本体。data 需含 script_text。"""
+    import my_jarvis.gateway.paths as paths
+    root = paths.SHORTCUTS_DIR / sc_id
+    root.mkdir(parents=True, exist_ok=True)
+
+    script_in = dict(data.get("script") or {})
+    kind = script_in.get("kind") or "shell"
+    fname = script_in.get("file") or f"script{_EXT.get(kind, '.sh')}"
+    (root / fname).write_text(data.get("script_text") or "")
+
+    manifest = {
+        "id": sc_id,
+        "kind": "shortcut",
+        "version": int(data.get("version", 1)),
+        "name": data.get("name") or sc_id,
+        "description": data.get("description", ""),
+        "category": data.get("category") or "其他",
+        "subcategory": data.get("subcategory") or "",
+        "script": {
+            "kind": kind,
+            "file": fname,
+            "risk": script_in.get("risk") or "write",
+            "timeout": int(script_in.get("timeout") or 120),
+        },
+        "params": data.get("params") or {},
+        "triggers": data.get("triggers") or [],
+        "status": data.get("status", "active"),
+        "recorded_from": data.get("recorded_from", "manual"),
+    }
+    (root / "manifest.yaml").write_text(
+        yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False))
+    return get_shortcut(sc_id) or ShortcutDef(manifest, root)
+
+
+def create_shortcut(data: dict) -> ShortcutDef:
+    sc_id = str(data.get("id") or "")
+    errs = validate_shortcut(data)
+    if errs:
+        raise ValueError("; ".join(errs))
+    if get_shortcut(sc_id) is not None:
+        raise ValueError(f"快捷指令 {sc_id} 已存在")
+    return write_shortcut(sc_id, data)
+
+
+def update_shortcut(sc_id: str, data: dict) -> ShortcutDef | None:
+    s = get_shortcut(sc_id)
+    if s is None:
+        return None
+    script = {**s.script, **{k: v for k, v in (data.get("script") or {}).items()
+                             if v is not None}}
+    if (data.get("script") or {}).get("kind") and data["script"]["kind"] != s.script_kind:
+        script.pop("file", None)   # 换语言 → 换扩展名，重算文件名
+    merged = {
+        "id": sc_id,
+        "version": int(s.manifest.get("version", 1)) + 1,
+        "name": data.get("name", s.name),
+        "description": data.get("description", s.description),
+        "category": data.get("category", s.category),
+        "subcategory": data.get("subcategory", s.subcategory),
+        "script": script,
+        "params": data.get("params") if data.get("params") is not None else s.params,
+        "triggers": data.get("triggers") if data.get("triggers") is not None else s.triggers,
+        "status": data.get("status", s.status),
+        "recorded_from": s.recorded_from,
+        "script_text": (data.get("script_text") if data.get("script_text") is not None
+                        else s.script_text()),
+    }
+    errs = validate_shortcut(merged)
+    if errs:
+        raise ValueError("; ".join(errs))
+    old_file = s.script_path
+    out = write_shortcut(sc_id, merged)
+    if old_file.exists() and old_file != out.script_path:
+        old_file.unlink()          # 换语言后清掉旧扩展名文件
+        out = get_shortcut(sc_id) or out
+    return out
+
+
+def set_shortcut_status(sc_id: str, status: str) -> ShortcutDef | None:
+    """启用/禁用。内置（随包）快捷指令先拷贝用户副本再改（同 skills 的做法）。"""
+    if status not in STATUSES:
+        raise ValueError(f"invalid status: {status}")
+    s = get_shortcut(sc_id)
+    if s is None:
+        return None
+    import shutil
+    import my_jarvis.gateway.paths as paths
+    if s.root.parent != paths.SHORTCUTS_DIR:
+        target = paths.SHORTCUTS_DIR / sc_id
+        target.mkdir(parents=True, exist_ok=True)
+        for f in s.root.iterdir():
+            if f.is_file():
+                shutil.copy2(f, target / f.name)
+        s = _from_dir(target) or s
+    merged = {**s.manifest, "status": status}
+    (s.root / "manifest.yaml").write_text(
+        yaml.safe_dump(merged, allow_unicode=True, sort_keys=False))
+    return get_shortcut(sc_id)
+
+
+def delete_shortcut(sc_id: str) -> bool:
+    """删除用户目录下的快捷指令（内置不可删，只能禁用）。"""
+    import shutil
+    import my_jarvis.gateway.paths as paths
+    s = get_shortcut(sc_id)
+    if s is None or s.root.parent != paths.SHORTCUTS_DIR:
+        return False
+    shutil.rmtree(s.root)
+    return True
+
+
+def shortcut_prompt_section() -> str:
+    """系统提示词注入：active 快捷指令清单，按一级/二级分类分组。"""
+    active = [s for s in load_shortcuts() if s.is_active()]
+    if not active:
+        return ""
+    groups: dict[str, list[ShortcutDef]] = {}
+    for s in active:
+        key = s.category + (" / " + s.subcategory if s.subcategory else "")
+        groups.setdefault(key, []).append(s)
+    lines = []
+    for key in sorted(groups):
+        lines.append(f"【{key}】")
+        for s in groups[key]:
+            ps = ", ".join(s.params) or "无"
+            lines.append(f"- {s.id}（{s.name}）: {s.description}（参数: {ps}）")
+    return ("\n[已注册快捷指令——命中即优先调用 run_shortcut(id, params_json)]\n"
+            + "\n".join(lines))

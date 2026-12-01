@@ -13,7 +13,7 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-3776AB">
   <img alt="Platform" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-96%20passing-brightgreen">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-165%20passing-brightgreen">
 </p>
 
 ---
@@ -30,7 +30,7 @@ It is:
 - **Actually agentic** — a main agent hands off to shell / browser / desktop-UI sub-agents built on the [OpenAI Agents SDK](https://github.com/openai/openai-agents-python).
 - **Guarded** — a three-layer permission engine decides `allow / confirm / deny` for *every* tool call; destructive actions can never be downgraded.
 - **Auditable** — every tool call (params, decision, matched rule, exit code, duration) is recorded in SQLite and browsable in the console.
-- **Composable** — skills teach *how* to do things (methodology docs); workflows define *what* to run, in what order, with human gates — drawn on a canvas.
+- **Composable** — skills teach *how* to do things (methodology docs); shortcuts are single saved scripts; connectors reach external systems over MCP; workflows define *what* to run, in what order, with human gates — drawn on a canvas.
 - **Trainable** — successful sessions can be distilled into candidate workflows, reviewed, then promoted to run without confirmation.
 
 ## Features
@@ -39,9 +39,11 @@ It is:
 |------|--------------|
 | **Workspaces** | Multiple conversations, split into *ephemeral sessions* and *projects*. Projects inject a working directory, project notes, and pinned skills into the agent context. Memory is isolated per workspace. |
 | **Skills** | Claude-Code-style `SKILL.md` methodology bundles (instructions + scripts + references). Create, install from a **Git repo** (with upstream update tracking), upload a zip, edit files in-browser, enable/disable, delete. A **marketplace** with builtin / git / local sources ships by default. |
-| **Workflows** | JBPM-style process definitions edited as a **WYSIWYG flow canvas**: drag nodes, pull wires, fill a property panel. Node types: script, LLM, skill, human approval, exclusive gateway, parallel gateway. Every run is recorded with per-node output. Draft a workflow from **plain language**. |
-| **Schedules** | Cron jobs that run a **skill, a script, a workflow, or an LLM prompt**, push results to any entrance, and report last status. |
-| **Console** | Six pages (workspaces, skills, workflows, schedules, audit, config) with four themes; light and dark. |
+| **Shortcuts** | One saved **script** you name and invoke — filed under a fixed top-level category plus a free second level. Typed parameters, its own risk level, dry run. **Record a manual operation** instead of writing it: a browser session via `playwright codegen`, or your macOS clicks and keystrokes. Passwords typed while recording are replaced with parameter placeholders before anything hits disk. |
+| **Connectors** | One **MCP server** per connector — the access point to an external system, with credentials in the system keychain (never in config). Discovered tools are offered to the agent, but **every call passes the permission engine** and is audited; stdio children never inherit the gateway's environment. |
+| **Workflows** | JBPM-style process definitions edited as a **WYSIWYG flow canvas**: drag nodes, pull wires, fill a property panel. Node types: script, LLM, skill, shortcut, connector, human approval, exclusive gateway, parallel gateway. Every run is recorded with per-node output. Draft a workflow from **plain language**. |
+| **Schedules** | Cron jobs that run a **skill, a script, a shortcut, a workflow, or an LLM prompt**, push results to any entrance, and report last status. |
+| **Console** | Eight pages (workspaces, skills, shortcuts, connectors, workflows, schedules, audit, config) with four themes; light and dark. |
 | **Safety** | Token-authenticated API, permission engine with per-rule overrides, confirmation queue (CLI / web / WeCom), dry-run mode for workflows, full audit log. |
 | **Ops** | One-command launchd service (`jarvis install`), rotating logs, hot reload of config / permissions / workflows. |
 

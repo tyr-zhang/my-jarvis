@@ -1,0 +1,243 @@
+/* connectors.js — 连接器：MCP server 接入、凭据（钥匙串）、测试连接、工具清单 */
+"use strict";
+
+register("connectors", {title: "连接器", render: async function (el) {
+  el.innerHTML =
+   '<div class="page-head"><h1>连接器</h1>' +
+   '<button class="btn primary" id="cn-new">新建连接器</button>' +
+   '<button class="btn" id="cn-reload">重连全部</button>' +
+   '<div class="sub">连接器 = 一个 <b>MCP Server</b>：外部系统的接入点，凭据存系统钥匙串（不落配置文件）。' +
+   '连上后对方的工具会自动出现在对话里，<b>每次调用都过权限引擎</b>（默认需确认）并留审计。' +
+   '也可作为工作流的连接器节点使用。</div></div>' +
+   '<div id="cn-list">加载中…</div>';
+
+  el.querySelector("#cn-new").onclick = function () { openEditor(null); };
+  el.querySelector("#cn-reload").onclick = async function () {
+    try {
+      var r = await api("POST", "/api/reload");
+      var c = r.connectors || {};
+      toast("已重连：在线 " + ((c.online || []).length) + " 个" +
+            (Object.keys(c.errors || {}).length ? "，失败 " + Object.keys(c.errors).length + " 个" : ""));
+      load();
+    } catch (e) { toast(e.message, true); }
+  };
+
+  async function load() {
+    var items = await api("GET", "/api/connectors").catch(function () { return []; });
+    el.querySelector("#cn-list").innerHTML = items.length ? items.map(card).join("") :
+      '<div class=empty>(无连接器——点「新建连接器」接一个 MCP server，' +
+      '例如 npx -y @modelcontextprotocol/server-filesystem ~/Documents)</div>';
+    bind();
+  }
+
+  function card(c) {
+    var miss = (c.credentials || []).filter(function (x) { return !x.has_value; });
+    return "<div class=item data-id='" + esc(c.id) + "'>" +
+     "<b>" + esc(c.name) + "</b> <span class='badge " + esc(c.status) + "'>" + esc(c.status) + "</span>" +
+     " <span class='badge " + (c.online ? "active" : "disabled") + "'>" +
+       (c.online ? "在线" : "离线") + "</span>" +
+     " <span class='badge info'>" + esc(c.transport) + "</span>" +
+     " <span class=meta>" + esc(c.id) + "</span><br>" +
+     esc(c.description || "") +
+     "<div class=meta>" + (c.transport === "stdio" ?
+        esc(((c.stdio || {}).command || "") + " " + ((c.stdio || {}).args || []).join(" ")) :
+        esc(c.url || "")) + "</div>" +
+     (miss.length ? "<div class=meta style='color:var(--warn)'>缺凭据: " +
+        esc(miss.map(function (x) { return x.name; }).join("、")) + "</div>" : "") +
+     (c.error ? "<div class=meta style='color:var(--bad)'>" + esc(c.error) + "</div>" : "") +
+     ((c.tools || []).length ? "<div style='margin-top:6px'>" + c.tools.map(function (t) {
+        return "<span class=tool-chip title='" + esc(t.description || "") + "'>" + esc(t.name) + "</span>";
+      }).join("") + "</div>" : "") +
+     "<div class=actions>" +
+     "<button class='btn sm' data-act=edit>编辑</button>" +
+     "<button class='btn sm' data-act=test>测试连接</button>" +
+     ((c.credentials || []).length ? "<button class='btn sm' data-act=cred>凭据</button>" : "") +
+     (c.status !== "active" ? "<button class='btn sm primary' data-act=enable>启用</button>" :
+       "<button class='btn sm danger' data-act=disable>禁用</button>") +
+     "<button class='btn sm danger' data-act=del>删除</button>" +
+     "</div><div data-out></div></div>";
+  }
+
+  function bind() {
+    el.querySelectorAll("#cn-list [data-act]").forEach(function (b) {
+      b.onclick = async function () {
+        var item = b.closest(".item"), id = item.dataset.id, act = b.dataset.act;
+        var out = item.querySelector("[data-out]");
+        try {
+          if (act === "edit") { openEditor(await api("GET", "/api/connectors/" + id)); }
+          else if (act === "test") {
+            out.innerHTML = "<div class=meta style='margin-top:8px'>连接中…</div>";
+            var r = await api("POST", "/api/connectors/" + id + "/test");
+            out.innerHTML = r.ok ?
+              "<div class=out>连接成功，发现 " + r.tools.length + " 个工具：\n" +
+                r.tools.map(function (t) { return "· " + t.name + (t.description ? " — " + t.description : ""); }).join("\n") +
+              "</div>" :
+              "<div class=warn-box>" + esc(r.error) + "</div>";
+          }
+          else if (act === "cred") { openCreds(await api("GET", "/api/connectors/" + id)); }
+          else if (act === "enable" || act === "disable") {
+            var s = await api("POST", "/api/connectors/" + id + "/status",
+                              {status: act === "enable" ? "active" : "disabled"});
+            toast(act === "enable" ? (s.online ? "已启用并连上" : "已启用但未连上：" + (s.error || "未知")) : "已禁用");
+            load();
+          }
+          else if (act === "del") {
+            if (!confirm("删除连接器 " + id + "？钥匙串里的凭据一并清除。")) return;
+            await api("DELETE", "/api/connectors/" + id); toast("已删除"); load();
+          }
+        } catch (e) { toast(e.message, true); }
+      };
+    });
+  }
+
+  /* ── 编辑器 ── */
+  function openEditor(c) {
+    var isNew = !c;
+    c = c || {transport: "stdio", stdio: {command: "", args: [], cwd: "", env: {}},
+              url: "", headers: {}, credentials: [], credential_target: "env",
+              tool_filter: {}, timeout: 10, status: "active"};
+    var creds = (c.credentials || []).map(function (x) {
+      return typeof x === "string" ? x : x.name;
+    });
+    var w = document.createElement("div"); w.className = "drawer";
+    w.innerHTML = "<div class=drawer-body style='max-width:760px'>" +
+     "<div class=drawer-head><h2>" + (isNew ? "新建连接器" : "编辑 " + esc(c.id)) + "</h2>" +
+     "<button class='btn' id=cne-close>关闭</button>" +
+     "<button class='btn primary' id=cne-save>保存并连接</button></div>" +
+     "<div class=form-row>" +
+     "<div><label>id" + (isNew ? "（小写字母/数字/连字符）" : "（不可改）") + "</label>" +
+     "<input type=text id=cne-id value='" + esc(c.id || "") + "'" + (isNew ? "" : " disabled") + "></div>" +
+     "<div><label>名字</label><input type=text id=cne-name value='" + esc(c.name || "") + "'></div>" +
+     "</div>" +
+     "<label>说明（这个系统能查什么/能改什么）</label>" +
+     "<input type=text id=cne-desc value='" + esc(c.description || "") + "'>" +
+     "<div class=form-row>" +
+     "<div><label>传输方式</label><select id=cne-tr>" +
+       ["stdio", "sse", "http"].map(function (t) {
+         return "<option" + (c.transport === t ? " selected" : "") + ">" + t + "</option>";
+       }).join("") + "</select></div>" +
+     "<div><label>连接超时（秒）</label><input type=number id=cne-to value='" + (c.timeout || 10) + "'></div>" +
+     "</div>" +
+     "<div id=cne-stdio class='" + (c.transport === "stdio" ? "" : "hidden") + "'>" +
+     "<label>启动命令（可执行程序，或整行命令——保存时自动拆分）</label>" +
+     "<input type=text id=cne-cmd placeholder='npx 或 npx -y server-filesystem ~/Documents' value='" +
+       esc((c.stdio || {}).command || "") + "'>" +
+     "<label>参数（每行一个）</label><textarea id=cne-args rows=4>" +
+       esc(((c.stdio || {}).args || []).join("\n")) + "</textarea>" +
+     "<label>工作目录（可选）</label><input type=text id=cne-cwd value='" +
+       esc((c.stdio || {}).cwd || "") + "'>" +
+     "<label>环境变量 JSON（非敏感；敏感值请用下面的凭据）</label>" +
+     "<textarea id=cne-env rows=3>" + esc(JSON.stringify((c.stdio || {}).env || {}, null, 2)) + "</textarea>" +
+     "</div>" +
+     "<div id=cne-remote class='" + (c.transport === "stdio" ? "hidden" : "") + "'>" +
+     "<label>服务地址</label><input type=text id=cne-url placeholder='https://host/mcp' value='" +
+       esc(c.url || "") + "'>" +
+     "<label>请求头 JSON（非敏感）</label><textarea id=cne-headers rows=3>" +
+       esc(JSON.stringify(c.headers || {}, null, 2)) + "</textarea>" +
+     "</div>" +
+     "<label>凭据名（每行一个，值存系统钥匙串，保存后到「凭据」里填）</label>" +
+     "<textarea id=cne-creds rows=3 placeholder='API_TOKEN'>" + esc(creds.join("\n")) + "</textarea>" +
+     "<div class=form-row>" +
+     "<div><label>凭据注入位置</label><select id=cne-ct>" +
+       ["env", "header"].map(function (t) {
+         return "<option" + (c.credential_target === t ? " selected" : "") + ">" + t + "</option>";
+       }).join("") + "</select></div></div>" +
+     "<label>只允许这些工具（每行一个，留空=全部）</label>" +
+     "<textarea id=cne-allow rows=3>" + esc(((c.tool_filter || {}).allow || []).join("\n")) + "</textarea>" +
+     "<label>禁用这些工具（每行一个）</label>" +
+     "<textarea id=cne-block rows=2>" + esc(((c.tool_filter || {}).block || []).join("\n")) + "</textarea>" +
+     "<div class=meta style='margin-top:10px;line-height:1.9'>" +
+     "· 「启动命令」填整行也行（如 <code>npx -y server-filesystem ~/Documents</code>）：保存时自动拆成程序+参数，<code>~</code> 会展开<br>" +
+     "· stdio 连接器会以子进程拉起外部 server；子进程<b>不继承</b>网关的完整环境（避免模型 key 外泄）<br>" +
+     "· 保存即断开重连全部连接器（stdio 子进程会重启）<br>" +
+     "· 工具调用的放行策略在「配置 → 权限」里按 <code>type: mcp</code> 规则细调</div>" +
+     "</div>";
+    document.body.appendChild(w);
+    w.querySelector("#cne-close").onclick = function () { w.remove(); };
+    w.querySelector("#cne-tr").onchange = function () {
+      var isStdio = this.value === "stdio";
+      w.querySelector("#cne-stdio").classList.toggle("hidden", !isStdio);
+      w.querySelector("#cne-remote").classList.toggle("hidden", isStdio);
+    };
+    w.querySelector("#cne-save").onclick = async function () {
+      function lines(id) {
+        return w.querySelector(id).value.split("\n")
+          .map(function (x) { return x.trim(); }).filter(Boolean);
+      }
+      function json(id) {
+        try { return JSON.parse(w.querySelector(id).value.trim() || "{}"); }
+        catch (e) { throw new Error(id.slice(5) + " JSON 不合法"); }
+      }
+      try {
+        var tr = w.querySelector("#cne-tr").value;
+        var body = {
+          id: w.querySelector("#cne-id").value.trim(),
+          name: w.querySelector("#cne-name").value.trim(),
+          description: w.querySelector("#cne-desc").value.trim(),
+          transport: tr,
+          timeout: parseFloat(w.querySelector("#cne-to").value || 10),
+          credentials: lines("#cne-creds"),
+          credential_target: w.querySelector("#cne-ct").value,
+          tool_filter: {allow: lines("#cne-allow"), block: lines("#cne-block")},
+          status: c.status || "active"
+        };
+        if (tr === "stdio") {
+          body.stdio = {command: w.querySelector("#cne-cmd").value.trim(),
+                        args: lines("#cne-args"),
+                        cwd: w.querySelector("#cne-cwd").value.trim(),
+                        env: json("#cne-env")};
+        } else {
+          body.url = w.querySelector("#cne-url").value.trim();
+          body.headers = json("#cne-headers");
+        }
+        var r = isNew ? await api("POST", "/api/connectors", body)
+                      : await api("PUT", "/api/connectors/" + c.id, body);
+        toast(r.online ? "已保存并连上" : "已保存，但未连上：" + (r.error || "检查命令/地址与凭据"));
+        w.remove(); load();
+      } catch (e) { toast(e.message, true); }
+    };
+  }
+
+  /* ── 凭据（只写不读）── */
+  function openCreds(c) {
+    var w = document.createElement("div"); w.className = "drawer";
+    w.innerHTML = "<div class=drawer-body style='max-width:560px'>" +
+     "<div class=drawer-head><h2>凭据 · " + esc(c.name) + "</h2>" +
+     "<button class='btn' id=cc-close>关闭</button></div>" +
+     "<div class=meta>值写入系统钥匙串（服务名 my-jarvis），不落配置文件、不入数据库、" +
+     "保存后无法回读——只能覆盖或清除。</div>" +
+     (c.credentials || []).map(function (x) {
+       return "<label>" + esc(x.name) + (x.has_value ? "（已设置）" : "（未设置）") + "</label>" +
+         "<div class=form-row><div><input type=password data-cred='" + esc(x.name) +
+         "' placeholder='" + (x.has_value ? "留空=保持不变" : "填入凭据值") + "'></div>" +
+         "<div class=actions><button class='btn sm primary' data-set='" + esc(x.name) + "'>保存</button>" +
+         (x.has_value ? "<button class='btn sm danger' data-clear='" + esc(x.name) + "'>清除</button>" : "") +
+         "</div></div>";
+     }).join("") + "</div>";
+    document.body.appendChild(w);
+    w.querySelector("#cc-close").onclick = function () { w.remove(); load(); };
+    w.querySelectorAll("[data-set]").forEach(function (b) {
+      b.onclick = async function () {
+        var name = b.dataset.set;
+        var v = w.querySelector("[data-cred='" + name + "']").value;
+        if (!v) { toast("值为空，未改动"); return; }
+        try {
+          await api("PUT", "/api/connectors/" + c.id + "/credentials", {name: name, value: v});
+          toast("已写入钥匙串并重连"); w.remove(); load();
+        } catch (e) { toast(e.message, true); }
+      };
+    });
+    w.querySelectorAll("[data-clear]").forEach(function (b) {
+      b.onclick = async function () {
+        if (!confirm("清除凭据 " + b.dataset.clear + "？")) return;
+        try {
+          await api("DELETE", "/api/connectors/" + c.id + "/credentials",
+                    {name: b.dataset.clear, value: ""});
+          toast("已清除"); w.remove(); load();
+        } catch (e) { toast(e.message, true); }
+      };
+    });
+  }
+
+  await load();
+}});

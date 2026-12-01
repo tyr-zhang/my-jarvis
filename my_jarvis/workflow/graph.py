@@ -5,6 +5,8 @@
 - script                      执行脚本 {kind: shell|applescript|jxa|browser, text, risk}
 - llm                         LLM 推理 {prompt, output?}
 - skill                       按技能方法论执行 {skill, task?, output?}
+- shortcut                    执行快捷指令 {shortcut, params?, output?}
+- connector                   调连接器（MCP）工具 {connector, tool, arguments?, output?}
 - human                       人工任务（确认队列）{summary, timeout_min?}
 - exclusive                   排他网关 {transitions: [{when?, to, default?}]}
 - parallel                    并行网关 {branches: [startNodeId...], join: nodeId}
@@ -13,6 +15,10 @@
 parallel 各分支链式执行直至 `join` 节点，全部完成后从 join 继续。
 变量：{{params.x}}、{{steps.<nodeId>.output}}、{{env.xxx}}。
 
+注意：script 节点在引擎内直接执行（工作流已在入口整体确认一次）；而 shortcut 与
+connector 节点各自过一次权限引擎——前者复用快捷指令自身的风险等级，后者是对外
+网络副作用，不能被工作流的一次性确认代偿。
+
 兼容：旧 v2 的 steps[]（inline/agent/confirm/if/parallel/entry）在加载时自动
 转换为等价节点图；保存新格式后不再回写 steps。
 """
@@ -20,9 +26,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
-NODE_TYPES = ("start", "end", "script", "llm", "skill", "human",
-              "exclusive", "parallel")
-TASK_TYPES = ("script", "llm", "skill", "human")
+NODE_TYPES = ("start", "end", "script", "llm", "skill", "shortcut", "connector",
+              "human", "exclusive", "parallel")
+TASK_TYPES = ("script", "llm", "skill", "shortcut", "connector", "human")
 SCRIPT_KINDS = ("shell", "applescript", "jxa", "browser", "playwright", "entry")
 RISK_LEVELS = ("readonly", "write", "destructive", "network")
 _ID_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")
@@ -75,6 +81,18 @@ def validate_process(data: dict) -> list[str]:
         elif t == "skill":
             if not n.get("skill"):
                 errs.append(f"节点 {nid}.skill 必填（技能名）")
+        elif t == "shortcut":
+            if not n.get("shortcut"):
+                errs.append(f"节点 {nid}.shortcut 必填（快捷指令 id）")
+            if n.get("params") is not None and not isinstance(n["params"], dict):
+                errs.append(f"节点 {nid}.params 须为对象")
+        elif t == "connector":
+            if not n.get("connector"):
+                errs.append(f"节点 {nid}.connector 必填（连接器 id）")
+            if not n.get("tool"):
+                errs.append(f"节点 {nid}.tool 必填（连接器暴露的工具名）")
+            if n.get("arguments") is not None and not isinstance(n["arguments"], dict):
+                errs.append(f"节点 {nid}.arguments 须为对象")
         elif t == "human":
             if not n.get("summary"):
                 errs.append(f"节点 {nid}.summary 必填（发给用户的确认说明）")

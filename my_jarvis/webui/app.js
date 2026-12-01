@@ -60,7 +60,8 @@ async function pollStatus(){
   try{
     var s=await api("GET","/api/status");
     document.getElementById("pill").textContent=
-      "v"+s.version+" · 待确认 "+s.pending+" · 流程 "+s.scripts_active+" · 定时 "+s.schedules;
+      "v"+s.version+" · 待确认 "+s.pending+" · 指令 "+(s.shortcuts_active||0)+
+      " · 流程 "+s.scripts_active+" · 连接器 "+(s.connectors_online||0)+" · 定时 "+s.schedules;
     document.getElementById("ver").textContent="v"+s.version;
   }catch(e){document.getElementById("pill").textContent="离线"}
 }
@@ -91,4 +92,52 @@ function connectWS(onMsg){
 function sendWS(payload){
   if(ws&&ws.readyState===1){ws.send(JSON.stringify(payload));return true}
   return false;
+}
+
+/* ── 确认队列监视（运行抽屉用）──
+   试跑/演练命中确认时，HTTP 请求会挂起等批准，而确认提示只经 WS 广播到
+   工作区聊天页——运行抽屉所在的页面看不见。就地轮询 /api/confirm，
+   把属于本次运行（按 session_id 匹配）的待确认项渲染成批准/拒绝按钮。 */
+function confirmWatch(el, sessionId){
+  var timer=null, stopped=false, seen={};
+  async function tick(){
+    if(stopped)return;
+    var mine;
+    try{
+      var items=await api("GET","/api/confirm");
+      mine=items.filter(function(a){return a.session_id===sessionId});
+    }catch(e){return}
+    if(stopped)return;
+    if(!mine.length){
+      var had=Object.keys(seen).length>0;
+      el.innerHTML="<div class=meta style='margin-top:12px'>"+
+        (had?"已批准，正在执行…（脚本含延时与界面搜索，长流程请稍候）"
+            :"执行中…（如需确认会出现在这里）")+"</div>";
+      return;
+    }
+    mine.forEach(function(a){seen[a.action_id]=1;});
+    el.innerHTML=mine.length?mine.map(function(a){
+      return "<div class=warn-box>⏸ 等待确认："+esc(a.summary||a.tool_name)+
+        "<div class=actions style='margin-top:6px'>"+
+        "<button class='btn sm primary' data-cok='"+esc(a.action_id)+"'>批准</button> "+
+        "<button class='btn sm danger' data-cno='"+esc(a.action_id)+"'>拒绝</button></div>"+
+        "<div class=meta style='margin:0'>工具 "+esc(a.tool_name)+" · 风险 "+esc(a.risk_level||"")+
+        " · 超时时间 "+esc(fmtTime(a.expires_at).slice(11,16))+"</div></div>";
+    }).join(""):"<div class=meta style='margin-top:12px'>执行中…（如需确认会出现在这里）</div>";
+    el.querySelectorAll("[data-cok]").forEach(function(b){
+      b.onclick=async function(){
+        try{await api("POST","/api/confirm",{action_id:b.dataset.cok,decision:"approve"})}
+        catch(e){toast(e.message,true)}tick();
+      };
+    });
+    el.querySelectorAll("[data-cno]").forEach(function(b){
+      b.onclick=async function(){
+        try{await api("POST","/api/confirm",{action_id:b.dataset.cno,decision:"reject"})}
+        catch(e){toast(e.message,true)}tick();
+      };
+    });
+  }
+  tick();
+  timer=setInterval(tick,1500);
+  return {stop:function(){stopped=true;if(timer)clearInterval(timer);el.innerHTML="";}};
 }

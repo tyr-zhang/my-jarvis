@@ -10,7 +10,7 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-3776AB">
   <img alt="Platform" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-96%20passing-brightgreen">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-165%20passing-brightgreen">
 </p>
 
 ---
@@ -32,9 +32,11 @@
 |------|------|
 | **工作区** | 多会话，区分*临时会话*与*项目*；项目把工作目录、项目笔记、固定技能注入 agent 上下文；记忆按工作区隔离 |
 | **技能** | Claude Code 风格 `SKILL.md` 方法论包（说明 + 脚本 + 参考资料）；新建 / **从 Git 仓库安装**（跟踪上游更新）/ 上传 zip / 在线编辑包内文件 / 启停 / 删除；内置 **技能市场**（builtin / git / local 多源） |
-| **工作流** | JBPM 风格流程定义，**画布式所见即所得编排**：拖拽节点、拉线连接、属性面板。节点类型：脚本 / LLM / 技能 / 人工审批 / 排他网关 / 并行网关；每次运行留下逐节点记录；支持**自然语言生成**流程草稿 |
-| **定时任务** | cron 调度，可执行**技能 / 脚本 / 工作流 / LLM 推理**，结果推送到任意入口，回显上次状态 |
-| **控制台** | 六页（工作区 / 技能 / 工作流 / 定时 / 审计 / 配置），四套主题（含明暗） |
+| **快捷指令** | 存下来并起名的一个**脚本**，按「一级预置 + 二级自由」分类归档。带类型参数、自带风险等级、可演练。不想手写就**录制人工操作**：`playwright codegen` 录网页，或录你在 macOS 上的点击与键入。录制中输入的密码在落盘前就被替换成参数占位符 |
+| **连接器** | 一个连接器 = 一个 **MCP Server**，外部系统的接入点，凭据存系统钥匙串（绝不落配置）。发现的工具自动提供给 agent，但**每次调用都过权限引擎**并留审计；stdio 子进程不继承网关环境 |
+| **工作流** | JBPM 风格流程定义，**画布式所见即所得编排**：拖拽节点、拉线连接、属性面板。节点类型：脚本 / LLM / 技能 / 快捷指令 / 连接器 / 人工审批 / 排他网关 / 并行网关；每次运行留下逐节点记录；支持**自然语言生成**流程草稿 |
+| **定时任务** | cron 调度，可执行**技能 / 脚本 / 快捷指令 / 工作流 / LLM 推理**，结果推送到任意入口，回显上次状态 |
+| **控制台** | 八页（工作区 / 技能 / 快捷指令 / 连接器 / 工作流 / 定时 / 审计 / 配置），四套主题（含明暗） |
 | **安全** | Token 鉴权的 API、规则级权限覆盖、确认队列（CLI / Web / 企微）、工作流演练模式、全量审计 |
 | **运维** | 一条命令装成 launchd 常驻（`jarvis install`）、日志按天滚动、配置/权限/工作流热重载 |
 

@@ -4,7 +4,8 @@
 - 排他网关：transitions 按 when 顺序求值，命中即走；default 兜底
 - 并行网关：branches 各分支并发链式执行至 join 节点，全部完成后续走 join.next
 - 人工任务：经确认队列（无通道 → 视为未批准，按 on_failure 处置）
-- 演练（dry）：script 仅执行 risk=readonly；llm/skill/human 跳过并记录
+- 快捷指令 / 连接器节点：各自过一次权限引擎（见 _run_guarded_node）
+- 演练（dry）：script/shortcut 仅执行 risk=readonly；llm/skill/connector/human 跳过并记录
 - 失败策略：abort（中止）/ continue（继续后续）/ notify（中止并推送摘要）
 """
 from __future__ import annotations
@@ -301,10 +302,107 @@ class ProcessEngine:
             base["duration_ms"] = int((time.monotonic() - t0) * 1000)
             return base
 
+        if t == "shortcut":
+            from my_jarvis.shortcuts import get_shortcut
+            sc = get_shortcut(str(node.get("shortcut")))
+            if sc is None or not sc.is_active():
+                base.update(status="failed",
+                            output=f"快捷指令 {node.get('shortcut')} 不存在或已禁用")
+                return base
+            if mode == "dry" and sc.risk != "readonly":
+                base["output"] = f"[演练跳过 shortcut risk={sc.risk}] {sc.id}"
+                return base
+            params = {k: render(str(v), self.variables) if isinstance(v, str) else v
+                      for k, v in (node.get("params") or {}).items()}
+            out = await self._run_guarded_node(
+                lambda: self._run_shortcut(sc, params), f"快捷指令 {sc.id}")
+            base.update(**out)
+            self._export_output(nid, node, out)
+            base["duration_ms"] = int((time.monotonic() - t0) * 1000)
+            return base
+
+        if t == "connector":
+            cid, tool = str(node.get("connector")), str(node.get("tool"))
+            if mode == "dry":
+                base["output"] = f"[演练跳过 connector] {cid}/{tool}"
+                return base
+            args = {k: render(str(v), self.variables) if isinstance(v, str) else v
+                    for k, v in (node.get("arguments") or {}).items()}
+            out = await self._run_guarded_node(
+                lambda: self._call_connector(cid, tool, args), f"连接器 {cid}/{tool}")
+            base.update(**out)
+            self._export_output(nid, node, out)
+            base["duration_ms"] = int((time.monotonic() - t0) * 1000)
+            return base
+
         base.update(status="failed", output=f"未知节点类型: {t}")
         return base
 
+    def _export_output(self, nid: str, node: dict, out: dict) -> None:
+        """成功节点的输出进变量域（供后续节点 {{steps.<nid>.output}} 引用）。"""
+        if out.get("status") != "ok":
+            return
+        text = str(out.get("output", ""))[:2000]
+        self.variables[f"steps.{nid}.output"] = text
+        if node.get("output"):
+            self.variables[f"steps.{nid}.{node['output']}"] = text
+
+    async def _run_shortcut(self, sc, params: dict) -> dict:
+        from my_jarvis.shortcuts import run_shortcut_def
+        res = await run_shortcut_def(sc, params)
+        return {"status": "ok" if res["ok"] else "failed",
+                "output": str(res.get("output", ""))[:2000]}
+
+    async def _call_connector(self, cid: str, tool: str, args: dict) -> dict:
+        """工作流 connector 节点：引擎直调 MCP server，绕过了 SDK 的工具包装层，
+        所以这里必须自己过一次权限判定——否则对外调用既不判定也不留审计。"""
+        import json as _json
+        from my_jarvis.connectors.guardrail import guard_mcp_call
+        from my_jarvis.connectors.manager import MANAGER
+        from my_jarvis.connectors.registry import get_connector
+        c = get_connector(cid)
+        await guard_mcp_call(cid, (c.name if c else cid), tool,
+                             _json.dumps(args, ensure_ascii=False))
+        out = await MANAGER.call_tool(cid, tool, args)
+        return {"status": "ok", "output": out[:2000]}
+
     # ── 外部依赖 ──
+    def _tool_context(self):
+        """为需要过权限引擎的节点准备 ToolContext（与 _run_agent 同款）。"""
+        from my_jarvis.gateway.protocol import Entrance
+        from my_jarvis.tools.context import ToolContext
+        try:
+            entrance = Entrance(self.entrance)
+        except ValueError:
+            entrance = Entrance.web
+        return ToolContext(entrance=entrance, session_id=f"workflow-{self.workflow_id}",
+                           engine=self.perm_engine, store=self.store, send=self.send,
+                           confirm_timeout_min=self.confirm_timeout_min)
+
+    async def _run_guarded_node(self, fn, what: str) -> dict:
+        """在权限上下文内执行一个节点动作（shortcut / connector）。
+
+        script 节点是工作流内部步骤、由入口一次性确认覆盖；这两类不同：
+        快捷指令有自己的风险等级，连接器是对外副作用，各自单独判定。
+        """
+        from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied
+        if self.perm_engine is None or self.store is None:
+            return {"status": "failed",
+                    "output": f"{what} 需要权限上下文（无 PermissionEngine/Store，已拒绝执行）"}
+        token = None
+        if CURRENT_CTX.get() is None:
+            token = CURRENT_CTX.set(self._tool_context())
+        try:
+            return await fn()
+        except PermissionDenied as e:
+            return {"status": "failed", "output": f"{what} 被权限系统拒绝：{e}"}
+        except Exception as e:  # noqa: BLE001
+            log.warning("node %s failed", what, exc_info=True)
+            return {"status": "failed", "output": f"{what} 执行失败：{e}"[:500]}
+        finally:
+            if token is not None:
+                CURRENT_CTX.reset(token)
+
     async def _run_agent(self, prompt: str) -> str:
         """LLM/技能节点：带权限上下文运行 agent（工具受 PermissionEngine 管控）。"""
         from my_jarvis.agent.core import run_agent

@@ -36,13 +36,17 @@
         ▼                  ▼               ▼                 ▼
    技能 SKILL.md      工作流节点图      定时任务          知识存储
    （方法论）         （流程引擎）       （cron）         （memory.json、DB）
+   快捷指令 script    连接器（MCP 客户端 → 外部 server）
+   （单步脚本）       （凭据在钥匙串）
 ```
 
 四条不变量让系统可预期：
 
 1. **一个入口契约**：所有渠道产生相同的 `InboundMessage`，下游与渠道无关。
 2. **一个执行原语**：shell、AppleScript、JXA、浏览器、工作流节点统一收敛为 `ExecSpec → 子进程 → ExecResult`。
-3. **一个权限判定点**：**每次**执行前都经过 `guard()`，没有旁路。
+3. **一个权限判定点**：**每次**执行前都经过 `guard()`，没有旁路。MCP 工具调用有两条
+   抵达它的路：agent 侧经逐工具的 input guardrail，工作流 connector 节点侧由引擎显式
+   调用——两条路落在同一个判定函数上。
 4. **一条审计记录**：判定、命中规则、退出码、耗时全部落 `audit_log`，控制台可查。
 
 ## 消息链路
@@ -92,13 +96,32 @@ pending ──批准──► executing ──► done
 - 变量：`{{params.x}}`、`{{env.x}}`、`{{steps.<节点>.output}}`（脚本 stdout 或 agent 最终回答）；执行前统一渲染。
 - 条件使用刻意做小的表达式语言，见[工作流](workflows.zh-CN.md#条件)。
 - 失败策略：`abort`（默认）/ `continue` / `notify`；每次运行写入 `workflow_runs`（逐节点状态与输出）。
-- 演练模式只执行 `readonly` 脚本节点，其余跳过。
+- 演练模式只执行 `readonly` 的脚本与快捷指令节点，其余跳过（connector 节点一律跳过）。
+- `script` 节点**不**逐个判定——工作流在入口已确认过一次。`shortcut` 与 `connector`
+  节点**会**逐个判定：前者有自己的风险等级，后者是对外副作用，不该被"对整条流程的
+  一次性批准"代偿。
 
 ## 技能
 
 技能是一个目录：`SKILL.md`（YAML frontmatter + markdown 正文）加可选附件。正文**不执行**——agent 通过 `use_skill(name)` 加载后，用普通且受权限管控的工具照做。这样技能可移植、可评审，而*执行*归工作流。
 
 技能可新建、从 git 安装（记录 commit、可检测更新）、上传 zip、或从市场拉取；包内文件可在控制台查看与编辑。
+
+## 快捷指令与连接器
+
+**快捷指令** = `shortcuts/<id>/{manifest.yaml, script.*}`——一个脚本加一层元数据
+（两级分类、带类型参数、风险等级）。文本类插值 `{{params.x}}`；`python` 类经
+`JARVIS_PARAMS` 收 JSON。执行复用 `ExecSpec → 子进程 → ExecResult`，不新增执行路径。
+录制产出草稿：浏览器用 `playwright codegen`，macOS 桌面用 CGEventTap + 辅助功能
+录制器（独立进程——事件 tap 需要 CFRunLoop）。浏览器草稿在可保存之前就已清洗掉
+填进密码控件的明文。
+
+**连接器** = `connectors/<id>.yaml` 里的一个 MCP server；my-jarvis 是 MCP 客户端。
+server 在网关 lifespan 中经 SDK 的 `MCPServerManager` 连接（并行连接，失败者记错误
+并跳过而非阻塞启动），以 `mcp_servers` 提供给主 agent。凭据值存钥匙串的
+`connector/<id>/<NAME>`；stdio 子进程拿到的是 MCP SDK 的安全默认环境 + 连接器自己的
+`env` + 它的凭据——**不是**网关的完整环境，所以模型 key 不会交给第三方 server。
+热重载会断开并重连全部连接器，stdio 子进程因此重启。
 
 ## 调度器
 
@@ -109,6 +132,7 @@ APScheduler 内嵌在网关中。任务有 `kind` 与类型化 `payload`：
 | `llm` | `{prompt}` — agent 推理 |
 | `skill` | `{skill, task?}` |
 | `script` | `{kind, text, risk}` |
+| `shortcut` | `{shortcut, params?}` — 过权限引擎执行，确认窗口 1 分钟 |
 | `workflow` | `{workflow, params?}` — 引擎运行，记录 `trigger=schedule:<id>` |
 
 工作流 manifest 可声明 `on.schedule`；调度器把它镜像为受保护的 `wf:<id>` 任务——触发器跟着流程走。
@@ -144,4 +168,5 @@ APScheduler 内嵌在网关中。任务有 `kind` 与类型化 `payload`：
 - Windows UI Automation 适配。
 - 工作流循环节点与可恢复的人工任务（当前人工节点阻塞进程内运行）。
 - 企微交互卡片按钮。
-- 第三方工具插件 API。
+- MCP 的 prompts 与 resources（连接器目前只用 tools）。
+- 桌面录制中坐标步骤的元素级重录。

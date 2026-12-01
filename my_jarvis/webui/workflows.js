@@ -2,19 +2,23 @@
 "use strict";
 
 var WF_SKILLS=[];
+var WF_SHORTCUTS=[];
+var WF_CONNECTORS=[];
 
 register("workflows",{title:"工作流",render:async function(el){
   el.innerHTML=
    '<div class="page-head"><h1>工作流</h1>'+
    '<button class="btn primary" id="wf-new">新建流程</button>'+
    '<button class="btn" id="wf-nl">自然语言创建</button>'+
-   '<div class="sub">流程式编排（JBPM 风格）：节点 = 脚本 / LLM 推理 / 技能 / 人工任务 / 排他网关 / 并行网关；连线决定流转。可用<b>流程图</b>直观维护，也可用一句话让 AI 生成草稿。保存后可在对话中命中执行，或由定时任务触发。</div></div>'+
+   '<div class="sub">流程式编排（JBPM 风格）：节点 = 脚本 / LLM 推理 / 技能 / 快捷指令 / 连接器 / 人工任务 / 排他网关 / 并行网关；连线决定流转。可用<b>流程图</b>直观维护，也可用一句话让 AI 生成草稿。保存后可在对话中命中执行，或由定时任务触发。</div></div>'+
    '<div class="tabs" id="wf-tabs">'+
    '<button data-f="all" class="on">全部</button><button data-f="active">已启用</button>'+
    '<button data-f="candidate">草稿</button><button data-f="disabled">已禁用</button></div>'+
    '<div id="wf-list"></div>';
 
   WF_SKILLS=await api("GET","/api/skills").catch(function(){return[]});
+  WF_SHORTCUTS=await api("GET","/api/shortcuts").catch(function(){return[]});
+  WF_CONNECTORS=await api("GET","/api/connectors").catch(function(){return[]});
   var filter="all";
   el.querySelectorAll("#wf-tabs button").forEach(function(b){
     b.onclick=function(){filter=b.dataset.f;
@@ -136,18 +140,23 @@ register("workflows",{title:"工作流",render:async function(el){
     async function run(mode){
       var params={};
       d.querySelectorAll("[data-pk]").forEach(function(i){params[i.dataset.pk]=i.value});
-      d.querySelector("#wr-out").textContent="运行中…";
+      var out=d.querySelector("#wr-out");
+      // 命中 human / shortcut / connector 确认闸门时请求会挂起等批准：
+      // 就地轮询确认队列（session= workflow-<id>），把批准/拒绝按钮渲染在这里
+      var watch=confirmWatch(out,"workflow-"+w.id);
       try{
         var rec=await api("POST","/api/workflows/"+w.id+"/run",{params:params,mode:mode});
-        if(rec.error){d.querySelector("#wr-out").textContent=rec.error;return}
+        watch.stop();
+        if(rec.error){out.textContent=rec.error;return}
         d.querySelector("#wr-state").textContent="run "+rec.run_id+" · "+rec.status;
-        d.querySelector("#wr-out").innerHTML=(rec.steps||[]).map(function(st){
+        out.innerHTML=(rec.steps||[]).map(function(st){
           var cls=st.status==="ok"?"ok":(st.status==="failed"?"fail":"skip");
           var icon={ok:"✔",failed:"✘",skipped:"⏭"}[st.status]||"?";
-          return "<div class='"+cls+"'>◆ "+esc(st.id)+" ["+esc(st.type||"")+"] "+icon+"\n"+
-            esc(String(st.output||"").slice(0,400))+"</div>";
-        }).join("\n");
-      }catch(e){d.querySelector("#wr-out").textContent="错误: "+e.message}
+          return "<div class='"+cls+"'>◆ "+esc(st.id)+" ["+esc(st.type||"")+"] "+icon+
+            (st.duration_ms!=null?" · "+st.duration_ms+"ms":"")+"\n"+
+            esc(String(st.output||"").slice(0,600))+"</div>";
+        }).join("\n")+(rec.error?"\n<div class=fail>中止: "+esc(rec.error)+"</div>":"");
+      }catch(e){watch.stop();out.textContent="错误: "+e.message}
     }
     d.querySelector("#wr-dry").onclick=function(){run("dry")};
     var f=d.querySelector("#wr-full");

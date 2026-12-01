@@ -2,14 +2,20 @@
 
 **English** · [简体中文](concepts.zh-CN.md)
 
-Four objects explain everything my-jarvis does:
+Six objects explain everything my-jarvis does:
 
 | | Answers | Where it lives |
 |---|---|---|
 | **Workspace** | Where am I working? | SQLite (`workspaces`) |
 | **Skill** | How is this kind of task done? | `~/.my-jarvis/skills/<name>/SKILL.md` |
+| **Shortcut** | Do this one thing (a saved script). | `~/.my-jarvis/shortcuts/<id>/` |
+| **Connector** | Which external system do I reach? | `~/.my-jarvis/connectors/<id>.yaml` |
 | **Workflow** | What runs, in what order, with which gates? | `~/.my-jarvis/workflows/<id>/manifest.yaml` |
 | **Schedule** | When does it run? | SQLite (`schedules`) |
+
+Shortcut and connector are two layers of the same idea: the connector is the
+plumbing (credentials, login state, transport), the shortcut is the thing you
+name and invoke. A shortcut may call a connector's tools; not the reverse.
 
 ---
 
@@ -92,6 +98,56 @@ The **marketplace** adds sources on top: `builtin`, `git` (shallow clone into
 `~/.my-jarvis/market/<source>/`), and `local` (a directory). Default sources
 include two public skill repositories.
 
+## Shortcuts
+
+One script you saved and named — the small, one-step thing: check a disk,
+append a note, query a site you had to log into.
+
+```
+~/.my-jarvis/shortcuts/disk-usage/
+├── manifest.yaml     # name, category/subcategory, params, risk, status
+└── script.sh         # shell | applescript | jxa | python | playwright
+```
+
+- **Two-level categories.** Top level is a fixed set (office / files / system /
+  web / dev / other); the second level is free text you invent.
+- **Typed parameters.** Text kinds get `{{params.x}}` interpolated; `python`
+  kinds receive JSON in `JARVIS_PARAMS` so parameters never enter source code.
+- **Its own risk level.** The manifest's `risk` is what the permission engine
+  judges, so a `readonly` shortcut runs uninterrupted and a `destructive` one
+  always asks.
+- **Recordable.** Record a browser session (`playwright codegen`) or your macOS
+  clicks and keystrokes, and save the generated script as a shortcut. Passwords
+  typed during a browser recording are replaced with parameter placeholders
+  before anything hits disk.
+
+Invokable from chat (`run_shortcut`), the console, a workflow `shortcut` node,
+or a `kind: shortcut` schedule.
+
+Reference: [Shortcuts](shortcuts.md).
+
+## Connectors
+
+One MCP server registered with my-jarvis — the access point to an external
+system, and the home for its credentials and login state. my-jarvis acts as the
+MCP client; the tools on offer are whatever that server exposes.
+
+```yaml
+# ~/.my-jarvis/connectors/local-docs.yaml
+transport: stdio              # stdio | sse | http
+stdio: { command: npx, args: [...] }
+credentials: [API_TOKEN]       # names only; values live in the system keychain
+tool_filter: { allow: [], block: [] }
+```
+
+Connected tools are offered to the agent automatically, but **every call passes
+the permission engine first** — judged as the `network` category, which ships as
+`confirm`, i.e. uniform confirmation for anything leaving the machine. Loosen it
+per tool with a `type: mcp` rule when you trust one. Every call is audited as
+`mcp:<connector>/<tool>`.
+
+Reference: [Connectors](connectors.md).
+
 ## Workflows
 
 A workflow is a process definition: a directed graph of nodes plus a failure policy.
@@ -143,6 +199,7 @@ A cron entry with a typed target:
 | `llm` | `{prompt}` | agent run, result pushed to the chosen entrance |
 | `skill` | `{skill, task?}` | agent run seeded with the skill's methodology |
 | `script` | `{kind, text, risk}` | direct subprocess, audited as `schedule:script` |
+| `shortcut` | `{shortcut, params?}` | shortcut run through the permission engine (1-minute confirm window — nobody is watching a cron job) |
 | `workflow` | `{workflow, params?}` | graph execution, recorded with `trigger=schedule:<id>` |
 
 Each entry keeps `last_run_at` / `last_status`, supports *run now*, and pushes

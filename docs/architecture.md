@@ -42,6 +42,8 @@ the execution pipeline, and where trust boundaries sit.
         ▼                  ▼               ▼                 ▼
    skills/SKILL.md    workflows/graph   schedules        knowledge stores
    (methodology)      (process engine)  (cron)           (memory.json, db)
+   shortcuts/script   connectors (MCP client → external servers)
+   (one-step scripts) (credentials in keychain)
 ```
 
 Four invariants make the system predictable:
@@ -51,7 +53,9 @@ Four invariants make the system predictable:
 2. **One execution primitive.** Shell, AppleScript, JXA, browser and workflow
    nodes all reduce to `ExecSpec → subprocess → ExecResult`.
 3. **One permission decision point.** `guard()` is called before *every*
-   execution; there is no bypass path.
+   execution; there is no bypass path. MCP tool calls reach it through a
+   per-tool input guardrail (agent path) and an explicit call in the workflow
+   engine (connector-node path) — both land on the same decision function.
 4. **One audit row per tool call.** Decision, matched rule, exit code and
    duration land in `audit_log`, queryable from the console.
 
@@ -98,7 +102,8 @@ other workspaces keep running.
 
 A workflow is a directed graph of nodes (`workflow/graph.py`, `engine.py`).
 
-- Task nodes (`script`, `llm`, `skill`, `human`) carry a `next` edge.
+- Task nodes (`script`, `llm`, `skill`, `shortcut`, `connector`, `human`) carry
+  a `next` edge.
 - `exclusive` gateways hold ordered `transitions` (`when` / `default`).
 - `parallel` gateways list `branches` and a `join` node; branches run
   concurrently and continue from the join.
@@ -108,7 +113,12 @@ A workflow is a directed graph of nodes (`workflow/graph.py`, `engine.py`).
   [Workflows](workflows.md#conditions).
 - Failure policy: `abort` (default) / `continue` / `notify`. A run record with
   per-node status and output is written to `workflow_runs`.
-- Dry-run executes only `readonly` script nodes and skips everything else.
+- Dry-run executes only `readonly` script and shortcut nodes and skips
+  everything else (including all connector nodes).
+- `script` nodes are **not** judged individually — the workflow was confirmed
+  once at its entry. `shortcut` and `connector` nodes **are**: a shortcut has its
+  own risk level, and a connector call is an outbound side effect that a blanket
+  approval of the flow should not cover.
 
 ## Skills
 
@@ -121,6 +131,27 @@ Skills can be created, installed from git (with commit tracking and update
 checks), uploaded as zips, or pulled from the marketplace; bundle files can be
 read and edited in the console.
 
+## Shortcuts and connectors
+
+A **shortcut** is `shortcuts/<id>/{manifest.yaml, script.*}` — one script plus
+metadata (two-level category, typed params, risk level). Text kinds get
+`{{params.x}}` interpolated; `python` kinds receive JSON in `JARVIS_PARAMS`.
+Execution reuses `ExecSpec → subprocess → ExecResult`, so there is no second
+execution path. Recording produces a draft: `playwright codegen` for the
+browser, a CGEventTap + accessibility recorder (separate process — an event tap
+needs a CFRunLoop) for macOS desktop. Browser drafts are scrubbed of literals
+typed into password fields before they can be saved.
+
+A **connector** is one MCP server in `connectors/<id>.yaml`; my-jarvis is the MCP
+client. Servers are connected in the gateway lifespan via the SDK's
+`MCPServerManager` (parallel connect, failures recorded and skipped rather than
+blocking startup) and exposed to the main agent as `mcp_servers`. Credential
+values live in the keychain under `connector/<id>/<NAME>`; stdio children get the
+MCP SDK's safe default environment plus the connector's own `env` plus its
+credentials — never the gateway's full environment, so the model key is not
+handed to third-party servers. Hot reload disconnects and reconnects everything,
+which restarts stdio children.
+
 ## Scheduler
 
 APScheduler runs inside the gateway. A schedule has a `kind` and a typed payload:
@@ -130,6 +161,7 @@ APScheduler runs inside the gateway. A schedule has a `kind` and a typed payload
 | `llm` | `{prompt}` — agent run |
 | `skill` | `{skill, task?}` |
 | `script` | `{kind, text, risk}` |
+| `shortcut` | `{shortcut, params?}` — guarded run, 1-minute confirm window |
 | `workflow` | `{workflow, params?}` — engine run, recorded with `trigger=schedule:<id>` |
 
 Workflow manifests may declare `on.schedule`; the scheduler mirrors those as
@@ -167,4 +199,5 @@ protected `wf:<id>` jobs, so triggers live next to the process they belong to.
 - Workflow loop node and resumable human tasks (currently a human node holds the
   run in-process).
 - WeCom interactive card buttons.
-- Plugin API for third-party tools.
+- MCP prompts and resources (connectors currently surface tools only).
+- Element-level re-recording for fragile coordinate steps in desktop recordings.

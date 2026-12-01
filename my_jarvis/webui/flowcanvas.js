@@ -6,13 +6,15 @@ var FE = {W: 176, H: 60, R: 28, GAPX: 78, GAPY: 26};
 var FE_COLORS = {
   start: "var(--ok)", end: "var(--bad)", script: "var(--accent)",
   llm: "var(--warn)", skill: "var(--ok)", human: "var(--warn)",
+  shortcut: "var(--accent)", connector: "var(--warn)",
   exclusive: "var(--dim)", parallel: "var(--dim)"
 };
 var FE_LABELS = {
   script: "脚本", llm: "LLM", skill: "技能", human: "人工任务",
+  shortcut: "快捷指令", connector: "连接器",
   exclusive: "排他网关", parallel: "并行网关", start: "开始", end: "结束"
 };
-var FE_TASK = ["script", "llm", "skill", "human"];
+var FE_TASK = ["script", "llm", "skill", "shortcut", "connector", "human"];
 
 /* ── 形状：开始=圆，结束=双圆，排他网关=菱形，其余=矩形 ── */
 function feShape(n) {
@@ -23,6 +25,20 @@ function feRound(n) { return n && (n.type === "start" || n.type === "end"); }
 function feOutX(n) { return feRound(n) ? n.pos.x + FE.W / 2 + FE.R : n.pos.x + FE.W; }
 function feInX(n) { return feRound(n) ? n.pos.x + FE.W / 2 - FE.R : n.pos.x; }
 function feShort(s, max) { s = String(s || ""); return s.length > max ? s.slice(0, max - 1) + "…" : s; }
+/* JSON 文本框：合法即采用并清除告警，非法保留上一次的值（输入中途不丢数据） */
+function feParseJSON(input, fallback) {
+  var raw = input.value.trim();
+  if (!raw) { input.classList.remove("bad"); return {}; }
+  try {
+    var v = JSON.parse(raw);
+    if (v === null || typeof v !== "object" || Array.isArray(v)) throw new Error("须为对象");
+    input.classList.remove("bad");
+    return v;
+  } catch (e) {
+    input.classList.add("bad");
+    return fallback || {};
+  }
+}
 function feHit(n, x, y) {
   var cx = n.pos.x + FE.W / 2, cy = feCenterY(n);
   if (feRound(n)) {
@@ -130,7 +146,8 @@ function openFlowEditor(wf, onSaved) {
   /* 工具栏 */
   var pal = d.querySelector("#fe-toolbar");
   pal.innerHTML = '<span class="fe-hint">添加节点：</span>' +
-    [["script", "+ 脚本"], ["llm", "+ LLM"], ["skill", "+ 技能"], ["human", "+ 人工"],
+    [["script", "+ 脚本"], ["llm", "+ LLM"], ["skill", "+ 技能"],
+     ["shortcut", "+ 快捷指令"], ["connector", "+ 连接器"], ["human", "+ 人工"],
      ["exclusive", "+ 排他"], ["parallel", "+ 并行"], ["end", "+ 结束"]]
       .map(function (x) {
         return '<button class="btn sm" data-add="' + x[0] + '">' + x[1] + '</button>';
@@ -155,13 +172,15 @@ function openFlowEditor(wf, onSaved) {
     if (type === "script") n.script = {kind: "shell", text: "", risk: "readonly"};
     if (type === "llm") n.prompt = "";
     if (type === "skill") n.skill = "";
+    if (type === "shortcut") { n.shortcut = ""; n.params = {}; }
+    if (type === "connector") { n.connector = ""; n.tool = ""; n.arguments = {}; }
     if (type === "human") n.summary = "";
     if (type === "exclusive") n.transitions = [];
     if (type === "parallel") { n.branches = []; n.join = null; }
     st.nodes.push(n);
     // 自动接线，避免保存时校验不过
     var sel = nodeById(st.sel);
-    if (sel && ["script", "llm", "skill", "human", "start"].indexOf(sel.type) >= 0
+    if (sel && (FE_TASK.indexOf(sel.type) >= 0 || sel.type === "start")
         && (!sel.next || !nodeById(sel.next))) {
       sel.next = id;
     }
@@ -325,6 +344,8 @@ function openFlowEditor(wf, onSaved) {
       if (n.type === "script") sub = (n.script || {}).kind + " · " + ((n.script || {}).text || "").slice(0, 22);
       else if (n.type === "llm") sub = (n.prompt || "").slice(0, 24);
       else if (n.type === "skill") sub = n.skill || "(未选技能)";
+      else if (n.type === "shortcut") sub = n.shortcut || "(未选快捷指令)";
+      else if (n.type === "connector") sub = (n.connector || "(未选连接器)") + " · " + (n.tool || "?");
       else if (n.type === "human") sub = (n.summary || "").slice(0, 24);
       else if (n.type === "exclusive") sub = (n.transitions || []).length + " 个分支";
       else if (n.type === "parallel") sub = (n.branches || []).length + " 路并行";
@@ -579,6 +600,37 @@ function openFlowEditor(wf, onSaved) {
         '<label>任务内容</label><textarea id="fe-task" rows="3" placeholder="默认：按技能方法论执行">' +
         esc(n.task || "") + '</textarea>' +
         '<label>输出变量名（可选）</label><input type="text" id="fe-nout" value="' + esc(n.output || "") + '">';
+    } else if (n.type === "shortcut") {
+      h += '<label>快捷指令</label><select id="fe-sc">' +
+        '<option value="">(未选)</option>' +
+        (WF_SHORTCUTS.filter(function (s) { return s.status === "active"; }).map(function (s) {
+          return '<option value="' + esc(s.id) + '"' + (n.shortcut === s.id ? " selected" : "") + '>' +
+            esc(s.name) + ' · ' + esc(s.category) + (s.subcategory ? "/" + esc(s.subcategory) : "") +
+            ' · ' + esc(s.risk) + '</option>';
+        }).join("") || "") + '</select>' +
+        '<label>参数 JSON（值可用 {{params.x}} / {{steps.节点id.output}}）</label>' +
+        '<textarea id="fe-scparams" rows="4">' + esc(JSON.stringify(n.params || {}, null, 2)) + '</textarea>' +
+        '<div class="meta">快捷指令按自身风险级单独过权限引擎，可能触发确认。</div>' +
+        '<label>输出变量名（可选）</label><input type="text" id="fe-nout" value="' + esc(n.output || "") + '">';
+    } else if (n.type === "connector") {
+      var conn = WF_CONNECTORS.find(function (c) { return c.id === n.connector; });
+      h += '<label>连接器</label><select id="fe-cn">' +
+        '<option value="">(未选)</option>' +
+        WF_CONNECTORS.filter(function (c) { return c.status === "active"; }).map(function (c) {
+          return '<option value="' + esc(c.id) + '"' + (n.connector === c.id ? " selected" : "") + '>' +
+            esc(c.name) + (c.online ? " · 在线" : " · 离线") + '</option>';
+        }).join("") + '</select>' +
+        '<label>工具</label><select id="fe-cntool">' +
+        '<option value="">(未选)</option>' +
+        ((conn && conn.tools || []).map(function (t) {
+          return '<option value="' + esc(t.name) + '"' + (n.tool === t.name ? " selected" : "") + '>' +
+            esc(t.name) + '</option>';
+        }).join("")) + '</select>' +
+        (conn && !conn.online ? '<div class="meta" style="color:var(--warn)">该连接器当前离线，工具清单可能为空；先到「连接器」页测试连接。</div>' : '') +
+        '<label>调用参数 JSON（值可用 {{params.x}} / {{steps.节点id.output}}）</label>' +
+        '<textarea id="fe-cnargs" rows="4">' + esc(JSON.stringify(n.arguments || {}, null, 2)) + '</textarea>' +
+        '<div class="meta">连接器调用是对外副作用，每次单独过权限引擎（默认需确认）。</div>' +
+        '<label>输出变量名（可选）</label><input type="text" id="fe-nout" value="' + esc(n.output || "") + '">';
     } else if (n.type === "human") {
       h += '<label>确认说明</label><input type="text" id="fe-summary" value="' + esc(n.summary || "") + '">' +
         '<label>超时（分钟）</label><input type="number" id="fe-hto" value="' + (n.timeout_min || 10) + '">';
@@ -613,6 +665,13 @@ function openFlowEditor(wf, onSaved) {
     bind("#fe-prompt", "input", function () { n.prompt = this.value; });
     bind("#fe-nout", "input", function () { n.output = this.value.trim() || undefined; });
     bind("#fe-skill", "change", function () { n.skill = this.value; render(); });
+    bind("#fe-sc", "change", function () { n.shortcut = this.value; render(); });
+    bind("#fe-cn", "change", function () {
+      n.connector = this.value; n.tool = ""; render(); renderInspector();
+    });
+    bind("#fe-cntool", "change", function () { n.tool = this.value; render(); });
+    bind("#fe-scparams", "input", function () { n.params = feParseJSON(this, n.params); });
+    bind("#fe-cnargs", "input", function () { n.arguments = feParseJSON(this, n.arguments); });
     bind("#fe-task", "input", function () { n.task = this.value; });
     bind("#fe-summary", "input", function () { n.summary = this.value; });
     bind("#fe-hto", "input", function () { n.timeout_min = parseInt(this.value || 10); });

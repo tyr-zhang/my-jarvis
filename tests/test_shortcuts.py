@@ -1,0 +1,784 @@
+"""快捷指令测试：注册器 / 分类树 / 执行（权限路径）/ 录制清洗 / API / 工作流节点 / 定时。"""
+from __future__ import annotations
+import asyncio
+import importlib
+import importlib.util
+import json
+import subprocess
+import sys
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+
+PERM_YAML = Path(__file__).parent.parent / "config" / "permissions.yaml"
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("JARVIS_HOME", str(tmp_path))
+    import my_jarvis.gateway.paths as paths
+    importlib.reload(paths)
+    import my_jarvis.gateway.session as session_mod
+    importlib.reload(session_mod)
+    import my_jarvis.tools.memory as memory_mod
+    importlib.reload(memory_mod)
+    import my_jarvis.gateway.router as router_mod
+    importlib.reload(router_mod)
+    import my_jarvis.gateway.app as app_mod
+    importlib.reload(app_mod)
+
+    async def fake_run_agent(text, script_tools=None, session=None, workspace=None):
+        return f"agent: {text}"
+
+    monkeypatch.setattr(router_mod, "run_agent", fake_run_agent)
+    import my_jarvis.agent.core as core_mod
+    monkeypatch.setattr(core_mod, "run_agent", fake_run_agent)
+    import my_jarvis.tools.confirmbus as confirmbus
+
+    async def fake_wait(action_id, timeout_min):
+        return False          # 确认闸门：测试内立即超时，不等真人
+    monkeypatch.setattr(confirmbus, "wait_approved", fake_wait)
+    from fastapi.testclient import TestClient
+    with TestClient(app_mod.app) as c:
+        yield c, app_mod
+
+
+@pytest.fixture()
+def sc_dir(tmp_path, monkeypatch):
+    """隔离快捷指令目录（注册器层测试用）。"""
+    import my_jarvis.gateway.paths as paths
+    monkeypatch.setattr(paths, "SHORTCUTS_DIR", tmp_path / "shortcuts")
+    return tmp_path / "shortcuts"
+
+
+def _data(**kw) -> dict:
+    base = {"id": "disk-usage", "name": "磁盘占用", "description": "看目录占用",
+            "category": "系统", "subcategory": "巡检",
+            "script": {"kind": "shell", "risk": "readonly", "timeout": 30},
+            "script_text": "echo {{params.path}}",
+            "params": {"path": {"type": "string", "default": "/tmp"}},
+            "triggers": ["看看磁盘"]}
+    base.update(kw)
+    return base
+
+
+# ── 注册器 ──
+
+class TestRegistry:
+    def test_write_load_roundtrip(self, sc_dir):
+        from my_jarvis.shortcuts import create_shortcut, get_shortcut
+        create_shortcut(_data())
+        s = get_shortcut("disk-usage")
+        assert s is not None
+        assert s.name == "磁盘占用" and s.category == "系统" and s.subcategory == "巡检"
+        assert s.script_kind == "shell" and s.risk == "readonly" and s.timeout == 30
+        assert s.script_text() == "echo {{params.path}}"
+        assert s.script_path.name == "script.sh" and s.script_path.exists()
+        assert s.is_active() and s.recorded_from == "manual"
+
+    def test_validation(self, sc_dir):
+        from my_jarvis.shortcuts import validate_shortcut
+        assert not validate_shortcut(_data())
+        assert any("id" in e for e in validate_shortcut(_data(id="X")))
+        assert any("description" in e for e in validate_shortcut(_data(description="")))
+        assert any("category" in e for e in validate_shortcut(_data(category="不存在")))
+        assert any("script.kind" in e for e in
+                   validate_shortcut(_data(script={"kind": "perl"})))
+        assert any("脚本内容" in e for e in validate_shortcut(_data(script_text="  ")))
+
+    def test_duplicate_id_rejected(self, sc_dir):
+        from my_jarvis.shortcuts import create_shortcut
+        create_shortcut(_data())
+        with pytest.raises(ValueError, match="已存在"):
+            create_shortcut(_data())
+
+    def test_update_switch_kind_moves_file(self, sc_dir):
+        from my_jarvis.shortcuts import create_shortcut, update_shortcut
+        create_shortcut(_data())
+        s = update_shortcut("disk-usage", {"script": {"kind": "python"},
+                                           "script_text": "print(1)"})
+        assert s.script_path.name == "script.py" and s.script_text() == "print(1)"
+        assert not (s.root / "script.sh").exists()   # 旧扩展名文件已清理
+        assert s.manifest["version"] == 2
+
+    def test_status_and_delete(self, sc_dir):
+        from my_jarvis.shortcuts import (delete_shortcut, get_shortcut,
+                                         set_shortcut_status)
+        from my_jarvis.shortcuts import create_shortcut
+        create_shortcut(_data())
+        set_shortcut_status("disk-usage", "disabled")
+        assert not get_shortcut("disk-usage").is_active()
+        assert delete_shortcut("disk-usage") is True
+        assert get_shortcut("disk-usage") is None
+
+    def test_category_tree_and_prompt(self, sc_dir):
+        from my_jarvis.shortcuts import CATEGORIES, category_tree, create_shortcut
+        from my_jarvis.shortcuts import shortcut_prompt_section
+        create_shortcut(_data())
+        create_shortcut(_data(id="disk-clean", name="清理", subcategory="清理"))
+        create_shortcut(_data(id="note-new", name="便签", category="办公",
+                               subcategory=""))
+        tree = {t["category"]: t for t in category_tree()}
+        assert list(tree) == list(CATEGORIES)          # 一级始终给全预置项
+        assert tree["系统"]["count"] == 2
+        assert {s["name"] for s in tree["系统"]["subcategories"]} == {"巡检", "清理"}
+        assert tree["办公"]["subcategories"] == [{"name": "", "count": 1}]
+        prompt = shortcut_prompt_section()
+        assert "【系统 / 巡检】" in prompt and "disk-usage" in prompt
+        assert "run_shortcut" in prompt
+
+    def test_params_defaults_and_required(self, sc_dir):
+        from my_jarvis.shortcuts import create_shortcut
+        s = create_shortcut(_data(params={
+            "path": {"type": "string", "default": "/tmp"},
+            "token": {"type": "string", "required": True}}))
+        assert s.missing_required({}) == ["token"]
+        assert s.missing_required({"token": "x"}) == []
+        assert s.fill_defaults({"token": "x"}) == {"path": "/tmp", "token": "x"}
+
+    def test_manifest_file_cannot_escape_dir(self, sc_dir):
+        """手工编辑的 manifest 不得用 ../ 把脚本路径指到目录外。"""
+        import yaml
+        from my_jarvis.shortcuts import create_shortcut, get_shortcut
+        s = create_shortcut(_data())
+        m = yaml.safe_load((s.root / "manifest.yaml").read_text())
+        m["script"]["file"] = "../../../../etc/passwd"
+        (s.root / "manifest.yaml").write_text(yaml.safe_dump(m, allow_unicode=True))
+        s2 = get_shortcut("disk-usage")
+        assert s2.script_path == s2.root / "script.sh"      # 回落到目录内的默认名
+
+
+# ── 执行（权限路径）──
+
+class TestRunner:
+    def test_readonly_runs_and_interpolates(self, sc_dir):
+        from my_jarvis.shortcuts import create_shortcut, run_shortcut_def
+        sc = create_shortcut(_data(script_text="echo hello-{{params.path}}"))
+        with tool_ctx():
+            res = asyncio.run(run_shortcut_def(sc, {"path": "world"}))
+        assert res["ok"] and "hello-world" in res["output"]
+
+    def test_missing_required_blocks(self, sc_dir):
+        from my_jarvis.shortcuts import create_shortcut, run_shortcut_def
+        sc = create_shortcut(_data(params={"token": {"required": True}}))
+        with tool_ctx():
+            res = asyncio.run(run_shortcut_def(sc, {}))
+        assert not res["ok"] and "缺少必填参数" in res["output"]
+
+    def test_dry_skips_non_readonly(self, sc_dir):
+        from my_jarvis.shortcuts import create_shortcut, run_shortcut_def
+        sc = create_shortcut(_data(script={"kind": "shell", "risk": "write"},
+                                    script_text="echo should-not-run"))
+        with tool_ctx():
+            res = asyncio.run(run_shortcut_def(sc, {}, dry=True))
+        assert res["ok"] and "演练跳过" in res["output"]
+        assert "should-not-run" not in res["output"]
+
+    def test_confirm_required_risk_is_denied_on_timeout(self, sc_dir, monkeypatch):
+        """write 级默认 confirm；确认超时 → PermissionDenied（不执行）。"""
+        from my_jarvis.shortcuts import create_shortcut, run_shortcut_def
+        from my_jarvis.tools.context import PermissionDenied
+        import my_jarvis.tools.confirmbus as confirmbus
+
+        async def fake_wait(action_id, timeout_min):
+            return False
+        monkeypatch.setattr(confirmbus, "wait_approved", fake_wait)
+        sc = create_shortcut(_data(script={"kind": "shell", "risk": "write"},
+                                    script_text="echo nope"))
+        with tool_ctx():
+            with pytest.raises(PermissionDenied):
+                asyncio.run(run_shortcut_def(sc, {}))
+
+    def test_rule_can_allow_by_shortcut_id(self, sc_dir, tmp_path):
+        """permissions.yaml 的 type: shortcut 规则（含通配）可为单条指令放行。"""
+        import yaml
+        from my_jarvis.gateway.permission import PermissionEngine
+        from my_jarvis.gateway.protocol import Entrance
+        cfg = yaml.safe_load(PERM_YAML.read_text())
+        cfg["rules"] = [{"match": {"type": "shortcut", "id": "disk-*"}, "policy": "allow"}]
+        p = tmp_path / "perm.yaml"
+        p.write_text(yaml.safe_dump(cfg, allow_unicode=True))
+        engine = PermissionEngine(p)
+        tc = {"tool": "run_shortcut", "kind": "shortcut", "shortcut_id": "disk-usage",
+              "command": "run_shortcut disk-usage", "risk": "write"}
+        v = engine.judge(tc, Entrance.web, now=_noon())
+        assert v.decision.value == "allow" and "shortcut:disk-*" in v.matched_rule
+        other = {**tc, "shortcut_id": "mail-send"}
+        assert engine.judge(other, Entrance.web, now=_noon()).decision.value == "confirm"
+
+    def test_audit_row_written(self, sc_dir):
+        from my_jarvis.shortcuts import create_shortcut, run_shortcut_def
+        sc = create_shortcut(_data(script_text="echo secret-in-script"))
+        with tool_ctx() as store:
+            asyncio.run(run_shortcut_def(sc, {}))
+            rows = store.conn.execute(
+                "SELECT * FROM audit_log WHERE tool_name='run_shortcut'").fetchall()
+        assert len(rows) == 1 and rows[0]["decision"] == "allow"
+        assert rows[0]["exit_code"] == 0
+        # 脚本正文不进审计表（审计长期保留，脚本里可能有密钥）
+        assert "secret-in-script" not in rows[0]["params_json"]
+        assert "disk-usage" in rows[0]["params_json"]
+
+
+def _noon():
+    from datetime import datetime
+    return datetime(2026, 1, 1, 12, 0, 0)        # 避开夜间 23:00-07:00 强制确认窗口
+
+
+@contextmanager
+def tool_ctx(perm: "Path | None" = None):
+    """装一个真实 ToolContext（权限引擎 + 临时库），yield store 供断言。"""
+    import tempfile
+    from my_jarvis.gateway.permission import PermissionEngine
+    from my_jarvis.gateway.protocol import Entrance
+    from my_jarvis.gateway.store import Store
+    from my_jarvis.tools.context import CURRENT_CTX, ToolContext
+
+    store = Store(Path(tempfile.mkdtemp()) / "t.db")
+    engine = PermissionEngine(perm or PERM_YAML)
+
+    async def send(_msg):
+        return None
+
+    ctx = ToolContext(entrance=Entrance.web, session_id="t", engine=engine,
+                      store=store, send=send, confirm_timeout_min=1)
+    token = CURRENT_CTX.set(ctx)
+    try:
+        yield store
+    finally:
+        CURRENT_CTX.reset(token)
+
+
+# ── 录制：明文凭据清洗 ──
+
+class TestRecordingScrub:
+    def test_password_literals_replaced(self):
+        from my_jarvis.shortcuts.secrets import scrub_script
+        src = ('page.get_by_label("用户名").fill("tyr")\n'
+               'page.get_by_label("密码").fill("hunter2")\n'
+               'page.fill("input[name=password]", "p@ss")\n'
+               'page.get_by_role("textbox", name="Password").fill("abc")\n'
+               'page.fill("#keyword", "订单")\n')
+        res = scrub_script(src)
+        assert "hunter2" not in res.text and "p@ss" not in res.text
+        assert "abc" not in res.text
+        assert '"tyr"' in res.text and '"订单"' in res.text   # 非敏感控件不动
+        assert len(res.params) == 3 and len(res.replaced) == 3
+        assert all(p["required"] for p in res.params.values())
+        for name in res.params:
+            assert "{{params." + name + "}}" in res.text
+
+    def test_no_secrets_no_params(self):
+        from my_jarvis.shortcuts.secrets import scrub_script, scrub_warning
+        res = scrub_script('page.goto("https://x.com")\npage.fill("#q", "hi")\n')
+        assert res.params == {} and scrub_warning(res) == ""
+
+    def test_browser_collect_missing_file(self, tmp_path):
+        from my_jarvis.shortcuts.record_browser import collect
+        text, params, warns = collect(tmp_path / "nope.py")
+        assert text == "" and warns
+
+    def test_ui_events_to_jxa(self):
+        from my_jarvis.shortcuts.record_ui import events_to_jxa
+        events = [
+            {"t": "start"},
+            {"t": "activate", "app": "Safari"},
+            {"t": "click", "role": "AXButton", "name": "登录", "x": 10, "y": 20},
+            {"t": "type", "text": "hello"},
+            {"t": "key", "key": "return"},
+            {"t": "click", "x": 300, "y": 400, "fragile": True},
+            {"t": "end"},
+        ]
+        script, warns = events_to_jxa(events)
+        assert 'activate("Safari")' in script
+        assert 'clickTarget("button:登录", 10, 20)' in script  # 录制坐标作兜底
+        assert 'typeText("hello")' in script and 'pressKey("return")' in script
+        assert "clickAt(300, 400)" in script
+        assert any("坐标" in w for w in warns)        # 坐标步骤必须给出告警
+
+    def test_ui_empty_events(self):
+        from my_jarvis.shortcuts.record_ui import events_to_jxa
+        script, warns = events_to_jxa([{"t": "start"}, {"t": "end"}])
+        assert script == "" and warns
+
+    def test_jxa_header_clickat_is_process_targeted(self):
+        """坐标点击必须发给 process 对象：SE.click({at:...}) 会把 JS 对象当
+        直接参数转 UI element，报 -1700 不能转换类型（用户实际撞上）。"""
+        import os
+        if sys.platform != "darwin" or os.environ.get("CI"):
+            pytest.skip("需要本机 macOS GUI 会话（CI 无屏幕/权限）")
+        import subprocess
+        from my_jarvis.shortcuts.record_ui import events_to_jxa
+        script, _warns = events_to_jxa([{"t": "click", "x": 99999, "y": 99999}])
+        assert "proc().click({at:" in script and "SE.click({at:" not in script
+        # 屏外坐标 = 无操作；能跑通即证明类型转换不再失败
+        r = subprocess.run(["osascript", "-l", "JavaScript", "-"],
+                           input=script, capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, r.stderr
+
+    def test_jxa_header_searches_process_root_and_dock(self):
+        """回放搜索范围必须覆盖前台进程根（窗口+菜单栏）与 Dock：
+        只搜 proc().windows() 时 dockitem:xxx 永远找不到（用户实际撞上
+        「未找到元素: dockitem:终端」——Dock 图标不在前台进程的窗口树里）。"""
+        import os
+        if sys.platform != "darwin" or os.environ.get("CI"):
+            pytest.skip("需要本机 macOS GUI 会话（CI 无屏幕/权限）")
+        import json as _json
+        import subprocess
+        from my_jarvis.shortcuts.record_ui import events_to_jxa
+        script, _warns = events_to_jxa([
+            {"t": "click", "role": "AXDockItem", "name": "终端", "x": 1, "y": 1}])
+        # 静态：Dock 兜底、预算搜索、坐标兜底都在
+        assert "findTimed(proc(), q, 0" in script and "byName('Dock')" in script
+        assert "FIND_BUDGET_MS" in script and "DOCK_BUDGET_MS" in script
+        assert "fx != null && fy != null" in script
+        # 实测（只读，不点击）：用生成的 find/get 逻辑走 Dock 树，
+        # dockitem 必须可达——与语言环境无关（任何机器的 Dock 都有图标）
+        header = script[:script.index("// 步骤")]
+        probe = header + """
+let n = 0;
+function walk(el, d) {
+  if (d > 8) return;
+  const r = (str(get(el, 'role')) || '').toLowerCase();
+  if (r.indexOf('dockitem') >= 0) n++;
+  let kids = []; try { kids = el.uiElements() || []; } catch (e) {}
+  for (const k of kids) walk(k, d + 1);
+}
+walk(SE.processes.byName('Dock'), 0);
+String(n);
+"""
+        r = subprocess.run(["osascript", "-l", "JavaScript", "-"],
+                           input=probe, capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0, r.stderr
+        assert int(r.stdout.strip() or "0") > 0, "Dock 图标经 uiElements 递归不可达"
+
+    @pytest.mark.skipif(
+        sys.platform != "darwin" or importlib.util.find_spec("Quartz") is None,
+        reason="桌面录制需要 macOS + pyobjc（record 可选依赖）")
+    def test_ui_recorder_flushes_on_sigterm(self, tmp_path):
+        """「停止录制」发 SIGTERM：录制器必须干净退出并写出 end
+        （CFRunLoopRun 期间 Python 信号处理器不执行，会丢掉未落盘的键入缓冲）。"""
+        import subprocess
+        import sys
+        import time
+        out = tmp_path / "events.jsonl"
+        p = subprocess.Popen([sys.executable, "-m", "my_jarvis.shortcuts.ui_recorder",
+                              str(out)],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                             text=True)
+        for _ in range(60):            # 等 start 落盘（首次导入 pyobjc 偏慢）
+            time.sleep(0.25)
+            if out.exists() and out.read_text().strip():
+                break
+        p.terminate()
+        _, err = p.communicate(timeout=15)
+        lines = [l for l in out.read_text().splitlines() if l.strip()]
+        assert p.returncode == 0, err
+        assert any('"start"' in l for l in lines)
+        assert any('"end"' in l for l in lines), "SIGTERM 后没写 end，缓冲会丢"
+
+
+# ── API ──
+
+class TestApi:
+    def test_crud_and_run(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.post("/api/shortcuts", headers=h, json=_data()).status_code == 200
+        items = c.get("/api/shortcuts", headers=h).json()
+        assert len(items) == 1 and items[0]["id"] == "disk-usage"
+        # 分类过滤
+        assert c.get("/api/shortcuts?category=系统", headers=h).json()
+        assert c.get("/api/shortcuts?category=办公", headers=h).json() == []
+        # 详情含脚本正文
+        d = c.get("/api/shortcuts/disk-usage", headers=h).json()
+        assert d["script_text"] == "echo {{params.path}}"
+        # 分类元数据
+        meta = c.get("/api/shortcut-categories", headers=h).json()
+        assert "系统" in meta["categories"] and "shell" in meta["script_kinds"]
+        # 试跑（readonly → allow）
+        r = c.post("/api/shortcuts/disk-usage/run", headers=h,
+                   json={"params": {"path": "ok"}}).json()
+        assert r["ok"] and "ok" in r["output"]
+        # 启停 / 更新 / 删除
+        assert c.post("/api/shortcuts/disk-usage/status", headers=h,
+                      json={"status": "disabled"}).status_code == 200
+        assert c.put("/api/shortcuts/disk-usage", headers=h,
+                     json=_data(name="改名")).json()["ok"]
+        assert c.get("/api/shortcuts/disk-usage", headers=h).json()["name"] == "改名"
+        assert c.delete("/api/shortcuts/disk-usage", headers=h).status_code == 200
+        assert c.get("/api/shortcuts/disk-usage", headers=h).status_code == 404
+
+    def test_create_rejects_bad_payload(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        r = c.post("/api/shortcuts", headers=h, json=_data(id="A", description=""))
+        assert r.status_code == 400 and "id" in r.text
+
+    def test_run_requires_confirm_for_write(self, client):
+        """write 级经确认队列；测试里确认立即超时 → ok=False，且不执行脚本。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        c.post("/api/shortcuts", headers=h, json=_data(
+            script={"kind": "shell", "risk": "write"}, script_text="echo nope"))
+        r = c.post("/api/shortcuts/disk-usage/run", headers=h, json={}).json()
+        assert not r["ok"] and "拒绝" in r["output"] and "nope" not in r["output"]
+
+    def test_run_confirm_surfaces_in_queue_and_unblocks(self, client, monkeypatch):
+        """试跑命中确认时的完整链路（运行抽屉的可见性契约）：
+        挂起期间 GET /api/confirm 能看到该待确认项（session= shortcut-<id>，
+        抽屉就靠这个就地渲染批准/拒绝）；POST /api/confirm 批准后运行放行。"""
+        import httpx
+        import my_jarvis.tools.confirmbus as confirmbus
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        # fixture 把 wait_approved 换成了立即超时；这里还原成真语义
+        # （同一事件注册表），否则运行不会真的挂起等批准
+        async def waiting_wait(action_id, timeout_min):
+            ev = confirmbus._get(action_id)
+            try:
+                await asyncio.wait_for(ev.wait(), timeout=timeout_min * 60)
+                return confirmbus._RESULTS.pop(action_id, False)
+            except asyncio.TimeoutError:
+                return False
+        monkeypatch.setattr(confirmbus, "wait_approved", waiting_wait)
+
+        async def scenario():
+            transport = httpx.ASGITransport(app=app_mod.app)
+            async with httpx.AsyncClient(transport=transport,
+                                         base_url="http://t") as ac:
+                await ac.post("/api/shortcuts", headers=h, json=_data(
+                    script={"kind": "shell", "risk": "write"},
+                    script_text="echo after-approve"))
+                task = asyncio.ensure_future(
+                    ac.post("/api/shortcuts/disk-usage/run", headers=h, json={}))
+                mine = []
+                for _ in range(200):          # 最多等 10s
+                    await asyncio.sleep(0.05)
+                    items = (await ac.get("/api/confirm", headers=h)).json()
+                    mine = [a for a in items
+                            if a["session_id"] == "shortcut-disk-usage"]
+                    if mine:
+                        break
+                assert mine, "确认请求未出现在 /api/confirm 队列"
+                a = mine[0]
+                assert a["tool_name"] == "run_shortcut"
+                assert "磁盘占用" in a["summary"]          # 摘要可读，供按钮旁展示
+                r = await ac.post("/api/confirm", headers=h, json={
+                    "action_id": a["action_id"], "decision": "approve"})
+                assert r.json()["ok"]
+                resp = await task
+                return resp.json()
+
+        data = asyncio.run(scenario())
+        assert data["ok"] and "after-approve" in data["output"]
+        # 收尾后队列清空
+        assert not [a for a in c.get("/api/confirm", headers=h).json()
+                    if a["session_id"] == "shortcut-disk-usage"]
+
+    def test_status_counts_shortcuts(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        c.post("/api/shortcuts", headers=h, json=_data())
+        assert c.get("/api/status", headers=h).json()["shortcuts_active"] == 1
+
+    def test_record_unknown_mode(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        r = c.post("/api/shortcuts/record", headers=h, json={"mode": "telepathy"})
+        assert r.status_code == 400
+        assert c.get("/api/shortcuts/record/nope", headers=h).status_code == 404
+
+    def test_agent_tool_reports_missing(self, client):
+        from my_jarvis.tools.shortcuts import _run_shortcut_impl
+        out = asyncio.run(_run_shortcut_impl("nope"))
+        assert "不存在" in out
+
+    def test_agent_tool_runs(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        c.post("/api/shortcuts", headers=h, json=_data())
+        from my_jarvis.tools.shortcuts import _run_shortcut_impl
+        import my_jarvis.gateway.app as app_live
+        from my_jarvis.gateway.protocol import Entrance
+        from my_jarvis.tools.context import CURRENT_CTX, ToolContext
+
+        async def send(_m):
+            return None
+
+        ctx = ToolContext(entrance=Entrance.web, session_id="t",
+                          engine=app_live.engine, store=app_live.store,
+                          send=send, confirm_timeout_min=1)
+        token = CURRENT_CTX.set(ctx)
+        try:
+            out = asyncio.run(_run_shortcut_impl("disk-usage", '{"path": "zz"}'))
+        finally:
+            CURRENT_CTX.reset(token)
+        assert "zz" in out and "✔" in out
+
+    def test_agent_tool_rejects_bad_json(self, client):
+        from my_jarvis.tools.shortcuts import _run_shortcut_impl
+        out = asyncio.run(_run_shortcut_impl("whatever", "{not json"))
+        assert "不存在" in out or "解析失败" in out
+
+
+# ── 定时任务 ──
+
+class TestSchedule:
+    def test_add_shortcut_schedule(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        c.post("/api/shortcuts", headers=h, json=_data())
+        r = c.post("/api/schedules", headers=h, json={
+            "cron": "0 8 * * *", "kind": "shortcut",
+            "payload": {"shortcut": "disk-usage"}, "name": "每日巡检"})
+        assert r.status_code == 200, r.text
+        item = [s for s in c.get("/api/schedules", headers=h).json()["items"]
+                if s["id"] == r.json()["id"]][0]
+        assert item["kind"] == "shortcut" and item["payload"]["shortcut"] == "disk-usage"
+
+    def test_add_rejects_unknown_shortcut(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        r = c.post("/api/schedules", headers=h, json={
+            "cron": "0 8 * * *", "kind": "shortcut", "payload": {"shortcut": "nope"}})
+        assert r.status_code == 400 and "快捷指令不存在" in r.text
+
+    def test_fire_executes_shortcut(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        c.post("/api/shortcuts", headers=h, json=_data(script_text="echo from-cron"))
+        sid = c.post("/api/schedules", headers=h, json={
+            "cron": "0 8 * * *", "kind": "shortcut",
+            "payload": {"shortcut": "disk-usage"}}).json()["id"]
+        status, summary = asyncio.run(app_mod.scheduler._execute(
+            "shortcut", {"shortcut": "disk-usage"}, "web", sid))
+        assert status == "ok" and "from-cron" in summary
+
+    def test_fire_missing_shortcut(self, client):
+        c, app_mod = client
+        status, summary = asyncio.run(app_mod.scheduler._execute(
+            "shortcut", {"shortcut": "gone"}, "web", "x"))
+        assert status == "failed" and "不存在" in summary
+
+
+# ── 工作流 shortcut 节点 ──
+
+class TestWorkflowNode:
+    def _nodes(self, risk="readonly"):
+        return [{"id": "start", "type": "start", "next": "s1"},
+                {"id": "s1", "type": "shortcut", "shortcut": "disk-usage",
+                 "params": {"path": "node-arg"}, "output": "res", "next": "end"},
+                {"id": "end", "type": "end"}]
+
+    def test_validation(self):
+        from my_jarvis.workflow.graph import validate_process
+        errs = validate_process({"description": "t", "nodes": [
+            {"id": "start", "type": "start", "next": "s1"},
+            {"id": "s1", "type": "shortcut", "next": "end"},
+            {"id": "end", "type": "end"}]})
+        assert any("shortcut 必填" in e for e in errs)
+        assert not validate_process({"description": "t", "nodes": self._nodes()})
+
+    def test_dry_run_skips_write(self, client, tmp_path, monkeypatch):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        c.post("/api/shortcuts", headers=h, json=_data(
+            script={"kind": "shell", "risk": "write"}))
+        c.post("/api/workflows", headers=h, json={
+            "id": "wf-sc", "description": "带快捷指令的流程", "nodes": self._nodes()})
+        rec = c.post("/api/workflows/wf-sc/run", headers=h,
+                     json={"mode": "dry", "params": {}}).json()
+        step = rec["steps"][0]
+        assert step["status"] == "skipped" and "演练跳过" in step["output"]
+
+    def test_full_run_executes_and_exports_output(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        c.post("/api/shortcuts", headers=h, json=_data(
+            script_text="echo got-{{params.path}}"))
+        c.post("/api/workflows", headers=h, json={
+            "id": "wf-sc", "description": "带快捷指令的流程", "nodes": self._nodes()})
+        # 新建的工作流是 candidate，full 运行前需转正
+        c.post("/api/scripts/wf-sc/status", headers=h, json={"status": "active"})
+        rec = c.post("/api/workflows/wf-sc/run", headers=h,
+                     json={"mode": "full", "params": {}}).json()
+        assert rec["status"] == "succeeded", rec
+        assert "got-node-arg" in rec["steps"][0]["output"]
+        # 节点输出进变量域，供后续节点引用
+        assert rec["steps"][0]["id"] == "s1"
+
+    def test_missing_shortcut_fails_node(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        c.post("/api/workflows", headers=h, json={
+            "id": "wf-sc", "description": "引用不存在的快捷指令", "nodes": self._nodes()})
+        c.post("/api/scripts/wf-sc/status", headers=h, json={"status": "active"})
+        rec = c.post("/api/workflows/wf-sc/run", headers=h,
+                     json={"mode": "full", "params": {}}).json()
+        assert rec["status"] == "failed", rec
+        assert "不存在或已禁用" in rec["steps"][0]["output"]
+
+
+# ── 录制会话的崩溃恢复（网关重启不丢录制）──
+
+def _sleeper(dir_arg: Path):
+    """伪录制进程：命令行含会话目录（_alive 的命令行校验就认这个）。"""
+    return subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(120)", str(dir_arg)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+class TestRecordingRecover:
+    def _setup(self, tmp_path, monkeypatch):
+        import my_jarvis.gateway.paths as paths
+        from my_jarvis.shortcuts import recording
+        monkeypatch.setattr(paths, "RECORDINGS_DIR", tmp_path)
+        recording._SESSIONS.clear()
+        return recording
+
+    def test_recover_reattaches_live_session(self, tmp_path, monkeypatch):
+        recording = self._setup(tmp_path, monkeypatch)
+        d = tmp_path / "aaaaaaaaaaaa"
+        d.mkdir()
+        (d / "recorded.py").write_text("page.goto('https://x')\n")
+        p = _sleeper(d)
+        (d / "session.json").write_text(json.dumps(
+            {"rid": "aaaaaaaaaaaa", "mode": "browser", "url": "https://x",
+             "started_at": time.time(), "pid": p.pid, "grouped": False}))
+        try:
+            out = asyncio.run(recording.recover())
+            assert len(out) == 1
+            assert out[0].state == "running" and out[0].pid == p.pid
+            # 列表轻量形态：不带脚本草稿正文
+            brief = recording.list_sessions()[0].brief(include_text=False)
+            assert brief["state"] == "running" and "script_text" not in brief
+        finally:
+            assert recording.discard("aaaaaaaaaaaa") is True
+            p.wait(timeout=10)
+            assert not d.exists()
+
+    def test_recover_collects_dead_session_and_scrubs(self, tmp_path, monkeypatch):
+        recording = self._setup(tmp_path, monkeypatch)
+        d = tmp_path / "bbbbbbbbbbbb"
+        d.mkdir()
+        (d / "recorded.py").write_text(
+            'page.get_by_label("密码").fill("hunter2")\npage.fill("#q", "hi")\n')
+        (d / "session.json").write_text(json.dumps(
+            {"rid": "bbbbbbbbbbbb", "mode": "browser", "url": "",
+             "started_at": time.time(), "pid": 4194304, "grouped": False}))
+        try:
+            out = asyncio.run(recording.recover())
+            assert len(out) == 1
+            assert out[0].state == "finished"
+            # 草稿照常过凭据清洗——重启路径不能绕开它
+            assert "hunter2" not in out[0].script_text
+            assert "{{params.secret1}}" in out[0].script_text
+            assert "recording not found" not in json.dumps(out[0].brief())
+        finally:
+            recording._SESSIONS.clear()
+
+    def test_recover_legacy_orphan_and_stop(self, tmp_path, monkeypatch):
+        """用户撞上的场景：无 session.json 的旧录制，靠 ps 扫描重挂并停止。"""
+        recording = self._setup(tmp_path, monkeypatch)
+        d = tmp_path / "cccccccccccc"
+        d.mkdir()
+        (d / "recorded.py").write_text(
+            "page.goto('https://example.com')\npage.get_by_label('密码').fill('pw123')\n")
+        p = _sleeper(d)
+        try:
+            out = asyncio.run(recording.recover())
+            assert len(out) == 1 and out[0].state == "running"
+            assert out[0].pid == p.pid           # 扫到的是顶层包装进程
+            rec = asyncio.run(recording.stop(out[0].rid))
+            assert rec.state == "finished"
+            assert p.poll() is not None          # 录制进程被终止
+            assert "https://example.com" in rec.script_text
+            assert "pw123" not in rec.script_text
+        finally:
+            recording._SESSIONS.clear()
+            if p.poll() is None:
+                p.kill()
+
+    def test_recover_removes_stale_empty_dir(self, tmp_path, monkeypatch):
+        recording = self._setup(tmp_path, monkeypatch)
+        d = tmp_path / "dddddddddddd"
+        d.mkdir()
+        try:
+            assert asyncio.run(recording.recover()) == []
+            assert not d.exists()                # 无产物无进程 → 清掉
+        finally:
+            recording._SESSIONS.clear()
+
+    def test_list_endpoint_hits_list_route_not_detail(self, client, monkeypatch):
+        """GET /api/shortcuts/record 必须命中列表路由；否则会被
+        /api/shortcuts/{sc_id} 抢先匹配成 404。"""
+        from my_jarvis.shortcuts import recording
+        rec = recording.Recording(rid="probe-rid", mode="browser",
+                                  root=Path("/nonexistent-probe"),
+                                  state="finished", script_text="x")
+        recording._SESSIONS["probe-rid"] = rec
+        try:
+            c, app_mod = client
+            r = c.get("/api/shortcuts/record", headers={"X-Jarvis-Token": app_mod.TOKEN})
+            assert r.status_code == 200, r.text
+            assert any(i["rid"] == "probe-rid" for i in r.json())
+        finally:
+            recording._SESSIONS.pop("probe-rid", None)
+
+
+    def test_strip_stop_click_from_recording(self):
+        """从网页端停止的录制，末尾必然带上点「停止录制」的那步——回放时
+        按钮不存在，脚本必然失败；生成器要剥掉收尾（含没点中的坐标重试）。"""
+        from my_jarvis.shortcuts.record_ui import events_to_jxa
+        base = [
+            {"t": "start"},
+            {"t": "activate", "app": "Safari"},
+            {"t": "click", "role": "AXButton", "name": "登录", "x": 10, "y": 20},
+            {"t": "end"},
+        ]
+        # 无收尾点击：原样保留
+        script, _ = events_to_jxa(list(base))
+        assert 'clickTarget("button:登录", 10, 20)' in script
+        # 尾部是停止按钮（可能连点两次）→ 剥
+        tailed = list(base[:-1]) + [
+            {"t": "click", "x": 30, "y": 40},                       # 没点中的第一下
+            {"t": "click", "role": "AXButton", "name": "停止录制", "x": 30, "y": 40},
+            {"t": "click", "role": "AXButton", "name": "停止录制", "x": 30, "y": 40},
+            {"t": "end"},
+        ]
+        script, _ = events_to_jxa(tailed)
+        assert "停止录制" not in script
+        assert "clickAt(30, 40)" not in script       # 坐标重试一并剥掉
+        assert 'clickTarget("button:登录", 10, 20)' in script  # 正常步骤保留
+        # 尾部坐标点击但前面不是停止按钮 → 不剥（宁少勿多）
+        no_stop = list(base[:-1]) + [
+            {"t": "click", "role": "AXButton", "name": "提交", "x": 9, "y": 9},
+            {"t": "click", "x": 50, "y": 60},
+            {"t": "end"},
+        ]
+        script, _ = events_to_jxa(no_stop)
+        assert "clickAt(50, 60)" in script
+
+    def test_special_keys_are_key_events_not_control_chars(self):
+        """退格/方向键等不得混进文本缓冲：macOS 把它们表示成控制字符/私用区
+        码，keystroke 收到会出错（用户录出过 typeText("\b\bhi ")）。"""
+        from my_jarvis.shortcuts.ui_recorder import _printable
+        assert _printable("\b\bhi ") == "hi "
+        assert _printable("a\uf700\uf701b") == "ab"     # 方向键（私用区）
+        assert _printable("你好\x7f") == "你好"            # DEL
+        # 生成侧：特殊键落成 pressKey，且映射表覆盖
+        from my_jarvis.shortcuts.record_ui import events_to_jxa
+        script, _ = events_to_jxa([
+            {"t": "start"},
+            {"t": "key", "key": "delete"},
+            {"t": "key", "key": "escape"},
+            {"t": "key", "key": "left"},
+            {"t": "end"},
+        ])
+        assert 'pressKey("delete")' in script and 'pressKey("escape")' in script
+        assert 'pressKey("left")' in script
+        assert "delete: 51" in script and "escape: 53" in script
+        assert "left: 123" in script

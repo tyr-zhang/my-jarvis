@@ -5,6 +5,7 @@
 A workflow is a directed graph of nodes executed by a small process engine. It is
 the only executable orchestration primitive in my-jarvis; skills teach *how*, a
 workflow decides *what runs, in what order, and where a human must approve*.
+A single script with a name is a [shortcut](shortcuts.md), not a workflow.
 
 ![Workflow canvas](images/workflow-canvas.png)
 
@@ -94,6 +95,36 @@ Every node needs a unique `id` (letter first; letters, digits, `_`, `-`).
 The engine loads `SKILL.md` and hands the agent *"follow this methodology, then
 do: <task>"*. Unknown or disabled skills fail the node.
 
+### `shortcut` — run a saved shortcut
+
+```yaml
+{id: check, type: shortcut, shortcut: disk-usage,
+ params: {path: "{{params.target}}"}, output: usage, next: gate}
+```
+
+Runs a [shortcut](shortcuts.md) by id. Parameter values may reference
+`{{params.x}}` and `{{steps.<id>.output}}`. Unknown or disabled shortcuts fail
+the node.
+
+Unlike `script`, this node is judged by the permission engine on the
+shortcut's own risk level, so it can still ask for confirmation mid-flow.
+
+### `connector` — call a connector tool
+
+```yaml
+{id: fetch, type: connector, connector: jira, tool: search_issues,
+ arguments: {jql: "assignee = currentUser()"}, output: issues, next: end}
+```
+
+Calls one tool of an online [connector](connectors.md) (an MCP server). The
+tool's text output becomes the node output. Argument values may reference
+`{{params.x}}` and `{{steps.<id>.output}}`.
+
+Each call is judged individually (classified `network`, `confirm` by default) and
+audited as `mcp:<connector>/<tool>` — a blanket approval of the flow does not
+cover an outbound side effect. If the connector is offline the node fails with
+the reason.
+
 ### `human` — approval gate
 
 ```yaml
@@ -173,11 +204,18 @@ Pitfalls:
 | `continue` | keep going; run ends as `completed_with_errors` |
 | `notify` | abort **and** push a failure summary to the entrance |
 
-**Dry-run** (演练) executes only `readonly` script nodes; `llm`, `skill`, `human`
-and write/destructive scripts are skipped and reported as skipped. Use it to
-validate wiring and read-only steps before enabling.
+**Dry-run** (演练) executes only `readonly` script and shortcut nodes; `llm`,
+`skill`, `connector`, `human` and write/destructive scripts are skipped and
+reported as skipped. Use it to validate wiring and read-only steps before
+enabling.
 
 Only `active` workflows can be executed for real.
+
+When a run hits a gate that needs your approval — a `human` node, or a
+`shortcut` / `connector` node judged `confirm` — the run dialog polls the
+confirmation queue and renders **approve / reject buttons inline** while the
+request waits. Approving continues the run; ignoring it lets the confirmation
+time out and the node fails.
 
 ## Running and history
 
@@ -201,7 +239,7 @@ Browsable via **Workflows → History**, or `GET /api/workflows/{id}/runs`.
 
 | Action | How |
 |--------|-----|
-| Add node | toolbar buttons (script / LLM / skill / human / exclusive / parallel / end) |
+| Add node | toolbar buttons (script / LLM / skill / shortcut / connector / human / exclusive / parallel / end) |
 | Move | drag the node |
 | Connect | drag from a node's right-side dot onto the target node |
 | Edit fields | select the node → property panel on the right |

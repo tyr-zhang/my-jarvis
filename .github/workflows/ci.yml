@@ -42,7 +42,8 @@ jobs:
         run: |
           fail=0
           for f in README.md docs/index.md docs/getting-started.md docs/architecture.md \
-                   docs/concepts.md docs/workflows.md docs/skills.md docs/configuration.md \
+                   docs/concepts.md docs/workflows.md docs/skills.md \
+                   docs/shortcuts.md docs/connectors.md docs/configuration.md \
                    docs/api.md; do
             zh="${f%.md}.zh-CN.md"
             [ -f "$zh" ] || { echo "::error file=$f::missing Chinese mirror $zh"; fail=1; }

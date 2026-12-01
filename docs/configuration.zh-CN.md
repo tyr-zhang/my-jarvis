@@ -135,6 +135,10 @@ rules:
   - match: {type: script, id: "cleanup_downloads"}
     policy: allow
     # expires: "2026-12-31"
+  - match: {type: shortcut, id: "disk-*"}                  # 快捷指令 id，支持通配
+    policy: allow
+  - match: {type: mcp, server: "jira", tool: "search_*"}   # 连接器工具
+    policy: allow
 
 contexts:
   entrances:
@@ -153,7 +157,18 @@ contexts:
 ```
 
 1. **分类**调用：`readonly`、`write`、`destructive`、`network` 或 `script`（已注册的脚本/工作流入口）。
-2. **规则**，按文件顺序。`match.type` 为 `command`（对命令文本做正则）、`path`（glob）或 `script`（精确 id）。`policy` 为 `allow`/`confirm`/`deny`。可选 `action` 为授权打标签便于审计；`expires` 让授权过期。
+2. **规则**，按文件顺序。`match.type` 可取：
+
+   | type | 匹配对象 | 形式 |
+   |------|---------|------|
+   | `command` | 命令文本 | 正则 |
+   | `path` | 文件路径 | glob |
+   | `script` | 工作流 id | 精确 |
+   | `shortcut` | 快捷指令 id | glob |
+   | `mcp` | 连接器工具 | `server` + `tool`，两侧支持通配，缺省一侧表示全部 |
+
+   `policy` 为 `allow`/`confirm`/`deny`。可选 `action` 为授权打标签便于审计；
+   `expires` 让授权过期。
 3. 无规则命中时用 **categories**。
 4. 分类缺失时用 **`default_policy`**。
 5. **上下文覆盖**：定时时间窗可在夜间强制 `confirm`（默认 `23:00–07:00`）。
@@ -168,6 +183,9 @@ contexts:
 - 例外放在宽规则**之前**——先命中先赢。
 - 破坏性保持 `confirm` + `always: true`。工作流需要无人值守的破坏性操作时，用 `human` 节点把关，而不是放松策略。
 - 临时授权用 `expires`。
+- **连接器工具伸到本机之外。** 它们归 `network` 类别，随包配置为 `confirm`——这是刻意
+  的默认值。要放宽就一个工具一个工具地加 `type: mcp` 规则；破坏性的（`delete_*`、
+  `drop_*`）建议直接 `deny`，这样一次手滑的批准也造不成损失。
 
 ## 环境变量
 
@@ -194,10 +212,15 @@ contexts:
 | `~/.my-jarvis/config/jarvis.yaml` | 用户 | 配置（无密钥） |
 | `~/.my-jarvis/config/permissions.yaml` | 用户 | 权限策略 |
 | `~/.my-jarvis/jarvis.db` | 用户 | 工作区、审计、定时、运行、候选 |
-| `~/.my-jarvis/skills/`、`workflows/` | 用户 | 定义文件 |
+| `~/.my-jarvis/skills/`、`workflows/`、`shortcuts/`、`connectors/` | 用户 | 定义文件 |
+| `~/.my-jarvis/recordings/` | 用户 | 录制草稿（6 小时后清理） |
 | `~/.my-jarvis/logs/` | 用户 | 轮转日志 |
 
 token 鉴权所有 HTTP 请求（`X-Jarvis-Token`）与 WebSocket 握手（`?token=`）。删除该文件并重启即可轮换。
+
+**密钥一律不落这些文件。** 模型 key 来自环境变量或钥匙串；连接器凭据存钥匙串的
+`connector/<id>/<NAME>`（服务名 `my-jarvis`），经 API 只写不读。但快捷指令脚本**是**
+磁盘上的明文——别把密码写进去，改成参数传入或交给连接器提供。
 
 ## CLI 辅助
 
@@ -206,12 +229,19 @@ jarvis status                 # 网关状态、token、模型路由
 jarvis token                  # 打印 API token
 jarvis config                 # 打印生效配置（路由、key 状态、心跳）
 jarvis install | uninstall    # launchd 常驻（macOS）
+
+jarvis shortcuts list [--category 系统]
+jarvis shortcuts run <id> [--params '{"k":"v"}'] [--dry]
+jarvis shortcuts record browser [--url URL] | record ui
+jarvis connectors list        # 在线状态 + 已发现的工具
+jarvis connectors test <id>   # 单独连一次并列出工具
 ```
 
 ## 重载
 
 | 改动 | 操作 |
 |------|------|
-| 技能、工作流、定时、权限 | 通过控制台保存即生效 |
+| 技能、工作流、快捷指令、定时、权限 | 通过控制台保存即生效 |
+| 连接器、连接器凭据 | 通过控制台保存——**会重连全部连接器**（stdio 子进程重启） |
 | `models`、`confirm` | 保存后 `POST /api/reload`（控制台会调用） |
 | `server.port`、`heartbeat` | 重启网关（`jarvis restart` / 停止再启动服务） |

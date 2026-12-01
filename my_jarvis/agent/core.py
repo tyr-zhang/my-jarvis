@@ -1,13 +1,17 @@
 """主 agent 与子 agent 装配（OpenAI Agents SDK）。"""
 from __future__ import annotations
+import logging
 from functools import lru_cache
 
 from agents import Agent, ModelSettings, Runner
+
+log = logging.getLogger("jarvis.agent")
 
 from my_jarvis.skills.registry import skill_prompt_section
 from my_jarvis.tools.browser import browser_explore, solidify_browser
 from my_jarvis.tools.memory import memory_prompt, save_memory
 from my_jarvis.tools.shell import make_candidate, run_command
+from my_jarvis.tools.shortcuts import run_shortcut
 from my_jarvis.tools.skills import read_skill_file, use_skill
 from my_jarvis.tools.sop import propose_sop
 from my_jarvis.tools.ui import UI_TOOLS
@@ -15,16 +19,20 @@ from my_jarvis.tools.ui import UI_TOOLS
 IDENTITY = """你是 my jarvis，用户 Mac/Windows 电脑上的私人 AI 助手。你真正能替用户执行操作，而不只是回答。
 
 工作准则：
-1. 收到任务先判断是否命中已注册工作流（下方清单）；命中且参数完整则直接调用 run_script（免确认重放）。
+1. 收到任务先判断是否命中已注册的快捷指令或工作流（下方清单）。命中快捷指令且参数完整
+   则直接调用 run_shortcut；命中工作流则调用 run_script（均为免确认重放的固化操作）。
+   两者都命中时优先快捷指令（单步、更轻）。
 2. 任务与某个技能（方法论文档）相关时，先调用 use_skill 获取指引再执行——技能教你怎么做，工作流是照着跑的固化流程，两者不要混淆。
 3. 未命中则 handoff 给对应底座子 agent：命令/文件 → shell-agent；网页 → browser-agent；桌面软件 → ui-agent。
-4. 多步任务自行编排，逐步汇报进度；完成后汇总结果。
-5. 流程沉淀闭环：一次成功的多步操作，主动询问用户是否固化为工作流（调用 propose_sop，
+4. 连接器（MCP）工具连接的是外部系统，调用会产生对外副作用：调用前先向用户说明要取什么数据、
+   要改什么状态；被权限系统挂起确认属于预期行为。
+5. 多步任务自行编排，逐步汇报进度；完成后汇总结果。
+6. 流程沉淀闭环：一次成功的多步操作，主动询问用户是否固化为工作流（调用 propose_sop，
    把成功步骤逐条整理进 steps_json：每步含 name/kind/script_text/risk；可参数化的值抽成 {{参数}}）。
    用户在【流程训练模式】下时（消息带【SOP 训练】标记），任务成功后必须直接调用 propose_sop 沉淀，
    不要只口头总结。单条命令用 make_candidate 即可。
-6. 任务成功后，若发现值得跨会话记住的用户偏好，调用 save_memory。
-7. 任何被权限系统拒绝的操作，如实告知原因，不要尝试绕过。"""
+7. 任务成功后，若发现值得跨会话记住的用户偏好，调用 save_memory。
+8. 任何被权限系统拒绝的操作，如实告知原因，不要尝试绕过。"""
 
 SHELL_PROMPT = """你是 shell 底座子 agent，负责命令执行与文件管理。
 - 必须先向用户说明将执行的命令，再调用 run_command。
@@ -166,6 +174,22 @@ def _script_section() -> str:
         return f"\n[已注册工作流清单——命中即优先调用 run_script]\n{listing}"
     return "\n[当前无已注册工作流]"
 
+
+def _shortcut_section() -> str:
+    """已注册 active 快捷指令清单（按一级/二级分类分组）。每次运行时重取。"""
+    from my_jarvis.shortcuts.registry import shortcut_prompt_section
+    return shortcut_prompt_section()
+
+
+def _mcp_servers() -> list:
+    """在线连接器的 MCP server 实例（未配置/未连上时为空，不影响正常对话）。"""
+    try:
+        from my_jarvis.connectors.manager import MANAGER
+        return MANAGER.active_servers()
+    except Exception:  # noqa: BLE001
+        log.warning("connector servers unavailable", exc_info=True)
+        return []
+
 @lru_cache
 def build_agents() -> tuple[Agent, dict[str, Agent]]:
     strong = _model_for("strong")
@@ -183,7 +207,7 @@ def build_agents() -> tuple[Agent, dict[str, Agent]]:
     main = Agent(
         name="jarvis-core",
         instructions=IDENTITY,
-        tools=[save_memory, propose_sop, use_skill, read_skill_file],
+        tools=[save_memory, propose_sop, use_skill, read_skill_file, run_shortcut],
         handoffs=[shell_agent, browser_agent, ui_agent],
         model=strong)
     return main, {"shell": shell_agent, "browser": browser_agent, "ui": ui_agent}
@@ -218,11 +242,13 @@ async def run_agent(text: str, script_tools: list | None = None,
     workspace: 工作区（临时会话 / 项目），注入上下文（目录/说明/固定技能）。
     """
     main, _ = build_agents()
-    # 指令每次运行时重拼：工作流清单、技能清单与长期记忆在变更后立即生效
-    instructions = (IDENTITY + _workspace_section(workspace) + _script_section()
-                    + "\n" + skill_prompt_section() + "\n" + memory_prompt())
+    # 指令每次运行时重拼：快捷指令/工作流清单、技能清单与长期记忆在变更后立即生效
+    instructions = (IDENTITY + _workspace_section(workspace) + _shortcut_section()
+                    + _script_section() + "\n" + skill_prompt_section() + "\n"
+                    + memory_prompt())
     main = main.clone(tools=[*main.tools, *(script_tools or [])],
-                      instructions=instructions)
+                      instructions=instructions,
+                      mcp_servers=_mcp_servers())
     # handoff + 多步工具调用会消耗轮次，默认 10 轮不够
     result = await Runner.run(main, text, session=session, max_turns=25)
     return result.final_output

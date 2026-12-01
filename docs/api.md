@@ -123,6 +123,65 @@ curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8787/api/skills/from-git \
 | POST | `/api/market/install` | `{name, source, force?}` |
 | POST | `/api/market/update` | `{name}` |
 
+## Shortcuts
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/api/shortcuts` | list; `?category=` / `?subcategory=` filter |
+| GET | `/api/shortcut-categories` | `{categories[], script_kinds[], tree[]}` for the category nav |
+| GET | `/api/shortcuts/{id}` | detail including `script_text` |
+| POST | `/api/shortcuts` | create `{id, name, description, category, subcategory, script:{kind,risk,timeout}, script_text, params, triggers, status}` |
+| PUT | `/api/shortcuts/{id}` | update (changing `script.kind` renames the script file) |
+| DELETE | `/api/shortcuts/{id}` | delete (user shortcuts only) |
+| POST | `/api/shortcuts/{id}/status` | `{status: "active"\|"disabled"}` |
+| POST | `/api/shortcuts/{id}/run` | `{params, dry}` → `{ok, output, exit_code, duration_ms}` |
+
+`run` takes the full permission path: a `write` shortcut suspends into the
+confirmation queue exactly as it would from chat — the request **blocks** until
+approved, rejected, or the confirmation times out. Clients surface this by
+polling `GET /api/confirm` (match on `session_id: "shortcut-<id>"`) and calling
+`POST /api/confirm`. `dry: true` executes only `readonly` shortcuts and cannot
+block.
+
+```bash
+curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8787/api/shortcuts/disk-usage/run \
+  -H 'content-type: application/json' -d '{"params":{"path":"/tmp"}}'
+```
+
+### Recording
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| POST | `/api/shortcuts/record` | `{mode: "browser"\|"ui", url?}` → `{rid, state, ...}` |
+| GET | `/api/shortcuts/record/{rid}` | poll → `state: running\|finished\|failed`, plus `script_text`, `params`, `warnings` |
+| POST | `/api/shortcuts/record/{rid}/stop` | stop and collect the draft (how `ui` mode ends) |
+| POST | `/api/shortcuts/record/{rid}/save` | same body as create → persists the draft |
+| DELETE | `/api/shortcuts/record/{rid}` | cancel and discard |
+
+`400` with an actionable message when the optional dependency is missing
+(`playwright`, `pyobjc`) or the platform is unsupported. Drafts are discarded
+after 6 hours. `warnings` carries the credential-scrub notice and any fragile
+coordinate steps.
+
+## Connectors
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/api/connectors` | list with `online`, discovered `tools`, `error` |
+| GET | `/api/connectors/{id}` | detail (same shape) |
+| POST | `/api/connectors` | create `{id, name, description, transport, stdio\|url+headers, credentials[], credential_target, tool_filter, timeout, status}` |
+| PUT | `/api/connectors/{id}` | update |
+| DELETE | `/api/connectors/{id}` | delete (also clears its keychain entries) |
+| POST | `/api/connectors/{id}/status` | `{status}` → `{online, error}` |
+| POST | `/api/connectors/{id}/test` | connect once → `{ok, tools[]}` or `{ok: false, error}` |
+| PUT | `/api/connectors/{id}/credentials` | `{name, value}` → keychain (write-only; the name must be declared) |
+| DELETE | `/api/connectors/{id}/credentials` | `{name}` → clear |
+
+Create, update, delete, status change and credential writes all **reconnect all
+connectors** and report the resulting `online` / `error` for the one you touched.
+Credential values are never returned: listings carry
+`credentials: [{name, has_value}]`.
+
 ## Workflows
 
 | Method | Path | Purpose |
@@ -193,6 +252,7 @@ so nothing un-reviewed runs unattended.
 | `llm` | `{"prompt": "..."}` |
 | `skill` | `{"skill": "weekly-report", "task": "..."}` |
 | `script` | `{"kind": "shell", "text": "...", "risk": "readonly"}` |
+| `shortcut` | `{"shortcut": "disk-usage", "params": {}}` |
 | `workflow` | `{"workflow": "daily-inspection", "params": {}}` |
 
 ```bash

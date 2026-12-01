@@ -1,12 +1,13 @@
-"""调度器：cron 定时任务（技能 / 脚本 / 工作流 / LLM 推理）+ 确认队列过期扫描。
+"""调度器：cron 定时任务（技能 / 脚本 / 快捷指令 / 工作流 / LLM 推理）+ 确认队列过期扫描。
 
 任务模型（schedules 表）：
-  id, name, cron, kind ∈ skill|script|workflow|llm, payload_json, push_entrance,
-  enabled, created_at, last_run_at, last_status
+  id, name, cron, kind ∈ skill|script|shortcut|workflow|llm, payload_json,
+  push_entrance, enabled, created_at, last_run_at, last_status
 
 payload：
   skill     {skill, task?}               按技能方法论执行（agent 预载 SKILL.md）
   script    {kind: shell|applescript|jxa, text, risk}
+  shortcut  {shortcut, params?}          执行一条快捷指令（走权限引擎）
   workflow  {workflow, params?}          直跑流程（入 runs 历史）
   llm       {prompt}                     agent 推理后推送结果
 
@@ -23,7 +24,7 @@ from apscheduler.triggers.cron import CronTrigger
 
 log = logging.getLogger("jarvis.scheduler")
 
-KINDS = ("skill", "script", "workflow", "llm")
+KINDS = ("skill", "script", "shortcut", "workflow", "llm")
 
 
 class JarvisScheduler:
@@ -87,7 +88,7 @@ class JarvisScheduler:
         self.router.store.conn.execute(
             "INSERT OR REPLACE INTO schedules (id, cron, target, push_entrance, enabled,"
             " created_at, kind, payload_json, name) VALUES (?,?,?,?,?,?,?,?,?)",
-            (sid, cron, f"{kind}:{payload.get('skill') or payload.get('workflow') or ''}",
+            (sid, cron, f"{kind}:{payload.get('skill') or payload.get('workflow') or payload.get('shortcut') or ''}",
              push_entrance or "web", 1, datetime.now().isoformat(), kind,
              json.dumps(payload, ensure_ascii=False), name or ""))
         self.router.store.conn.commit()
@@ -266,6 +267,26 @@ class JarvisScheduler:
                                     "allow", "schedule:script",
                                     exit_code=r.exit_code, duration_ms=r.duration_ms)
             return ("ok" if r.ok else "failed"), r.brief(limit=1200)
+
+        if kind == "shortcut":
+            from my_jarvis.shortcuts import get_shortcut, run_shortcut_def
+            from my_jarvis.tools.context import (CURRENT_CTX, PermissionDenied,
+                                                 ToolContext)
+            sc = get_shortcut(str(payload.get("shortcut") or ""))
+            if sc is None or not sc.is_active():
+                return "failed", f"快捷指令 {payload.get('shortcut')} 不存在或已禁用"
+            # 定时执行无人盯着：确认超时取 1 分钟，到点未批准即失败，不挂死任务
+            ctx = ToolContext(entrance=ent, session_id=f"cron-{schedule_id}",
+                              engine=self.router.engine, store=self.router.store,
+                              send=self.router.send, confirm_timeout_min=1)
+            token = CURRENT_CTX.set(ctx)
+            try:
+                res = await run_shortcut_def(sc, payload.get("params") or {})
+            except PermissionDenied as e:
+                return "failed", f"快捷指令《{sc.name}》被权限系统拒绝：{e}"
+            finally:
+                CURRENT_CTX.reset(token)
+            return ("ok" if res["ok"] else "failed"), res["output"][:1200]
 
         # llm
         prompt = str(payload.get("prompt") or "")

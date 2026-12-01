@@ -151,6 +151,10 @@ rules:
   - match: {type: script, id: "cleanup_downloads"}
     policy: allow
     # expires: "2026-12-31"
+  - match: {type: shortcut, id: "disk-*"}          # shortcut id, globbable
+    policy: allow
+  - match: {type: mcp, server: "jira", tool: "search_*"}   # connector tool
+    policy: allow
 
 contexts:
   entrances:
@@ -170,10 +174,18 @@ classify ─► rules (first match wins) ─► categories ─► default_policy
 
 1. **Classify** the call: `readonly`, `write`, `destructive`, `network` or
    `script` (a registered script/workflow entry point).
-2. **Rules**, in file order. `match.type` is `command` (regex on the command
-   text), `path` (glob) or `script` (exact id). `policy` is
-   `allow`/`confirm`/`deny`. Optional `action` labels the grant for auditing;
-   `expires` expires it.
+2. **Rules**, in file order. `match.type` is one of:
+
+   | type | matches on | form |
+   |------|-----------|------|
+   | `command` | command text | regex |
+   | `path` | file path | glob |
+   | `script` | workflow id | exact |
+   | `shortcut` | shortcut id | glob |
+   | `mcp` | connector tool | `server` + `tool`, both globbable, omitted side = all |
+
+   `policy` is `allow`/`confirm`/`deny`. Optional `action` labels the grant for
+   auditing; `expires` expires it.
 3. **Categories** apply when no rule matches.
 4. **`default_policy`** applies if the category is absent.
 5. **Context overrides**: a schedule time window can force `confirm` at night
@@ -194,6 +206,10 @@ kept.
   unattended destructive work, gate it with a `human` node in a workflow instead
   of weakening the policy.
 - `expires` is your friend for temporary grants.
+- **Connector tools reach outside your machine.** They are classified as
+  `network`, which ships as `confirm` — that is the intended default. Open up
+  one tool at a time with a `type: mcp` rule, and prefer `deny` on anything
+  destructive (`delete_*`, `drop_*`) so a careless approval can't do damage.
 
 ## Environment variables
 
@@ -222,11 +238,18 @@ the top bar.
 | `~/.my-jarvis/config/jarvis.yaml` | user | configuration (no secrets) |
 | `~/.my-jarvis/config/permissions.yaml` | user | permission policy |
 | `~/.my-jarvis/jarvis.db` | user | workspaces, audit, schedules, runs, candidates |
-| `~/.my-jarvis/skills/`, `workflows/` | user | definitions |
+| `~/.my-jarvis/skills/`, `workflows/`, `shortcuts/`, `connectors/` | user | definitions |
+| `~/.my-jarvis/recordings/` | user | recording drafts (cleared after 6h) |
 | `~/.my-jarvis/logs/` | user | rotating logs |
 
 The token authenticates every HTTP request (`X-Jarvis-Token`) and the WebSocket
 handshake (`?token=`). Rotate it by deleting the file and restarting.
+
+**Secrets never land in these files.** Model keys come from the environment or
+the keychain; connector credentials live in the keychain under
+`connector/<id>/<NAME>` (service `my-jarvis`) and are write-only through the API.
+Shortcut scripts, on the other hand, *are* plain text on disk — keep passwords
+out of them and pass them as parameters or let a connector supply them.
 
 ## CLI helpers
 
@@ -235,12 +258,19 @@ jarvis status                 # gateway health, token, model route
 jarvis token                  # print the API token
 jarvis config                 # print the effective config (routes, key status, heartbeat)
 jarvis install | uninstall    # launchd service (macOS)
+
+jarvis shortcuts list [--category 系统]
+jarvis shortcuts run <id> [--params '{"k":"v"}'] [--dry]
+jarvis shortcuts record browser [--url URL] | record ui
+jarvis connectors list        # online state + discovered tools
+jarvis connectors test <id>   # connect once and list tools
 ```
 
 ## Reloading
 
 | Change | Action |
 |--------|--------|
-| skills, workflows, schedules, permissions | saved through the console — effective immediately |
+| skills, workflows, shortcuts, schedules, permissions | saved through the console — effective immediately |
+| connectors, connector credentials | saved through the console — **reconnects all connectors** (stdio children restart) |
 | `models`, `confirm` | saved then `POST /api/reload` (console does this for you) |
 | `server.port`, `heartbeat` | restart the gateway (`jarvis restart` / stop-start the service) |

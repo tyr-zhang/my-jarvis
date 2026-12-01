@@ -9,6 +9,7 @@ categories:
   destructive:
     policy: confirm
     always: true
+  # 连接器（MCP）工具调用归入 network：默认统一需确认
   network:     { policy: confirm }
 
 rules:
@@ -20,6 +21,12 @@ rules:
   - match: { type: script, id: "cleanup_downloads" }
     policy: allow
     # expires: "2026-12-31"
+  # 快捷指令按 id 放行（支持通配）：
+  # - match: { type: shortcut, id: "disk-*" }
+  #   policy: allow
+  # 连接器工具按 server/tool 放行（两侧支持通配，缺省为 *）：
+  # - match: { type: mcp, server: "jira", tool: "search_*" }
+  #   policy: allow
 
 contexts:
   entrances:

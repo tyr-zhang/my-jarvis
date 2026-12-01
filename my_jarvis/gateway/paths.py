@@ -10,9 +10,13 @@ WORKSPACE_DIR = DATA_DIR / "workspace"
 SCRIPTS_DIR = DATA_DIR / "scripts"      # legacy（v1.1 SOP/单脚本）
 SKILLS_DIR = DATA_DIR / "skills"        # v2 技能
 WORKFLOWS_DIR = DATA_DIR / "workflows"  # v2 工作流
+SHORTCUTS_DIR = DATA_DIR / "shortcuts"  # v4 快捷指令（脚本本体 + manifest）
+CONNECTORS_DIR = DATA_DIR / "connectors"  # v4 连接器（MCP server 注册）
+RECORDINGS_DIR = DATA_DIR / "recordings"  # v4 录制草稿（未落盘的脚本）
 TOKEN_PATH = DATA_DIR / "token"
 
 def ensure_dirs() -> None:
     for p in (DATA_DIR, CONFIG_DIR, LOG_DIR, WORKSPACE_DIR,
-              SCRIPTS_DIR, SKILLS_DIR, WORKFLOWS_DIR):
+              SCRIPTS_DIR, SKILLS_DIR, WORKFLOWS_DIR,
+              SHORTCUTS_DIR, CONNECTORS_DIR, RECORDINGS_DIR):
         p.mkdir(parents=True, exist_ok=True)

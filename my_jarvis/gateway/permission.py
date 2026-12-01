@@ -1,5 +1,12 @@
 """权限引擎：rules > categories > default_policy；always:true 强制 confirm。
 
+规则 match 类型：
+  command  {pattern}            命令文本正则
+  path     {pattern}            路径 glob
+  script   {id}                 工作流 id（精确）
+  shortcut {id}                 快捷指令 id（支持 glob）
+  mcp      {server, tool}       连接器工具（两侧均支持 glob，缺省为 *）
+
 命令分类模式库按平台提供（PlatformAdapter 注入）。
 """
 from __future__ import annotations
@@ -115,6 +122,19 @@ class PermissionEngine:
             return fnmatch(str(Path(p).expanduser()), exp), f"path:{m.get('pattern')}"
         if t == "script":
             return tc.get("script_id") == m.get("id"), f"script:{m.get('id')}"
+        if t == "shortcut":
+            sid = tc.get("shortcut_id")
+            if not sid:
+                return False, ""
+            return fnmatch(sid, m.get("id", "")), f"shortcut:{m.get('id')}"
+        if t == "mcp":
+            # 连接器工具：server + tool 皆支持通配；缺省侧视为匹配全部
+            srv, tool = tc.get("mcp_server"), tc.get("mcp_tool")
+            if not srv:
+                return False, ""
+            srv_pat, tool_pat = m.get("server", "*"), m.get("tool", "*")
+            hit = fnmatch(srv, srv_pat) and fnmatch(tool or "", tool_pat)
+            return hit, f"mcp:{srv_pat}/{tool_pat}"
         return False, ""
 
     def _enforce_always(self, v: Decision, risk: RiskLevel) -> Decision:

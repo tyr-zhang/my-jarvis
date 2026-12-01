@@ -101,6 +101,59 @@ token 无效时握手直接关闭（代码 `4401`）。发送入站消息：
 | POST | `/api/market/install` | `{name, source, force?}` |
 | POST | `/api/market/update` | `{name}` |
 
+## 快捷指令
+
+| 方法 | 路径 | 用途 |
+|------|------|------|
+| GET | `/api/shortcuts` | 列表；支持 `?category=` / `?subcategory=` 过滤 |
+| GET | `/api/shortcut-categories` | `{categories[], script_kinds[], tree[]}`，供分类导航 |
+| GET | `/api/shortcuts/{id}` | 详情（含 `script_text`） |
+| POST | `/api/shortcuts` | 新建 `{id, name, description, category, subcategory, script:{kind,risk,timeout}, script_text, params, triggers, status}` |
+| PUT | `/api/shortcuts/{id}` | 更新（改 `script.kind` 会换脚本文件名） |
+| DELETE | `/api/shortcuts/{id}` | 删除（仅用户目录） |
+| POST | `/api/shortcuts/{id}/status` | `{status: "active"\|"disabled"}` |
+| POST | `/api/shortcuts/{id}/run` | `{params, dry}` → `{ok, output, exit_code, duration_ms}` |
+
+`run` 走完整权限路径：`write` 级指令会像在对话里一样挂进确认队列——请求会
+**阻塞**到批准 / 拒绝 / 确认超时。客户端的展示方式是轮询 `GET /api/confirm`
+（按 `session_id: "shortcut-<id>"` 匹配）并调 `POST /api/confirm`。
+`dry: true` 只执行 `readonly` 的指令，不会阻塞。
+
+```bash
+curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8787/api/shortcuts/disk-usage/run \
+  -H 'content-type: application/json' -d '{"params":{"path":"/tmp"}}'
+```
+
+### 录制
+
+| 方法 | 路径 | 用途 |
+|------|------|------|
+| POST | `/api/shortcuts/record` | `{mode: "browser"\|"ui", url?}` → `{rid, state, ...}` |
+| GET | `/api/shortcuts/record/{rid}` | 轮询 → `state: running\|finished\|failed`，含 `script_text`、`params`、`warnings` |
+| POST | `/api/shortcuts/record/{rid}/stop` | 停止并采集草稿（`ui` 模式靠它结束） |
+| POST | `/api/shortcuts/record/{rid}/save` | 请求体同新建 → 把草稿落盘 |
+| DELETE | `/api/shortcuts/record/{rid}` | 取消并丢弃 |
+
+缺可选依赖（`playwright`、`pyobjc`）或平台不支持时返回 `400`，消息里带明确指引。
+草稿 6 小时后清理。`warnings` 里带凭据清洗提示与坐标脆弱步骤的告警。
+
+## 连接器
+
+| 方法 | 路径 | 用途 |
+|------|------|------|
+| GET | `/api/connectors` | 列表，含 `online`、已发现的 `tools`、`error` |
+| GET | `/api/connectors/{id}` | 详情（结构同上） |
+| POST | `/api/connectors` | 新建 `{id, name, description, transport, stdio\|url+headers, credentials[], credential_target, tool_filter, timeout, status}` |
+| PUT | `/api/connectors/{id}` | 更新 |
+| DELETE | `/api/connectors/{id}` | 删除（同时清掉它的钥匙串条目） |
+| POST | `/api/connectors/{id}/status` | `{status}` → `{online, error}` |
+| POST | `/api/connectors/{id}/test` | 单独连一次 → `{ok, tools[]}` 或 `{ok: false, error}` |
+| PUT | `/api/connectors/{id}/credentials` | `{name, value}` → 写钥匙串（只写；名字必须已声明） |
+| DELETE | `/api/connectors/{id}/credentials` | `{name}` → 清除 |
+
+新建、更新、删除、改状态、写凭据都会**重连全部连接器**，并返回你刚操作那个的
+`online` / `error`。凭据值一律不返回：列表里只有 `credentials: [{name, has_value}]`。
+
 ## 工作流
 
 | 方法 | 路径 | 用途 |
@@ -170,6 +223,7 @@ token 无效时握手直接关闭（代码 `4401`）。发送入站消息：
 | `llm` | `{"prompt": "..."}` |
 | `skill` | `{"skill": "weekly-report", "task": "..."}` |
 | `script` | `{"kind": "shell", "text": "...", "risk": "readonly"}` |
+| `shortcut` | `{"shortcut": "disk-usage", "params": {}}` |
 | `workflow` | `{"workflow": "daily-inspection", "params": {}}` |
 
 受保护的 `wf:<id>` 条目由工作流 `on.schedule` 镜像而来，不能在此启停或删除。

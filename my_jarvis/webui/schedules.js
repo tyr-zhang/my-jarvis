@@ -1,16 +1,17 @@
-/* schedules.js — 定时任务：技能 / 脚本 / 工作流 / LLM 推理 */
+/* schedules.js — 定时任务：技能 / 脚本 / 快捷指令 / 工作流 / LLM 推理 */
 "use strict";
 
 register("schedules",{title:"定时任务",render:async function(el){
   el.innerHTML=
    '<div class="page-head"><h1>定时任务</h1>'+
-   '<div class="sub">按 cron 定时执行：技能（按方法论跑）、脚本、工作流、LLM 推理；结果推送到指定入口，执行状态回写列表。</div></div>'+
+   '<div class="sub">按 cron 定时执行：技能（按方法论跑）、脚本、快捷指令、工作流、LLM 推理；结果推送到指定入口，执行状态回写列表。</div></div>'+
    '<div class="panel"><h3>新建任务</h3><div id="sc-form"></div>'+
    '<div style="margin-top:12px"><button class="btn primary" id="sc-add">添加任务</button></div></div>'+
    '<div id="sc-list"></div>';
 
   var skills=await api("GET","/api/skills").catch(function(){return[]});
   var flows=await api("GET","/api/workflows").catch(function(){return[]});
+  var shortcuts=await api("GET","/api/shortcuts").catch(function(){return[]});
   var form=el.querySelector("#sc-form");
   form.innerHTML=
    '<div class="form-row">'+
@@ -18,6 +19,7 @@ register("schedules",{title:"定时任务",render:async function(el){
    '<div><label>cron</label><input type=text id=sc-cron value="0 8 * * *"></div>'+
    '<div><label>类型</label><select id=sc-kind>'+
    '<option value="llm">LLM 推理</option><option value="skill">技能</option>'+
+   '<option value="shortcut">快捷指令</option>'+
    '<option value="workflow">工作流</option><option value="script">脚本</option></select></div>'+
    '<div><label>推送入口</label><select id=sc-entrance><option>web</option><option>cli</option><option>wecom</option></select></div>'+
    '</div><div id="sc-payload" style="margin-top:6px"></div>';
@@ -33,6 +35,14 @@ register("schedules",{title:"定时任务",render:async function(el){
           return "<option value='"+esc(s.name)+"'>"+esc(s.name)+" · "+esc(String(s.description).slice(0,30))+"</option>"
         }).join("")+"</select>"+
         "<label>任务内容（可选，默认按方法论执行）</label><input type=text id=sc-p-task>";
+    }else if(k==="shortcut"){
+      payloadBox.innerHTML="<label>快捷指令</label><select id=sc-p-sc>"+
+        shortcuts.filter(function(s){return s.status==="active"}).map(function(s){
+          return "<option value='"+esc(s.id)+"'>"+esc(s.name)+" · "+esc(s.category)+
+            (s.subcategory?"/"+esc(s.subcategory):"")+" · "+esc(s.risk)+"</option>"
+        }).join("")+"</select>"+
+        "<label>参数（JSON，可选）</label><input type=text id=sc-p-scparams placeholder='{}'>"+
+        "<div class=meta>定时执行无人值守：需确认的快捷指令 1 分钟内未批准即记失败。</div>";
     }else if(k==="workflow"){
       payloadBox.innerHTML="<label>工作流</label><select id=sc-p-wf>"+
         flows.filter(function(w){return w.status==="active"}).map(function(w){
@@ -56,6 +66,8 @@ register("schedules",{title:"定时任务",render:async function(el){
       if(kind==="llm")payload={prompt:form.querySelector("#sc-p-prompt").value.trim()};
       else if(kind==="skill")payload={skill:form.querySelector("#sc-p-skill").value,
         task:form.querySelector("#sc-p-task").value.trim()};
+      else if(kind==="shortcut")payload={shortcut:form.querySelector("#sc-p-sc").value,
+        params:JSON.parse(form.querySelector("#sc-p-scparams").value||"{}")};
       else if(kind==="workflow")payload={workflow:form.querySelector("#sc-p-wf").value,
         params:JSON.parse(form.querySelector("#sc-p-params").value||"{}")};
       else payload={kind:form.querySelector("#sc-p-kind").value,
@@ -70,7 +82,7 @@ register("schedules",{title:"定时任务",render:async function(el){
     }catch(e){toast(e.message,true)}
   };
 
-  var KIND_LABEL={llm:"LLM 推理",skill:"技能",workflow:"工作流",script:"脚本"};
+  var KIND_LABEL={llm:"LLM 推理",skill:"技能",shortcut:"快捷指令",workflow:"工作流",script:"脚本"};
   async function load(){
     var d=await api("GET","/api/schedules");
     el.querySelector("#sc-list").innerHTML=d.items.length?
@@ -78,7 +90,7 @@ register("schedules",{title:"定时任务",render:async function(el){
      d.items.map(function(s){
        var p=s.payload||{};
        var target=s.kind==="skill"?p.skill:(s.kind==="workflow"?p.workflow:
-         (s.kind==="script"?p.kind:"LLM"));
+         (s.kind==="shortcut"?p.shortcut:(s.kind==="script"?p.kind:"LLM")));
        var last=s.last_run_at?("<span class='badge "+(s.last_status==="ok"?"active":"destructive")+"'>"+
          esc(s.last_status||"")+"</span> "+fmtTime(s.last_run_at).slice(5,16)):"—";
        return "<tr><td>"+esc(s.name||s.id)+"<div class=meta>"+esc(s.id)+"</div></td>"+

@@ -6,6 +6,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 
@@ -175,7 +176,8 @@ async def _cmd_status() -> None:
 def main() -> None:
     # 自由文本与子命令在 argparse 中互斥冲突：按首个非选项参数分派到对应解析器
     SUBCOMMANDS = {"status", "token", "config", "install", "uninstall",
-                   "scripts", "skills", "workflows", "runs", "market", "workspaces",
+                   "scripts", "skills", "workflows", "shortcuts", "connectors",
+                   "runs", "market", "workspaces",
                    "candidates", "confirm", "schedule"}
     argv = sys.argv[1:]
     first = next((a for a in argv if not a.startswith("-")), None)
@@ -224,6 +226,26 @@ def main() -> None:
     sub_wf = wfp.add_subparsers(dest="action")
     sub_wf.add_parser("list", help="工作流列表")
 
+    # shortcuts [list|run|record]
+    scp = sub.add_parser("shortcuts", help="快捷指令（单脚本可执行单元）")
+    sub_sc = scp.add_subparsers(dest="action")
+    scl = sub_sc.add_parser("list", help="快捷指令列表")
+    scl.add_argument("--category", default="", help="按一级分类过滤")
+    scr = sub_sc.add_parser("run", help="执行一条快捷指令")
+    scr.add_argument("shortcut_id")
+    scr.add_argument("--params", default="{}", help="参数 JSON")
+    scr.add_argument("--dry", action="store_true", help="演练（只跑 readonly）")
+    scrc = sub_sc.add_parser("record", help="录制人工操作为脚本")
+    scrc.add_argument("mode", choices=["browser", "ui"])
+    scrc.add_argument("--url", default="", help="browser 模式的起始网址")
+
+    # connectors [list|test]
+    cnp = sub.add_parser("connectors", help="连接器（MCP server 接入）")
+    sub_cn = cnp.add_subparsers(dest="action")
+    sub_cn.add_parser("list", help="连接器列表（含在线状态与工具）")
+    cnt = sub_cn.add_parser("test", help="测试连接并列出工具")
+    cnt.add_argument("connector_id")
+
     # runs <workflow_id>
     rp = sub.add_parser("runs", help="工作流运行历史")
     rp.add_argument("workflow_id")
@@ -259,8 +281,8 @@ def main() -> None:
     sasub.add_parser("list", help="任务列表")
     saa = sasub.add_parser("add", help="添加任务")
     saa.add_argument("cron", help="cron 表达式，如 \"0 8 * * *\"")
-    saa.add_argument("kind", choices=["llm", "skill", "workflow", "script"])
-    saa.add_argument("target", help="llm:提示词 / skill:技能名 / workflow:流程id / script:命令")
+    saa.add_argument("kind", choices=["llm", "skill", "shortcut", "workflow", "script"])
+    saa.add_argument("target", help="llm:提示词 / skill:技能名 / shortcut:快捷指令id / workflow:流程id / script:命令")
     saa.add_argument("--name", default="", help="任务名")
     saa.add_argument("--entrance", default="web", help="推送入口（默认 web）")
     sar = sasub.add_parser("rm", help="删除任务")
@@ -310,6 +332,40 @@ def main() -> None:
             _print(await _api("GET", "/api/skills"))
         elif args.cmd == "workflows":
             _print(await _api("GET", "/api/workflows"))
+        elif args.cmd == "shortcuts":
+            if args.action == "run":
+                try:
+                    params = json.loads(args.params or "{}")
+                except json.JSONDecodeError as e:
+                    print(f"--params 不是合法 JSON: {e}")
+                    return
+                _print(await _api("POST", f"/api/shortcuts/{args.shortcut_id}/run",
+                                  {"params": params, "dry": args.dry}))
+            elif args.action == "record":
+                rec = await _api("POST", "/api/shortcuts/record",
+                                 {"mode": args.mode, "url": args.url})
+                rid = (rec or {}).get("rid")
+                if not rid:
+                    _print(rec)
+                    return
+                print(f"录制已开始（rid={rid}）。"
+                      + ("关掉浏览器窗口即结束。" if args.mode == "browser"
+                         else "操作完成后回到这里按回车停止。"))
+                if args.mode == "ui":
+                    input("按回车停止录制…")
+                    _print(await _api("POST", f"/api/shortcuts/record/{rid}/stop"))
+                else:
+                    print("结束后用管理台「快捷指令」页保存草稿，"
+                          f"或 GET /api/shortcuts/record/{rid} 查看。")
+            else:
+                q = (f"?category={quote(args.category)}"
+                     if getattr(args, "category", "") else "")
+                _print(await _api("GET", f"/api/shortcuts{q}"))
+        elif args.cmd == "connectors":
+            if args.action == "test":
+                _print(await _api("POST", f"/api/connectors/{args.connector_id}/test"))
+            else:
+                _print(await _api("GET", "/api/connectors"))
         elif args.cmd == "runs":
             _print(await _api("GET", f"/api/workflows/{args.workflow_id}/runs"))
         elif args.cmd == "market":
@@ -337,6 +393,7 @@ def main() -> None:
             if args.action == "add":
                 payload = {"llm": {"prompt": args.target},
                            "skill": {"skill": args.target},
+                           "shortcut": {"shortcut": args.target},
                            "workflow": {"workflow": args.target},
                            "script": {"kind": "shell", "text": args.target,
                                       "risk": "write"}}[args.kind]

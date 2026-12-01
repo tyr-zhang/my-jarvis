@@ -1,0 +1,393 @@
+"""录制会话管理：启动 / 轮询 / 停止 / 落盘为快捷指令。
+
+两种录制共用一套会话模型：
+  browser → playwright codegen 子进程，窗口关闭即自然结束
+  ui      → ui_recorder 子进程（macOS 事件 tap），由用户点「停止录制」结束
+
+会话表在内存里，但会话描述**落盘**（recordings/<rid>/session.json）：
+codegen / 事件监听子进程并不随网关死掉（浏览器窗口还开着），网关重启丢的只是
+会话表——不重挂的话「停止录制」会 404、子进程成孤儿、草稿取不回来。启动时
+recover() 凭 session.json 重挂：进程还活着 → 继续 running；已退出 → 采集草稿。
+没有 session.json 的旧目录按孤儿处理：扫进程表里命令行含该目录的进程。
+
+状态机：running → finished（有草稿）/ failed（有告警无草稿）；草稿经用户确认
+后才 create_shortcut 落盘。
+"""
+from __future__ import annotations
+import asyncio
+import json
+import logging
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+
+log = logging.getLogger("jarvis.shortcuts")
+
+MODES = ("browser", "ui")
+_MAX_AGE_S = 6 * 3600
+_SESSION_FILE = "session.json"
+# POSIX：录制子进程自成进程组，「停止」时整组终止——playwright 的 node 与浏览器
+# 窗口一起关掉（只杀 python 包装进程会留一个关不掉的浏览器）。
+_GROUP_KW = {"start_new_session": True} if hasattr(os, "setsid") else {}
+
+
+@dataclass
+class Recording:
+    rid: str
+    mode: str
+    root: Path
+    proc: "asyncio.subprocess.Process | None" = None
+    pid: int | None = None          # 重挂的会话没有 Process 对象，只剩 pid
+    grouped: bool = False           # 是否由本网关以独立进程组拉起（可整组终止）
+    url: str = ""
+    started_at: float = field(default_factory=time.time)
+    script_text: str = ""
+    params: dict = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+    state: str = "running"          # running | finished | failed
+    collected: bool = False
+
+    @property
+    def out_file(self) -> Path:
+        return self.root / ("recorded.py" if self.mode == "browser" else "events.jsonl")
+
+    def brief(self, include_text: bool = True) -> dict:
+        d = {"rid": self.rid, "mode": self.mode, "state": self.state,
+             "url": self.url, "started_at": self.started_at,
+             "elapsed_s": int(time.time() - self.started_at),
+             "params": self.params, "warnings": self.warnings,
+             "script_kind": "python" if self.mode == "browser" else "jxa"}
+        if include_text:
+            d["script_text"] = self.script_text
+        return d
+
+
+_SESSIONS: dict[str, Recording] = {}
+
+
+def list_sessions() -> list[Recording]:
+    return sorted(_SESSIONS.values(), key=lambda r: r.started_at)
+
+
+# ── 进程生死：自有 Process 对象看 returncode；重挂的只有 pid，走 ps 并要求
+#    命令行含会话目录（防 pid 被系统复用后张冠李戴）──
+
+def _proc_cmdline(pid: int) -> str:
+    try:
+        r = subprocess.run(["ps", "-p", str(pid), "-o", "command="],
+                           capture_output=True, text=True, timeout=5)
+        return (r.stdout or "").strip()
+    except Exception:  # noqa: BLE001  # 无 ps（Windows）/ 进程已不存在
+        return ""
+
+
+def _alive(rec: Recording) -> bool:
+    if rec.proc is not None:
+        return rec.proc.returncode is None
+    if not rec.pid:
+        return False
+    return str(rec.root) in _proc_cmdline(rec.pid)
+
+
+def _signal_group(rec: Recording, sig: int) -> None:
+    """终止信号：自有进程组整组杀；重挂的旧会话杀 pid + 直系子进程。"""
+    pid = rec.pid or (rec.proc.pid if rec.proc else None)
+    if not pid:
+        return
+    if rec.grouped and hasattr(os, "killpg"):
+        try:
+            os.killpg(pid, sig)          # 子进程自成组，组号 == 首进程 pid
+            return
+        except (ProcessLookupError, PermissionError):
+            return
+    try:
+        os.kill(pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+    if shutil.which("pkill"):
+        # 旧会话不在自己的组里：包装进程的直系子进程（playwright node 等）单独
+        # 带走，浏览器随 node 退出
+        flag = "-KILL" if sig == signal.SIGKILL else "-TERM"
+        try:
+            subprocess.run(["pkill", flag, "-P", str(pid)],
+                           capture_output=True, timeout=5)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def _wait_exit(rec: Recording, timeout: float) -> bool:
+    if rec.proc is not None:
+        try:
+            await asyncio.wait_for(rec.proc.wait(), timeout=timeout)
+            return True
+        except asyncio.TimeoutError:
+            return False
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not _alive(rec):
+            return True
+        await asyncio.sleep(0.15)
+    return not _alive(rec)
+
+
+async def _terminate_and_wait(rec: Recording) -> None:
+    if not _alive(rec):
+        return
+    _signal_group(rec, signal.SIGTERM)
+    if not await _wait_exit(rec, 5):
+        _signal_group(rec, signal.SIGKILL)
+        await _wait_exit(rec, 3)
+
+
+def _root_for(rid: str) -> Path:
+    import my_jarvis.gateway.paths as paths
+    p = paths.RECORDINGS_DIR / rid
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _save_meta(rec: Recording) -> None:
+    try:
+        (rec.root / _SESSION_FILE).write_text(json.dumps(
+            {"rid": rec.rid, "mode": rec.mode, "url": rec.url,
+             "started_at": rec.started_at, "pid": rec.pid,
+             "grouped": rec.grouped}, ensure_unicode=False))
+    except Exception:  # noqa: BLE001
+        log.warning("recording meta write failed: %s", rec.rid, exc_info=True)
+
+
+def sweep() -> None:
+    """清理已结束超过 6 小时的草稿。仍在录制的会话不动——进程活着就不算过期，
+    否则一杀了之会把已录内容（codegen 增量落盘）连目录一起删掉。"""
+    for rid, rec in list(_SESSIONS.items()):
+        if _alive(rec) or time.time() - rec.started_at <= _MAX_AGE_S:
+            continue
+        shutil.rmtree(rec.root, ignore_errors=True)
+        _SESSIONS.pop(rid, None)
+
+
+async def start(mode: str, url: str = "") -> Recording:
+    if mode not in MODES:
+        raise ValueError(f"mode 须为 {'/'.join(MODES)}")
+    sweep()
+    if mode == "browser":
+        from my_jarvis.shortcuts.record_browser import available
+        ok, hint = available()
+        if not ok:
+            raise RuntimeError(hint)
+    else:
+        from my_jarvis.platform import ADAPTER
+        from my_jarvis.shortcuts.record_ui import recorder_available
+        if not ADAPTER.is_mac:
+            raise RuntimeError("桌面 UI 录制目前仅支持 macOS")
+        ok, hint = recorder_available()
+        if not ok:
+            raise RuntimeError(hint)
+
+    rid = uuid.uuid4().hex[:12]
+    rec = Recording(rid=rid, mode=mode, root=_root_for(rid), url=url)
+    if mode == "browser":
+        from my_jarvis.shortcuts.record_browser import codegen_argv
+        argv = codegen_argv(rec.out_file, url)
+    else:
+        argv = [sys.executable, "-m", "my_jarvis.shortcuts.ui_recorder",
+                str(rec.out_file)]
+    log.info("recording start: %s mode=%s", rid, mode)
+    rec.proc = await asyncio.create_subprocess_exec(
+        *argv, stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE, **_GROUP_KW)
+    rec.pid = rec.proc.pid
+    rec.grouped = bool(_GROUP_KW)
+    _save_meta(rec)
+    _SESSIONS[rid] = rec
+    return rec
+
+
+def get(rid: str) -> Recording | None:
+    return _SESSIONS.get(rid)
+
+
+async def poll(rid: str) -> Recording | None:
+    """查询状态；录制进程已退出则采集草稿（只采一次）。"""
+    rec = _SESSIONS.get(rid)
+    if rec is None:
+        return None
+    if _alive(rec):
+        rec.state = "running"
+        return rec
+    if not rec.collected:
+        await _collect(rec)
+    return rec
+
+
+async def stop(rid: str) -> Recording | None:
+    """停止录制并采集草稿。整组终止（浏览器窗口一并关闭）。"""
+    rec = _SESSIONS.get(rid)
+    if rec is None:
+        return None
+    await _terminate_and_wait(rec)
+    if not rec.collected:
+        await _collect(rec)
+    return rec
+
+
+async def _collect(rec: Recording) -> None:
+    rec.collected = True
+    stderr = b""
+    if rec.proc is not None:
+        try:
+            stderr = (await rec.proc.stderr.read()) if rec.proc.stderr else b""
+        except Exception:  # noqa: BLE001
+            stderr = b""
+    if rec.mode == "browser":
+        from my_jarvis.shortcuts.record_browser import collect
+        rec.script_text, rec.params, rec.warnings = collect(rec.out_file)
+    else:
+        from my_jarvis.shortcuts.record_ui import events_to_jxa, read_events
+        rec.script_text, rec.warnings = events_to_jxa(read_events(rec.out_file))
+        rec.params = {}
+    if not rec.script_text:
+        rec.state = "failed"
+        err = stderr.decode(errors="replace").strip()[-600:]
+        if err:
+            rec.warnings.append(f"录制进程输出：{err}")
+    else:
+        rec.state = "finished"
+    log.info("recording %s → %s (%d warnings)", rec.rid, rec.state,
+             len(rec.warnings))
+
+
+def discard(rid: str) -> bool:
+    """丢弃：杀进程 + 删目录（草稿不要了，直接 SIGKILL，无需缓冲落盘）。"""
+    rec = _SESSIONS.pop(rid, None)
+    if rec is None:
+        return False
+    if _alive(rec):
+        _signal_group(rec, signal.SIGKILL)
+    shutil.rmtree(rec.root, ignore_errors=True)
+    return True
+
+
+def save_as_shortcut(rid: str, data: dict):
+    """草稿 → 快捷指令。data 为页面上编辑后的最终字段。"""
+    from my_jarvis.shortcuts.registry import create_shortcut
+    rec = _SESSIONS.get(rid)
+    if rec is None:
+        raise KeyError(rid)
+    if not (data.get("script_text") or rec.script_text):
+        raise ValueError("录制脚本为空，无法保存")
+    merged = {
+        **data,
+        "script_text": data.get("script_text") or rec.script_text,
+        "script": {"kind": "python" if rec.mode == "browser" else "jxa",
+                   "risk": (data.get("script") or {}).get("risk") or "write",
+                   "timeout": int((data.get("script") or {}).get("timeout") or 300)},
+        "params": {**rec.params, **(data.get("params") or {})},
+        "recorded_from": rec.mode,
+    }
+    sc = create_shortcut(merged)
+    discard(rid)
+    return sc
+
+
+# ── 崩溃恢复（网关启动时）──
+
+async def recover() -> list[Recording]:
+    """重挂磁盘上的录制会话：进程活着 → running；已退出 → 采集草稿。"""
+    import my_jarvis.gateway.paths as paths
+    base = paths.RECORDINGS_DIR
+    if not base.exists():
+        return []
+    out: list[Recording] = []
+    for d in sorted(p for p in base.iterdir() if p.is_dir()):
+        if d.name in _SESSIONS:
+            continue
+        try:
+            rec = _recover_dir(d)
+        except Exception:  # noqa: BLE001
+            log.warning("recording dir %s recover failed", d, exc_info=True)
+            continue
+        if rec is None:
+            continue
+        _SESSIONS[rec.rid] = rec
+        out.append(rec)
+        if _alive(rec):
+            rec.state = "running"
+            log.info("recording reattached: %s (%s)", rec.rid, rec.mode)
+        else:
+            await _collect(rec)
+            log.info("recording collected after restart: %s → %s",
+                     rec.rid, rec.state)
+    return out
+
+
+def _recover_dir(d: Path) -> "Recording | None":
+    meta_path = d / _SESSION_FILE
+    if meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text()) or {}
+        except Exception:  # noqa: BLE001
+            meta = {}
+        mode = meta.get("mode")
+        if mode not in MODES:
+            mode = _mode_from_files(d)
+        if mode is None:
+            shutil.rmtree(d, ignore_errors=True)
+            return None
+        return Recording(
+            rid=str(meta.get("rid") or d.name), mode=mode, root=d,
+            url=str(meta.get("url") or ""),
+            started_at=float(meta.get("started_at") or time.time()),
+            pid=(int(meta["pid"]) if meta.get("pid") else None),
+            grouped=bool(meta.get("grouped")))
+    # 旧版目录（无 session.json）：按孤儿扫进程表
+    mode = _mode_from_files(d)
+    pid = _find_orphan_pid(d)
+    if mode is None and pid is None:
+        shutil.rmtree(d, ignore_errors=True)   # 无产物无进程 → 陈旧空目录
+        return None
+    return Recording(rid=d.name, mode=mode or "browser", root=d, pid=pid)
+
+
+def _mode_from_files(d: Path) -> "str | None":
+    if (d / "recorded.py").exists():
+        return "browser"
+    if (d / "events.jsonl").exists():
+        return "ui"
+    return None
+
+
+def _find_orphan_pid(d: Path) -> "int | None":
+    """ps 扫描命令行含该目录的录制子进程，取子树最顶端（python 包装进程）。
+
+    codegen 的 node 子进程命令行同样含该目录（-o 参数），杀顶端即可连带退出。
+    """
+    try:
+        r = subprocess.run(["ps", "-eo", "pid=,ppid=,command="],
+                           capture_output=True, text=True, timeout=10)
+        lines = r.stdout.splitlines()
+    except Exception:  # noqa: BLE001
+        return None
+    target = str(d)
+    rows = []
+    for line in lines:
+        parts = line.strip().split(None, 2)
+        if len(parts) != 3 or target not in parts[2]:
+            continue
+        if "ps -eo" in parts[2] or "pkill" in parts[2]:
+            continue
+        try:
+            rows.append((int(parts[0]), int(parts[1])))
+        except ValueError:
+            continue
+    if not rows:
+        return None
+    pids = {p for p, _ in rows}
+    top = [p for p, pp in rows if pp not in pids]
+    return (top or [rows[0][0]])[0]

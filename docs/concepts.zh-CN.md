@@ -2,14 +2,19 @@
 
 [English](concepts.md) · **简体中文**
 
-四个对象解释了我的贾维斯（my-jarvis）的全部行为：
+六个对象解释了我的贾维斯（my-jarvis）的全部行为：
 
 | | 回答的问题 | 存放位置 |
 |---|---|---|
 | **工作区** | 我在哪里干活？ | SQLite（`workspaces`） |
 | **技能** | 这类事该怎么做？ | `~/.my-jarvis/skills/<name>/SKILL.md` |
+| **快捷指令** | 把这一件事做了（一个存好的脚本）。 | `~/.my-jarvis/shortcuts/<id>/` |
+| **连接器** | 接到哪个外部系统？ | `~/.my-jarvis/connectors/<id>.yaml` |
 | **工作流** | 跑什么、什么顺序、哪里要人确认？ | `~/.my-jarvis/workflows/<id>/manifest.yaml` |
 | **定时任务** | 什么时候跑？ | SQLite（`schedules`） |
+
+快捷指令与连接器是同一件事的两层：连接器是管道（凭据、登录态、传输方式），
+快捷指令是你起名并唤起的那个东西。快捷指令可以调连接器的工具，反之不行。
 
 ---
 
@@ -82,6 +87,49 @@ triggers:
 
 **技能市场**在此之上提供多源：`builtin`、`git`（浅克隆到 `~/.my-jarvis/market/<source>/`）、`local`（本地目录）。默认包含两个公共技能仓库。
 
+## 快捷指令
+
+你存下来并起了名字的一个脚本——那些小事：看一眼磁盘、往便签追一句、
+查一个需要登录的网站。
+
+```
+~/.my-jarvis/shortcuts/disk-usage/
+├── manifest.yaml     # 名字、一级/二级分类、参数、风险等级、状态
+└── script.sh         # shell | applescript | jxa | python | playwright
+```
+
+- **两级分类。** 一级固定六项（办公 / 文件 / 系统 / 网页 / 开发 / 其他），二级自由填写。
+- **带类型的参数。** 文本类插值 `{{params.x}}`；`python` 类经 `JARVIS_PARAMS`
+  以 JSON 收参，参数永不进源码。
+- **自带风险等级。** 清单里的 `risk` 就是权限引擎判定的风险，所以 `readonly`
+  直接跑，`destructive` 永远要确认。
+- **可录制。** 录一次浏览器操作（`playwright codegen`）或你在 macOS 上的点击与键入，
+  把生成的脚本存成快捷指令。浏览器录制期间输入的密码，在落盘前就被替换成参数占位符。
+
+唤起方式：对话（`run_shortcut`）、控制台、工作流的 `shortcut` 节点、
+或 `kind: shortcut` 的定时任务。
+
+参考：[快捷指令](shortcuts.zh-CN.md)。
+
+## 连接器
+
+在 my-jarvis 里注册的一个 MCP server——外部系统的接入点，也是它的凭据与登录态的家。
+my-jarvis 作为 MCP 客户端；可用的工具由对方 server 决定。
+
+```yaml
+# ~/.my-jarvis/connectors/local-docs.yaml
+transport: stdio              # stdio | sse | http
+stdio: { command: npx, args: [...] }
+credentials: [API_TOKEN]       # 只存名字；值在系统钥匙串里
+tool_filter: { allow: [], block: [] }
+```
+
+连上的工具会自动提供给 agent，但**每次调用都先过权限引擎**——按 `network` 类别判定，
+而随包配置把它设为 `confirm`，即凡是出本机的调用统一确认。信得过某个工具之后，
+用一条 `type: mcp` 规则单独放宽。每次调用都以 `mcp:<连接器>/<工具>` 记入审计。
+
+参考：[连接器](connectors.zh-CN.md)。
+
 ## 工作流
 
 工作流是流程定义：节点有向图 + 失败策略。
@@ -130,6 +178,7 @@ candidate ──启用──► active ──禁用──► disabled
 | `llm` | `{prompt}` | agent 推理，结果推送到选定入口 |
 | `skill` | `{skill, task?}` | 载入技能方法论后由 agent 执行 |
 | `script` | `{kind, text, risk}` | 直接子进程，审计记为 `schedule:script` |
+| `shortcut` | `{shortcut, params?}` | 过权限引擎执行快捷指令（确认窗口 1 分钟——定时任务没人盯着） |
 | `workflow` | `{workflow, params?}` | 流程图执行，记录 `trigger=schedule:<id>` |
 
 每条记录保存 `last_run_at` / `last_status`，支持「立即执行」，结果推送到 `web`（控制台）、`cli` 或 `wecom`。

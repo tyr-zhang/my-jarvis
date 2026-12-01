@@ -67,5 +67,6 @@ async def _propose_sop_impl(description: str, steps_json: str, params_json: str 
             "等待用户在 Web 管理台审核试跑后转正。")
 
 
-# function_tool 包装（agent 调用面）；实现体 _propose_sop_impl 供测试直调
-propose_sop = function_tool(_propose_sop_impl)
+# function_tool 包装（agent 调用面）；实现体 _propose_sop_impl 供测试直调。
+# name_override 对齐提示词里的 propose_sop（否则暴露给模型的是实现体名）。
+propose_sop = function_tool(_propose_sop_impl, name_override="propose_sop")

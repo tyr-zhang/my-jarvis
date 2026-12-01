@@ -86,6 +86,33 @@ nodes: [...]
 
 引擎加载 `SKILL.md`，把"按此方法论执行，任务是：<task>"交给 agent。技能不存在或未启用则节点失败。
 
+### `shortcut` — 执行一条快捷指令
+
+```yaml
+{id: check, type: shortcut, shortcut: disk-usage,
+ params: {path: "{{params.target}}"}, output: usage, next: gate}
+```
+
+按 id 执行一条[快捷指令](shortcuts.zh-CN.md)。参数值可引用 `{{params.x}}` 与
+`{{steps.<id>.output}}`。指令不存在或已禁用时该节点失败。
+
+与 `script` 不同，本节点按快捷指令**自身的风险等级**过权限引擎，因此流程中途仍可能
+弹确认。
+
+### `connector` — 调连接器工具
+
+```yaml
+{id: fetch, type: connector, connector: jira, tool: search_issues,
+ arguments: {jql: "assignee = currentUser()"}, output: issues, next: end}
+```
+
+调用一个在线[连接器](connectors.zh-CN.md)（MCP server）的某个工具。工具的文本输出
+成为该节点的输出。参数值可引用 `{{params.x}}` 与 `{{steps.<id>.output}}`。
+
+每次调用都单独判定（归 `network` 类别，默认 `confirm`），并以
+`mcp:<连接器>/<工具>` 记入审计——对整条流程的一次性批准不覆盖对外副作用。
+连接器离线时该节点带原因失败。
+
 ### `human` — 人工确认关卡
 
 ```yaml
@@ -151,9 +178,13 @@ nodes: [...]
 | `continue` | 继续执行；运行状态记为 `completed_with_errors` |
 | `notify` | 中止，并把失败摘要推送到入口 |
 
-**演练**只执行 `readonly` 脚本节点；`llm`、`skill`、`human` 与写入/破坏性脚本跳过并标记为 skipped。启用前用它验证连线与只读步骤。
+**演练**只执行 `readonly` 的脚本与快捷指令节点；`llm`、`skill`、`connector`、`human` 与写入/破坏性脚本跳过并标记为 skipped。启用前用它验证连线与只读步骤。
 
 只有 `active` 的工作流才能真实执行。
+
+运行中命中需要批准的闸门——`human` 节点，或被判为 `confirm` 的 `shortcut` /
+`connector` 节点——时，运行面板会就地轮询确认队列，把**批准 / 拒绝按钮**直接
+渲染在输出区。批准则继续跑；置之不理则确认超时、该节点失败。
 
 ## 运行与历史
 
@@ -176,7 +207,7 @@ nodes: [...]
 
 | 操作 | 方式 |
 |------|------|
-| 加节点 | 工具栏按钮（脚本 / LLM / 技能 / 人工 / 排他 / 并行 / 结束） |
+| 加节点 | 工具栏按钮（脚本 / LLM / 技能 / 快捷指令 / 连接器 / 人工 / 排他 / 并行 / 结束） |
 | 移动 | 拖拽节点 |
 | 连线 | 从节点右侧圆点拖到目标节点 |
 | 改字段 | 选中节点 → 右侧属性面板 |

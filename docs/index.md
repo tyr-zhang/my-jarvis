@@ -6,9 +6,11 @@
 |----------|----------------|
 | [Getting started](getting-started.md) | Install, first run, first conversation, first workflow, troubleshooting |
 | [Architecture](architecture.md) | Layers, data flow, trust boundaries, execution pipeline |
-| [Concepts](concepts.md) | Workspaces, skills, workflows, schedules, candidates |
+| [Concepts](concepts.md) | Workspaces, skills, shortcuts, connectors, workflows, schedules, candidates |
 | [Workflows](workflows.md) | Node reference, variables, conditions, failure policies, examples |
 | [Skills](skills.md) | `SKILL.md` format, bundles, git installs, marketplace, file editing |
+| [Shortcuts](shortcuts.md) | Saved scripts, two-level categories, parameters, recording browser and desktop operations |
+| [Connectors](connectors.md) | MCP servers, transports, credentials in the keychain, per-tool permissions |
 | [Configuration](configuration.md) | `jarvis.yaml`, `permissions.yaml`, environment variables, keyring |
 | [HTTP API](api.md) | Every REST endpoint and the WebSocket protocol |
 | [Security model](../SECURITY.md) | Threat model, guarantees, reporting |

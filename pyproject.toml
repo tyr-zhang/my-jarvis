@@ -19,7 +19,7 @@ classifiers = [
     "Topic :: System :: Systems Administration",
 ]
 dependencies = [
-    "openai-agents>=0.2",
+    "openai-agents>=0.24",
     "fastapi>=0.115",
     "uvicorn>=0.32",
     "apscheduler>=3.10",
@@ -44,6 +44,14 @@ jarvis = "my_jarvis.entrances.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+# 录制人工操作为快捷指令：浏览器录制需 playwright（另需 `playwright install chromium`），
+# 桌面录制需 pyobjc（仅 macOS，另需系统「辅助功能」与「输入监控」授权）
+record = [
+    "playwright>=1.47",
+    "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
+    "pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'",
+    "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",
+]
 
 [build-system]
 requires = ["hatchling"]

@@ -225,3 +225,29 @@ td .mono{font-family:var(--mono,monospace);font-size:11.5px}
 .fe-param{display:grid;grid-template-columns:1fr 90px 1fr 32px;gap:6px;margin:6px 0;align-items:center}
 .fe-err{margin:0 0 10px;padding:8px 12px;border:1px solid var(--bad);border-radius:5px;
   color:var(--bad);background:color-mix(in srgb, var(--bad) 8%, transparent);font-size:12.5px}
+
+/* ── 快捷指令 / 连接器 ── */
+.sc-layout{display:grid;grid-template-columns:230px 1fr;gap:14px;align-items:start}
+@media(max-width:900px){.sc-layout{grid-template-columns:1fr}}
+.sc-side{border:1px solid var(--line);background:var(--panel);border-radius:var(--radius);
+  padding:8px;position:sticky;top:14px}
+.sc-cat{padding:7px 10px;border-radius:5px;cursor:pointer;font-size:13px;color:var(--text);
+  border:1px solid transparent}
+.sc-cat:hover{background:var(--panel2)}
+.sc-cat.on{border-color:var(--accent-dim);color:var(--accent);
+  background:color-mix(in srgb, var(--accent) 8%, transparent)}
+.sc-sub{padding:5px 10px 5px 26px;font-size:12px;color:var(--dim);cursor:pointer;
+  border-radius:5px;border:1px solid transparent}
+.sc-sub:hover{color:var(--text);background:var(--panel2)}
+.sc-sub.on{color:var(--accent);border-color:var(--accent-dim)}
+.sc-cnt{float:right;color:var(--dim);font-size:11px}
+.out{white-space:pre-wrap;word-break:break-word;font:11.5px var(--mono,ui-monospace,monospace);
+  background:var(--input);border:1px solid var(--line);padding:10px;border-radius:5px;
+  max-height:340px;overflow:auto;margin-top:8px}
+.warn-box{margin:10px 0;padding:9px 12px;border:1px solid var(--warn);border-radius:5px;
+  color:var(--warn);background:color-mix(in srgb, var(--warn) 8%, transparent);font-size:12.5px;
+  line-height:1.8}
+input.bad,textarea.bad,select.bad{border-color:var(--bad)}
+.tool-chip{display:inline-block;font:10.5px var(--mono,ui-monospace,monospace);
+  padding:2px 8px;margin:2px 4px 2px 0;border:1px solid var(--line2);border-radius:3px;
+  color:var(--dim)}

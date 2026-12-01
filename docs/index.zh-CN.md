@@ -6,9 +6,11 @@
 |------|------|
 | [快速上手](getting-started.zh-CN.md) | 安装、首次运行、第一次对话、第一个工作流、常见问题 |
 | [架构](architecture.zh-CN.md) | 分层、数据流、信任边界、执行链路 |
-| [核心概念](concepts.zh-CN.md) | 工作区、技能、工作流、定时任务、候选 |
+| [核心概念](concepts.zh-CN.md) | 工作区、技能、快捷指令、连接器、工作流、定时任务、候选 |
 | [工作流](workflows.zh-CN.md) | 节点参考、变量、条件、失败策略、示例 |
 | [技能](skills.zh-CN.md) | `SKILL.md` 格式、技能包、Git 安装、市场、文件编辑 |
+| [快捷指令](shortcuts.zh-CN.md) | 存好的脚本、两级分类、参数、录制网页与桌面操作 |
+| [连接器](connectors.zh-CN.md) | MCP server、传输方式、钥匙串凭据、按工具的权限 |
 | [配置](configuration.zh-CN.md) | `jarvis.yaml`、`permissions.yaml`、环境变量、钥匙串 |
 | [HTTP API](api.zh-CN.md) | 全部 REST 端点与 WebSocket 协议 |
 | [安全模型](../SECURITY.md) | 威胁模型、安全保证、漏洞上报（英文） |

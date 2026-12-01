@@ -80,7 +80,23 @@ async def _lifespan(app: FastAPI):
             log.info("heartbeat registered: cron=%r", hb["cron"])
         except Exception as e:  # noqa: BLE001
             log.warning("heartbeat cron invalid: %s", e)
+    # 录制会话重挂：网关重启不丢正在进行的录制（进程还活着就接回，否则采集草稿）
+    from my_jarvis.shortcuts import recording as _recording
+    try:
+        await _recording.recover()
+    except Exception:  # noqa: BLE001
+        log.warning("recording recover failed", exc_info=True)
+    # 连接器：拉起 active 连接器的 MCP server（失败的记错误，不阻塞启动）
+    from my_jarvis.connectors.manager import MANAGER
+    try:
+        await MANAGER.start()
+    except Exception:  # noqa: BLE001
+        log.warning("connector startup failed", exc_info=True)
     yield
+    try:
+        await MANAGER.stop()
+    except Exception:  # noqa: BLE001
+        pass
     try:
         scheduler.stop()
     except Exception:  # noqa: BLE001
@@ -773,6 +789,332 @@ def _new_flow_id(description: str) -> str:
 
 
 
+# ── 快捷指令（单脚本可执行单元，按一级/二级分类归档）──
+
+def _sc_brief(s) -> dict:
+    return {"id": s.id, "name": s.name, "description": s.description,
+            "category": s.category, "subcategory": s.subcategory,
+            "script_kind": s.script_kind, "risk": s.risk, "timeout": s.timeout,
+            "params": s.params, "triggers": s.triggers, "status": s.status,
+            "recorded_from": s.recorded_from,
+            "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin"}
+
+
+@app.get("/api/shortcuts")
+async def shortcuts_list(category: str | None = None, subcategory: str | None = None,
+                         _: None = Depends(auth)) -> list:
+    from my_jarvis.shortcuts import load_shortcuts
+    items = load_shortcuts()
+    if category:
+        items = [s for s in items if s.category == category]
+    if subcategory is not None:
+        items = [s for s in items if s.subcategory == subcategory]
+    return [_sc_brief(s) for s in items]
+
+
+@app.get("/api/shortcut-categories")
+async def shortcut_categories(_: None = Depends(auth)) -> dict:
+    from my_jarvis.shortcuts import CATEGORIES, SCRIPT_KINDS, category_tree
+    return {"categories": list(CATEGORIES), "script_kinds": list(SCRIPT_KINDS),
+            "tree": category_tree()}
+
+
+class ShortcutIn(BaseModel):
+    id: str | None = None
+    name: str = ""
+    description: str = ""
+    category: str = "其他"
+    subcategory: str = ""
+    script: dict = {}                # {kind, risk, timeout}
+    script_text: str = ""
+    params: dict = {}
+    triggers: list[str] = []
+    status: str = "active"
+
+
+# ── 录制（人工操作 → 脚本草稿）──
+
+@app.get("/api/shortcuts/record")
+async def record_list(_: None = Depends(auth)) -> list:
+    """列出录制会话（含重挂的）：页面刷新或网关重启后从这里接续。"""
+    from my_jarvis.shortcuts import recording
+    recording.sweep()
+    return [r.brief(include_text=False) for r in recording.list_sessions()]
+
+
+class RecordStartIn(BaseModel):
+    mode: str = "browser"            # browser | ui
+    url: str = ""
+
+
+@app.post("/api/shortcuts/record")
+async def record_start(body: RecordStartIn, _: None = Depends(auth)) -> dict:
+    """开始录制。browser 开 playwright codegen 窗口；ui 挂 macOS 事件监听。"""
+    from my_jarvis.shortcuts import recording
+    try:
+        rec = await recording.start(body.mode, body.url)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:       # 依赖缺失 / 平台不支持 → 明确指引
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, f"启动录制失败: {e}")
+    return rec.brief()
+
+
+@app.get("/api/shortcuts/record/{rid}")
+async def record_poll(rid: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.shortcuts import recording
+    rec = await recording.poll(rid)
+    if rec is None:
+        raise HTTPException(404, "recording not found")
+    return rec.brief()
+
+
+@app.post("/api/shortcuts/record/{rid}/stop")
+async def record_stop(rid: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.shortcuts import recording
+    rec = await recording.stop(rid)
+    if rec is None:
+        raise HTTPException(404, "recording not found")
+    return rec.brief()
+
+
+@app.post("/api/shortcuts/record/{rid}/save")
+async def record_save(rid: str, body: ShortcutIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.shortcuts import recording
+    try:
+        sc = recording.save_as_shortcut(rid, body.model_dump())
+    except KeyError:
+        raise HTTPException(404, "recording not found")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "id": sc.id}
+
+
+@app.delete("/api/shortcuts/record/{rid}")
+async def record_discard(rid: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.shortcuts import recording
+    if not recording.discard(rid):
+        raise HTTPException(404, "recording not found")
+    return {"ok": True}
+
+
+@app.get("/api/shortcuts/{sc_id}")
+async def shortcut_get(sc_id: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.shortcuts import get_shortcut
+    s = get_shortcut(sc_id)
+    if s is None:
+        raise HTTPException(404, "shortcut not found")
+    return {**_sc_brief(s), "script_text": s.script_text()}
+
+
+@app.post("/api/shortcuts")
+async def shortcut_create(body: ShortcutIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.shortcuts import create_shortcut
+    try:
+        s = create_shortcut(body.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "id": s.id}
+
+
+@app.put("/api/shortcuts/{sc_id}")
+async def shortcut_update(sc_id: str, body: ShortcutIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.shortcuts import update_shortcut
+    data = body.model_dump()
+    data.pop("id", None)
+    try:
+        s = update_shortcut(sc_id, data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if s is None:
+        raise HTTPException(404, "shortcut not found")
+    return {"ok": True, "id": sc_id}
+
+
+@app.delete("/api/shortcuts/{sc_id}")
+async def shortcut_delete(sc_id: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.shortcuts import delete_shortcut
+    if not delete_shortcut(sc_id):
+        raise HTTPException(400, "仅用户目录快捷指令可删除（内置请用禁用）")
+    return {"ok": True}
+
+
+@app.post("/api/shortcuts/{sc_id}/status")
+async def shortcut_status(sc_id: str, body: ScriptStatusIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.shortcuts import set_shortcut_status
+    try:
+        s = set_shortcut_status(sc_id, body.status)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if s is None:
+        raise HTTPException(404, "shortcut not found")
+    return {"ok": True, "id": sc_id, "status": body.status}
+
+
+class ShortcutRunIn(BaseModel):
+    params: dict = {}
+    dry: bool = False
+
+
+@app.post("/api/shortcuts/{sc_id}/run")
+async def shortcut_run(sc_id: str, body: ShortcutRunIn, _: None = Depends(auth)) -> dict:
+    """试跑一条快捷指令。走完整权限路径：拒绝/确认与对话内调用一致。"""
+    from my_jarvis.shortcuts import get_shortcut, run_shortcut_def
+    from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, ToolContext
+    s = get_shortcut(sc_id)
+    if s is None:
+        raise HTTPException(404, "shortcut not found")
+    ctx = ToolContext(
+        entrance=Entrance.web, session_id=f"shortcut-{sc_id}", engine=engine,
+        store=store, send=broadcast,
+        confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)),
+        workspace_id="")
+    token = CURRENT_CTX.set(ctx)
+    try:
+        return await run_shortcut_def(s, body.params, dry=body.dry)
+    except PermissionDenied as e:
+        return {"ok": False, "output": f"权限系统拒绝：{e}", "exit_code": -1,
+                "duration_ms": 0}
+    finally:
+        CURRENT_CTX.reset(token)
+
+
+# ── 连接器（MCP server 接入）──
+
+@app.get("/api/connectors")
+async def connectors_list(_: None = Depends(auth)) -> list:
+    from my_jarvis.connectors.manager import MANAGER
+    return MANAGER.status()
+
+
+@app.get("/api/connectors/{cid}")
+async def connector_get(cid: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.connectors import get_connector
+    from my_jarvis.connectors.manager import MANAGER
+    c = get_connector(cid)
+    if c is None:
+        raise HTTPException(404, "connector not found")
+    return {**c.brief(), "online": MANAGER.is_online(cid),
+            "tools": MANAGER.tools_of(cid), "error": MANAGER.error_of(cid)}
+
+
+class ConnectorIn(BaseModel):
+    id: str | None = None
+    name: str = ""
+    description: str = ""
+    transport: str = "stdio"
+    stdio: dict = {}                 # {command, args, cwd, env}
+    url: str = ""
+    headers: dict = {}
+    credentials: list[str] = []      # 凭据名；值走 keyring，不经本接口
+    credential_target: str = "env"
+    tool_filter: dict = {}
+    timeout: float = 10
+    status: str = "active"
+
+
+@app.post("/api/connectors")
+async def connector_create(body: ConnectorIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.connectors import create_connector
+    from my_jarvis.connectors.manager import MANAGER
+    try:
+        c = create_connector(body.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    await MANAGER.reload()
+    return {"ok": True, "id": c.id, "online": MANAGER.is_online(c.id),
+            "error": MANAGER.error_of(c.id)}
+
+
+@app.put("/api/connectors/{cid}")
+async def connector_update(cid: str, body: ConnectorIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.connectors import update_connector
+    from my_jarvis.connectors.manager import MANAGER
+    data = body.model_dump()
+    data.pop("id", None)
+    try:
+        c = update_connector(cid, data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if c is None:
+        raise HTTPException(404, "connector not found")
+    await MANAGER.reload()
+    return {"ok": True, "id": cid, "online": MANAGER.is_online(cid),
+            "error": MANAGER.error_of(cid)}
+
+
+@app.delete("/api/connectors/{cid}")
+async def connector_delete(cid: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.connectors import delete_connector
+    from my_jarvis.connectors.manager import MANAGER
+    if not delete_connector(cid):
+        raise HTTPException(404, "connector not found")
+    await MANAGER.reload()
+    return {"ok": True}
+
+
+@app.post("/api/connectors/{cid}/status")
+async def connector_status(cid: str, body: ScriptStatusIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.connectors import set_connector_status
+    from my_jarvis.connectors.manager import MANAGER
+    try:
+        c = set_connector_status(cid, body.status)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if c is None:
+        raise HTTPException(404, "connector not found")
+    await MANAGER.reload()
+    return {"ok": True, "id": cid, "status": body.status,
+            "online": MANAGER.is_online(cid), "error": MANAGER.error_of(cid)}
+
+
+@app.post("/api/connectors/{cid}/test")
+async def connector_test(cid: str, _: None = Depends(auth)) -> dict:
+    """一次性连上并列出对方暴露的工具（不影响在线实例）。"""
+    from my_jarvis.connectors.manager import test_connector
+    return await test_connector(cid)
+
+
+class CredentialIn(BaseModel):
+    name: str
+    value: str = ""
+
+
+@app.put("/api/connectors/{cid}/credentials")
+async def connector_set_credential(cid: str, body: CredentialIn,
+                                   _: None = Depends(auth)) -> dict:
+    """写入凭据到系统钥匙串（值不落配置文件、不入数据库、不回读）。"""
+    from my_jarvis.connectors import get_connector, write_credential
+    from my_jarvis.connectors.manager import MANAGER
+    c = get_connector(cid)
+    if c is None:
+        raise HTTPException(404, "connector not found")
+    if body.name not in c.credentials:
+        raise HTTPException(400, f"凭据名 {body.name} 未在该连接器中声明")
+    if not body.value:
+        raise HTTPException(400, "凭据值不能为空")
+    try:
+        write_credential(cid, body.name, body.value)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, f"写入钥匙串失败: {e}")
+    await MANAGER.reload()
+    return {"ok": True, "name": body.name}
+
+
+@app.delete("/api/connectors/{cid}/credentials")
+async def connector_del_credential(cid: str, body: CredentialIn,
+                                   _: None = Depends(auth)) -> dict:
+    from my_jarvis.connectors import delete_credential, get_connector
+    from my_jarvis.connectors.manager import MANAGER
+    if get_connector(cid) is None:
+        raise HTTPException(404, "connector not found")
+    delete_credential(cid, body.name)
+    await MANAGER.reload()
+    return {"ok": True}
+
+
 # ── 调度管理（技能 / 脚本 / 工作流 / LLM 推理）──
 @app.get("/api/schedules")
 async def schedules_list(_: None = Depends(auth)) -> dict:
@@ -781,8 +1123,8 @@ async def schedules_list(_: None = Depends(auth)) -> dict:
 
 class ScheduleIn(BaseModel):
     cron: str
-    kind: str                       # skill | script | workflow | llm
-    payload: dict = {}              # 依 kind：{skill,task} {kind,text,risk} {workflow,params} {prompt}
+    kind: str                       # skill | script | shortcut | workflow | llm
+    payload: dict = {}              # 依 kind：{skill,task} {kind,text,risk} {shortcut,params} {workflow,params} {prompt}
     push_entrance: str = "web"
     name: str = ""
 
@@ -801,6 +1143,10 @@ async def schedules_add(body: ScheduleIn, _: None = Depends(auth)) -> dict:
         from my_jarvis.workflow import get_workflow
         if get_workflow(str(body.payload.get("workflow") or "")) is None:
             raise HTTPException(400, "工作流不存在")
+    elif body.kind == "shortcut":
+        from my_jarvis.shortcuts import get_shortcut
+        if get_shortcut(str(body.payload.get("shortcut") or "")) is None:
+            raise HTTPException(400, "快捷指令不存在")
     elif body.kind == "script":
         if not body.payload.get("text"):
             raise HTTPException(400, "脚本内容不能为空")
@@ -965,8 +1311,17 @@ async def reload_all(_: None = Depends(auth)) -> dict:
     except Exception:  # noqa: BLE001
         log.warning("workflow trigger sync failed", exc_info=True)
     router.confirm_timeout_min = int(CFG.get("confirm", {}).get("default_timeout_min", 10))
-    return {"ok": True, "reloaded": ["permissions", "models", "scripts",
-                                     "workflow-triggers", "confirm-timeout"]}
+    reloaded = ["permissions", "models", "scripts", "shortcuts",
+                "workflow-triggers", "confirm-timeout"]
+    # 连接器热重载 = 断开再连（stdio 连接器的子进程会重启）
+    from my_jarvis.connectors.manager import MANAGER
+    try:
+        state = await MANAGER.reload()
+        reloaded.append("connectors")
+    except Exception as e:  # noqa: BLE001
+        log.warning("connector reload failed", exc_info=True)
+        state = {"error": str(e)[:200]}
+    return {"ok": True, "reloaded": reloaded, "connectors": state}
 
 
 # ── 审计 ──
@@ -1010,12 +1365,17 @@ async def wecom_callback(request):
 @app.get("/api/status")
 async def status() -> dict:
     from my_jarvis import __version__
+    from my_jarvis.connectors.manager import MANAGER
     from my_jarvis.scripts import load_scripts
+    from my_jarvis.shortcuts import load_shortcuts
     scripts = load_scripts()
+    shortcuts = load_shortcuts()
     return {"status": "online", "version": __version__,
             "uptime_s": int(time.time() - _STARTED_AT),
             "pending": len(store.pending_list()),
             "scripts_active": sum(1 for s in scripts if s.is_active()),
+            "shortcuts_active": sum(1 for s in shortcuts if s.is_active()),
+            "connectors_online": len(MANAGER.active_servers()),
             "schedules": len(scheduler.list_schedules()),
             "ws_clients": len(_ws_clients),
             "token_hint": f"{TOKEN[:4]}…" if TOKEN else "(none)"}
