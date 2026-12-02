@@ -22,7 +22,7 @@ register("schedules",{title:"定时任务",render:async function(el){
    '<option value="llm">LLM 推理</option><option value="skill">技能</option>'+
    '<option value="shortcut">快捷指令</option>'+
    '<option value="workflow">工作流</option><option value="script">脚本</option></select></div>'+
-   '<div><label>推送入口</label><select id=sc-entrance><option>web</option><option>cli</option><option>wecom</option><option>whatsapp</option></select></div>'+
+   
    '</div><div id="sc-payload" style="margin-top:6px"></div>';
 
   var payloadBox=form.querySelector("#sc-payload");
@@ -62,6 +62,7 @@ register("schedules",{title:"定时任务",render:async function(el){
   renderPayload();
 
   el.querySelector("#sc-add").onclick=async function(){
+    if(!editing)editing=null;
     var kind=form.querySelector("#sc-kind").value,payload={};
     try{
       if(kind==="llm")payload={prompt:form.querySelector("#sc-p-prompt").value.trim()};
@@ -78,8 +79,10 @@ register("schedules",{title:"定时任务",render:async function(el){
     try{
       await api("POST","/api/schedules",{name:form.querySelector("#sc-name").value.trim(),
         cron:form.querySelector("#sc-cron").value.trim(),kind:kind,payload:payload,
-        push_entrance:form.querySelector("#sc-entrance").value});
-      toast("已添加定时任务");load();
+        push_entrance:"web"});
+      if(editing){await api("PUT","/api/schedules/"+editing,body);toast("已更新");editing=null}
+      else{await api("POST","/api/schedules",body);toast("已添加")}
+      load();
     }catch(e){toast(e.message,true)}
   };
 
@@ -87,7 +90,7 @@ register("schedules",{title:"定时任务",render:async function(el){
   async function load(){
     var d=await api("GET","/api/schedules");
     el.querySelector("#sc-list").innerHTML=d.items.length?
-     "<table><tr><th>名称</th><th>cron</th><th>类型/目标</th><th>入口</th><th>状态</th><th>下次</th><th>上次</th><th></th></tr>"+
+     "<table><tr><th>名称</th><th>cron</th><th>类型/目标</th><th>状态</th><th>下次</th><th>上次</th><th></th></tr>"+
      d.items.map(function(s){
        var p=s.payload||{};
        var target=s.kind==="skill"?p.skill:(s.kind==="workflow"?p.workflow:
@@ -98,12 +101,13 @@ register("schedules",{title:"定时任务",render:async function(el){
         "<td class=mono>"+esc(s.cron)+"</td>"+
         "<td><span class='badge info'>"+esc(KIND_LABEL[s.kind]||s.kind||"?")+"</span> "+
         "<span class=meta>"+esc(String(target||"").slice(0,40))+"</span></td>"+
-        "<td class=mono>"+esc(s.push_entrance)+"</td>"+
+        
         "<td><span class='badge "+(s.enabled?"active":"disabled")+"'>"+(s.enabled?"启用":"停用")+"</span></td>"+
         "<td class=mono>"+esc(s.next_run_at?fmtTime(s.next_run_at).slice(5,16):"—")+"</td>"+
         "<td>"+last+"</td>"+
-        "<td style='white-space:nowrap'><button class='btn sm' data-run='"+esc(s.id)+"'>立即</button> "+
-        "<button class='btn sm' data-tg='"+esc(s.id)+"'>启/停</button> "+
+        "<td style='white-space:nowrap'><button class='btn sm' data-edit='"+esc(s.id)+"'>编辑</button> "+
+        "<button class='btn sm' data-logs='"+esc(s.id)+"'>记录</button> "+
+        "<button class='btn sm' data-run='"+esc(s.id)+"'>立即</button> "+
         "<button class='btn sm danger' data-rm='"+esc(s.id)+"'>删除</button></td></tr>";
      }).join("")+"</table>":"<div class=empty>(无定时任务)</div>";
 
@@ -116,6 +120,70 @@ register("schedules",{title:"定时任务",render:async function(el){
     el.querySelectorAll("[data-rm]").forEach(function(b){
       b.onclick=async function(){if(!confirm("删除该任务？"))return;
         try{await api("DELETE","/api/schedules/"+b.dataset.rm);load()}catch(e){toast(e.message,true)}}});
+    el.querySelectorAll("[data-edit]").forEach(function(b){
+      b.onclick=async function(){
+        try{
+          var items=(await api("GET","/api/schedules")).items;
+          var sc=items.find(function(x){return x.id===b.dataset.edit});
+          if(!sc)return;
+          editing=sc.id;
+          form.querySelector("#sc-name").value=sc.name||"";
+          form.querySelector("#sc-cron").value=sc.cron||"";
+          var k=form.querySelector("#sc-kind");k.value=sc.kind;
+          renderPayload();
+          var p=sc.payload||{};
+          if(sc.kind==="llm"){var el2=form.querySelector("#sc-p-prompt");if(el2)el2.value=p.prompt||""}
+          else if(sc.kind==="skill"){var sel=form.querySelector("#sc-p-skill");if(sel)sel.value=p.skill||""}
+          else if(sc.kind==="workflow"){var sel2=form.querySelector("#sc-p-wf");if(sel2)sel2.value=p.workflow||""}
+          else if(sc.kind==="shortcut"){var sel3=form.querySelector("#sc-p-sc");if(sel3)sel3.value=p.shortcut||""}
+          form.scrollIntoView({behavior:"smooth"});
+        }catch(e){toast(e.message,true)}
+      };});
+    el.querySelectorAll("[data-logs]").forEach(function(b){
+      b.onclick=function(){openRuns(b.dataset.logs)};});
+
+    el.querySelector("#sc-nl").onclick=async function(){
+      var text=prompt("描述你的定时任务（如：每天早上8点跑磁盘巡检）");
+      if(!text)return;
+      try{
+        var r=await api("POST","/api/schedules/draft-from-nl",{text:text});
+        if(!r.ok){toast(r.error,true);return}
+        var d=r.draft;
+        editing=null;
+        form.querySelector("#sc-name").value=d.name||"";
+        form.querySelector("#sc-cron").value=d.cron||"";
+        var k=form.querySelector("#sc-kind");k.value=d.kind;
+        renderPayload();
+        var p=d.payload||{};
+        if(d.kind==="llm"){var el2=form.querySelector("#sc-p-prompt");if(el2)el2.value=p.prompt||""}
+        else if(d.kind==="skill"){var sel=form.querySelector("#sc-p-skill");if(sel)sel.value=p.skill||""}
+        else if(d.kind==="workflow"){var sel2=form.querySelector("#sc-p-wf");if(sel2)sel2.value=p.workflow||""}
+        else if(d.kind==="shortcut"){var sel3=form.querySelector("#sc-p-sc");if(sel3)sel3.value=p.shortcut||""}
+        toast("草稿已生成，确认后点「添加任务」");
+        form.scrollIntoView({behavior:"smooth"});
+      }catch(e){toast(e.message,true)}
+    };
+  }
+
+  function openRuns(sid){
+    var d=document.createElement("div");d.className="drawer";
+    d.innerHTML="<div class=drawer-body><div class=drawer-head><h2>执行记录</h2>"+
+     "<button class='btn' id=sr-close>关闭</button></div><div id=sr-list>加载中…</div></div>";
+    document.body.appendChild(d);
+    d.querySelector("#sr-close").onclick=function(){d.remove()};
+    api("GET","/api/schedules/"+sid+"/runs").then(function(runs){
+      d.querySelector("#sr-list").innerHTML=runs.length?
+       "<table><tr><th>时间</th><th>状态</th><th>摘要</th></tr>"+
+       runs.map(function(r){
+         var cls=r.status==="ok"?"active":"destructive";
+         return "<tr><td class=mono>"+esc(fmtTime(r.started_at).slice(0,16))+"</td>"+
+          "<td><span class='badge "+cls+"'>"+esc(r.status||"")+"</span></td>"+
+          "<td><span class=meta>"+esc(String(r.summary||"").slice(0,80))+"</span></td></tr>";
+       }).join("")+"</table>":
+       "<div class=empty>(无执行记录)</div>";
+    }).catch(function(e){
+      d.querySelector("#sr-list").textContent="加载失败: "+e.message;
+    });
   }
   load();
 }});

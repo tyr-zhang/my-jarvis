@@ -374,10 +374,10 @@ class TestApi:
         h = {"X-Jarvis-Token": app_mod.TOKEN}
         items = c.get("/api/channels", headers=h).json()
         types = {i["type"]: i for i in items}
-        assert set(["wecom", "wechat_mp", "whatsapp", "telegram"]) <= set(types)
+        assert set(["wecom", "whatsapp"]) <= set(types)
         assert not types["whatsapp"]["planned"]          # 已转正（Baileys 桥接）
         assert types["whatsapp"]["whatsapp"]["state"]     # 概览附桥接状态
-        assert types["telegram"]["planned"] and not types["telegram"]["callback_url"]
+        assert len(types) == 2                        # 只有已实现的两个通道
         assert types["wecom"]["credentials"][0]["name"] == "bot_id"
         assert "wecom" in types["wecom"]                       # 连接状态
         assert types["wecom"]["wecom"]["connected"] is False

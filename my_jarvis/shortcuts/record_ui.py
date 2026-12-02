@@ -70,13 +70,24 @@ function clickTarget(q, fx, fy) {
                            Date.now() + DOCK_BUDGET_MS);
     if (dhit) { dhit.click(); return; }
   } catch (e) {}
-  if (fx != null && fy != null) { clickAt(fx, fy); return; }
+  if (fx != null && fy != null) { winClick(fx, fy); return; }
   throw new Error('未找到元素: ' + q);
 }
-// 坐标兜底：窗口位置变化即失效。注意 at 参数只对 process 对象有效
-// （System Events 字典明文）；发给 SE 应用本身会把 {at:...} 当直接参数
-// 转 UI element，报 -1700 不能转换类型
+// 坐标兜底（旧版，纯屏幕坐标——窗口一挪就歪）
 function clickAt(x, y) { proc().click({at: [x, y]}); }
+// 窗口相对坐标：先拿前台窗口当前左上角，加上录制时的偏移 → 窗口挪动也能点对
+// 取不到窗口位置时退回纯屏幕坐标
+function winClick(wx, wy) {
+  try {
+    const wins = proc().windows();
+    if (wins.length > 0) {
+      const pos = wins[0].position();
+      proc().click({at: [pos.x + wx, pos.y + wy]});
+      return;
+    }
+  } catch (e) {}
+  proc().click({at: [wx, wy]});   // 退化为绝对坐标
+}
 function typeText(t) { SE.keystroke(t); }
 const KEYCODES = {return: 36, tab: 48, delete: 51, escape: 53,
                   left: 123, right: 124, down: 125, up: 126};
@@ -121,13 +132,20 @@ def events_to_jxa(events: list[dict]) -> tuple[str, list[str]]:
             if label:
                 sel = f"{role.replace('AX', '').lower()}:{label}" if role else label
                 body.append(f"// 步骤 {step}: 点击 {label}")
-                # 带上录制坐标：元素找不到/搜索超时的兜底（正是用户当时点的位置）
-                body.append(f"clickTarget({_jxa_str(sel)}, "
-                            f"{int(ev.get('x', 0))}, {int(ev.get('y', 0))});")
+                # 带上窗口相对坐标：元素找不到时的兜底（窗口挪了也能点对）
+                wx, wy = ev.get("wx"), ev.get("wy")
+                fx = int(wx) if wx is not None else int(ev.get("x", 0))
+                fy = int(wy) if wy is not None else int(ev.get("y", 0))
+                body.append(f"clickTarget({_jxa_str(sel)}, {fx}, {fy});")
             else:
-                body.append(f"// 步骤 {step}: 坐标点击（未取到可定位元素，换分辨率/窗口位置会失效）")
-                body.append(f"clickAt({int(ev.get('x', 0))}, {int(ev.get('y', 0))});")
-                warnings.append(f"第 {step} 步只能按坐标回放（({ev.get('x')}, {ev.get('y')})），"
+                wx, wy = ev.get("wx"), ev.get("wy")
+                if wx is not None and wy is not None:
+                    body.append(f"// 步骤 {step}: 窗口相对坐标点击（窗口可移动，布局变了才失效）")
+                    body.append(f"winClick({int(wx)}, {int(wy)});")
+                else:
+                    body.append(f"// 步骤 {step}: 坐标点击（未取到可定位元素，窗口移动会失效）")
+                    body.append(f"clickAt({int(ev.get('x', 0))}, {int(ev.get('y', 0))});")
+                warnings.append(f"第 {step} 步按坐标回放（窗口相对：({wx}, {wy})，"
                                 "建议改成元素定位或重录该步")
             body.append("delay(0.3);")
         elif t == "type" and ev.get("text"):

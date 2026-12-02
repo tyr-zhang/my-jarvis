@@ -273,7 +273,7 @@ input.bad,textarea.bad,select.bad{border-color:var(--bad)}
 .dz-input{padding:4px 8px}
 .dz-wide{width:100%}
 .dz-term-tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px}
-.dz-term-box{background:#000;border:1px solid var(--line2);border-radius:5px;min-height:340px;flex:1;
+.dz-term-box{background:#000;border:1px solid var(--line2);border-radius:5px;min-height:480px;flex:1;
   overflow:hidden}
 .dz-term-box .xterm{padding:6px}
 .dz-task-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
@@ -286,3 +286,10 @@ input.bad,textarea.bad,select.bad{border-color:var(--bad)}
 .view.full .page-body.fill{display:flex;flex-direction:column;overflow:hidden;
   padding-bottom:16px}
 .view.full .ws-layout,.view.full .dz-layout{flex:1 1 auto;min-height:0;height:auto}
+
+/* 终端全屏：操作栏隐藏，xterm 撑满视口 */
+.dz-term-box.fullscreen{position:fixed;inset:0;z-index:200;border-radius:0;
+  min-height:100vh!important}
+.dz-term-box.fullscreen .xterm{padding:8px 12px;height:100vh;box-sizing:border-box}
+.dz-term-box.fullscreen .xterm-rows{height:100%!important}
+.dz-term-full-btn{font-size:14px;line-height:1;padding:4px 8px}

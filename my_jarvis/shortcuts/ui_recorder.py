@@ -76,6 +76,33 @@ def _frontmost_app() -> str:
         return ""
 
 
+def _frontmost_window_bounds() -> tuple | None:
+    """前台应用主窗口的位置（左上角 x, y）。用于把屏幕坐标转成窗口相对坐标。"""
+    try:
+        from ApplicationServices import AXUIElementCopyAttributeValue
+        from AppKit import NSWorkspace
+        app = NSWorkspace.sharedWorkspace().frontmostApplication()
+        if not app:
+            return None
+        pid = app.processIdentifier()
+        from ApplicationServices import AXUIElementCreateApplication
+        app_el = AXUIElementCreateApplication(pid)
+        err, focused = AXUIElementCopyAttributeValue(app_el, "AXFocusedWindow", None)
+        if err != 0 or focused is None:
+            return None
+        err2, pos = AXUIElementCopyAttributeValue(focused, "AXPosition", None)
+        if err2 != 0 or pos is None:
+            return None
+        # pos 是 CGPoint-like，value() 取值
+        try:
+            v = pos.value()
+            return (v.x, v.y)
+        except Exception:
+            return None
+    except Exception:
+        return None
+
+
 def _typed_chars(Quartz, event) -> str:
     """取按键对应的字符。pyobjc 把 out 参数并进返回元组，版本间顺序略有差异，
     故不按固定下标取，而是挑出其中第一个非空字符串。"""
@@ -116,8 +143,11 @@ def main(out_path: str) -> int:
                 pt = Quartz.CGEventGetLocation(event)
                 el = _ax_element_at(pt.x, pt.y)
                 app = _frontmost_app()
+                win = _frontmost_window_bounds()
                 step = {"t": "click", "x": round(pt.x), "y": round(pt.y),
                         "app": app, "at": time.time()}
+                if win:
+                    step["wx"], step["wy"] = round(pt.x - win[0]), round(pt.y - win[1])
                 step.update({k: v for k, v in el.items() if k in ("role", "name", "desc")})
                 label = el.get("name") or el.get("desc") or ""
                 step["fragile"] = not bool(label)
@@ -128,14 +158,28 @@ def main(out_path: str) -> int:
             elif etype == Quartz.kCGEventKeyDown:
                 keycode = Quartz.CGEventGetIntegerValueField(
                     event, Quartz.kCGKeyboardEventKeycode)
-                special = _SPECIAL_KEYS.get(keycode)
-                if special:
+                # 退格/删除：从缓冲弹出（用户在纠正，不是真的在按删除键）
+                # 只在缓冲空时才单独记录（用户确实想按删除键删除已有内容）
+                if keycode == 51:  # delete/backspace
+                    if pending_keys and pending_keys[-1]:
+                        pending_keys[-1] = pending_keys[-1][:-1]
+                        if not pending_keys[-1]:
+                            pending_keys.pop()
+                    else:
+                        flush_keys()
+                        _emit(fh, {"t": "key", "key": "delete", "at": time.time()})
+                elif keycode == 117:  # forward-delete
                     flush_keys()
-                    _emit(fh, {"t": "key", "key": special, "at": time.time()})
+                    _emit(fh, {"t": "key", "key": "delete", "at": time.time()})
                 else:
-                    chars = _typed_chars(Quartz, event)
-                    if chars:
-                        pending_keys.append(_printable(chars))
+                    special = _SPECIAL_KEYS.get(keycode)
+                    if special:
+                        flush_keys()
+                        _emit(fh, {"t": "key", "key": special, "at": time.time()})
+                    else:
+                        chars = _typed_chars(Quartz, event)
+                        if chars:
+                            pending_keys.append(_printable(chars))
         except Exception as e:  # noqa: BLE001
             _emit(fh, {"t": "warn", "message": f"事件处理异常: {e}"})
         return event

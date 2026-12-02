@@ -291,7 +291,14 @@ def save_as_shortcut(rid: str, data: dict):
         "params": {**rec.params, **(data.get("params") or {})},
         "recorded_from": rec.mode,
     }
-    sc = create_shortcut(merged)
+    # 重录：id 已存在 → 覆盖更新（不新建副本）
+    from my_jarvis.shortcuts.registry import get_shortcut, update_shortcut
+    sid = str(data.get("id") or "")
+    if sid and get_shortcut(sid) is not None:
+        merged.pop("id", None)     # update_shortcut 以路径参数为准
+        sc = update_shortcut(sid, merged)
+    else:
+        sc = create_shortcut(merged)
     discard(rid)
     return sc
 

@@ -36,6 +36,7 @@ function mountTermPanel(box, opts) {
     '</select>' +
     '<button class="btn sm primary" id=dzta-open>启动代理（交互）</button>' +
     '<button class="btn sm" id=dzta-shell>Shell</button>' +
+    '<button class="btn sm" id=dzta-full>⤢ 全屏</button>' +
     '<button class="btn sm danger" id=dzta-kill>结束会话</button>' +
     '<span id=dzta-info class=meta></span></div>' +
     '<div id=dzta-tabs class=dz-term-tabs></div>' +
@@ -53,6 +54,52 @@ function mountTermPanel(box, opts) {
   box.querySelector("#dzta-shell").onclick = async function () {
     await launch({shell: true, cwd: opts.workdir});
   };
+  // 全屏：只留一个右上角浮动退出按钮，终端撑满视口
+  var isFull = false;
+  function toggleFull(on) {
+    var el = box.querySelector("#dzta-term");
+    var bar = box.querySelector(".dz-term-bar");
+    var exitBtn = document.createElement("button");
+    exitBtn.className = "btn sm dz-full-exit";
+    exitBtn.textContent = "⤡ 退出全屏";
+    exitBtn.style.cssText = "position:fixed;top:12px;right:16px;z-index:210;" +
+      "background:rgba(0,0,0,0.8);border:1px solid rgba(255,255,255,0.3)";
+    exitBtn.onclick = function () { toggleFull(false); };
+    isFull = on;
+    el.classList.toggle("fullscreen", on);
+    if (on) {
+      document.body.appendChild(exitBtn);
+      el._exitBtn = exitBtn;
+      bar.style.display = "none";
+    } else {
+      if (el._exitBtn) { el._exitBtn.remove(); el._exitBtn = null; }
+      bar.style.display = "";
+    }
+    // xterm 尺寸同步：等 DOM 布局完成后再 fit
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () {
+        try { if (_tp_fit) _tp_fit.fit(); } catch (e) {}
+        // fit 后通知 WS 端同步行/列
+        try {
+          if (_tp_ws && _tp_ws.readyState === 1 && _tp_term) {
+            _tp_ws.send(JSON.stringify({t: "r", c: _tp_term.cols, w: _tp_term.rows}));
+          }
+        } catch (e) {}
+      });
+    });
+  }
+  box.querySelector("#dzta-full").onclick = function () {
+    toggleFull(!isFull);
+  };
+  var escHandler = function (e) {
+    if (e.key === "Escape" && isFull) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleFull(false);
+    }
+  };
+  window.addEventListener("keydown", escHandler, true);
+
   box.querySelector("#dzta-kill").onclick = async function () {
     if (!current) return;
     if (!confirm("结束该会话？（进程组终止）")) return;

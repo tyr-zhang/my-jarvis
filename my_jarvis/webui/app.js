@@ -12,10 +12,11 @@ function toast(msg, isErr){
 }
 function fmtTime(iso){return iso?String(iso).slice(0,19).replace("T"," "):"—"}
 
+var API_PREFIX = window.JARVIS_PREFIX || "";
 async function api(method, path, body){
   var opts={method:method,headers:{"X-Jarvis-Token":TOKEN}};
   if(body!==undefined){opts.headers["Content-Type"]="application/json";opts.body=JSON.stringify(body)}
-  var r=await fetch(path,opts);
+  var r=await fetch(API_PREFIX+path,opts);
   if(r.status===401){showGate();throw new Error("token 无效")}
   var data=await r.json().catch(function(){return{}});
   if(!r.ok){
@@ -85,7 +86,7 @@ function connectWS(onMsg){
   wsHandler=onMsg;
   if(ws){try{ws.close()}catch(e){}}
   if(!TOKEN)return;
-  ws=new WebSocket("ws://"+location.host+"/api/ws?token="+encodeURIComponent(TOKEN));
+  ws=new WebSocket("ws://"+location.host+API_PREFIX+"/api/ws?token="+encodeURIComponent(TOKEN));
   ws.onmessage=function(e){try{wsHandler(JSON.parse(e.data))}catch(err){console.error(err)}};
   ws.onclose=function(){setTimeout(function(){if(wsHandler)connectWS(wsHandler)},3000)};
 }

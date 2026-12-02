@@ -209,6 +209,7 @@ class JarvisScheduler:
         entrance = row["push_entrance"] or "web"
         log.info("schedule fired: %s kind=%s", schedule_id, kind)
         status, summary = "failed", ""
+        started_at = datetime.now().isoformat()
         try:
             status, summary = await self._execute(kind, payload, entrance, schedule_id)
         except Exception as e:  # noqa: BLE001
@@ -218,6 +219,15 @@ class JarvisScheduler:
             "UPDATE schedules SET last_run_at=?, last_status=? WHERE id=?",
             (datetime.now().isoformat(), status, schedule_id))
         self.router.store.conn.commit()
+        # 执行记录（schedule_runs 表）
+        try:
+            import uuid as _uuid
+            self.router.store.add_schedule_run({
+                "run_id": _uuid.uuid4().hex[:12], "schedule_id": schedule_id,
+                "status": status, "summary": (summary or "")[:2000],
+                "started_at": started_at, "finished_at": datetime.now().isoformat()})
+        except Exception:
+            log.exception("schedule run record failed (schedule=%s)", schedule_id)
         # 推送结果到入口（web 入口经 WS 广播；企微经 outbound）
         if summary:
             await self._push(entrance, f"[定时任务 {row['name'] or schedule_id}] {summary}")

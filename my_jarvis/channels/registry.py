@@ -37,16 +37,10 @@ CHANNEL_TYPES: list[dict] = [
                     "无需公网回调；微信侧直接与机器人单聊/群聊。",
      "planned": False, "credentials": list(WECOM_CREDS),
      "credential_target": "wecom"},
-    {"type": "wechat_mp", "name": "微信公众号", "entrance": "wechat_mp",
-     "description": "公众号客服消息（48 小时窗口，适合查询类）。",
-     "planned": True, "credentials": [], "credential_target": ""},
     {"type": "whatsapp", "name": "WhatsApp", "entrance": "whatsapp",
      "description": "Baileys 桥接（非官方协议，扫码关联，纯本地零公网）。"
                     "手机号白名单；有封号风险，建议专用小号。",
      "planned": False, "credentials": [], "credential_target": ""},
-    {"type": "telegram", "name": "Telegram", "entrance": "telegram",
-     "description": "Telegram Bot API。", "planned": True,
-     "credentials": [], "credential_target": ""},
 ]
 
 

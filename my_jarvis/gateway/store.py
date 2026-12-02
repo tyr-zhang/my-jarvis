@@ -57,6 +57,10 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   log_path TEXT, pid INTEGER, workdir TEXT, command_json TEXT,
   entrance TEXT, workspace_id TEXT, started_at TEXT, finished_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_agent_runs_zone ON agent_runs(zone_id, started_at DESC);
+CREATE TABLE IF NOT EXISTS schedule_runs (
+  run_id TEXT PRIMARY KEY, schedule_id TEXT, status TEXT,
+  summary TEXT, started_at TEXT, finished_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_sched_runs ON schedule_runs(schedule_id, started_at DESC);
 """
 
 
@@ -608,6 +612,23 @@ class Store:
         rows = self.conn.execute(
             "SELECT * FROM agent_runs WHERE status='running'").fetchall()
         return [self.get_agent_run(r["run_id"]) for r in rows]
+
+    # ── 定时任务执行记录 ──
+
+    def add_schedule_run(self, record: dict) -> None:
+        self.conn.execute(
+            "INSERT INTO schedule_runs (run_id, schedule_id, status, summary,"
+            " started_at, finished_at) VALUES (?,?,?,?,?,?)",
+            (record["run_id"], record["schedule_id"], record["status"],
+             record.get("summary", "")[:2000], record["started_at"],
+             record.get("finished_at")))
+        self.conn.commit()
+
+    def list_schedule_runs(self, schedule_id: str, limit: int = 50) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM schedule_runs WHERE schedule_id=?"
+            " ORDER BY started_at DESC LIMIT ?", (schedule_id, limit)).fetchall()
+        return [dict(r) for r in rows]
 
 
 def _json(o: Any) -> str:

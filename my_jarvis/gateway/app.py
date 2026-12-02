@@ -1542,6 +1542,122 @@ async def memory_delete(mid: int, _: None = Depends(auth)) -> dict:
     return {"ok": True}
 
 
+# ── 快捷指令 LLM 后处理与修复 ──
+
+@app.post("/api/shortcuts/record/{rid}/refine")
+async def record_refine(rid: str, _: None = Depends(auth)) -> dict:
+    """录制草稿 → LLM 整理（生成说明/清理脚本/提炼参数/自动 ID）。"""
+    from my_jarvis.shortcuts.recording import get as get_recording, poll
+    rec = await poll(rid)
+    if rec is None or rec.state != "finished":
+        raise HTTPException(400, "录制草稿不可用（需先完成录制）")
+    from my_jarvis.shortcuts.refine import refine_draft
+    result = await refine_draft(rec.script_text, rec.mode)
+    if "error" in result:
+        return {"ok": False, "error": result["error"]}
+    # 验证整理后的脚本
+    from my_jarvis.shortcuts.registry import CATEGORIES, SCRIPT_KINDS
+    errs = []
+    if result.get("category") not in CATEGORIES:
+        result["category"] = "其他"
+    if result.get("id") and not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,63}", result["id"]):
+        result.pop("id", None)
+    return {"ok": True, "refined": result}
+
+
+@app.post("/api/shortcuts/{sc_id}/fix")
+async def shortcut_fix(sc_id: str, _: None = Depends(auth)) -> dict:
+    """调试失败的脚本 → LLM 修复建议。"""
+    from my_jarvis.shortcuts import get_shortcut
+    from my_jarvis.shortcuts.refine import fix_script
+    s = get_shortcut(sc_id)
+    if s is None:
+        raise HTTPException(404, "shortcut not found")
+    # 请求体可选传失败信息（前端调试结果有就传；没有就自动跑）
+    failing = ""
+    error = ""
+    try:
+        import inspect as _insp
+        from starlette.requests import Request
+        # 通过 request body 读
+        from fastapi import Request as _Req
+    except Exception:
+        pass
+    if not failing or not error:
+        # 自动跑一遍逐行调试拿失败信息
+        from my_jarvis.tools.base import ExecSpec, run_spec
+        text = s.script_text()
+        lines = [l for l in text.split("\n") if l.strip() and not l.strip().startswith("#")]
+        if s.script_kind == "shell":
+            for line in lines:
+                r = await run_spec(ExecSpec(kind="shell", script_text=line, timeout=30))
+                if r.exit_code != 0:
+                    failing = line
+                    error = r.brief(limit=2000)
+                    break
+        else:
+            r = await run_spec(ExecSpec(kind=s.script_kind, script_text=text, timeout=s.timeout))
+            if r.exit_code != 0:
+                failing = "(整体执行)"
+                error = r.brief(limit=2000)
+    if not failing:
+        return {"ok": True, "message": "脚本执行正常，无需修复"}
+    result = await fix_script(s.script_text(), failing, error, s.script_kind)
+    if "error" in result:
+        return {"ok": False, "error": result["error"]}
+    return {"ok": True, "original": s.script_text(),
+            "fixed": result.get("fixed_script") or "",
+            "explanation": result.get("explanation") or ""}
+
+
+
+# ── 快捷指令调试（逐行执行）──
+
+@app.post("/api/shortcuts/{sc_id}/debug-run")
+async def shortcut_debug_run(sc_id: str, _: None = Depends(auth)) -> dict:
+    """调试执行：shell 逐行（每行独立执行、带输出和耗时），其他类型整体执行。
+    带完整权限路径（同 /run）。"""
+    from my_jarvis.shortcuts import get_shortcut
+    from my_jarvis.tools.base import ExecSpec, run_spec
+    from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, ToolContext
+    s = get_shortcut(sc_id)
+    if s is None:
+        raise HTTPException(404, "shortcut not found")
+    ctx = ToolContext(
+        entrance=Entrance.web, session_id=f"debug-{sc_id}", engine=engine,
+        store=store, send=broadcast,
+        confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)),
+        workspace_id="")
+    token = CURRENT_CTX.set(ctx)
+    try:
+        from my_jarvis.tools.context import guard
+        await guard({"tool": "debug_shortcut", "kind": "command",
+                     "command": f"debug {sc_id}", "risk": s.risk},
+                    f"调试执行快捷指令《{s.name}》（{s.description}）")
+    except PermissionDenied as e:
+        return {"ok": False, "error": f"权限系统拒绝：{e}"}
+    finally:
+        CURRENT_CTX.reset(token)
+
+    text = s.script_text()
+    kind = s.script_kind
+    lines = [l for l in text.split("\n") if l.strip() and not l.strip().startswith("#")]
+    results = []
+    if kind == "shell":
+        for i, line in enumerate(lines):
+            r = await run_spec(ExecSpec(kind="shell", script_text=line, timeout=30))
+            results.append({"line": i + 1, "cmd": line, "output": r.brief(limit=2000),
+                            "exit_code": r.exit_code, "duration_ms": r.duration_ms})
+            if r.exit_code != 0:
+                break              # 逐行有错即停
+    else:
+        r = await run_spec(ExecSpec(kind=kind, script_text=text, timeout=s.timeout))
+        results = [{"line": 0, "cmd": "(整体执行)", "output": r.brief(limit=4000),
+                    "exit_code": r.exit_code, "duration_ms": r.duration_ms}]
+    return {"ok": all(x["exit_code"] == 0 for x in results), "kind": kind,
+            "total_lines": len(lines), "results": results}
+
+
 # ── 连接器（MCP server 接入）──
 
 @app.get("/api/connectors")
@@ -1719,6 +1835,102 @@ async def schedules_add(body: ScheduleIn, _: None = Depends(auth)) -> dict:
                             body.push_entrance, name=body.name)
     except ValueError as e:
         raise HTTPException(400, f"{e}")
+    return {"ok": True, "id": sid}
+
+
+class NlScheduleIn(BaseModel):
+    text: str
+
+
+@app.post("/api/schedules/draft-from-nl")
+async def schedule_draft_from_nl(body: NlScheduleIn,
+                                 _: None = Depends(auth)) -> dict:
+    """自然语言 → 定时任务草稿（LLM 解析 cron + kind + payload，不保存）。"""
+    from my_jarvis.gateway.scheduler import KINDS
+    import httpx as _httpx
+    from my_jarvis.agent.core import _client_for, _resolve_route
+    name, base_url, api_key, _, _env = _resolve_route("light")
+    client = _client_for(base_url, api_key)
+    skills = [s["name"] for s in store.conn.execute(
+        "SELECT DISTINCT name FROM (SELECT name FROM sqlite_master WHERE type='table')"
+    ).fetchall()]  # 占位，下面换实际逻辑
+
+    # 收集可引用的目标
+    from my_jarvis.skills.registry import load_skills
+    from my_jarvis.workflow import load_workflows
+    from my_jarvis.shortcuts import load_shortcuts
+    skill_list = [s.name for s in load_skills() if s.is_active()]
+    wf_list = [w.id for w in load_workflows() if w.is_active()]
+    sc_list = [sc.id for sc in load_shortcuts() if sc.is_active()]
+
+    prompt = f"""把用户的定时任务描述转成 JSON。只输出 JSON，不要解释。
+
+可用目标：
+- 技能: {", ".join(skill_list[:20])}
+- 工作流: {", ".join(wf_list[:20])}
+- 快捷指令: {", ".join(sc_list[:20])}
+- LLM 推理（任意提示词）
+
+JSON 结构：
+{{"cron": "标准 5 字段 cron", "kind": "skill|workflow|shortcut|llm", "name": "任务名",
+ "payload": {{"skill": "技能名"}} 或 {{"workflow": "工作流id"}} 或 {{"shortcut": "快捷指令id"}} 或 {{"prompt": "提示词"}}}}
+
+用户描述: {body.text}"""
+
+    resp = await client.chat.completions.create(
+        model=name, temperature=0.2,
+        messages=[{"role": "user", "content": prompt}])
+    raw = (resp.choices[0].message.content or "").strip()
+    raw = re.sub(r"^```[\w]*\n?|\n?```$", "", raw)  # 去 markdown 围栏
+    try:
+        draft = json.loads(raw)
+    except Exception:
+        return {"ok": False, "error": f"LLM 返回的不是合法 JSON: {raw[:200]}"}
+    if draft.get("kind") not in KINDS:
+        return {"ok": False, "error": f"未知 kind: {draft.get('kind')}"}
+    try:
+        from apscheduler.triggers.cron import CronTrigger
+        CronTrigger.from_crontab(draft.get("cron", ""))
+    except Exception:
+        return {"ok": False, "error": f"cron 无效: {draft.get('cron')}"}
+    return {"ok": True, "draft": draft}
+
+
+@app.put("/api/schedules/{sid}")
+async def schedules_update(sid: str, body: ScheduleIn,
+                           _: None = Depends(auth)) -> dict:
+    """编辑定时任务：更新 cron/kind/payload/name，重新注册 job。"""
+    if sid.startswith("wf:"):
+        raise HTTPException(400, "wf: 任务由工作流 on.schedule 声明，请在工作流编辑器中修改")
+    row = store.conn.execute("SELECT * FROM schedules WHERE id=?", (sid,)).fetchone()
+    if not row:
+        raise HTTPException(404, "schedule not found")
+    # 校验（同 POST）
+    if body.kind == "skill":
+        from my_jarvis.skills.registry import get_skill
+        if get_skill(str(body.payload.get("skill") or "")) is None:
+            raise HTTPException(400, "技能不存在")
+    elif body.kind == "workflow":
+        from my_jarvis.workflow import get_workflow
+        if get_workflow(str(body.payload.get("workflow") or "")) is None:
+            raise HTTPException(400, "工作流不存在")
+    elif body.kind == "shortcut":
+        from my_jarvis.shortcuts import get_shortcut
+        if get_shortcut(str(body.payload.get("shortcut") or "")) is None:
+            raise HTTPException(400, "快捷指令不存在")
+    store.conn.execute(
+        "UPDATE schedules SET cron=?, kind=?, payload_json=?, name=? WHERE id=?",
+        (body.cron, body.kind, json.dumps(body.payload, ensure_ascii=False),
+         body.name or "", sid))
+    store.conn.commit()
+    # 重新注册 job
+    try:
+        scheduler.sched.remove_job(sid)
+    except Exception:
+        pass
+    from apscheduler.triggers.cron import CronTrigger
+    scheduler.sched.add_job(scheduler._fire, CronTrigger.from_crontab(body.cron),
+                            args=[sid], id=sid, replace_existing=True)
     return {"ok": True, "id": sid}
 
 
@@ -1909,6 +2121,12 @@ async def audit(page: int = 1, size: int = 50, decision: str | None = None,
     return {"total": total, "items": [dict(r) for r in rows]}
 
 
+@app.get("/api/schedules/{sid}/runs")
+async def schedule_runs(sid: str, limit: int = 50,
+                        _: None = Depends(auth)) -> list:
+    return store.list_schedule_runs(sid, limit)
+
+
 @app.get("/api/status")
 async def status() -> dict:
     from my_jarvis import __version__
@@ -1942,17 +2160,52 @@ class NoCacheStatic(StaticFiles):
 
 
 webui_dir = Path(__file__).parent.parent / "webui"
-app.mount("/web", NoCacheStatic(directory=str(webui_dir), html=True), name="webui")
+app.mount("/", NoCacheStatic(directory=str(webui_dir), html=True), name="webui")
+
+
+# ── URL 前缀（/jarvis）：入站 /jarvis/xxx → /xxx，ASGI 路径重写 ──
+# 不修改任何路由声明；浏览器请求 /jarvis/api/... 和 /jarvis/web/... 都走这里。
+# 前端 fetch 用相对路径 /api/...（浏览器自动带上当前 origin + middleware 剥前缀后转发），
+# 但 WS 和静态资源引用需要绝对路径——前端从 <base> 标签拿前缀。
+PREFIX = os.environ.get("JARVIS_PREFIX", "/jarvis")
+
+
+class PrefixMiddleware:
+    """ASGI 路径重写：/jarvis/xxx → /xxx；/ → 302 到 /jarvis/web/。
+
+    prefix 为空字符串时透传（纯本地裸跑，无前缀）。
+    """
+
+    def __init__(self, inner, prefix: str):
+        self.inner = inner
+        self.prefix = prefix.rstrip("/") if prefix else ""
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and self.prefix:
+            path = scope.get("path", "")
+            if path.startswith(self.prefix + "/") or path == self.prefix:
+                scope = dict(scope)
+                scope["path"] = path[len(self.prefix):] or "/"
+            elif path == "/":
+                from starlette.responses import RedirectResponse
+                resp = RedirectResponse(self.prefix, status_code=302)
+                await resp(scope, receive, send)
+                return
+        await self.inner(scope, receive, send)
+
+
+asgi_app = PrefixMiddleware(app, PREFIX) if PREFIX else app
 
 
 # ── 启动入口 ──
 def main() -> None:  # python -m my_jarvis.gateway.app
     import uvicorn
     setup_logging()
-    log.info("my-jarvis gateway starting (python %s)", sys.version.split()[0])
+    log.info("my-jarvis gateway starting (python %s, prefix=%s)",
+              sys.version.split()[0], PREFIX or "(none)")
     server = CFG.get("server", {})
     port = int(os.environ.get("JARVIS_PORT", server.get("port", 8787)))
-    uvicorn.run(app, host=server.get("host", "127.0.0.1"), port=port, log_config=None)
+    uvicorn.run(asgi_app, host=server.get("host", "127.0.0.1"), port=port, log_config=None)
 
 
 if __name__ == "__main__":
