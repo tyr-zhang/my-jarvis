@@ -234,6 +234,16 @@ def build_agents() -> tuple[Agent, dict[str, Agent]]:
     return main, {"shell": shell_agent, "browser": browser_agent, "ui": ui_agent}
 
 
+def reset_model_cache() -> None:
+    """配置变更后清空模型装配缓存（Agent 与 OpenAI client），下次 run 按新配置重新装配。
+
+    解决"启动后在配置页改 base_url/key 不重启不生效"的问题：lru_cache 的 Agent 与
+    按 base_url 缓存的 client 都会持有旧值。
+    """
+    build_agents.cache_clear()
+    _CLIENTS.clear()
+
+
 def _workspace_section(workspace: dict | None) -> str:
     """工作区上下文：项目类型注入工作目录/说明/固定技能；临时会话轻量。"""
     if not workspace:

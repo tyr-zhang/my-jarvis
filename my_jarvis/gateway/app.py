@@ -10,9 +10,28 @@ import sys
 import time
 from pathlib import Path
 
-# tracing 降级：仅官方 OpenAI 端点启用 tracing，中转网关自动关闭（消除 401 噪音）
-_base_url = os.environ.get("OPENAI_BASE_URL", "")
-if _base_url and "api.openai.com" not in _base_url:
+# tracing 降级：仅官方 OpenAI 端点启用 tracing，中转网关自动关闭（消除 401/403 噪音）。
+# 必须在 agents SDK 被导入（经 router→core）之前完成：同时覆盖环境变量与配置文件两种 base_url 配置方式。
+def _relay_configured() -> bool:
+    env_url = os.environ.get("OPENAI_BASE_URL", "")
+    if env_url and "api.openai.com" not in env_url:
+        return True
+    try:
+        import yaml as _yaml
+        home_cfg = Path.home() / ".my-jarvis" / "config" / "jarvis.yaml"
+        cfg_path = home_cfg if home_cfg.exists() else (
+            Path(__file__).resolve().parent.parent.parent / "config" / "jarvis.yaml")
+        m = (_yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}).get("models") or {}
+        urls = [m.get("base_url") or ""]
+        for _a in ("strong", "light"):
+            _aa = m.get(_a)
+            if isinstance(_aa, dict):
+                urls.append(_aa.get("base_url") or "")
+        return any(u and "api.openai.com" not in u for u in urls)
+    except Exception:
+        return False
+
+if _relay_configured():
     os.environ["OPENAI_AGENTS_DISABLE_TRACING"] = "1"
 
 from contextlib import asynccontextmanager
@@ -2020,6 +2039,23 @@ async def config_put(body: ConfigIn, _: None = Depends(auth)) -> dict:
     (CONFIG_DIR / "jarvis.yaml").write_text(
         yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
     CFG.update(updates)
+    if "models" in updates:
+        # 模型路由变更：清缓存让下次对话按新 url/key 装配；中转端点运行时关闭 tracing
+        from my_jarvis.agent.core import reset_model_cache
+        reset_model_cache()
+        _m = updates["models"] or {}
+        _urls = [_m.get("base_url") or ""]
+        for _a in ("strong", "light"):
+            _aa = _m.get(_a)
+            if isinstance(_aa, dict):
+                _urls.append(_aa.get("base_url") or "")
+        if any(u and "api.openai.com" not in u for u in _urls):
+            os.environ["OPENAI_AGENTS_DISABLE_TRACING"] = "1"
+            try:
+                from agents import set_tracing_disabled
+                set_tracing_disabled(True)
+            except Exception:  # noqa: BLE001
+                pass
     log.info("config updated: %s", ", ".join(updates))
     return {"ok": True, "restart_hint": "server.port 与 heartbeat 修改需重启 Gateway 生效"}
 
