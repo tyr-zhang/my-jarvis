@@ -48,6 +48,10 @@
 <td><img src="docs/images/skills.png" alt="技能与市场"></td>
 </tr>
 <tr>
+<td><img src="docs/images/devzones.png" alt="开发区（内嵌终端）"></td>
+<td><img src="docs/images/channels.png" alt="通道（企微 / WhatsApp）"></td>
+</tr>
+<tr>
 <td align="center"><sub>工作流画布编辑器</sub></td>
 <td align="center"><sub>技能与技能市场</sub></td>
 </tr>
@@ -55,29 +59,34 @@
 
 ## 快速开始
 
-环境：**Python 3.12+**，macOS 或 Windows，一个 OpenAI 兼容的模型端点。
+**一键安装**（macOS / Linux）：
 
 ```bash
-git clone <this-repo> my-jarvis && cd my-jarvis
+curl -fsSL https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.sh | bash
+```
 
-# 1. 依赖
+Windows（PowerShell）：
+
+```powershell
+irm https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.ps1 | iex
+```
+
+脚本克隆到 `~/.my-jarvis-src`、装依赖、生成 Token，并打印控制台地址
+（`http://127.0.0.1:8787/jarvis`——默认开放局域网访问）与 Token。
+要求：**Python 3.10+**、git。
+
+从源码安装：
+
+```bash
+git clone https://github.com/tyr-zhang/my-jarvis && cd my-jarvis
 uv venv --python 3.12 .venv
 uv pip install -p .venv/bin/python -e ".[dev]"
-
-# 2. 凭据——环境变量或系统钥匙串，绝不写入配置文件
-export OPENAI_API_KEY=sk-...
-# 或指向任意 OpenAI 兼容网关：
-export OPENAI_BASE_URL=https://your-relay.example.com/v1
-
-# 3. 启动网关（首次启动自动创建 ~/.my-jarvis/）
-.venv/bin/python -m my_jarvis.gateway.app
-
-# 4. 对话（另开终端）
-.venv/bin/jarvis                                  # 交互 REPL
+.venv/bin/python -m my_jarvis.gateway.app    # 首次运行创建 ~/.my-jarvis/
+.venv/bin/jarvis                              # 交互 REPL
 .venv/bin/jarvis "看看磁盘都被什么占满了"
 ```
 
-打开控制台 <http://127.0.0.1:8787/web>，粘入 `jarvis token` 输出的 token 即可。
+打开控制台 <http://127.0.0.1:8787/jarvis>，登录页粘贴 `jarvis token` 输出的 token 即可。
 
 后台常驻：
 

@@ -55,6 +55,10 @@ It is:
 <td><img src="docs/images/skills.png" alt="Skills"></td>
 </tr>
 <tr>
+<td><img src="docs/images/devzones.png" alt="Dev zones with embedded terminal"></td>
+<td><img src="docs/images/channels.png" alt="Channels (WeCom / WhatsApp)"></td>
+</tr>
+<tr>
 <td align="center"><sub>Workflow canvas editor</sub></td>
 <td align="center"><sub>Skills and marketplace</sub></td>
 </tr>
