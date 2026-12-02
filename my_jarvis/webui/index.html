@@ -10,10 +10,12 @@
 <body>
 <div id="token-gate" class="gate hidden">
   <div class="gate-box">
-    <div class="gate-title">MY JARVIS</div>
-    <p>粘贴本地 token 接入（终端执行 <code>jarvis token</code> 查看）</p>
-    <input id="gate-input" class="gate-input" placeholder="X-Jarvis-Token" autocomplete="off">
-    <button id="gate-btn" class="btn primary">接入</button>
+    <div class="gate-logo">◈</div>
+    <div class="gate-title">MY<span>JARVIS</span></div>
+    <p class="gate-sub">私人 AI 助手 · 本地优先</p>
+    <input id="gate-input" class="gate-input" placeholder="粘贴访问 Token" autocomplete="off">
+    <button id="gate-btn" class="btn primary">登 录</button>
+    <p class="gate-hint">终端执行 <code>jarvis token</code> 查看你的 Token</p>
   </div>
 </div>
 
@@ -33,6 +35,7 @@
     <a href="#/config" data-route="config">配置</a>
   </nav>
   <div id="pill" class="pill">…</div>
+  <button id="logout-btn" class="btn sm" title="退出登录">⏻ 退出</button>
 </header>
 
 <main id="view" class="view"></main>

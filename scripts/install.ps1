@@ -1,0 +1,85 @@
+# my-jarvis 一键安装脚本（Windows PowerShell）
+#
+# 安装： irm https://github.com/tyr-zhang/my-jarvis/raw/main/scripts/install.ps1 | iex
+# 更新： 同一命令重跑
+
+$ErrorActionPreference = "Stop"
+$Repo = "https://github.com/tyr-zhang/my-jarvis"
+$InstallDir = "$env:USERPROFILE\.my-jarvis-src"
+
+function Say($msg) { Write-Host "[jarvis] $msg" -ForegroundColor Cyan }
+function Ok($msg) { Write-Host "  OK $msg" -ForegroundColor Green }
+function Fail($msg) { Write-Host "  FAIL $msg" -ForegroundColor Red; exit 1 }
+
+Write-Host ""
+Say "安装 my-jarvis — 私人 AI 助手（本地优先）"
+Write-Host ""
+
+# ── 前置检查 ──
+try { $ver = python --version 2>&1 } catch { Fail "缺少 Python 3.10+。https://python.org 下载安装" }
+if ($ver -match "Python (\d+)\.(\d+)") {
+  $major = [int]$Matches[1]; $minor = [int]$Matches[2]
+  if ($major -lt 3 -or $minor -lt 10) { Fail "需要 Python 3.10+（当前 $ver）" }
+}
+$Python = "python"
+Ok "Python: $ver"
+
+# ── 克隆 / 更新 ──
+if (Test-Path "$InstallDir\.git") {
+  Say "更新已有安装 ($InstallDir)"
+  Push-Location $InstallDir
+  git pull --ff-only 2>$null
+  Pop-Location
+} else {
+  Say "克隆仓库到 $InstallDir"
+  git clone --depth 1 $Repo $InstallDir
+  if ($LASTEXITCODE -ne 0) { Fail "克隆失败，检查网络" }
+}
+Push-Location $InstallDir
+Ok "代码就绪"
+
+# ── 环境 ──
+if (!(Test-Path .venv)) {
+  Say "创建虚拟环境"
+  & $Python -m venv .venv
+}
+Say "安装依赖（1-2 分钟）…"
+& .venv\Scripts\pip.exe install --quiet -e .
+Ok "依赖安装完成"
+
+# ── 首次启动 ──
+Say "首次启动，生成配置与 Token…"
+$proc = Start-Process -FilePath .venv\Scripts\python.exe -ArgumentList "-m","my_jarvis.gateway.app" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$env:TEMP\jarvis-install.log" -RedirectStandardError "$env:TEMP\jarvis-install-err.log"
+Start-Sleep -Seconds 5
+$token = & .venv\Scripts\jarvis.exe token
+try { $proc.Kill() } catch {}
+Ok "Token: $token"
+
+# ── 局域网 IP ──
+$LAN_IP = (Get-NetIPAddress -AddressFamily IPv4 -PrefixOrigin Dhcp -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -ne "127.0.0.1" } | Select-Object -First 1).IPAddress
+
+Write-Host ""
+Say "========================================"
+Say "安装完成！"
+Write-Host ""
+Write-Host "  Token:   $token"
+Write-Host ""
+Write-Host "  下一步："
+Write-Host "  1. 启动:  $InstallDir\.venv\Scripts\python.exe -m my_jarvis.gateway.app"
+Write-Host "  2. 打开:  http://127.0.0.1:8787/jarvis"
+if ($LAN_IP) { Write-Host "  局域网:  http://${LAN_IP}:8787/jarvis" }
+Write-Host ""
+Write-Host "  Token 也可用命令查看:  $InstallDir\.venv\Scripts\jarvis.exe token"
+Write-Host ""
+Write-Host "  常用命令:"
+Write-Host "    jarvis               进入 REPL"
+Write-Host "    jarvis status        查看网关状态"
+Write-Host "    jarvis shortcuts list     快捷指令"
+Write-Host "    jarvis schedule add <cron> <kind> <target>"
+Write-Host ""
+Write-Host "  配置文件在 %USERPROFILE%\.my-jarvis\config\jarvis.yaml"
+Write-Host "  局域网访问：将 server.host 改为 0.0.0.0"
+Write-Host ""
+Write-Host "========================================"
+Write-Host ""
+Pop-Location

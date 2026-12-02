@@ -1,54 +1,30 @@
-# ~/.my-jarvis/config/jarvis.yaml — 主配置模板（首次启动自动落盘）
+# ~/.my-jarviss/config/jarvis.yaml — 主配置模板（首次启动自动落盘）
 server:
-  host: 127.0.0.1
+  host: 0.0.0.0
   port: 8787
 
 models:
-  # 自定义 API 网关（中转/代理/私有部署）。留空则用官方端点或 OPENAI_BASE_URL 环境变量。
   base_url: ""
   api_key_env: OPENAI_API_KEY
-  # 分层模型路由：strong 跑 agent，light 做参数填充/摘要；均可单独覆盖 base_url
   strong: { model: "hy4" }
   light:  { model: "hy3" }
-  # 单独覆盖示例：
-  # strong: { model: "gpt-4.1", base_url: "https://your-relay.example.com/v1", api_key_env: MY_KEY }
 
 confirm:
   default_timeout_min: 10
   destructive_timeout_min: 30
-  broadcast: false          # 确认请求是否广播全部入口
+  broadcast: false
 
-# 心跳：到点自动以 agent 身份跑一遍提示词并推送（可随时用 jarvis schedule 增删）
 heartbeat:
   enabled: false
-  cron: "0 8 * * *"         # 每天早 8 点
+  cron: "0 8 * * *"
   prompt: "给我一份今日简报：日期、桌面和下载目录现状、最近一天的系统日志要点"
-  entrance: web             # 推送入口 web | cli | wecom
+  entrance: web
 
-wecom:
-  enabled: false
-  corp_id_ref: "my-jarvis/wecom/corp_id"        # keyring 引用
-  secret_ref: "my-jarvis/wecom/secret"
-  token_ref: "my-jarvis/wecom/callback_token"
-  aes_key_ref: "my-jarvis/wecom/aes_key"
-  agent_id: ""
-  allowed_userids: []        # 绑定用户，其他用户消息忽略
-
-# 技能市场（SKILL.md 方法论包多源分发）：builtin 随包示例；git 源克隆到
-# ~/.my-jarvis/market/<name>/（管理台「技能」页浏览/安装/更新）；local 直读本地目录。
-# zip 技能包可在技能页直接上传安装。
 skill_market:
   sources:
     - { name: builtin, type: builtin }
-    # 公共技能仓库（联网刷新后安装；按需增删自己的市场）：
-    - { name: anthropic-skills, type: git, url: "https://github.com/anthropics/skills" }
-    - { name: superpowers, type: git, url: "https://github.com/obra/superpowers" }
-    # 本地市场示例：
-    # - { name: my-market, type: local, path: "~/.my-jarvis/market-src" }
+    - { name: anthropic-skills, type: git, url: "https://github.com/anthropic/skills" }
 
 session:
   idle_timeout_min: 30
   retention_days: 30
-
-log:
-  dir: "~/.my-jarvis/logs"

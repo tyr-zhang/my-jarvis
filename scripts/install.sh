@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# my-jarvis 一键安装脚本（macOS / Linux）
+#
+# 安装：  curl -fsSL https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.sh | bash
+# 更新：  同一命令重跑（git pull）
+# 服务：  bash scripts/install.sh --service（安装 launchd，仅 macOS）
+
+set -euo pipefail
+
+REPO="https://github.com/tyr-zhang/my-jarvis"
+INSTALL_DIR="$HOME/.my-jarvis-src"
+DRY_RUN="${1:-}"
+GREEN='\033[0;32m'; BLUE='\033[0;34m'; RED='\033[0;31m'; NC='\033[0m'
+say()  { echo -e "${BLUE}[jarvis]${NC} $1"; }
+ok()   { echo -e "${GREEN}  ✓ $1${NC}"; }
+err()  { echo -e "${RED}  ✘ $1${NC}"; exit 1; }
+
+echo ""
+say "安装 my-jarvis — 私人 AI 助手（本地优先）"
+echo ""
+
+# ── 前置检查 ──
+[ "$DRY_RUN" = "--dry-run" ] && { say "干跑模式（不实际执行）"; exit 0; }
+
+if ! command -v git >/dev/null 2>&1; then
+  err "缺少 git。请先安装：xcode-select --install"
+fi
+
+PYTHON=""
+for c in python3.12 python3.11 python3; do
+  if command -v $c >/dev/null 2>&1; then
+    ver=$($c --version 2>&1 | awk '{print $2}')
+    major=${ver%%.*}; minor=${ver#*.}; minor=${minor%%.*}
+    if [ "$major" -ge 3 ] && [ "$minor" -ge 10 ]; then PYTHON=$c; break; fi
+  fi
+done
+[ -z "$PYTHON" ] && err "需要 Python 3.10+（当前未找到）。https://python.org 下载安装"
+ok "Python: $($PYTHON --version)"
+
+# ── 克隆 / 更新 ──
+if [ -d "$INSTALL_DIR/.git" ]; then
+  say "更新已有安装 ($INSTALL_DIR)"
+  (cd "$INSTALL_DIR" && git pull --ff-only) || say "更新跳过（本地有修改）"
+else
+  say "克隆仓库到 $INSTALL_DIR"
+  git clone --depth 1 "$REPO" "$INSTALL_DIR" || err "克隆失败，检查网络"
+fi
+cd "$INSTALL_DIR"
+ok "代码就绪"
+
+# ── 环境安装 ──
+if [ ! -d .venv ]; then
+  say "创建虚拟环境 (.venv)"
+  $PYTHON -m venv .venv || err "创建 venv 失败"
+fi
+
+if command -v uv >/dev/null 2>&1; then
+  uv pip install -p .venv/bin/python -e . 2>/dev/null && ok "依赖安装完成 (uv)" || err "依赖安装失败"
+else
+  .venv/bin/pip install --quiet -e . 2>/dev/null && ok "依赖安装完成 (pip)" || err "依赖安装失败，试试: $PYTHON -m venv .venv && .venv/bin/pip install -e ."
+fi
+
+# ── 首次启动（生成 token / config）──
+say "首次启动，生成配置与 Token…"
+.venv/bin/python -m my_jarvis.gateway.app >/dev/null 2>&1 &
+GW_PID=$!
+sleep 4
+TOKEN=$(.venv/bin/jarvis token)
+kill $GW_PID 2>/dev/null || true
+ok "Token: $TOKEN"
+
+# ── 获取本机 IP ──
+LAN_IP=$(ipconfig getifaddr en0 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "")
+
+# ── 可选：安装系统服务 ──
+if [ "${1:-}" = "--service" ]; then
+  if [[ "$OSTYPE" == "darwin"* ]]; then
+    .venv/bin/jarvis install && ok "launchd 服务已安装（开机自启）"
+  else
+    say "Linux：请手动设置 systemd unit"
+  fi
+fi
+
+echo ""
+say "════════════════════════════════════════════"
+say "安装完成！"
+echo ""
+echo "  Token:   $TOKEN"
+echo ""
+echo "  下一步："
+echo "  1. 启动：  $INSTALL_DIR/.venv/bin/python -m my_jarvis.gateway.app"
+echo "  2. 打开:   http://127.0.0.1:8787/jarvis"
+[ -n "$LAN_IP" ] && echo "  局域网:   http://$LAN_IP:8787/jarvis"
+echo ""
+echo "  Token 也可用命令查看:  $INSTALL_DIR/.venv/bin/jarvis token"
+echo ""
+echo "  常用命令:"
+echo "    jarvis              进入 REPL"
+echo "    jarvis status       查看网关状态"
+echo "    jarvis shortcuts list    快捷指令"
+echo "    jarvis schedule add <cron> <kind> <target>"
+echo ""
+echo "  配置文件在 ~/.my-jarvis/config/jarvis.yaml"
+echo "  局域网访问：将 server.host 改为 0.0.0.0"
+echo ""
+echo "════════════════════════════════════════════"
+echo ""

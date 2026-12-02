@@ -2181,16 +2181,21 @@ class PrefixMiddleware:
         self.prefix = prefix.rstrip("/") if prefix else ""
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and self.prefix:
+        if self.prefix:
             path = scope.get("path", "")
-            if path.startswith(self.prefix + "/") or path == self.prefix:
-                scope = dict(scope)
-                scope["path"] = path[len(self.prefix):] or "/"
-            elif path == "/":
-                from starlette.responses import RedirectResponse
-                resp = RedirectResponse(self.prefix, status_code=302)
-                await resp(scope, receive, send)
-                return
+            if scope["type"] == "websocket":
+                if path.startswith(self.prefix + "/"):
+                    scope = dict(scope)
+                    scope["path"] = path[len(self.prefix):] or "/"
+            elif scope["type"] == "http":
+                if path.startswith(self.prefix + "/") or path == self.prefix:
+                    scope = dict(scope)
+                    scope["path"] = path[len(self.prefix):] or "/"
+                elif path == "/":
+                    from starlette.responses import RedirectResponse
+                    resp = RedirectResponse(self.prefix, status_code=302)
+                    await resp(scope, receive, send)
+                    return
         await self.inner(scope, receive, send)
 
 

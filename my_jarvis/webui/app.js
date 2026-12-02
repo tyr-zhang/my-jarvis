@@ -34,9 +34,23 @@ function applyTheme(name){
   localStorage.setItem("jarvis-theme",name);
 }
 
-/* ── token gate ── */
-function showGate(){document.getElementById("token-gate").classList.remove("hidden")}
-function hideGate(){document.getElementById("token-gate").classList.add("hidden")}
+/* ── 登录/退出 ── */
+function showGate(){
+  document.getElementById("token-gate").classList.remove("hidden");
+  document.querySelector(".topbar").style.display="none";
+  document.getElementById("view").style.display="none";
+}
+function hideGate(){
+  document.getElementById("token-gate").classList.add("hidden");
+  document.querySelector(".topbar").style.display="";
+  document.getElementById("view").style.display="";
+}
+document.getElementById("logout-btn").onclick=function(){
+  localStorage.removeItem("jarvis-token");
+  TOKEN="";
+  showGate();
+  toast("已退出登录");
+};
 
 /* ── 路由 ── */
 function route(){
@@ -70,14 +84,34 @@ async function pollStatus(){
 function boot(){
   applyTheme(localStorage.getItem("jarvis-theme")||"night");
   document.getElementById("gate-btn").onclick=async function(){
+    var btn=document.getElementById("gate-btn");
+    btn.disabled=true;btn.textContent="验证中…";
     TOKEN=document.getElementById("gate-input").value.trim();
-    try{await api("GET","/api/status");localStorage.setItem("jarvis-token",TOKEN);
-      hideGate();route()}catch(e){toast("token 无效",true)}
+    try{
+      await api("GET","/api/status");
+      localStorage.setItem("jarvis-token",TOKEN);
+      hideGate();route();pollStatus();
+      btn.disabled=false;btn.textContent="登 录";
+    }catch(e){
+      btn.disabled=false;btn.textContent="登 录";
+      document.getElementById("gate-input").classList.add("bad");
+      setTimeout(function(){document.getElementById("gate-input").classList.remove("bad")},800);
+      toast("Token 无效",true);
+    }
   };
   document.getElementById("gate-input").onkeydown=function(e){
-    if(e.key==="Enter")document.getElementById("gate-btn").click()};
-  if(!TOKEN)showGate();else hideGate();
-  route();pollStatus();setInterval(pollStatus,8000);
+    if(e.key==="Enter"&&!document.getElementById("gate-btn").disabled)
+      document.getElementById("gate-btn").click()};
+
+  // 修复闪烁：有 token 也先验证再展示——避免 401→showGate 的 UI 抖动
+  if(TOKEN){
+    api("GET","/api/status")
+      .then(function(){hideGate();route();})
+      .catch(function(){showGate()});
+  }else{
+    showGate();
+  }
+  pollStatus();setInterval(pollStatus,8000);
 }
 
 /* ── WebSocket（工作区对话用）── */
