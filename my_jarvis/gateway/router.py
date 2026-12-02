@@ -107,6 +107,17 @@ class MessageRouter:
         except Exception as e:  # noqa: BLE001
             log.exception("agent run failed")
             reply = f"任务执行失败：{e}。已中止，未完成的确认可在管理台处理。"
+            _msg = str(e)
+            if "Country, region, or territory not supported" in _msg or ("403" in _msg and "region" in _msg):
+                try:
+                    from my_jarvis.agent.core import model_route
+                    _r = model_route("strong")
+                except Exception:
+                    _r = {}
+                if not _r.get("base_url"):
+                    reply += "\n\n提示：models.base_url 为空，请求打到了官方 OpenAI 端点，该端点对当前地区不可用。请在【配置→模型】填写中转网关 base_url（如 https://your-relay/v1）后保存并重启。"
+                else:
+                    reply += f"\n\n提示：配置的 base_url（{_r.get('base_url')}）返回了地域屏蔽错误，可能中转回源到 OpenAI 被拦，请更换可用中转或检查网络。"
         finally:
             CURRENT_CTX.reset(token)
         self.store.touch_workspace(workspace_id)

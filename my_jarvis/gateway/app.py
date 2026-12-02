@@ -2020,6 +2020,10 @@ def _apply_models_update(models: dict) -> dict:
             except Exception:  # noqa: BLE001
                 pass
     existing = (CFG.get("models") or {})
+    # 保留前端未提交的顶层键（api_key_env 等），避免部分保存清空中转配置
+    for k, v in existing.items():
+        if k not in models and k != "api_key":
+            models[k] = v
     for alias in ("strong", "light"):
         new, old = models.get(alias), existing.get(alias)
         if isinstance(new, dict) and isinstance(old, dict):
