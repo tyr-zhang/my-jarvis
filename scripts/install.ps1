@@ -2,6 +2,7 @@
 #
 # 安装： irm https://github.com/tyr-zhang/my-jarvis/raw/main/scripts/install.ps1 | iex
 # 更新： 同一命令重跑
+# 卸载： irm https://github.com/tyr-zhang/my-jarvis/raw/main/scripts/uninstall.ps1 | iex
 
 $ErrorActionPreference = "Stop"
 $Repo = "https://github.com/tyr-zhang/my-jarvis"
@@ -24,12 +25,23 @@ $Python = "python"
 Ok "Python: $ver"
 
 # ── 克隆 / 更新 ──
+# 支持多次重复安装：fetch + reset --hard 强制对齐 origin（浅克隆下 git pull --ff-only 易失败），
+# 仍失败则删除后重新克隆。.venv 在 .gitignore 内，更新不破坏已装依赖。
 if (Test-Path "$InstallDir\.git") {
   Say "更新已有安装 ($InstallDir)"
   Push-Location $InstallDir
-  git pull --ff-only
-  if ($LASTEXITCODE -ne 0) { Say "更新跳过（继续用本地版本）" }
+  git fetch origin --quiet
+  if ($LASTEXITCODE -eq 0) {
+    git reset --hard "origin/$(git rev-parse --abbrev-ref HEAD)" --quiet
+  }
+  $updated = ($LASTEXITCODE -eq 0)
   Pop-Location
+  if (-not $updated) {
+    Say "更新失败，重新克隆"
+    Remove-Item -Recurse -Force $InstallDir -ErrorAction SilentlyContinue
+    git clone --depth 1 $Repo $InstallDir
+    if ($LASTEXITCODE -ne 0) { Fail "克隆失败，检查网络" }
+  }
 } else {
   Say "克隆仓库到 $InstallDir"
   git clone --depth 1 $Repo $InstallDir

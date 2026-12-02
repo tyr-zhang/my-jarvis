@@ -2,7 +2,8 @@
 # my-jarvis 一键安装脚本（macOS / Linux）
 #
 # 安装：  curl -fsSL https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.sh | bash
-# 更新：  同一命令重跑（git pull）
+# 更新：  同一命令重跑
+# 卸载：  curl -fsSL https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/uninstall.sh | bash
 # 服务：  bash scripts/install.sh --service（安装 launchd，仅 macOS）
 
 set -euo pipefail
@@ -38,9 +39,15 @@ done
 ok "Python: $($PYTHON --version)"
 
 # ── 克隆 / 更新 ──
+# 支持多次重复安装：fetch + reset --hard 强制对齐 origin（浅克隆下 git pull --ff-only 易失败），
+# 仍失败则删除后重新克隆。.venv 在 .gitignore 内，更新不破坏已装依赖。
 if [ -d "$INSTALL_DIR/.git" ]; then
   say "更新已有安装 ($INSTALL_DIR)"
-  (cd "$INSTALL_DIR" && git pull --ff-only) || say "更新跳过（本地有修改）"
+  if (cd "$INSTALL_DIR" && git fetch origin --quiet && git reset --hard "origin/$(git rev-parse --abbrev-ref HEAD)" --quiet); then :; else
+    say "更新失败，重新克隆"
+    rm -rf "$INSTALL_DIR"
+    git clone --depth 1 "$REPO" "$INSTALL_DIR" || err "克隆失败，检查网络"
+  fi
 else
   say "克隆仓库到 $INSTALL_DIR"
   git clone --depth 1 "$REPO" "$INSTALL_DIR" || err "克隆失败，检查网络"
