@@ -7,7 +7,7 @@ does is available here, which makes scripting and CI integration
 straightforward.
 
 ```
-Base URL   http://127.0.0.1:8787
+Base URL   http://127.0.0.1:8080
 Auth       X-Jarvis-Token: <token>       (or ?token= on the WebSocket)
 Token file ~/.my-jarvis/token            (mode 0600; printed by `jarvis token`)
 ```
@@ -30,7 +30,7 @@ that enforces auth.
 ### `POST /api/chat`
 
 ```bash
-curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8787/api/chat \
+curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/chat \
   -H 'content-type: application/json' \
   -d '{"text": "list my Downloads by size", "workspace_id": "ws_ab12"}'
 ```
@@ -85,7 +85,7 @@ tool call; rejecting fails it with a clear message. Pending items expire after
 `confirm.default_timeout_min` (or `destructive_timeout_min`).
 
 ```bash
-curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8787/api/confirm \
+curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/confirm \
   -d '{"action_id":"a1b2c3","decision":"approve"}' -H 'content-type: application/json'
 ```
 
@@ -109,7 +109,7 @@ curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8787/api/confirm \
 | POST | `/api/skills/upload` | multipart zip bundle |
 
 ```bash
-curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8787/api/skills/from-git \
+curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/skills/from-git \
   -H 'content-type: application/json' \
   -d '{"url":"https://github.com/org/skill-repo","path":"skills/report"}'
 ```
@@ -144,7 +144,7 @@ polling `GET /api/confirm` (match on `session_id: "shortcut-<id>"`) and calling
 block.
 
 ```bash
-curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8787/api/shortcuts/disk-usage/run \
+curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/shortcuts/disk-usage/run \
   -H 'content-type: application/json' -d '{"params":{"path":"/tmp"}}'
 ```
 
@@ -302,7 +302,7 @@ endpoints — they run through the agent like any other tool.
 | `workflow` | `{"workflow": "daily-inspection", "params": {}}` |
 
 ```bash
-curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8787/api/schedules \
+curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/schedules \
   -H 'content-type: application/json' \
   -d '{"cron":"0 8 * * *","kind":"workflow",
        "payload":{"workflow":"daily-inspection","params":{"threshold":90}},
@@ -324,7 +324,7 @@ or deleted here.
 | POST | `/api/reload` | reload permissions, models, scripts, triggers, timeouts |
 
 ```bash
-curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8787/api/config \
+curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/config \
   -H 'content-type: application/json' \
   -d '{"models": {"strong": {"model": "gpt-4.1"}}}'
 ```

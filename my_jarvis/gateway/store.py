@@ -103,7 +103,7 @@ class Store:
         if not src.exists():
             return
         try:
-            data = _json.loads(src.read_text())
+            data = _json.loads(src.read_text(encoding="utf-8"))
         except Exception:  # noqa: BLE001  # 解析失败：保留原文件，不动
             return
         if not isinstance(data, dict):

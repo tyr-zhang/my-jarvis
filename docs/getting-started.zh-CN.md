@@ -58,7 +58,7 @@ models:
 
 ```bash
 jarvis config                     # 显示生效路由与 key 来源
-curl -s -X POST http://127.0.0.1:8787/jarvis/api/config/test-model \
+curl -s -X POST http://127.0.0.1:8080/jarvis/api/config/test-model \
   -H "X-Jarvis-Token: $(jarvis token)"     # 真实往返，max_tokens=1
 ```
 
@@ -68,11 +68,11 @@ curl -s -X POST http://127.0.0.1:8787/jarvis/api/config/test-model \
 .venv/bin/python -m my_jarvis.gateway.app
 ```
 
-首次启动会创建 `~/.my-jarvis/`（配置模板、权限 `0600` 的 token 文件、空数据库）。网关只监听 `127.0.0.1:8787`。
+首次启动会创建 `~/.my-jarvis/`（配置模板、权限 `0600` 的 token 文件、空数据库）。网关只监听 `127.0.0.1:8080`。
 
 ## 5. 打开控制台
 
-<http://127.0.0.1:8787/web>，粘贴 `jarvis token` 输出的 token。六个页面：
+<http://127.0.0.1:8080/web>，粘贴 `jarvis token` 输出的 token。六个页面：
 **工作区 · 技能 · 工作流 · 定时任务 · 审计 · 配置**。
 
 更习惯终端：
@@ -139,7 +139,7 @@ Windows 上可用 NSSM 注册为服务——`jarvis install` 会打印对应命�
 | 现象 | 原因 / 处理 |
 |------|-------------|
 | `401 invalid token` | 重启后 token 变了？重新 `jarvis token` 复制。控制台 token 存在 `localStorage`。 |
-| 端口 8787 被占用 | `JARVIS_PORT=8888 jarvis status`；或改 `jarvis.yaml` 的 `server.port`（需重启）。 |
+| 端口 8080 被占用 | `JARVIS_PORT=8888 jarvis status`；或改 `jarvis.yaml` 的 `server.port`（需重启）。 |
 | 回复里出现 "Missing credentials" | 环境变量与钥匙串都没有 key。`jarvis config` 看 key 来源。 |
 | `agent-browser CLI not installed` | 网页自动化依赖该 CLI；其余功能不受影响。 |
 | `ui_click` 提示辅助功能授权 | 给运行网关的终端授予 *系统设置 → 隐私与安全性 → 辅助功能*。 |
@@ -151,7 +151,7 @@ Windows 上可用 NSSM 注册为服务——`jarvis install` 会打印对应命�
 如实说明边界：
 
 - **macOS 优先**。Windows 的 shell/PowerShell 可用；Windows 图形界面自动化（UIA）尚未实现，`ui_*` 工具会明确提示。
-- **单用户、仅本地**。没有多用户鉴权，不要把 8787 暴露到公网。
+- **单用户、仅本地**。没有多用户鉴权，不要把 8080 暴露到公网。
 - **网页自动化**依赖外部 `agent-browser` CLI。
 - **企微**需要公网隧道（frp / cloudflared）与钥匙串凭据；卡片按钮未实现（仅文本）。
 - **工作流**为无环图（暂不支持循环节点）；人工节点会阻塞该次运行，因此无人值守运行无法自我批准。

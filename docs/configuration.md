@@ -21,7 +21,7 @@ effect immediately (`POST /api/reload` forces a full reload).
 ```yaml
 server:
   host: 127.0.0.1
-  port: 8787
+  port: 8080
 
 models:
   base_url: ""                 # optional relay; empty = official / OPENAI_BASE_URL
@@ -67,7 +67,7 @@ log:
 | Key | Default | Notes |
 |-----|---------|-------|
 | `host` | `127.0.0.1` | do not expose without a reverse proxy and TLS |
-| `port` | `8787` | `JARVIS_PORT` overrides it for the CLI; restart required |
+| `port` | `8080` | `JARVIS_PORT` overrides it for the CLI; restart required |
 
 ### `models`
 

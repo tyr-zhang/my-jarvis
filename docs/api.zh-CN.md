@@ -5,7 +5,7 @@
 网关提供一组小型 REST API 和一个 WebSocket。控制台能做的事这里都能做，便于脚本化与 CI 集成。
 
 ```
-Base URL   http://127.0.0.1:8787
+Base URL   http://127.0.0.1:8080
 鉴权       X-Jarvis-Token: <token>       （WebSocket 用 ?token=）
 Token 文件 ~/.my-jarvis/token            （0600；jarvis token 可打印）
 ```
@@ -24,7 +24,7 @@ Token 文件 ~/.my-jarvis/token            （0600；jarvis token 可打印）
 ### `POST /api/chat`
 
 ```bash
-curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8787/api/chat \
+curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/chat \
   -H 'content-type: application/json' \
   -d '{"text": "按大小列出下载目录", "workspace_id": "ws_ab12"}'
 ```
@@ -120,7 +120,7 @@ token 无效时握手直接关闭（代码 `4401`）。发送入站消息：
 `dry: true` 只执行 `readonly` 的指令，不会阻塞。
 
 ```bash
-curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8787/api/shortcuts/disk-usage/run \
+curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/shortcuts/disk-usage/run \
   -H 'content-type: application/json' -d '{"params":{"path":"/tmp"}}'
 ```
 

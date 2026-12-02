@@ -95,10 +95,10 @@ uv pip install -p .venv/bin/python -e ".[dev]"
 
 Model credentials go into the system keyring via **Config → Model → API Key**
 (never written to config or the database). The console is at
-`http://127.0.0.1:8787/jarvis` (all endpoints live under the `/jarvis`
+`http://127.0.0.1:8080/jarvis` (all endpoints live under the `/jarvis`
 prefix; LAN access works out of the box — `host: 0.0.0.0` by default).
 
-Then open the console at <http://127.0.0.1:8787/web> and paste the token printed by
+Then open the console at <http://127.0.0.1:8080/web> and paste the token printed by
 `jarvis token`.
 
 To keep it running in the background:
@@ -111,7 +111,7 @@ jarvis status
 ## Architecture
 
 ```
-CLI / Web console / WeCom  ──►  Gateway  (FastAPI · 127.0.0.1:8787 · token auth)
+CLI / Web console / WeCom  ──►  Gateway  (FastAPI · 127.0.0.1:8080 · token auth)
                                  │  workspaces · message router · sessions
                                  │  permission engine · confirm queue
                                  │  scheduler · audit log

@@ -2245,7 +2245,7 @@ def main() -> None:  # python -m my_jarvis.gateway.app
     log.info("my-jarvis gateway starting (python %s, prefix=%s)",
               sys.version.split()[0], PREFIX or "(none)")
     server = CFG.get("server", {})
-    port = int(os.environ.get("JARVIS_PORT", server.get("port", 8787)))
+    port = int(os.environ.get("JARVIS_PORT", server.get("port", 8080)))
     uvicorn.run(asgi_app, host=server.get("host", "127.0.0.1"), port=port, log_config=None)
 
 

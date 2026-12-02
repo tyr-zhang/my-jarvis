@@ -88,7 +88,7 @@ def _skill_from_dir(root: Path) -> SkillDoc | None:
     md = root / "SKILL.md"
     if not md.exists():
         return None
-    fm, body = parse_skill_md(md.read_text())
+    fm, body = parse_skill_md(md.read_text(encoding="utf-8"))
     name = str(fm.get("name") or root.name)
     files = sorted(str(f.relative_to(root)) for f in root.rglob("*")
                    if f.is_file() and f.name != "SKILL.md")
@@ -140,7 +140,7 @@ def write_skill_doc(name: str, data: dict) -> SkillDoc:
     fm = {"name": name, "description": data.get("description", ""),
           "triggers": data.get("triggers") or [],
           "status": data.get("status", "active")}
-    (root / "SKILL.md").write_text(render_skill_md(fm, data.get("body", "")))
+    (root / "SKILL.md").write_text(render_skill_md(fm, data.get("body", "")), encoding="utf-8")
     return get_skill(name) or SkillDoc(root=root, name=name)
 
 
@@ -149,7 +149,7 @@ def update_skill_doc(name: str, data: dict) -> SkillDoc | None:
     if s is None:
         return None
     # 保留未知 frontmatter 键（market_source 等溯源信息不在编辑表单里）
-    fm, _ = parse_skill_md((s.root / "SKILL.md").read_text())
+    fm, _ = parse_skill_md((s.root / "SKILL.md").read_text(encoding="utf-8"))
     extra = {k: v for k, v in (fm or {}).items()
              if k not in ("name", "description", "triggers", "status")}
     merged = {"name": name,
@@ -163,8 +163,8 @@ def update_skill_doc(name: str, data: dict) -> SkillDoc | None:
     doc = write_skill_doc(name, merged)
     if extra:  # 追加回溯源键
         from my_jarvis.skills.registry import parse_skill_md as _p
-        _fm, body = _p((doc.root / "SKILL.md").read_text())
-        (doc.root / "SKILL.md").write_text(render_skill_md({**_fm, **extra}, body))
+        _fm, body = _p((doc.root / "SKILL.md").read_text(encoding="utf-8"))
+        (doc.root / "SKILL.md").write_text(render_skill_md({**_fm, **extra}, body), encoding="utf-8")
         doc = get_skill(name) or doc
     return doc
 
@@ -186,7 +186,7 @@ def set_skill_status(name: str, status: str) -> SkillDoc | None:
         s = _skill_from_dir(target) or s
     (s.root / "SKILL.md").write_text(render_skill_md(
         {"name": s.name, "description": s.description, "triggers": s.triggers,
-         "status": status}, s.body))
+         "status": status}, s.body), encoding="utf-8")
     return get_skill(name)
 
 
@@ -218,4 +218,4 @@ def read_skill_file(name: str, rel_path: str) -> str | None:
     f = (s.root / rel_path).resolve()
     if not str(f).startswith(str(s.root.resolve())) or f.suffix not in _DOC_EXTS:
         return None  # 越界或非文本类型拒绝
-    return f.read_text() if f.exists() else None
+    return f.read_text(encoding="utf-8") if f.exists() else None

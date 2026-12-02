@@ -111,7 +111,7 @@ def load_workflows() -> list[WorkflowDef]:
             continue
         for mf in sorted(base.glob("*/manifest.yaml")):
             try:
-                m = yaml.safe_load(mf.read_text())
+                m = yaml.safe_load(mf.read_text(encoding="utf-8"))
                 if not m or m.get("id") in seen:
                     continue
                 if not (m.get("nodes") or m.get("steps")):
@@ -177,7 +177,7 @@ def write_workflow(wf_id: str, data: dict) -> WorkflowDef:
         "created_from": data.get("created_from", "manual"),
     }
     (target / "manifest.yaml").write_text(
-        yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False))
+        yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return get_workflow(wf_id) or WorkflowDef(manifest, target)
 
 

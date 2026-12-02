@@ -120,7 +120,7 @@ main{padding:36px 22px 80px}}
 <h2 id="s2"><span class="n">02</span>总体架构</h2>
 <div class="flow"><span class="c">Channels: 企微自建应用 / Web 控制台 / CLI</span>
               ↓ 统一消息协议 (InboundMessage)
-<span class="k">┌─ Gateway (FastAPI 常驻, 127.0.0.1:8787) ─────────────┐</span>
+<span class="k">┌─ Gateway (FastAPI 常驻, 127.0.0.1:8080) ─────────────┐</span>
 <span class="k">│</span> MessageRouter · SessionStore · PermissionEngine      <span class="k">│</span>
 <span class="k">│</span> ConfirmQueue · Scheduler · AuditLog · Web UI 静态服务 <span class="k">│</span>
 <span class="k">└──────────────┬───────────────────────────────────────┘</span>
@@ -301,7 +301,7 @@ main{padding:36px 22px 80px}}
 <ul>
 <li><strong>收</strong>：/wecom/callback 处理 URL 验证与消息回调，企微加解密协议（验签 + AES 解密）→ InboundMessage</li>
 <li><strong>发</strong>：应用消息 API（text / markdown / 卡片）；确认请求用模板卡片按钮，回调进入 /api/confirm 等价链路</li>
-<li><strong>公网可达</strong>：frp 或 Cloudflare Tunnel 将回调转发到本地 8787</li>
+<li><strong>公网可达</strong>：frp 或 Cloudflare Tunnel 将回调转发到本地 8080</li>
 <li><strong>信任收紧</strong>：trust=partial；destructive 二次验证码；非绑定用户消息直接忽略</li>
 <li><strong>凭据</strong>：corpid/secret/token/aes_key 经 <code>keyring</code> 统一存取（macOS = Keychain，Windows = Credential Manager），配置只存引用名</li>
 </ul>

@@ -154,7 +154,7 @@ def load_connectors() -> list[ConnectorDef]:
     out = []
     for f in sorted(base.glob("*.yaml")):
         try:
-            m = yaml.safe_load(f.read_text()) or {}
+            m = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
         except Exception:
             continue
         if not isinstance(m, dict) or m.get("kind") not in (None, "connector"):
@@ -274,7 +274,7 @@ def write_connector(cid: str, data: dict) -> ConnectorDef:
         manifest["url"] = data.get("url", "")
         manifest["headers"] = dict(data.get("headers") or {})
     (base / f"{cid}.yaml").write_text(
-        yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False))
+        yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return get_connector(cid) or ConnectorDef(manifest, base / f"{cid}.yaml")
 
 

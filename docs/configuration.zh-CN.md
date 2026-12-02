@@ -18,7 +18,7 @@
 ```yaml
 server:
   host: 127.0.0.1
-  port: 8787
+  port: 8080
 
 models:
   base_url: ""                 # 可选中转；空则用官方端点 / OPENAI_BASE_URL
@@ -64,7 +64,7 @@ log:
 | 键 | 默认 | 说明 |
 |----|------|------|
 | `host` | `127.0.0.1` | 没有反向代理与 TLS 时不要对外暴露 |
-| `port` | `8787` | CLI 可用 `JARVIS_PORT` 覆盖；需重启 |
+| `port` | `8080` | CLI 可用 `JARVIS_PORT` 覆盖；需重启 |
 
 ### `models`
 

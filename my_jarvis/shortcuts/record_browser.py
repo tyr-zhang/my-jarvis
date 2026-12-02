@@ -49,7 +49,7 @@ def collect(out_file: Path) -> tuple[str, dict, list[str]]:
     from my_jarvis.shortcuts.secrets import scrub_script, scrub_warning
     if not out_file.exists():
         return "", {}, ["codegen 未生成脚本（录制窗口可能被直接关闭）"]
-    raw = out_file.read_text(errors="replace")
+    raw = out_file.read_text(encoding="utf-8", errors="replace")
     if not raw.strip():
         return "", {}, ["录制脚本为空（没有捕获到任何操作）"]
     res = scrub_script(raw)

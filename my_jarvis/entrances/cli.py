@@ -12,7 +12,7 @@ import httpx
 
 from my_jarvis.gateway.paths import CONFIG_DIR, TOKEN_PATH
 
-DEFAULT_PORT = 8787
+DEFAULT_PORT = 8080
 
 
 def _port() -> int:
@@ -20,7 +20,7 @@ def _port() -> int:
         return int(os.environ["JARVIS_PORT"])
     try:
         import yaml
-        cfg = yaml.safe_load((CONFIG_DIR / "jarvis.yaml").read_text()) or {}
+        cfg = yaml.safe_load((CONFIG_DIR / "jarvis.yaml").read_text(encoding="utf-8")) or {}
         return int(cfg.get("server", {}).get("port", DEFAULT_PORT))
     except Exception:
         return DEFAULT_PORT
@@ -35,7 +35,7 @@ def _ws_url() -> str:
 
 
 def _token() -> str:
-    return TOKEN_PATH.read_text().strip() if TOKEN_PATH.exists() else ""
+    return TOKEN_PATH.read_text(encoding="utf-8").strip() if TOKEN_PATH.exists() else ""
 
 
 def _headers() -> dict:
@@ -176,7 +176,7 @@ def _show_config() -> None:
         pass
     if ks is None:  # 离线：本地进程视角
         try:
-            cfg = yaml.safe_load((CONFIG_DIR / "jarvis.yaml").read_text()) or {}
+            cfg = yaml.safe_load((CONFIG_DIR / "jarvis.yaml").read_text(encoding="utf-8")) or {}
         except Exception:
             cfg = {}
         ks = model_route("strong")
@@ -189,8 +189,8 @@ def _show_config() -> None:
         "缺失（Web 配置页可存入钥匙串，或设 OPENAI_API_KEY 环境变量后重启）"
     hb = cfg.get("heartbeat") or {}
     print(f"my-jarvis 配置（{CONFIG_DIR / 'jarvis.yaml'}）{ks.get('_hint', '')}")
-    print(f"  服务: {srv.get('host', '127.0.0.1')}:{srv.get('port', 8787)}  "
-          f"Web 控制台: http://127.0.0.1:{srv.get('port', 8787)}/web")
+    print(f"  服务: {srv.get('host', '127.0.0.1')}:{srv.get('port', 8080)}  "
+          f"Web 控制台: http://127.0.0.1:{srv.get('port', 8080)}/web")
     print(f"  模型网关: {ks.get('base_url') or '官方端点（未配置 base_url）'}")
     print(f"  strong: {ks.get('model')} · light: "
           f"{light.get('model') if isinstance(light, dict) else light}")

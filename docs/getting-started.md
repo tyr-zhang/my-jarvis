@@ -60,7 +60,7 @@ Verify the route with:
 
 ```bash
 jarvis config                        # shows the effective route + key source
-curl -s -X POST http://127.0.0.1:8787/jarvis/api/config/test-model \
+curl -s -X POST http://127.0.0.1:8080/jarvis/api/config/test-model \
   -H "X-Jarvis-Token: $(jarvis token)"    # real round-trip, max_tokens=1
 ```
 
@@ -71,11 +71,11 @@ curl -s -X POST http://127.0.0.1:8787/jarvis/api/config/test-model \
 ```
 
 First start creates `~/.my-jarvis/` with a config template, a `0600` token file,
-and an empty database. The gateway listens on `127.0.0.1:8787` only.
+and an empty database. The gateway listens on `127.0.0.1:8080` only.
 
 ## 5. Open the console
 
-<http://127.0.0.1:8787/web> — paste the token from `jarvis token`. You will see
+<http://127.0.0.1:8080/web> — paste the token from `jarvis token`. You will see
 six pages: **Workspaces · Skills · Workflows · Schedules · Audit · Config**.
 
 Prefer the terminal?
@@ -152,7 +152,7 @@ commands for your Python interpreter.
 | Symptom | Cause / fix |
 |---------|-------------|
 | `401 invalid token` | The token file changed after a restart? Re-copy `jarvis token`. The console stores the token in `localStorage`. |
-| Port 8787 in use | `JARVIS_PORT=8888 jarvis status` etc.; or set `server.port` in `jarvis.yaml` (restart required). |
+| Port 8080 in use | `JARVIS_PORT=8888 jarvis status` etc.; or set `server.port` in `jarvis.yaml` (restart required). |
 | "Missing credentials" in a reply | No API key found in env or keyring. `jarvis config` shows the key source. |
 | `agent-browser CLI not installed` | Web automation needs the `agent-browser` CLI on `PATH`; everything else works without it. |
 | `ui_click` returns an accessibility hint | Grant *System Settings → Privacy & Security → Accessibility* to the terminal running the gateway. |
@@ -165,7 +165,7 @@ Being honest about scope:
 
 - **macOS first.** Windows shell/PowerShell works; Windows desktop-UI automation
   (UIA) is not implemented yet — `ui_*` tools will say so.
-- **Single user, local only.** There is no multi-user auth; do not expose port 8787.
+- **Single user, local only.** There is no multi-user auth; do not expose port 8080.
 - **Browser automation** relies on the external `agent-browser` CLI.
 - **WeCom** needs a public tunnel (frp / cloudflared) and keyring credentials;
   card buttons are not implemented (text messages only).

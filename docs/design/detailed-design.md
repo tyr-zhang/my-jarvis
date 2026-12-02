@@ -56,7 +56,7 @@ my-jarvis 是运行于 macOS 与 Windows 的**单用户私人 AI 助手**：本�
 ```
 Channels: 企微自建应用 / Web 控制台 / CLI
               ↓ 统一消息协议 (InboundMessage)
-┌─ Gateway (FastAPI 常驻, 127.0.0.1:8787) ─────────────┐
+┌─ Gateway (FastAPI 常驻, 127.0.0.1:8080) ─────────────┐
 │ MessageRouter · SessionStore · PermissionEngine      │
 │ ConfirmQueue · Scheduler · AuditLog · Web UI 静态服务 │
 └──────────────┬───────────────────────────────────────┘
@@ -314,7 +314,7 @@ created_from: "session:abc123"
 
 - **收**：`/wecom/callback` 处理 URL 验证与消息回调，企微加解密协议（验签 + AES 解密）→ InboundMessage
 - **发**：应用消息 API（text/markdown/卡片）；确认请求用模板卡片按钮，回调进入 `/api/confirm` 等价链路
-- **公网可达**：frp 或 Cloudflare Tunnel 将回调转发到本地 8787
+- **公网可达**：frp 或 Cloudflare Tunnel 将回调转发到本地 8080
 - **信任收紧**：wecom 入口 trust=partial；destructive 二次验证码；非绑定用户的消息直接忽略
 - 凭据（corpid/secret/token/aes_key）经 `keyring` 库统一存取（macOS=Keychain，Windows=Credential Manager），配置中只存引用名
 

@@ -72,7 +72,7 @@ irm https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.p
 ```
 
 脚本克隆到 `~/.my-jarvis-src`、装依赖、生成 Token，并打印控制台地址
-（`http://127.0.0.1:8787/jarvis`——默认开放局域网访问）与 Token。
+（`http://127.0.0.1:8080/jarvis`——默认开放局域网访问）与 Token。
 要求：**Python 3.12+**、git。
 
 从源码安装：
@@ -86,7 +86,7 @@ uv pip install -p .venv/bin/python -e ".[dev]"
 .venv/bin/jarvis "看看磁盘都被什么占满了"
 ```
 
-打开控制台 <http://127.0.0.1:8787/jarvis>，登录页粘贴 `jarvis token` 输出的 token 即可。
+打开控制台 <http://127.0.0.1:8080/jarvis>，登录页粘贴 `jarvis token` 输出的 token 即可。
 
 后台常驻：
 
@@ -98,7 +98,7 @@ jarvis status
 ## 架构
 
 ```
-CLI / Web 控制台 / 企微  ──►  Gateway（FastAPI · 127.0.0.1:8787 · token 鉴权）
+CLI / Web 控制台 / 企微  ──►  Gateway（FastAPI · 127.0.0.1:8080 · token 鉴权）
                               │  工作区 · 消息路由 · 会话
                               │  权限引擎 · 确认队列
                               │  调度器 · 审计日志

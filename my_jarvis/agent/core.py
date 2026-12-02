@@ -61,7 +61,7 @@ def _models_cfg() -> dict:
     import yaml
     from my_jarvis.gateway.paths import CONFIG_DIR
     try:
-        cfg = yaml.safe_load((CONFIG_DIR / "jarvis.yaml").read_text()) or {}
+        cfg = yaml.safe_load((CONFIG_DIR / "jarvis.yaml").read_text(encoding="utf-8")) or {}
         return cfg.get("models") or {}
     except Exception:
         return {}

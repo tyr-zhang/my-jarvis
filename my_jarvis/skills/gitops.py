@@ -79,7 +79,7 @@ def install_from_git(url: str, ref: str | None = None, path: str | None = None,
         _clone(url, ref, repo)
         commit = _git("-C", str(repo), "rev-parse", "HEAD")
         skill_dir = _locate_skill_dir(repo, path)
-        fm, body = parse_skill_md((skill_dir / "SKILL.md").read_text())
+        fm, body = parse_skill_md((skill_dir / "SKILL.md").read_text(encoding="utf-8"))
         skill_name = name or str(fm.get("name") or skill_dir.name)
         data = {"name": skill_name,
                 "description": str(fm.get("description", "")),
@@ -104,7 +104,7 @@ def install_from_git(url: str, ref: str | None = None, path: str | None = None,
             {**fm, "name": skill_name, "description": data["description"],
              "triggers": data["triggers"], "status": data["status"],
              "git_url": url, "git_ref": ref or "", "git_path": path or "",
-             "git_commit": commit}, body))
+             "git_commit": commit}, body), encoding="utf-8")
     log.info("skill %s installed from git %s@%s", skill_name, url, commit[:8])
     from my_jarvis.skills.registry import get_skill as _get
     s = _get(skill_name)
@@ -116,7 +116,7 @@ def _trace(name: str) -> dict:
     s = get_skill(name)
     if s is None:
         raise ValueError(f"技能 {name} 不存在")
-    fm, _ = parse_skill_md((s.root / "SKILL.md").read_text())
+    fm, _ = parse_skill_md((s.root / "SKILL.md").read_text(encoding="utf-8"))
     return {k: fm.get(k) for k in _TRACE_KEYS}
 
 

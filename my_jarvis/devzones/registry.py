@@ -121,7 +121,7 @@ def load_zones() -> list[ZoneDef]:
             continue
         for mf in sorted(base.glob("*/manifest.yaml")):
             try:
-                m = yaml.safe_load(mf.read_text()) or {}
+                m = yaml.safe_load(mf.read_text(encoding="utf-8")) or {}
             except Exception:  # noqa: BLE001
                 continue
             if not isinstance(m, dict) or not m.get("id") or not m.get("workdir"):
@@ -163,7 +163,7 @@ def write_zone(zid: str, data: dict) -> ZoneDef:
                 "description": data.get("description", ""),
                 "created_at": data.get("created_at") or __import__("time").strftime("%Y-%m-%dT%H:%M:%S")}
     (root / "manifest.yaml").write_text(
-        yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False))
+        yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return get_zone(zid) or ZoneDef(manifest, root)
 
 
@@ -217,7 +217,7 @@ def load_profiles() -> list[AgentProfile]:
             continue
         for f in sorted(base.glob("*.yaml")):
             try:
-                m = yaml.safe_load(f.read_text()) or {}
+                m = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
             except Exception:  # noqa: BLE001
                 continue
             if not isinstance(m, dict) or not m.get("name") or not m.get("command"):
@@ -270,7 +270,7 @@ def write_profile(name: str, data: dict) -> AgentProfile:
     if data.get("interactive"):
         manifest["interactive"] = [str(a) for a in data["interactive"]]
     p = paths.AGENTS_DIR / f"{name}.yaml"
-    p.write_text(yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False))
+    p.write_text(yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return AgentProfile(manifest, p, builtin=False)
 
 

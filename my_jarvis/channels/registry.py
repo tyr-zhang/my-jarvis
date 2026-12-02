@@ -115,7 +115,7 @@ def load_binding(ctype: str) -> ChannelBinding | None:
     if not p.exists():
         return None
     try:
-        m = yaml.safe_load(p.read_text()) or {}
+        m = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     except Exception:  # noqa: BLE001
         return None
     if not isinstance(m, dict):
@@ -136,7 +136,7 @@ def save_binding(ctype: str, binding: ChannelBinding) -> ChannelBinding:
         {"type": ctype, "enabled": binding.enabled,
          "allowed_userids": binding.allowed_userids,
          "default_chatid": binding.default_chatid,
-         "notes": binding.notes}, allow_unicode=True, sort_keys=False))
+         "notes": binding.notes}, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return binding
 
 

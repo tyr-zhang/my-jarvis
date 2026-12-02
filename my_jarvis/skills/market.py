@@ -164,7 +164,7 @@ def install_from_market(name: str, source_name: str, force: bool = False) -> Ski
     (s.root / "SKILL.md").write_text(render_skill_md(
         {"name": name, "description": market_skill.description,
          "triggers": market_skill.triggers, "status": "active",
-         "market_source": source_name}, market_skill.body))
+         "market_source": source_name}, market_skill.body), encoding="utf-8")
     log.info("skill %s installed from market:%s", name, source_name)
     return s
 
@@ -175,7 +175,7 @@ def update_installed(name: str) -> SkillDoc:
     s = get_skill(name)
     if s is None:
         raise ValueError(f"技能 {name} 不存在")
-    text = (s.root / "SKILL.md").read_text()
+    text = (s.root / "SKILL.md").read_text(encoding="utf-8")
     fm, _ = parse_skill_md(text)
     origin = fm.get("market_source")
     if not origin:
@@ -235,7 +235,7 @@ def install_from_zip(zip_path: Path, force: bool = False) -> SkillDoc:
         if len(candidates) != 1:
             raise ValueError("zip 根目录（或唯一顶层目录）必须恰好包含一个 SKILL.md")
         skill_dir = candidates[0]
-        fm, body = parse_skill_md((skill_dir / "SKILL.md").read_text())
+        fm, body = parse_skill_md((skill_dir / "SKILL.md").read_text(encoding="utf-8"))
         name = str(fm.get("name") or skill_dir.name)
         data = {"name": name, "description": str(fm.get("description", "")),
                 "triggers": [str(t) for t in (fm.get("triggers") or [])],
@@ -360,7 +360,7 @@ def write_skill_file_content(name: str, rel: str, content: str) -> dict:
         if errs:
             raise ValueError("SKILL.md 结构不合法: " + "; ".join(errs))
         # 保留既有溯源键（git_url 等）
-        old_fm, _ = parse_skill_md((root / "SKILL.md").read_text() or "")
+        old_fm, _ = parse_skill_md((root / "SKILL.md").read_text(encoding="utf-8") or "")
         merged = {**old_fm, **fm}
         content = render_skill_md(merged, body)
         data = content.encode("utf-8")
@@ -375,7 +375,7 @@ def mark_skill_dirty(name: str) -> None:
     from my_jarvis.skills.registry import parse_skill_md, render_skill_md
     root = _skill_root(name)
     md = root / "SKILL.md"
-    fm, body = parse_skill_md(md.read_text())
+    fm, body = parse_skill_md(md.read_text(encoding="utf-8"))
     if fm.get("git_url"):
         fm["local_modified"] = True
-        md.write_text(render_skill_md(fm, body))
+        md.write_text(render_skill_md(fm, body), encoding="utf-8")

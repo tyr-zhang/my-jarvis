@@ -113,7 +113,7 @@ class ShortcutDef:
 
     def script_text(self) -> str:
         p = self.script_path
-        return p.read_text() if p.exists() else ""
+        return p.read_text(encoding="utf-8") if p.exists() else ""
 
     def fill_defaults(self, given: dict) -> dict:
         merged = {}
@@ -141,7 +141,7 @@ def _from_dir(root: Path) -> ShortcutDef | None:
     if not mf.exists():
         return None
     try:
-        m = yaml.safe_load(mf.read_text()) or {}
+        m = yaml.safe_load(mf.read_text(encoding="utf-8")) or {}
     except Exception:
         return None
     if not isinstance(m, dict) or m.get("kind") not in (None, "shortcut"):
@@ -225,7 +225,7 @@ def write_shortcut(sc_id: str, data: dict) -> ShortcutDef:
     script_in = dict(data.get("script") or {})
     kind = script_in.get("kind") or "shell"
     fname = script_in.get("file") or f"script{_EXT.get(kind, '.sh')}"
-    (root / fname).write_text(data.get("script_text") or "")
+    (root / fname).write_text(data.get("script_text") or "", encoding="utf-8")
 
     manifest = {
         "id": sc_id,
@@ -247,7 +247,7 @@ def write_shortcut(sc_id: str, data: dict) -> ShortcutDef:
         "recorded_from": data.get("recorded_from", "manual"),
     }
     (root / "manifest.yaml").write_text(
-        yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False))
+        yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return get_shortcut(sc_id) or ShortcutDef(manifest, root)
 
 
@@ -313,7 +313,7 @@ def set_shortcut_status(sc_id: str, status: str) -> ShortcutDef | None:
         s = _from_dir(target) or s
     merged = {**s.manifest, "status": status}
     (s.root / "manifest.yaml").write_text(
-        yaml.safe_dump(merged, allow_unicode=True, sort_keys=False))
+        yaml.safe_dump(merged, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return get_shortcut(sc_id)
 
 

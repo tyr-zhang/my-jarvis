@@ -157,7 +157,7 @@ def _save_meta(rec: Recording) -> None:
         (rec.root / _SESSION_FILE).write_text(json.dumps(
             {"rid": rec.rid, "mode": rec.mode, "url": rec.url,
              "started_at": rec.started_at, "pid": rec.pid,
-             "grouped": rec.grouped}, ensure_unicode=False))
+             "grouped": rec.grouped}, ensure_unicode=False), encoding="utf-8")
     except Exception:  # noqa: BLE001
         log.warning("recording meta write failed: %s", rec.rid, exc_info=True)
 
@@ -338,7 +338,7 @@ def _recover_dir(d: Path) -> "Recording | None":
     meta_path = d / _SESSION_FILE
     if meta_path.exists():
         try:
-            meta = json.loads(meta_path.read_text()) or {}
+            meta = json.loads(meta_path.read_text(encoding="utf-8")) or {}
         except Exception:  # noqa: BLE001
             meta = {}
         mode = meta.get("mode")
