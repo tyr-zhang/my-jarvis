@@ -27,7 +27,8 @@ Ok "Python: $ver"
 if (Test-Path "$InstallDir\.git") {
   Say "更新已有安装 ($InstallDir)"
   Push-Location $InstallDir
-  git pull --ff-only 2>$null
+  git pull --ff-only
+  if ($LASTEXITCODE -ne 0) { Say "更新跳过（继续用本地版本）" }
   Pop-Location
 } else {
   Say "克隆仓库到 $InstallDir"
