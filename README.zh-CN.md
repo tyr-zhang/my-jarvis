@@ -73,7 +73,7 @@ irm https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.p
 
 脚本克隆到 `~/.my-jarvis-src`、装依赖、生成 Token，并打印控制台地址
 （`http://127.0.0.1:8787/jarvis`——默认开放局域网访问）与 Token。
-要求：**Python 3.10+**、git。
+要求：**Python 3.12+**、git。
 
 从源码安装：
 

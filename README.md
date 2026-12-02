@@ -79,7 +79,7 @@ irm https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.p
 ```
 
 Both scripts clone to `~/.my-jarvis-src`, create the environment, generate a
-token, and print your console URL and token. Requirements: **Python 3.10+**,
+token, and print your console URL and token. Requirements: **Python 3.12+**,
 git.
 
 From source:

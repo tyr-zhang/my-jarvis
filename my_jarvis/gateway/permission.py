@@ -72,7 +72,7 @@ class PermissionEngine:
     """求值：rules(先命中先赢) → categories → default_policy；always 后置强制。"""
 
     def __init__(self, config_path: Path, platform: str = "darwin"):
-        raw = yaml.safe_load(config_path.read_text()) or {}
+        raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
         self.cfg = raw
         self.platform = platform
         self.categories: dict[str, dict] = raw.get("categories", {})

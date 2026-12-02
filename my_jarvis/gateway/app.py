@@ -42,15 +42,15 @@ def load_config() -> dict:
     cfg_path = CONFIG_DIR / "jarvis.yaml"
     if not cfg_path.exists():
         default = Path(__file__).parent.parent.parent / "config" / "jarvis.yaml"
-        cfg_path.write_text(default.read_text())
-    return yaml.safe_load(cfg_path.read_text()) or {}
+        cfg_path.write_text(default.read_text(encoding="utf-8"), encoding="utf-8")
+    return yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
 
 
 CFG = load_config()
 if not TOKEN_PATH.exists():
-    TOKEN_PATH.write_text(secrets.token_hex(24))
+    TOKEN_PATH.write_text(secrets.token_hex(24), encoding="utf-8")
     os.chmod(TOKEN_PATH, 0o600)
-TOKEN = TOKEN_PATH.read_text().strip() if TOKEN_PATH.exists() else ""
+TOKEN = TOKEN_PATH.read_text(encoding="utf-8").strip() if TOKEN_PATH.exists() else ""
 
 
 def auth(x_jarvis_token: str | None = Header(default=None)) -> None:
@@ -135,7 +135,7 @@ app = FastAPI(title="my-jarvis gateway", lifespan=_lifespan)
 store = Store(DATA_DIR / "jarvis.db")
 perm_path = CONFIG_DIR / "permissions.yaml"
 if not perm_path.exists():
-    perm_path.write_text((Path(__file__).parent.parent.parent / "config" / "permissions.yaml").read_text())
+    perm_path.write_text((Path(__file__).parent.parent.parent / "config" / "permissions.yaml").read_text(encoding="utf-8"), encoding="utf-8")
 engine = PermissionEngine(perm_path)
 
 # WS 客户端注册表（出站推送目标）
@@ -2015,10 +2015,10 @@ async def config_put(body: ConfigIn, _: None = Depends(auth)) -> dict:
         raise HTTPException(400, "无可更新段")
     if "models" in updates:
         updates["models"] = _apply_models_update(updates["models"])
-    raw = yaml.safe_load((CONFIG_DIR / "jarvis.yaml").read_text()) or {}
+    raw = yaml.safe_load((CONFIG_DIR / "jarvis.yaml").read_text(encoding="utf-8")) or {}
     raw.update(updates)
     (CONFIG_DIR / "jarvis.yaml").write_text(
-        yaml.safe_dump(raw, allow_unicode=True, sort_keys=False))
+        yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
     CFG.update(updates)
     log.info("config updated: %s", ", ".join(updates))
     return {"ok": True, "restart_hint": "server.port 与 heartbeat 修改需重启 Gateway 生效"}
@@ -2037,7 +2037,7 @@ async def config_test_model(alias: str = "strong", _: None = Depends(auth)) -> d
 
 @app.get("/api/permissions")
 async def permissions_get(_: None = Depends(auth)) -> dict:
-    return {"yaml": (CONFIG_DIR / "permissions.yaml").read_text()}
+    return {"yaml": (CONFIG_DIR / "permissions.yaml").read_text(encoding="utf-8")}
 
 
 class PermissionsIn(BaseModel):
@@ -2059,7 +2059,7 @@ async def permissions_put(body: PermissionsIn, _: None = Depends(auth)) -> dict:
         Path(tmp).unlink()
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, f"权限配置不合法: {e}")
-    (CONFIG_DIR / "permissions.yaml").write_text(body.yaml_text)
+    (CONFIG_DIR / "permissions.yaml").write_text(body.yaml_text, encoding="utf-8")
     _reload_engine()
     return {"ok": True}
 

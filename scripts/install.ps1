@@ -16,11 +16,10 @@ Say "安装 my-jarvis — 私人 AI 助手（本地优先）"
 Write-Host ""
 
 # ── 前置检查 ──
-try { $ver = python --version 2>&1 } catch { Fail "缺少 Python 3.10+。https://python.org 下载安装" }
-if ($ver -match "Python (\d+)\.(\d+)") {
-  $major = [int]$Matches[1]; $minor = [int]$Matches[2]
-  if ($major -lt 3 -or $minor -lt 10) { Fail "需要 Python 3.10+（当前 $ver）" }
-}
+try { $ver = (python --version 2>&1 | Out-String).Trim() } catch { $ver = "" }
+if ($ver -notmatch "Python (\d+)\.(\d+)") { Fail "缺少 Python 3.12+（未检测到 python）。https://python.org 下载安装" }
+$major = [int]$Matches[1]; $minor = [int]$Matches[2]
+if ($major -lt 3 -or ($major -eq 3 -and $minor -lt 12)) { Fail "需要 Python 3.12+（当前 $ver）" }
 $Python = "python"
 Ok "Python: $ver"
 
@@ -45,13 +44,24 @@ if (!(Test-Path .venv)) {
 }
 Say "安装依赖（1-2 分钟）…"
 & .venv\Scripts\pip.exe install --quiet -e .
+if ($LASTEXITCODE -ne 0) { Fail "依赖安装失败（pip exit $LASTEXITCODE）。需 Python 3.12+，检查网络后重试" }
 Ok "依赖安装完成"
 
 # ── 首次启动 ──
 Say "首次启动，生成配置与 Token…"
 $proc = Start-Process -FilePath .venv\Scripts\python.exe -ArgumentList "-m","my_jarvis.gateway.app" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$env:TEMP\jarvis-install.log" -RedirectStandardError "$env:TEMP\jarvis-install-err.log"
-Start-Sleep -Seconds 5
-$token = & .venv\Scripts\jarvis.exe token
+$token = ""
+$deadline = (Get-Date).AddSeconds(20)
+while ((Get-Date) -lt $deadline) {
+  if ($proc.HasExited -and $proc.ExitCode -ne 0) {
+    $err = Get-Content "$env:TEMP\jarvis-install-err.log" -ErrorAction SilentlyContinue | Select-Object -Last 15
+    Fail "Gateway 启动失败（exit $($proc.ExitCode)）：`n$err"
+  }
+  $t = & .venv\Scripts\jarvis.exe token
+  if ($t -and $t -match "^[0-9a-f]{32,}$") { $token = $t; break }
+  Start-Sleep -Milliseconds 800
+}
+if (-not $token) { Fail "Token 生成超时，查看日志：$env:TEMP\jarvis-install-err.log" }
 try { $proc.Kill() } catch {}
 Ok "Token: $token"
 
