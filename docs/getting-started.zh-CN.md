@@ -58,7 +58,7 @@ models:
 
 ```bash
 jarvis config                     # 显示生效路由与 key 来源
-curl -s -X POST http://127.0.0.1:8787/api/config/test-model \
+curl -s -X POST http://127.0.0.1:8787/jarvis/api/config/test-model \
   -H "X-Jarvis-Token: $(jarvis token)"     # 真实往返，max_tokens=1
 ```
 

@@ -73,6 +73,22 @@ bridges **Baileys** over a Node subprocess:
   number. Replies go back to the chat they came from.
 - ⚠ Violates WhatsApp ToS with real ban risk — use a dedicated number.
 
+## Second channel: WhatsApp (Baileys bridge)
+
+**Unofficial protocol, chosen deliberately** (with informed consent): Meta's
+official Cloud API has no long-connection mode — webhook only, requiring a
+public URL — which conflicts with local-first. The WhatsApp channel therefore
+bridges **Baileys** over a Node subprocess:
+
+- Enable in the console; the first start auto-installs dependencies
+  (`npm install`, ~30–60 s), then shows a **QR code** rendered in the binding
+  drawer — scan with WhatsApp, the session persists on disk and survives
+  restarts (rescan = 删除会话重新扫码).
+- The whitelist takes **phone numbers with country code** (e.g.
+  8613800138000); group messages are matched by the sender's participant
+  number. Replies go back to the chat they came from.
+- ⚠ Violates WhatsApp ToS with real ban risk — use a dedicated number.
+
 ## Adding future channels
 
 The channel registry (`my_jarvis/channels/registry.py`) lists types; ones

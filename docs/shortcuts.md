@@ -109,6 +109,24 @@ Fill those in as parameters, or have a [connector](connectors.md) supply them
 from the system keychain. Do not paste the password back into the script — the
 shortcuts directory is plain text on disk.
 
+### LLM post-processing after recording
+
+Once a draft exists, an **✨ Smart Clean** button sends the recorded script to
+the LLM, which returns a step-by-step description, a cleaned script (redundant
+waits and debug lines removed), extracted parameters, and a suggested id —
+all pre-filled into the form for you to review and save. Clicks record
+**window-relative** coordinates (plus the absolute ones) so moving the window
+no longer breaks the replay, and backspace corrections are folded into the
+final text rather than producing delete-then-retype noise.
+
+### Debugging and one-click AI fix
+
+The **调试** (Debug) drawer runs the script line by line, showing each line's
+command, output and duration with a plain-language explanation, and stops at
+the first failing line. A failing run shows a **🔧 AI Fix** button: the script,
+failing line and error go to the LLM, which returns a repaired script you can
+review side-by-side and apply with one click.
+
 ### Desktop recording (macOS)
 
 Records your clicks and keystrokes and emits a JXA script that replays them

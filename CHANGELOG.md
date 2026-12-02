@@ -8,6 +8,57 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **One-line installer** (`scripts/install.sh` for macOS/Linux,
+  `install.ps1` for Windows PowerShell): clones or updates to
+  `~/.my-jarvis-src`, creates the venv, installs dependencies (uv first,
+  pip fallback), generates the token on first start, and prints a complete
+  next-step guide (start command, console URL with auto-detected LAN address,
+  common CLI commands, config path, LAN access).
+- **URL prefix** `/jarvis`: all endpoints (HTTP and WebSocket) are served
+  under the prefix via ASGI middleware (no route declarations changed); the
+  root path 302s to `/jarvis`; the console lives at
+  `http://host:port/jarvis` (no `/web` suffix). `JARVIS_PREFIX` env var to
+  customize or disable.
+- **Login UI**: full-page login screen (brand mark, gradient background,
+  fade-in animation, the button shows "验证中…" while checking, invalid
+  input shakes) and a logout button in the top bar. The boot sequence
+  validates the stored token before showing the UI — no more flash.
+- **Schedule editing** (`PUT /api/schedules/{id}`), **natural-language
+  creation** (💬 button → LLM parses cron/kind/payload), **execution
+  history** (`schedule_runs` table + 记录 button per task), and the push
+  entrance selector removed from the form (always web internally).
+- **Shortcut re-record** (pre-filled, overwrites in place), **multi-line
+  operation notes** (first sentence is the agent-matched summary, followed
+  by steps), **line-by-line debugging** with a one-click **AI fix**, and
+  **LLM post-processing of recordings** (description, cleaned script,
+  extracted parameters, suggested id).
+- **Recording robustness**: backspace folds into the pending text instead of
+  producing delete-then-retype noise; clicks record window-relative
+  coordinates so moving a window no longer breaks the replay (fallback
+  clicks use the same relative offsets).
+- **WeCom hardening**: liveness watchdog (75 s without any inbound frame ⇒
+  reconnect), the channel test no longer opens a second connection while the
+  main one is live (a new subscribe kicks the old one), rejected senders are
+  logged with their userid, unknown frames are logged.
+- **WhatsApp bridge fixes**: self-chat ("Message Yourself") messages arrive
+  with a LID JID — the bridge normalizes both identity formats; self-chat
+  replies route through the LID channel to avoid WhatsApp's "waiting for
+  this message" encryption stall; the outbound bridge sends from stdin
+  closes cleanly when Python's side shuts down.
+- **Channel cleanup**: Telegram and WeChat official-account placeholders
+  removed (only WeCom and WhatsApp are implemented).
+
+### Changed
+
+- `jarvis.yaml`: host defaults to `0.0.0.0` (LAN access out of the box);
+  removed the unused `wecom:` section (superseded by the channel registry),
+  the dead `log:` and `confirm.broadcast` keys.
+- WebSocket connections under the URL prefix now strip the prefix for both
+  HTTP and websocket scopes (previously 403).
+- Terminal fullscreen: a single floating exit button in the top-right corner
+  (ESC also works); the xterm rows/cols are re-fit and synced to the PTY
+  when entering and leaving fullscreen.
+
 - **Channels** — messaging-platform bindings, the human counterpart of
   connectors (machine). First channel: the **WeCom AI bot** in API mode with
   a **long connection** (WebSocket to `openws.work.weixin.qq.com`):

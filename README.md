@@ -39,13 +39,13 @@ It is:
 |------|--------------|
 | **Workspaces** | Multiple conversations, split into *ephemeral sessions* and *projects*. Projects inject a working directory, project notes, and pinned skills into the agent context. Memory — both the conversation log and workspace-scoped long-term memories — is isolated per workspace. |
 | **Skills** | Claude-Code-style `SKILL.md` methodology bundles (instructions + scripts + references). Create, install from a **Git repo** (with upstream update tracking), upload a zip, edit files in-browser, enable/disable, delete. A **marketplace** with builtin / git / local sources ships by default. |
-| **Shortcuts** | One saved **script** you name and invoke — filed under a fixed top-level category plus a free second level. Typed parameters, its own risk level, dry run. **Record a manual operation** instead of writing it: a browser session via `playwright codegen`, or your macOS clicks and keystrokes. Passwords typed while recording are replaced with parameter placeholders before anything hits disk. |
+| **Shortcuts** | One saved **script** you name and invoke — filed under a fixed top-level category plus a free second level. Typed parameters, its own risk level, dry run. **Record a manual operation** instead of writing it: a browser session via `playwright codegen`, or your macOS clicks and keystrokes (coordinates are recorded window-relative so moving the window no longer breaks the script; backspace corrections don't produce delete-then-retype noise). An **LLM post-processing** step after recording generates the step-by-step description, cleans the script, extracts parameters and suggests an id; **debug** runs the script line by line with a one-click AI fix for failing steps. Passwords typed while recording are replaced with parameter placeholders before anything hits disk. |
 | **Connectors** | One **MCP server** per connector — the access point to an external system, with credentials in the system keychain (never in config). Discovered tools are offered to the agent, but **every call passes the permission engine** and is audited; stdio children never inherit the gateway's environment. |
-| **Dev zones** | Named code directories where my-jarvis drives the coding CLIs you already have (CodeBuddy, Claude Code, Codex, opencode, Cursor Agent) as **managed runs**: launches pass the permission engine, output logs to file, completion summaries push back into the conversation. Agent profiles are editable command templates; runs survive gateway restarts. The zone page also embeds a **web terminal** — real PTY sessions (xterm.js over WebSocket) to run agents interactively, TUI and all, or a plain shell.
-- **Channels** | Bind messaging platforms — first the WeCom AI bot over a **long connection**: just Bot ID + Secret, no public URL, works fully local. Talk to jarvis by chatting the bot in WeCom. Credentials in the system keychain, sender-whitelist gating, a guided binding flow with a real connect-and-subscribe test. |
+| **Dev zones** | Named code directories where my-jarvis drives the coding CLIs you already have (CodeBuddy, Claude Code, Codex, opencode, Cursor Agent) as **managed runs**: launches pass the permission engine, output logs to file, completion summaries push back into the conversation. Agent profiles are editable command templates; runs survive gateway restarts. The zone page embeds a **web terminal** — real PTY sessions (xterm.js over WebSocket) to run agents interactively, TUI and all, or a plain shell — with a fullscreen mode (⤢ button, ESC to exit) that syncs the PTY's rows/cols to the viewport.
+- **Channels** | Bind messaging platforms — first the WeCom AI bot over a **long connection** (just Bot ID + Secret, no public URL, works fully local; talk to jarvis by chatting the bot in WeCom) and WhatsApp via a **Baileys bridge** (QR-code pairing, no public URL; replies thread under your message; includes the live WA Web version fetch that prevents 405 disconnects). Both channels pass the sender whitelist, and in-chat "确认" approves pending confirmations — including shortcuts that need permission — right from the conversation. |
 | **Workflows** | JBPM-style process definitions edited as a **WYSIWYG flow canvas**: drag nodes, pull wires, fill a property panel. Node types: script, LLM, skill, shortcut, connector, human approval, exclusive gateway, parallel gateway. Every run is recorded with per-node output. Draft a workflow from **plain language**. |
 | **Schedules** | Cron jobs that run a **skill, a script, a shortcut, a workflow, or an LLM prompt**, push results to any entrance, and report last status. |
-| **Console** | Eleven pages (workspaces, dev zones, skills, shortcuts, connectors, channels, workflows, schedules, memory, audit, config) with four themes; light and dark. |
+| **Console** | Eleven pages (workspaces, dev zones, skills, shortcuts, connectors, channels, workflows, schedules, memory, audit, config) with four themes; light and dark. Full-viewport app-shell layout (fixed top bar and page header, content scrolls internally). Full-screen login screen with a token hint; a logout button in the top bar. |
 | **Safety** | Token-authenticated API, permission engine with per-rule overrides, confirmation queue (CLI / web / WeCom), dry-run mode for workflows, full audit log. |
 | **Ops** | One-command launchd service (`jarvis install`), rotating logs, hot reload of config / permissions / workflows. |
 
@@ -62,27 +62,37 @@ It is:
 
 ## Quick start
 
-Requirements: **Python 3.12+**, macOS or Windows, and an OpenAI-compatible model endpoint.
+**One-line install** (macOS / Linux):
 
 ```bash
-git clone <this-repo> my-jarvis && cd my-jarvis
+curl -fsSL https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.sh | bash
+```
 
-# 1. environment
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.ps1 | iex
+```
+
+Both scripts clone to `~/.my-jarvis-src`, create the environment, generate a
+token, and print your console URL and token. Requirements: **Python 3.10+**,
+git.
+
+From source:
+
+```bash
+git clone https://github.com/tyr-zhang/my-jarvis && cd my-jarvis
 uv venv --python 3.12 .venv
 uv pip install -p .venv/bin/python -e ".[dev]"
-
-# 2. model credentials — env var or system keyring, never written to config
-export OPENAI_API_KEY=sk-...          # official endpoint
-# or point at any OpenAI-compatible relay:
-export OPENAI_BASE_URL=https://your-relay.example.com/v1
-
-# 3. run the gateway (creates ~/.my-jarvis/ on first start)
-.venv/bin/python -m my_jarvis.gateway.app
-
-# 4. talk to it (another terminal)
-.venv/bin/jarvis                      # interactive REPL
+.venv/bin/python -m my_jarvis.gateway.app    # first start creates ~/.my-jarvis/
+.venv/bin/jarvis                              # interactive REPL
 .venv/bin/jarvis "what is eating my disk space?"
 ```
+
+Model credentials go into the system keyring via **Config → Model → API Key**
+(never written to config or the database). The console is at
+`http://127.0.0.1:8787/jarvis` (all endpoints live under the `/jarvis`
+prefix; LAN access works out of the box — `host: 0.0.0.0` by default).
 
 Then open the console at <http://127.0.0.1:8787/web> and paste the token printed by
 `jarvis token`.
