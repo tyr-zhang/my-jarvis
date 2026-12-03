@@ -23,8 +23,7 @@ server:
 models:
   base_url: ""                 # 可选中转；空则用官方端点 / OPENAI_BASE_URL
   api_key_env: OPENAI_API_KEY
-  strong: {model: "gpt-4.1"}       # agent 与工作流 llm/skill 节点
-  light:  {model: "gpt-4.1-mini"}  # 便宜的辅助调用
+  model: "gpt-4.1"             # 所有用途共用一个模型
 
 confirm:
   default_timeout_min: 10
@@ -68,22 +67,34 @@ log:
 
 ### `models`
 
-两个别名：
-
-- **strong** —— 主 agent、handoff、工作流的 `llm` / `skill` 节点。
-- **light** —— 轻量调用（参数填充、摘要）。
-
-别名可写成字符串（`strong: gpt-4.1`）或映射。映射可为每个别名覆盖 `base_url` 与 `api_key_env`，借此混用不同提供方：
+所有用途共用一个模型：主 agent、handoff、工作流 `llm` / `skill` 节点与辅助调用。
 
 ```yaml
 models:
-  strong: {model: "deepseek-chat", base_url: "https://api.deepseek.com/v1", api_key_env: DEEPSEEK_KEY}
-  light:  {model: "gpt-4.1-mini"}
+  model: "deepseek-chat"
+  base_url: "https://api.deepseek.com/v1"
+  api_key_env: DEEPSEEK_KEY
 ```
 
-**路由解析。** `base_url`：别名 → `models.base_url` → `OPENAI_BASE_URL`。**Key**：`api_key_env`（别名优先，其次全局）→ `OPENAI_API_KEY` → 钥匙串条目 `my-jarvis/openai_api_key`。
+旧版双别名配置（`strong:` / `light:`）仍然有效：`models.model` 缺省时回退使用
+`strong` 别名的模型，无需手工迁移。
+
+**路由解析。** `base_url`：`models.base_url` → `OPENAI_BASE_URL`。**Key**：`api_key_env` → `OPENAI_API_KEY` → 钥匙串条目 `my-jarvis/openai_api_key`。
 
 **Key 永远不会写进 `jarvis.yaml`、数据库或日志。** 在控制台填写（存入系统钥匙串），或在网关进程的环境变量中导出。控制台只显示*是否有 key* 与*来源*。
+
+`POST /api/config/test-model` 会做一次真实的一 token 调用并返回耗时或错误——在怀疑 agent 之前先测它。
+
+### `system`
+
+```yaml
+system:
+  debug: false   # 开启后工作区对话输出每次工具调用的轨迹（判定 + 结果）
+```
+
+`debug: true` 时，工作区对话里每次工具调用都会以弱化的样式输出轨迹（工具、
+摘要、权限判定、执行结果），便于排查问题。修改即时生效，无需重启；也可在
+配置页「系统」Tab 直接开关。
 
 `POST /api/config/test-model?alias=strong` 会做一次真实的一 token 调用并返回耗时或错误——在怀疑 agent 之前先测它。
 

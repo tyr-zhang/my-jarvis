@@ -26,8 +26,7 @@ server:
 models:
   base_url: ""                 # optional relay; empty = official / OPENAI_BASE_URL
   api_key_env: OPENAI_API_KEY
-  strong: {model: "gpt-4.1"}   # agent + workflow llm/skill nodes
-  light:  {model: "gpt-4.1-mini"}  # cheap utility calls
+  model: "gpt-4.1"             # one model for everything
 
 confirm:
   default_timeout_min: 10
@@ -71,27 +70,37 @@ log:
 
 ### `models`
 
-Two aliases:
-
-- **strong** — the main agent, handoffs, and `llm` / `skill` workflow nodes.
-- **light** — small utility calls (parameter filling, summaries).
-
-Each alias may be a string (`strong: gpt-4.1`) or a mapping. A mapping can
-override `base_url` and `api_key_env` per alias, which is how you mix providers:
+One model for everything: the main agent, handoffs, workflow `llm` / `skill`
+nodes and utility calls.
 
 ```yaml
 models:
-  strong: {model: "deepseek-chat", base_url: "https://api.deepseek.com/v1", api_key_env: DEEPSEEK_KEY}
-  light:  {model: "gpt-4.1-mini"}
+  model: "deepseek-chat"
+  base_url: "https://api.deepseek.com/v1"
+  api_key_env: DEEPSEEK_KEY
 ```
 
-**Route resolution.** `base_url`: alias value → `models.base_url` →
-`OPENAI_BASE_URL`. **Key**: `api_key_env` (alias, then global) → `OPENAI_API_KEY`
-→ keyring entry `my-jarvis/openai_api_key`.
+Legacy dual-alias configs (`strong:` / `light:`) keep working: when
+`models.model` is absent, the `strong` alias is used.
+
+**Route resolution.** `base_url`: `models.base_url` → `OPENAI_BASE_URL`.
+**Key**: `api_key_env` → `OPENAI_API_KEY` → keyring entry
+`my-jarvis/openai_api_key`.
 
 **Keys are never written to `jarvis.yaml`, the database or the logs.** Enter one
 in the console (stored in the OS keychain) or export it in the environment of the
 gateway process. The console shows only *has key* and *key source*.
+
+### `system`
+
+```yaml
+system:
+  debug: false   # chat shows a trace line per tool call (verdict + result)
+```
+
+`debug: true` makes workspace chats verbose: every tool call emits its summary,
+permission verdict and result as a dim trace message — for troubleshooting.
+Hot-applied (no restart).
 
 `POST /api/config/test-model?alias=strong` performs a real one-token call and
 returns latency or the error — use it before blaming the agent.

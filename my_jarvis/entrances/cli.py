@@ -183,8 +183,6 @@ def _show_config() -> None:
         ks["_hint"] = "（Gateway 离线，key 状态按当前终端环境解析）"
 
     srv = cfg.get("server", {})
-    models = cfg.get("models", {}) or {}
-    light = models.get("light")
     key_state = ("已配置 · " + (ks.get("key_source") or "?")) if ks.get("has_key") else \
         "缺失（Web 配置页可存入钥匙串，或设 OPENAI_API_KEY 环境变量后重启）"
     hb = cfg.get("heartbeat") or {}
@@ -192,8 +190,7 @@ def _show_config() -> None:
     print(f"  服务: {srv.get('host', '127.0.0.1')}:{srv.get('port', 8080)}  "
           f"Web 控制台: http://127.0.0.1:{srv.get('port', 8080)}/web")
     print(f"  模型网关: {ks.get('base_url') or '官方端点（未配置 base_url）'}")
-    print(f"  strong: {ks.get('model')} · light: "
-          f"{light.get('model') if isinstance(light, dict) else light}")
+    print(f"  模型: {ks.get('model')}")
     print(f"  API Key: {key_state}")
     print(f"  心跳: {'启用 ' + str(hb.get('cron')) if hb.get('enabled') else '未启用'}")
     print(f"  权限规则: {CONFIG_DIR / 'permissions.yaml'}")

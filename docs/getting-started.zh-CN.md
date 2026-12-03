@@ -50,8 +50,7 @@ python -c "import keyring; keyring.set_password('my-jarvis','openai_api_key','sk
 models:
   base_url: "https://your-relay.example.com/v1"
   api_key_env: OPENAI_API_KEY
-  strong: { model: "gpt-4.1" }      # 跑 agent
-  light:  { model: "gpt-4.1-mini" } # 轻量任务（可选）
+  model: "gpt-4.1"              # 所有用途共用一个模型
 ```
 
 验证路由：

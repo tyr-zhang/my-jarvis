@@ -188,6 +188,8 @@ td .mono{font-family:var(--mono,monospace);font-size:11.5px}
 .msg.user{margin-left:auto;border-color:var(--accent-dim);
   background:color-mix(in srgb, var(--accent) 7%, var(--panel))}
 .msg.confirm{border-color:var(--warn)}
+.msg.debug{max-width:92%;border-style:dashed;border-color:var(--line);background:none;
+  color:var(--dim);font-size:11.5px;padding:6px 10px}
 .msg.confirm button{margin:8px 8px 0 0;padding:5px 16px;background:none;
   border:1px solid var(--accent);color:var(--accent);cursor:pointer;font:inherit;border-radius:4px}
 .msg.confirm button.no{border-color:var(--bad);color:var(--bad)}

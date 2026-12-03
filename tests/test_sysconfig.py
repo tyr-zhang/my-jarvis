@@ -1,0 +1,79 @@
+"""系统开关（system.debug）与调试轨迹输出。"""
+import asyncio
+import tempfile
+from pathlib import Path
+
+import permutil
+
+
+def _write_cfg(d: Path, debug: bool) -> None:
+    val = "true" if debug else "false"
+    (d / "jarvis.yaml").write_text(f"system:\n  debug: {val}\n", encoding="utf-8")
+
+
+def _patch_dir(monkeypatch, tmp_path):
+    import my_jarvis.gateway.paths as paths
+    from my_jarvis.gateway import sysconfig
+    monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
+    sysconfig._CACHE.update(mtime=None, data={})
+    return sysconfig
+
+
+def test_debug_enabled_reads_system_section(monkeypatch, tmp_path):
+    sysconfig = _patch_dir(monkeypatch, tmp_path)
+    assert not sysconfig.debug_enabled()          # 无配置 → 关
+    _write_cfg(tmp_path, True)
+    assert sysconfig.debug_enabled()              # mtime 变化即热生效
+    _write_cfg(tmp_path, False)
+    assert not sysconfig.debug_enabled()
+
+
+def test_guard_emits_debug_trace(monkeypatch, tmp_path):
+    _patch_dir(monkeypatch, tmp_path)
+    _write_cfg(tmp_path, True)
+    from my_jarvis.gateway.permission import PermissionEngine
+    from my_jarvis.gateway.protocol import Entrance
+    from my_jarvis.gateway.store import Store
+    from my_jarvis.tools.context import CURRENT_CTX, ToolContext, guard
+
+    store = Store(Path(tempfile.mkdtemp()) / "t.db")
+    sent = []
+
+    async def send(m):
+        sent.append(m)
+
+    ctx = ToolContext(entrance=Entrance.web, session_id="s1",
+                      engine=PermissionEngine(permutil.no_trust(tmp_path)),
+                      store=store, send=send, confirm_timeout_min=1)
+    token = CURRENT_CTX.set(ctx)
+    try:
+        asyncio.run(guard({"tool": "run_command", "command": "ls /tmp"}, "列目录"))
+    finally:
+        CURRENT_CTX.reset(token)
+    assert len(sent) == 1 and sent[0].type.value == "debug"
+    assert "run_command" in sent[0].text and "allow" in sent[0].text
+
+
+def test_guard_silent_when_debug_off(monkeypatch, tmp_path):
+    _patch_dir(monkeypatch, tmp_path)
+    _write_cfg(tmp_path, False)
+    from my_jarvis.gateway.permission import PermissionEngine
+    from my_jarvis.gateway.protocol import Entrance
+    from my_jarvis.gateway.store import Store
+    from my_jarvis.tools.context import CURRENT_CTX, ToolContext, guard
+
+    store = Store(Path(tempfile.mkdtemp()) / "t.db")
+    sent = []
+
+    async def send(m):
+        sent.append(m)
+
+    ctx = ToolContext(entrance=Entrance.web, session_id="s1",
+                      engine=PermissionEngine(permutil.no_trust(tmp_path)),
+                      store=store, send=send, confirm_timeout_min=1)
+    token = CURRENT_CTX.set(ctx)
+    try:
+        asyncio.run(guard({"tool": "run_command", "command": "ls /tmp"}, "列目录"))
+    finally:
+        CURRENT_CTX.reset(token)
+    assert sent == []

@@ -188,6 +188,22 @@ class TestModelRouting:
         core._model_for("strong"); core._model_for("light")
         assert len(core._CLIENTS) == 1
 
+    def test_single_model_config_resolves_for_all_aliases(self, monkeypatch, tmp_path):
+        """单模型配置（models.model）：所有别名都解析到同一模型；旧 strong/light 被忽略。"""
+        import my_jarvis.gateway.paths as paths
+        import my_jarvis.agent.core as core
+        monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
+        (tmp_path / "jarvis.yaml").write_text(
+            "models:\n  model: hy4\n  strong: { model: legacy-a }\n  light: { model: legacy-b }\n")
+        monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+        assert core._resolve_route("strong")[0] == "hy4"
+        assert core._resolve_route("light")[0] == "hy4"
+        # 旧配置（无 models.model）回退到别名模型
+        (tmp_path / "jarvis.yaml").write_text(
+            "models:\n  strong: { model: legacy-a }\n  light: { model: legacy-b }\n")
+        assert core._resolve_route("strong")[0] == "legacy-a"
+        assert core._resolve_route("light")[0] == "legacy-b"
+
 
 class TestExecBase:
     async def test_run_spec_shell(self):

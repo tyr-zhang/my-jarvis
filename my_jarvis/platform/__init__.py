@@ -31,5 +31,13 @@ class PlatformAdapter:
         from pathlib import Path
         return str(Path(p).expanduser())
 
+    def extra_install_hint(self, extra: str = "record") -> str:
+        """可选依赖安装命令（venv 解释器路径按平台：POSIX bin/ vs Windows Scripts/）。"""
+        if self.is_mac:
+            return (f'uv pip install -p .venv/bin/python -e ".[{extra}]"'
+                    f'（无 uv 时：.venv/bin/python -m pip install -e ".[{extra}]"）')
+        return (f'uv pip install -p .venv\\Scripts\\python.exe -e ".[{extra}]"'
+                f'（无 uv 时：.venv\\Scripts\\python.exe -m pip install -e ".[{extra}]"）')
+
 
 ADAPTER = PlatformAdapter()

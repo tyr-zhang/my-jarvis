@@ -20,8 +20,9 @@ from my_jarvis.tools.context import CURRENT_CTX, exec_guarded, guard
 _NEED_AX_HINT = ("未获得辅助功能权限。请在 系统设置 → 隐私与安全性 → 辅助功能 中，"
                  "为运行 Gateway 的终端/应用授权后重试。")
 
-_WIN_NEED_DEPS = ('缺少 Windows 桌面依赖（uiautomation/pillow）。请安装可选依赖：'
-                  'uv pip install -p .venv/bin/python -e ".[record]"')
+def _win_need_deps() -> str:
+    return ('缺少 Windows 桌面依赖（uiautomation/pillow）。请安装可选依赖：'
+            + ADAPTER.extra_install_hint("record"))
 
 
 async def _run_win(tool_call: dict, summary: str, fn) -> str:
@@ -32,7 +33,7 @@ async def _run_win(tool_call: dict, summary: str, fn) -> str:
         out = await asyncio.to_thread(fn)
         code = 0
     except ImportError:
-        out, code = _WIN_NEED_DEPS, -1
+        out, code = _win_need_deps(), -1
     except Exception as e:  # noqa: BLE001
         out, code = f"{type(e).__name__}: {e}", -1
     ctx = CURRENT_CTX.get()

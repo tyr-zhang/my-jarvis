@@ -52,8 +52,7 @@ To use a relay or self-hosted gateway, set `OPENAI_BASE_URL`, or edit
 models:
   base_url: "https://your-relay.example.com/v1"
   api_key_env: OPENAI_API_KEY
-  strong: { model: "gpt-4.1" }     # runs the agent
-  light:  { model: "gpt-4.1-mini" } # light tasks (optional)
+  model: "gpt-4.1"              # one model for everything
 ```
 
 Verify the route with:

@@ -48,6 +48,7 @@ class OutboundType(str, Enum):
     confirm_request = "confirm_request"
     task_progress = "task_progress"
     push = "push"
+    debug = "debug"          # 调试轨迹（system.debug 开启时由工具闸口发出）
 
 
 class OutboundMessage(BaseModel):

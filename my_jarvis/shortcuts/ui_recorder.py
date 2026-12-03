@@ -120,9 +120,11 @@ def main(out_path: str) -> int:
     try:
         import Quartz
     except Exception as e:  # noqa: BLE001
+        from my_jarvis.platform import ADAPTER
         with open(out_path, "a") as fh:
             _emit(fh, {"t": "error", "message":
-                       f"缺少 pyobjc（桌面录制依赖）：{e}。请安装 my-jarvis[record] 后重试。"})
+                       f"缺少 pyobjc（桌面录制依赖）：{e}。"
+                       f"请安装可选依赖：{ADAPTER.extra_install_hint('record')}"})
         return 2
 
     fh = open(out_path, "a")

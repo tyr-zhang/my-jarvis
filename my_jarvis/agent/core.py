@@ -52,8 +52,8 @@ BROWSER_PROMPT = """你是浏览器底座子 agent，负责网页操作。
 UI_PROMPT = """你是桌面 UI 底座子 agent，负责控制本地软件。
 - macOS：优先 run_applescript（应用自带 AppleScript 字典最高效）；
   不支持的应用用 ui_inspect 读元素树，再用 ui_click / ui_type 操作（需辅助功能权限）。
-- 操作前可 take_screenshot 截图留证；修改性操作会被要求确认，属于预期行为。
-- Windows：UIA 适配待接入，如实告知用户当前限制。"""
+- Windows：用 ui_inspect（UIA）读元素树，再 ui_click / ui_type 操作。
+- 操作前可 take_screenshot 截图留证；修改性操作会被要求确认，属于预期行为。"""
 
 
 def _models_cfg() -> dict:
@@ -116,14 +116,18 @@ def _resolve_key(api_key_env: str) -> "str | None":
         return None
 
 
-def _resolve_route(alias: str) -> tuple:
-    """别名 → (model, base_url|None, api_key|None, key_source|None, api_key_env)。"""
+def _resolve_route(alias: str = "strong") -> tuple:
+    """别名 → (model, base_url|None, api_key|None, key_source|None, api_key_env)。
+
+    单模型配置：models.model 优先；旧版 strong/light 双别名配置自动回退
+    （models.<alias>.model），无需手工迁移。
+    """
     import os
     cfg = _models_cfg()
     m = cfg.get(alias) or {}
     if isinstance(m, str):
         m = {"model": m}
-    name = m.get("model") or alias
+    name = cfg.get("model") or m.get("model") or alias
     base_url = (m.get("base_url") or cfg.get("base_url")
                 or os.environ.get("OPENAI_BASE_URL") or None)
     api_key_env = m.get("api_key_env") or cfg.get("api_key_env") or "OPENAI_API_KEY"

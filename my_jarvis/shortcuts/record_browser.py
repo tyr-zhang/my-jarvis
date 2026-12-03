@@ -30,8 +30,9 @@ PARAMS = json.loads(os.environ.get("JARVIS_PARAMS") or "{}")
 
 def available() -> tuple[bool, str]:
     if importlib.util.find_spec("playwright") is None:
+        from my_jarvis.platform import ADAPTER
         return False, ('浏览器录制需要 playwright。请安装可选依赖：'
-                       'uv pip install -p .venv/bin/python -e ".[record]" '
+                       f"{ADAPTER.extra_install_hint('record')} "
                        '且执行 playwright install chromium')
     return True, ""
 

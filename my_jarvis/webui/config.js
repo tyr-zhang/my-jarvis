@@ -12,6 +12,7 @@ register("config",{title:"配置",render:async function(el){
    '<button data-t="policy">调度与确认</button>'+
    '<button data-t="perm">权限</button>'+
    '<button data-t="market">技能市场</button>'+
+   '<button data-t="system">系统</button>'+
    '<button data-t="ui">界面</button></div>'+
    '<div id="cf-body">加载中…</div>' + '</div>';
 
@@ -26,7 +27,8 @@ register("config",{title:"配置",render:async function(el){
   function render(){
     var ks=cfg.key_status||{};
     var m=cfg.models||{};
-    var aliasModel=function(n){var x=m[n];return typeof x==="string"?x:(x&&x.model)||""};
+    // 单模型：models.model 优先；旧版 strong/light 配置回退显示 strong 值
+    var curModel=m.model||(typeof m.strong==="string"?m.strong:(m.strong&&m.strong.model))||"";
     var hb=cfg.heartbeat||{};
     var cf=cfg.confirm||{};
 
@@ -36,18 +38,16 @@ register("config",{title:"配置",render:async function(el){
        '<div style="margin-bottom:10px">API Key：<span class="badge '+(ks.has_key?"active":"destructive")+'">'+
        (ks.has_key?"已配置 · "+esc(ks.key_source):"缺失")+'</span> '+
        '<button class="btn sm" id=cf-test>测试连接</button> <span class="meta" id=cf-test-out></span></div>'+
+       '<label>模型</label><input type=text id=cf-model value="'+esc(curModel)+'" placeholder="hy4">'+
        '<label>网关 base_url（留空用官方端点）</label>'+
        '<input type=text id=cf-base value="'+esc(m.base_url||"")+'">'+
        '<label>API Key（存系统钥匙串，留空不改动）</label><input type=password id=cf-apikey placeholder="sk-…">'+
        '<label style="display:flex;align-items:center;gap:6px"><input type=checkbox id=cf-keyclear style="width:auto">清除钥匙串 Key</label>'+
-       '<div class=form-row><div><label>strong（跑 agent）</label><input type=text id=cf-strong value="'+esc(aliasModel("strong"))+'"></div>'+
-       '<div><label>light（轻量）</label><input type=text id=cf-light value="'+esc(aliasModel("light"))+'"></div></div>'+
        '<button class="btn primary" id=cf-models-save style="margin-top:14px">保存并热重载</button>'+
        '<h3 style="margin-top:20px">当前生效路由</h3>'+
-       '<table style="max-width:560px"><tr><th style="width:110px">网关</th>'+
-       '<td class="mono">'+esc(ks.base_url||"（官方端点）")+'</td></tr>'+
-       '<tr><th>strong</th><td class="mono">'+esc(ks.model||"—")+'</td></tr>'+
-       '<tr><th>light</th><td class="mono">'+esc(aliasModel("light")||"—")+'</td></tr>'+
+       '<table style="max-width:560px"><tr><th style="width:110px">模型</th>'+
+       '<td class="mono">'+esc(ks.model||"—")+'</td></tr>'+
+       '<tr><th>网关</th><td class="mono">'+esc(ks.base_url||"（官方端点）")+'</td></tr>'+
        '<tr><th>key 来源</th><td class="mono">'+esc(ks.key_source||"—")+'</td></tr></table>'+
        '</div>';
       el.querySelector("#cf-test").onclick=async function(){
@@ -59,8 +59,7 @@ register("config",{title:"配置",render:async function(el){
       };
       el.querySelector("#cf-models-save").onclick=async function(){
         var models={base_url:el.querySelector("#cf-base").value.trim(),
-          strong:{model:el.querySelector("#cf-strong").value.trim()||"hy4"},
-          light:{model:el.querySelector("#cf-light").value.trim()||"hy3"}};
+          model:el.querySelector("#cf-model").value.trim()||"hy4"};
         var key=el.querySelector("#cf-apikey").value.trim();
         if(el.querySelector("#cf-keyclear").checked)models.api_key="";
         else if(key)models.api_key=key;
@@ -143,6 +142,22 @@ register("config",{title:"配置",render:async function(el){
         await api("PUT","/api/config",{skill_market:{sources:cur}});
         await api("POST","/api/reload");cfg=await api("GET","/api/config");render();
         toast("已添加");
+      };
+    }
+
+    else if(tab==="system"){
+      var sysc=cfg.system||{};
+      el.querySelector("#cf-body").innerHTML=
+       '<div class="panel"><h3>系统</h3>'+
+       '<label style="display:flex;gap:6px;align-items:center"><input type=checkbox id=cf-debug '+
+       (sysc.debug?"checked":"")+' style=width:auto>开启调试</label>'+
+       '<div class=meta style="margin-top:6px">开启后，工作区对话会输出每次工具调用的轨迹'+
+       '（工具、摘要、权限判定、执行结果），便于排查问题；关闭即恢复安静输出。即时生效，无需重启。</div>'+
+       '<button class="btn primary" id=cf-sys-save style="margin-top:14px">保存</button></div>';
+      el.querySelector("#cf-sys-save").onclick=async function(){
+        try{await api("PUT","/api/config",{system:{debug:el.querySelector("#cf-debug").checked}});
+          cfg=await api("GET","/api/config");toast("已保存（即时生效）");}
+        catch(e){toast(e.message,true)}
       };
     }
 

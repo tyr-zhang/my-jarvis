@@ -205,11 +205,13 @@ def _strip_stop_click(events: list[dict]) -> list[dict]:
 
 
 def recorder_available() -> tuple[bool, str]:
-    """检查桌面录制依赖（pyobjc）。"""
+    """检查桌面录制依赖（macOS: pyobjc）。"""
     import importlib.util
+    from my_jarvis.platform import ADAPTER
     for mod, hint in (("Quartz", "pyobjc-framework-Quartz"),
                       ("ApplicationServices", "pyobjc-framework-ApplicationServices")):
         if importlib.util.find_spec(mod) is None:
-            return False, (f"桌面录制需要 {hint}。请安装可选依赖："
-                           'uv pip install -p .venv/bin/python -e ".[record]"')
+            return False, (f"桌面录制（macOS）需要 {hint}。请安装可选依赖："
+                           f"{ADAPTER.extra_install_hint('record')}；"
+                           "另需系统「辅助功能」与「输入监控」授权")
     return True, ""

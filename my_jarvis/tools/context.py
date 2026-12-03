@@ -54,6 +54,19 @@ async def guard(tool_call: dict[str, Any], summary: str) -> int | None:
                              tool_call, v.decision.value, v.matched_rule, msg_id=ctx.msg_id,
                              workspace_id=ctx.workspace_id)
 
+    # 调试模式：把判定轨迹推到对话里（排障用），非 reply 类型，前端弱化展示
+    from my_jarvis.gateway.sysconfig import debug_enabled
+    if debug_enabled():
+        try:
+            from my_jarvis.gateway.protocol import OutboundMessage, OutboundType
+            await ctx.send(OutboundMessage(
+                session_id=ctx.session_id, type=OutboundType.debug,
+                text=(f"🔧 {tool_call.get('tool', '?')} · {summary} · "
+                      f"判定 {v.decision.value}（{v.matched_rule}）"),
+                entrance=ctx.entrance))
+        except Exception:  # noqa: BLE001  # 轨迹失败不影响主流程
+            pass
+
     if v.decision == Decision.deny:
         raise PermissionDenied(f"denied by {v.matched_rule}")
 
@@ -91,4 +104,17 @@ async def exec_guarded(tool_call: dict[str, Any], summary: str, spec) :
     ctx = CURRENT_CTX.get()
     if ctx is not None:
         ctx.store.audit_set_result(row_id, result.exit_code, result.duration_ms)
+        from my_jarvis.gateway.sysconfig import debug_enabled
+        if debug_enabled():
+            try:
+                from my_jarvis.gateway.protocol import OutboundMessage, OutboundType
+                tail = (result.stdout or "").strip()[-200:]
+                text = f"✔ exit={result.exit_code} · {result.duration_ms}ms"
+                if tail:
+                    text += f" · {tail}"
+                await ctx.send(OutboundMessage(
+                    session_id=ctx.session_id, type=OutboundType.debug,
+                    text=text, entrance=ctx.entrance))
+            except Exception:  # noqa: BLE001
+                pass
     return result

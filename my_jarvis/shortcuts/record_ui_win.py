@@ -222,8 +222,9 @@ def events_to_py(events: list[dict]) -> tuple[str, list[str]]:
 def recorder_available() -> tuple[bool, str]:
     """检查 Windows 桌面录制依赖（pynput + uiautomation）。"""
     import importlib.util
+    from my_jarvis.platform import ADAPTER
     for mod, hint in (("pynput", "pynput"), ("uiautomation", "uiautomation")):
         if importlib.util.find_spec(mod) is None:
-            return False, (f"桌面录制需要 {hint}。请安装可选依赖："
-                           'uv pip install -p .venv/bin/python -e ".[record]"')
+            return False, (f"桌面录制（Windows）需要 {hint}。请安装可选依赖："
+                           f"{ADAPTER.extra_install_hint('record')}")
     return True, ""

@@ -24,6 +24,22 @@ import sys
 import threading
 import time
 
+_TLS = threading.local()
+
+
+def _ensure_com() -> None:
+    """pynput 的鼠标回调跑在**独立线程**，而 uiautomation 基于 COM——COM 必须
+    线程内初始化，否则 ControlFromPoint 每次都抛异常（被静默吞掉后所有点击
+    都退化成坐标，这正是早期版本坐标步骤泛滥的根因）。按线程惰性初始化一次。"""
+    if getattr(_TLS, "com_ready", False):
+        return
+    try:
+        from comtypes import CoInitialize
+        CoInitialize()
+    except Exception:  # noqa: BLE001  # 已初始化（S_FALSE）或非 Windows
+        pass
+    _TLS.com_ready = True
+
 # 空闲去抖：停顿超过该值即把键入缓冲落盘（见模块 docstring）
 _IDLE_FLUSH_S = 1.2
 
@@ -61,6 +77,30 @@ def _exe_name_of_pid(pid: int) -> str:
         return ""
 
 
+def _pick_label(c, max_hops: int = 4) -> tuple[str, str]:
+    """沿祖先链找第一个有名字的控件，返回 (role, name)。
+
+    点中的常常是无名的叶子（按钮里的文本块/图标），直接用它会退化成坐标
+    步骤；向上找命名祖先（按钮/菜单项本身），与 macOS AX 取 title 的语义对齐。
+    纯函数（控件对象鸭子类型），供测试与 _uia_element_at 复用。
+    """
+    cur, hops = c, 0
+    while cur is not None and hops <= max_hops:
+        try:
+            name = (cur.Name or "").strip()
+            role = (cur.ControlTypeName or "").replace("Control", "").lower()
+        except Exception:  # noqa: BLE001
+            break
+        if name:
+            return role, name[:120]
+        try:
+            cur = cur.GetParentControl()
+        except Exception:  # noqa: BLE001
+            break
+        hops += 1
+    return "", ""
+
+
 def _uia_element_at(uia, x: int, y: int) -> dict:
     """UIA 查询光标处控件。返回 {role, name, app, wx, wy, top}；取不到则空 dict。
 
@@ -72,10 +112,9 @@ def _uia_element_at(uia, x: int, y: int) -> dict:
         c = uia.ControlFromPoint(x, y)
         if not c:
             return {}
-        role = (c.ControlTypeName or "").replace("Control", "")
-        name = (c.Name or "")[:120]
+        role, name = _pick_label(c)
         if role:
-            out["role"] = role.lower()
+            out["role"] = role
         if name:
             out["name"] = name
         # 顶层窗口：沿父链走到 WindowControl
@@ -110,10 +149,11 @@ def main(out_path: str) -> int:
         from pynput import keyboard, mouse
         import uiautomation as uia
     except Exception as e:  # noqa: BLE001
+        from my_jarvis.platform import ADAPTER
         with open(out_path, "a", encoding="utf-8") as fh:
             _emit(fh, {"t": "error", "message":
                        f"缺少桌面录制依赖（pynput/uiautomation）：{e}。"
-                       "请安装 my-jarvis[record] 后重试。"})
+                       f"请安装可选依赖：{ADAPTER.extra_install_hint('record')}"})
         return 2
 
     fh = open(out_path, "a", encoding="utf-8")
@@ -144,6 +184,7 @@ def main(out_path: str) -> int:
             if not pressed or button != mouse.Button.left:
                 return
             flush_keys()
+            _ensure_com()          # 见函数 docstring：COM 必须线程内初始化
             el = _uia_element_at(uia, int(x), int(y))
             app = el.pop("app", "")
             el.pop("top_name", None)

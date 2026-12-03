@@ -6,8 +6,10 @@ server:
 models:
   base_url: ""
   api_key_env: OPENAI_API_KEY
-  strong: { model: "hy4" }
-  light:  { model: "hy3" }
+  model: "hy4"
+
+system:
+  debug: false   # 开启后工作区对话输出工具调用轨迹，便于排查
 
 confirm:
   default_timeout_min: 10
