@@ -20,6 +20,58 @@ register("channels", {title: "通道", render: async function (el) {
         openBinder(channels.find(function (c) { return c.type === b.dataset.type; }));
       };
     });
+    el.querySelectorAll("[data-act=msgs]").forEach(function (b) {
+      b.onclick = function () {
+        openMessages(channels.find(function (c) { return c.type === b.dataset.type; }));
+      };
+    });
+  }
+
+  /* ── 会话查看：谁发了什么（含被拒）+ 一键加白 ── */
+  function openMessages(c) {
+    var w = document.createElement("div"); w.className = "drawer";
+    w.innerHTML = "<div class=drawer-body style='max-width:760px'>" +
+     "<div class=drawer-head><h2>" + esc(c.name) + " · 会话</h2>" +
+     "<button class='btn' id=cm-close>关闭</button>" +
+     "<button class='btn primary' id=cm-refresh>刷新</button></div>" +
+     "<div class=meta>最近 100 条入站消息（含被白名单拒绝的）。点「加白」把发送者并入白名单。</div>" +
+     "<div id=cm-list style='margin-top:10px'>加载中…</div></div>";
+    document.body.appendChild(w);
+    w.querySelector("#cm-close").onclick = function () { w.remove(); load(); };
+    w.querySelector("#cm-refresh").onclick = render;
+    async function render() {
+      var d = await api("GET", "/api/channels/" + c.type + "/messages")
+        .catch(function () { return {messages: [], whitelist: []}; });
+      var wl = d.whitelist || [];
+      var box = w.querySelector("#cm-list");
+      if (!d.messages.length) {
+        box.innerHTML = "<div class=empty>(暂无入站消息——白名单外的消息也会记在这里)</div>";
+        return;
+      }
+      box.innerHTML = "<table><tr><th>时间</th><th>发送者</th><th>内容</th><th>受理</th><th></th></tr>" +
+        d.messages.map(function (m) {
+          var uid = m.userid || "";
+          var inWl = wl.indexOf(uid) >= 0;
+          return "<tr><td class=mono>" + esc(fmtTime(m.created_at).slice(5, 16)) + "</td>" +
+           "<td class=mono>" + esc(uid || "—") + "</td>" +
+           "<td style='max-width:340px;word-break:break-all'>" + esc((m.text || "").slice(0, 120)) + "</td>" +
+           "<td>" + (m.accepted
+             ? "<span class='badge active'>已受理</span>"
+             : "<span class='badge destructive'>已拒绝</span>") + "</td>" +
+           "<td>" + (uid && !inWl
+             ? "<button class='btn sm' data-wl='" + esc(uid) + "'>加白</button>" : "") + "</td></tr>";
+        }).join("") + "</table>";
+      box.querySelectorAll("[data-wl]").forEach(function (b) {
+        b.onclick = async function () {
+          try {
+            await api("POST", "/api/channels/" + c.type + "/whitelist",
+                      {userid: b.dataset.wl});
+            toast("已加入白名单：" + b.dataset.wl); render();
+          } catch (e) { toast(e.message, true); }
+        };
+      });
+    }
+    render();
   }
 
   function card(c) {
@@ -47,7 +99,8 @@ register("channels", {title: "通道", render: async function (el) {
      esc(c.description) +
      (planned ? "" :
        "<div class=actions><button class='btn sm primary' data-act=bind data-type='" +
-       esc(c.type) + "'>配置绑定</button></div>") +
+       esc(c.type) + "'>配置绑定</button> " +
+       "<button class='btn sm' data-act=msgs data-type='" + esc(c.type) + "'>会话</button></div>") +
      "</div>";
   }
 

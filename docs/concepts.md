@@ -22,8 +22,11 @@ name and invoke. A shortcut may call a connector's tools; not the reverse.
 ## Workspaces
 
 A workspace is a conversation container with its own memory. The agent's
-conversation history is keyed by workspace id, so two workspaces never leak into
-each other.
+conversation context is keyed by workspace id, so two workspaces never leak into
+each other. The visible transcript (your messages plus jarvis replies) is
+persisted per workspace in the `chat_msgs` table and replayed when you reopen
+the page (latest 200 shown, up to 500 kept per workspace, removed with the
+workspace).
 
 Two kinds:
 

@@ -101,6 +101,8 @@ class MessageRouter:
         # （确认系统原本只认管理台/CLI/API；聊天通道的自然回复没有桥——这里补上）
         inline = self._try_inline_confirm(msg, workspace_id)
         if inline is not None:
+            self.store.log_chat(workspace_id, "user", msg.text)
+            self.store.log_chat(workspace_id, "jarvis", inline)
             out = OutboundMessage(session_id=workspace_id, text=inline,
                                    entrance=msg.entrance)
             await self.send(out)
@@ -135,6 +137,9 @@ class MessageRouter:
         finally:
             CURRENT_CTX.reset(token)
         self.store.touch_workspace(workspace_id)
+        # 对话历史落盘（重开聊天页可回放）；debug 轨迹与确认请求不入史
+        self.store.log_chat(workspace_id, "user", msg.text)
+        self.store.log_chat(workspace_id, "jarvis", reply)
         out = OutboundMessage(session_id=workspace_id, text=reply, entrance=msg.entrance)
         await self.send(out)
         return out

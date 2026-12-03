@@ -72,6 +72,7 @@ socket. Any number of clients may connect; pushes go to all of them.
 | GET | `/api/workspaces/{id}` | — | workspace |
 | PUT | `/api/workspaces/{id}` | same as POST, empty fields ignored | `{workspace}` |
 | DELETE | `/api/workspaces/{id}` | — | `{ok}` |
+| GET | `/api/workspaces/{id}/history?limit=` | persisted chat messages (ascending) | `[{role, text, created_at}]` |
 
 ## Confirmations
 
@@ -240,6 +241,8 @@ so nothing un-reviewed runs unattended.
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/api/channels` | channel types with binding status (wecom includes live connection state) |
+| GET | `/api/channels/{type}/messages?limit=` | recent inbound messages incl. rejected + current whitelist |
+| POST | `/api/channels/{type}/whitelist` | `{userid}` → append to `allowed_userids` (deduped) |
 | PUT | `/api/channels/{type}` | `{enabled, agent_id?, allowed_userids?, notes?}` |
 | PUT | `/api/channels/{type}/credentials` | `{name, value}` → keychain (write-only) |
 | DELETE | `/api/channels/{type}/credentials` | `{name}` → clear |
@@ -318,7 +321,7 @@ or deleted here.
 |--------|------|---------|
 | GET | `/api/config` | effective config + `key_status` (route, has_key, source) |
 | PUT | `/api/config` | partial update of one or more sections |
-| POST | `/api/config/test-model?alias=strong\|light` | one-token live call |
+| POST | `/api/config/test-model` | one-token live call |
 | GET | `/api/permissions` | `{yaml}` |
 | PUT | `/api/permissions` | `{yaml_text}` — validated before write |
 | POST | `/api/reload` | reload permissions, models, scripts, triggers, timeouts |
@@ -326,7 +329,7 @@ or deleted here.
 ```bash
 curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/config \
   -H 'content-type: application/json' \
-  -d '{"models": {"strong": {"model": "gpt-4.1"}}}'
+  -d '{"models": {"model": "gpt-4.1"}}'
 ```
 
 `api_key` inside `models` is written to the OS keyring, never to YAML. An empty

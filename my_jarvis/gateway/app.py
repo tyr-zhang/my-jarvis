@@ -295,6 +295,13 @@ async def workspace_delete(ws_id: str, _: None = Depends(auth)) -> dict:
     return {"ok": True}
 
 
+@app.get("/api/workspaces/{ws_id}/history")
+async def workspace_history(ws_id: str, limit: int = 200,
+                            _: None = Depends(auth)) -> list:
+    """工作区对话历史（聊天页回放；按时间升序）。"""
+    return store.chat_history(ws_id, limit=max(1, min(limit, 500)))
+
+
 # ── 确认 ──
 class ConfirmIn(BaseModel):
     action_id: str
@@ -1290,6 +1297,42 @@ class ChannelCredIn(BaseModel):
     value: str = ""
 
 
+@app.get("/api/channels/{ctype}/messages")
+async def channel_messages(ctype: str, limit: int = 100,
+                           _: None = Depends(auth)) -> dict:
+    """通道入站消息（含被白名单拒绝的）+ 当前白名单，供会话查看与一键加白。"""
+    from my_jarvis.channels.registry import _type_meta, load_binding
+    if _type_meta(ctype) is None:
+        raise HTTPException(404, "channel type not found")
+    b = load_binding(ctype)
+    return {"messages": store.channel_msgs(ctype, limit=max(1, min(limit, 500))),
+            "whitelist": (b.allowed_userids if b else [])}
+
+
+class ChannelWhitelistIn(BaseModel):
+    userid: str
+
+
+@app.post("/api/channels/{ctype}/whitelist")
+async def channel_whitelist_add(ctype: str, body: ChannelWhitelistIn,
+                                _: None = Depends(auth)) -> dict:
+    """会话查看里的一键加白：把 userid 并入 allowed_userids（去重）。"""
+    from my_jarvis.channels import update_binding
+    from my_jarvis.channels.registry import _type_meta, load_binding
+    if _type_meta(ctype) is None:
+        raise HTTPException(404, "channel type not found")
+    uid = body.userid.strip()
+    if not uid:
+        raise HTTPException(400, "userid 不能为空")
+    cur = (load_binding(ctype).allowed_userids if load_binding(ctype) else [])
+    if uid not in cur:
+        cur.append(uid)
+    b = update_binding(ctype, allowed_userids=cur)
+    await _restart_wecom_bot()
+    log.info("channel %s whitelist + %s", ctype, uid)
+    return {"ok": True, "whitelist": b.allowed_userids}
+
+
 @app.put("/api/channels/{ctype}/credentials")
 async def channel_cred_put(ctype: str, body: ChannelCredIn,
                            _: None = Depends(auth)) -> dict:
@@ -2019,7 +2062,7 @@ async def schedules_rm(sid: str, _: None = Depends(auth)) -> dict:
 # ── 配置管理（jarvis.yaml / permissions.yaml / 热重载）──
 
 _CONFIG_KEYS = ("server", "confirm", "heartbeat", "models", "wecom", "session",
-                "skill_market")
+                "skill_market", "system")
 
 
 @app.get("/api/config")
@@ -2037,6 +2080,7 @@ class ConfigIn(BaseModel):
     models: dict | None = None
     session: dict | None = None
     skill_market: dict | None = None
+    system: dict | None = None
 
 
 def _apply_models_update(models: dict) -> dict:

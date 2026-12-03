@@ -332,7 +332,8 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
        "录制中手输的密码会被自动替换为参数占位符，不会明文落盘。</div>" +
        "<label>起始网址（可选）</label><input type=text id=rc-url placeholder='https://example.com/login'>" :
        "<div class=meta>开始后，你在桌面上的点击与键入会被记录（优先记成可定位的界面元素，" +
-       "取不到才退回坐标）。完成后点「停止录制」。需要 <b>辅助功能</b> 与 <b>输入监控</b> 两项系统权限。</div>") +
+       "取不到才退回坐标）。完成后点「停止录制」。macOS 需 <b>辅助功能</b> 与 <b>输入监控</b> " +
+       "两项系统授权；Windows 无需授权。</div>") +
      "<div id=rc-sessions></div>" +
      "<div class=actions style='margin-top:14px'>" +
      "<button class='btn primary' id=rc-start>开始录制</button>" +
@@ -478,9 +479,11 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
           }).join("") + "</select></div></div>" +
         "<label>脚本草稿（" + esc(r.script_kind) + "，可直接改）</label>" +
         "<textarea id=rc-text rows=16>" + esc(r.script_text) + "</textarea>" +
-        (Object.keys(r.params || {}).length ?
-          "<label>自动抽出的参数（清洗明文凭据产生）</label><textarea id=rc-params rows=5>" +
-          esc(JSON.stringify(r.params, null, 2)) + "</textarea>" : "") +
+        // 参数区始终显示：桌面录制不会自动抽参，但可手工把脚本里的
+        // 文本/路径抽成参数（jxa 用 {{params.x}} 插值；python 读 JARVIS_PARAMS）
+        "<label>参数（可空。jxa 脚本里写 {{params.名}}；python 脚本自行解析 JARVIS_PARAMS）</label>" +
+        "<textarea id=rc-params rows=4 placeholder='{}'>" +
+        esc(JSON.stringify(r.params || {}, null, 2)) + "</textarea>" +
         "<div class=actions style='margin-top:12px'>" +
         "<button class='btn primary' id=rc-save>保存为快捷指令</button>" +
         "<button class='btn danger' id=rc-drop>丢弃</button></div>";

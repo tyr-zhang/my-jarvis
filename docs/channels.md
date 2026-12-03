@@ -50,7 +50,11 @@ Console → **通道** (after connectors):
   self-built-app callback mode (corp id / token / AES key credentials).
 - **The sender whitelist is a gate, not a routing**: an empty list admits
   nobody — enable the channel only after filling it. Out-of-list senders are
-  silently ignored.
+  silently ignored (but recorded, see next).
+- **Message viewer**: each channel card's 会话 drawer lists the last 100
+  inbound messages (time, sender id, text, accepted/rejected) — including
+  rejected ones. One click on 加白 adds the sender to the whitelist; no more
+  digging through logs for userids.
 - Replies ride the long connection: within WeCom's ~3-minute window they go as
   `aibot_respond_msg` (threaded under your message); later replies, progress
   and scheduled pushes go as `aibot_send_msg` markdown to your last chat, or

@@ -63,6 +63,7 @@ token 无效时握手直接关闭（代码 `4401`）。发送入站消息：
 | GET | `/api/workspaces/{id}` | — | 工作区 |
 | PUT | `/api/workspaces/{id}` | 同 POST，空字段忽略 | `{workspace}` |
 | DELETE | `/api/workspaces/{id}` | — | `{ok}` |
+| GET | `/api/workspaces/{id}/history?limit=` | 持久化的对话历史（按时间升序） | `[{role, text, created_at}]` |
 
 ## 确认
 
@@ -211,6 +212,8 @@ curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/shortcuts/disk-usage/run 
 | 方法 | 路径 | 用途 |
 |------|------|------|
 | GET | `/api/channels` | 通道类型清单（含绑定状态；wecom 附实时连接状态） |
+| GET | `/api/channels/{type}/messages?limit=` | 近期入站消息（含被白名单拒绝的）+ 当前白名单 |
+| POST | `/api/channels/{type}/whitelist` | `{userid}` → 并入 `allowed_userids`（去重） |
 | PUT | `/api/channels/{type}` | `{enabled, agent_id?, allowed_userids?, notes?}` |
 | PUT | `/api/channels/{type}/credentials` | `{name, value}` → 钥匙串（只写） |
 | DELETE | `/api/channels/{type}/credentials` | `{name}` → 清除 |
@@ -280,7 +283,7 @@ agent 侧的 `save_memory`（upsert）与 `search_memory` 不是 REST 端点—�
 |------|------|------|
 | GET | `/api/config` | 生效配置 + `key_status`（路由、has_key、来源） |
 | PUT | `/api/config` | 部分更新一个或多个段 |
-| POST | `/api/config/test-model?alias=strong\|light` | 真实一 token 调用 |
+| POST | `/api/config/test-model` | 真实一 token 调用 |
 | GET | `/api/permissions` | `{yaml}` |
 | PUT | `/api/permissions` | `{yaml_text}`——写入前校验 |
 | POST | `/api/reload` | 重载权限、模型、脚本、触发器、超时 |

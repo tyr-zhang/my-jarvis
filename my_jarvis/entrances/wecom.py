@@ -215,12 +215,19 @@ class WecomBot:
             return
         body = frame.get("body") or {}
         userid = str((body.get("from") or {}).get("userid") or "")
-        if not allowed(userid):
-            # 记下来：既是审计痕迹，也让用户能从日志里抄到自己的 userid 填进白名单
+        text = str((body.get("text") or {}).get("content") or "").strip()
+        ok = allowed(userid)
+        # 落库（含被拒）：通道页「会话」查看谁发了什么、一键加白
+        try:
+            if self._router is not None and text:
+                self._router.store.log_channel_msg(
+                    "wecom", userid, str(body.get("chatid") or userid), text, ok)
+        except Exception:  # noqa: BLE001
+            pass
+        if not ok:
             log.info("wecom msg rejected: userid=%r 不在白名单（当前白名单: %s）",
                      userid, _binding().allowed_userids if _binding() else None)
             return
-        text = str((body.get("text") or {}).get("content") or "").strip()
         if not text:
             return
         req_id = str((frame.get("headers") or {}).get("req_id") or "")

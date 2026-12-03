@@ -53,6 +53,7 @@ register("workspaces",{title:"工作区",full:true,render:async function(el){
         d.appendChild(b);
       });
     } else if(o.type==="error"){add("confirm",o.text||"")}
+    else if(o.type==="debug"){add("debug",o.text||"")}
     else if(o.text){add("jarvis",o.text);loadList()}
   });
 
@@ -104,10 +105,18 @@ register("workspaces",{title:"工作区",full:true,render:async function(el){
         log.innerHTML="";loadList();renderHead()}catch(e){toast(e.message,true)}
     };
     log.innerHTML="";
-    add("jarvis", "工作区「"+w.name+"」已就绪"+
-      (w.description?"\n"+w.description:"")+
-      (w.type==="project"&&w.workdir?"\n工作目录: "+w.workdir:"")+
+    // 回放持久化的对话历史；空历史才显示就绪提示
+    api("GET","/api/workspaces/"+w.id+"/history").then(function(msgs){
+      if(WS_STATE.current!==w.id)return;   // 等待期间已切换工作区
+      if(!msgs||!msgs.length){readyHint(w);return}
+      msgs.forEach(function(m){add(m.role==="user"?"user":"jarvis",m.text)});
+    }).catch(function(){readyHint(w)});
+    function readyHint(w){
+      add("jarvis", "工作区「"+w.name+"」已就绪"+
+        (w.description?"\n"+w.description:"")+
+        (w.type==="project"&&w.workdir?"\n工作目录: "+w.workdir:"")+
       "\n（对话上下文按工作区隔离）");
+    }
   }
 
   function openCreate(type){

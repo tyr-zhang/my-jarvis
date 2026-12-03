@@ -61,6 +61,14 @@ CREATE TABLE IF NOT EXISTS schedule_runs (
   run_id TEXT PRIMARY KEY, schedule_id TEXT, status TEXT,
   summary TEXT, started_at TEXT, finished_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_sched_runs ON schedule_runs(schedule_id, started_at DESC);
+CREATE TABLE IF NOT EXISTS chat_msgs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT, role TEXT,
+  text TEXT, created_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_chat_ws ON chat_msgs(workspace_id, id);
+CREATE TABLE IF NOT EXISTS channel_msgs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT, userid TEXT,
+  chatid TEXT, text TEXT, accepted INTEGER DEFAULT 0, created_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_chan_msgs ON channel_msgs(channel, id);
 """
 
 
@@ -192,12 +200,60 @@ class Store:
 
     def delete_workspace(self, ws_id: str) -> bool:
         cur = self.conn.execute("DELETE FROM workspaces WHERE id=?", (ws_id,))
-        # 工作区删除 → 其 scoped 记忆一并清除（全局记忆不受影响）
+        # 工作区删除 → 其 scoped 记忆与对话历史一并清除（全局记忆不受影响）
         self.conn.execute(
             "DELETE FROM memories WHERE scope='workspace' AND workspace_id=?",
             (ws_id,))
+        self.conn.execute("DELETE FROM chat_msgs WHERE workspace_id=?", (ws_id,))
         self.conn.commit()
         return cur.rowcount > 0
+
+    # ── 对话历史（工作区聊天页回放用；agent 上下文在 SQLiteSession，是两回事）──
+    _CHAT_KEEP = 500          # 每个工作区最多保留的条数
+
+    def log_chat(self, workspace_id: str, role: str, text: str) -> None:
+        self.conn.execute(
+            "INSERT INTO chat_msgs (workspace_id, role, text, created_at)"
+            " VALUES (?,?,?,?)",
+            (workspace_id, role, text, datetime.now().isoformat()))
+        # 限量裁剪：删掉最旧的（保留最近 _CHAT_KEEP 条）
+        self.conn.execute(
+            "DELETE FROM chat_msgs WHERE workspace_id=? AND id < "
+            "(SELECT MIN(id) FROM (SELECT id FROM chat_msgs"
+            " WHERE workspace_id=? ORDER BY id DESC LIMIT ?))",
+            (workspace_id, workspace_id, self._CHAT_KEEP))
+        self.conn.commit()
+
+    def chat_history(self, workspace_id: str, limit: int = 200) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT role, text, created_at FROM chat_msgs"
+            " WHERE workspace_id=? ORDER BY id DESC LIMIT ?",
+            (workspace_id, limit)).fetchall()
+        return [dict(r) for r in reversed(rows)]
+
+    # ── 通道入站消息（含被白名单拒绝的，供通道页会话查看与一键加白）──
+    _CHAN_KEEP = 500
+
+    def log_channel_msg(self, channel: str, userid: str, chatid: str,
+                        text: str, accepted: bool) -> None:
+        self.conn.execute(
+            "INSERT INTO channel_msgs (channel, userid, chatid, text, accepted, created_at)"
+            " VALUES (?,?,?,?,?,?)",
+            (channel, userid, chatid, text, 1 if accepted else 0,
+             datetime.now().isoformat()))
+        self.conn.execute(
+            "DELETE FROM channel_msgs WHERE channel=? AND id < "
+            "(SELECT MIN(id) FROM (SELECT id FROM channel_msgs"
+            " WHERE channel=? ORDER BY id DESC LIMIT ?))",
+            (channel, channel, self._CHAN_KEEP))
+        self.conn.commit()
+
+    def channel_msgs(self, channel: str, limit: int = 100) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT userid, chatid, text, accepted, created_at FROM channel_msgs"
+            " WHERE channel=? ORDER BY id DESC LIMIT ?",
+            (channel, limit)).fetchall()
+        return [dict(r) for r in rows]
 
     def default_workspace(self, entrance: str) -> dict:
         """入口默认临时工作区（CLI/企微等无显式工作区时使用）。"""
@@ -218,6 +274,7 @@ class Store:
         ids = [r["id"] for r in rows]
         for wid in ids:
             self.conn.execute("DELETE FROM workspaces WHERE id=?", (wid,))
+            self.conn.execute("DELETE FROM chat_msgs WHERE workspace_id=?", (wid,))
         if ids:
             self.conn.commit()
         return ids

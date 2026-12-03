@@ -8,6 +8,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Chat history persistence**: workspace transcripts (user + jarvis replies)
+  are stored in a `chat_msgs` table and replayed when the chat page opens —
+  history finally survives page reloads and gateway restarts. Latest 200
+  shown, 500 kept per workspace, cascade-deleted with the workspace.
+- **Channel message viewer**: each channel card gets a 会话 drawer listing the
+  last 100 inbound messages (time, sender id, text, accepted/rejected) —
+  including senders rejected by the whitelist, which used to vanish into the
+  log. A 加白 button per row appends the sender to `allowed_userids`.
+- **System tab + debug mode**: config page gains a 系统 tab with a 调试 toggle
+  (`system.debug` in `jarvis.yaml`). When on, workspace chats emit a dim trace
+  line per tool call — tool, summary, permission verdict, exit code and output
+  tail — for troubleshooting. Hot-applied, no restart.
 - **Approval fatigue relief**: confirmation requests now offer five decisions
   — approve once, **allow for this session** (same command head / shortcut id /
   MCP tool skips further prompts), **allow for this run** (the rest of the
@@ -69,6 +81,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Windows desktop recordings fell back to coordinates for nearly every
+  click**: pynput's mouse callback runs on its own thread and COM was never
+  initialized there, so every `ControlFromPoint` call threw (silently) and
+  produced a fragile coordinate step. COM is now lazily initialized per
+  listener thread, and label-less hit controls walk up to four ancestors for
+  a named one (matching the macOS AX semantics) — most clicks now record a
+  `role:name` selector again.
+- Recording draft drawer always shows the params editor (was hidden whenever
+  the recorder extracted none, i.e. all desktop recordings), with a hint on
+  how `{{params.x}}` / `JARVIS_PARAMS` are consumed per script kind.
 - **Night theme inputs unreadable on Windows**: the four themes never set
   `color-scheme`, so Windows Chrome/Edge rendered native form internals
   (select button/popup, number spinners, caret, scrollbars) with the light
@@ -89,6 +111,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Single model config**: `models.model` replaces the `strong` / `light`
+  aliases — one model for the agent, workflow nodes and utility calls. Legacy
+  dual-alias configs keep working (falls back to `strong`), no migration
+  needed. Console model tab, CLI `config` output and docs follow.
+- Dependency-missing hints now name the platform's own packages and use the
+  correct venv interpreter path (`.venv/bin/python` vs
+  `.venv\Scripts\python.exe`, with a pip fallback) instead of a hardcoded
+  POSIX path.
 - `jarvis.yaml`: host defaults to `0.0.0.0` (LAN access out of the box);
   removed the unused `wecom:` section (superseded by the channel registry),
   the dead `log:` and `confirm.broadcast` keys.

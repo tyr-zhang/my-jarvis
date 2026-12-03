@@ -233,7 +233,15 @@ class WhatsappBridge:
         text = str(ev.get("text") or "").strip()
         if not text:
             return
-        if not allowed(sender, participant):
+        ok = allowed(sender, participant)
+        # 落库（含被拒）：通道页「会话」查看谁发了什么、一键加白
+        try:
+            if self._router is not None:
+                self._router.store.log_channel_msg(
+                    "whatsapp", participant or sender, sender, text, ok)
+        except Exception:  # noqa: BLE001
+            pass
+        if not ok:
             log.info("whatsapp msg rejected: from=%s participant=%s 不在白名单",
                      sender, participant)
             return
