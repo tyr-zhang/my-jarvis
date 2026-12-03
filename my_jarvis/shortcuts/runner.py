@@ -1,14 +1,19 @@
 """快捷指令执行：guard（权限 + 确认 + 审计）→ run_spec → 结果回填。
 
-参数传递分两路：
+参数传递：
 - 文本类（shell / applescript / jxa）：脚本文本按 {{params.x}} 插值后执行
-- 文件类（python / playwright）：脚本文件原样执行，参数经 JARVIS_PARAMS
-  环境变量以 JSON 传入（不把参数拼进源码，避免注入）
+- 文件类（python / playwright）：JARVIS_PARAMS 环境变量传 JSON（脚本用
+  PARAMS 字典读）；**同时**支持 {{params.x}} 占位——录制清洗（secrets.scrub）
+  产出的就是这种占位符。有占位替换时把渲染结果写临时文件执行（含参数值的
+  脚本不落指令目录，跑完即删），无替换则直接执行原文件。
 
 `run_spec` 不转发 ExecSpec.env，故文件类沿用工作流 entry 节点的做法：
 把环境变量前缀拼进 shell 命令（engine.py 同款，平台方言见 file_run_command）。
 """
 from __future__ import annotations
+import os
+import tempfile
+from pathlib import Path
 
 from my_jarvis.shortcuts.registry import ShortcutDef
 from my_jarvis.tools.base import ExecSpec, file_run_command
@@ -17,14 +22,35 @@ from my_jarvis.workflow.engine import render
 _FILE_KINDS = ("python", "playwright")
 
 
-def _spec_for(sc: ShortcutDef, params: dict) -> ExecSpec:
+def prepared_spec(sc: ShortcutDef, params: dict) -> tuple[ExecSpec, str | None]:
+    """构造执行 spec。返回 (spec, 待清理临时文件路径或 None)。
+
+    文件类脚本的 {{params.x}} 渲染与临时文件语义见模块 docstring。
+    """
     kind = sc.script_kind
-    if kind in _FILE_KINDS:
-        return ExecSpec(kind="shell",
-                        script_text=file_run_command(sc.script_path, params),
-                        timeout=sc.timeout)
-    text = render(sc.script_text(), {f"params.{k}": v for k, v in params.items()})
-    return ExecSpec(kind=kind, script_text=text, timeout=sc.timeout)
+    variables = {f"params.{k}": v for k, v in params.items()}
+    if kind not in _FILE_KINDS:
+        return ExecSpec(kind=kind, script_text=render(sc.script_text(), variables),
+                        timeout=sc.timeout), None
+    text = sc.script_text()
+    rendered = render(text, variables)
+    path = sc.script_path
+    tmp: str | None = None
+    if rendered != text:
+        fd, tmp = tempfile.mkstemp(suffix=path.suffix, prefix="jarvis-run-")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(rendered)
+        path = Path(tmp)
+    return ExecSpec(kind="shell", script_text=file_run_command(path, params),
+                    timeout=sc.timeout), tmp
+
+
+def cleanup_prepared(tmp: str | None) -> None:
+    if tmp:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 
 
 def tool_call_for(sc: ShortcutDef, params: dict) -> dict:
@@ -59,9 +85,13 @@ async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
                 "exit_code": 0, "duration_ms": 0}
 
     from my_jarvis.tools.context import exec_guarded
-    result = await exec_guarded(
-        tool_call_for(sc, given),
-        f"执行快捷指令《{sc.name}》（{sc.description}）",
-        _spec_for(sc, given))
+    spec, tmp = prepared_spec(sc, given)
+    try:
+        result = await exec_guarded(
+            tool_call_for(sc, given),
+            f"执行快捷指令《{sc.name}》（{sc.description}）",
+            spec)
+    finally:
+        cleanup_prepared(tmp)
     return {"ok": result.ok, "output": result.brief(limit=4000),
             "exit_code": result.exit_code, "duration_ms": result.duration_ms}

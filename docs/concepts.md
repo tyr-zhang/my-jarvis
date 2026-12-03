@@ -115,7 +115,9 @@ append a note, query a site you had to log into.
 - **Two-level categories.** Top level is a fixed set (office / files / system /
   web / dev / other); the second level is free text you invent.
 - **Typed parameters.** Text kinds get `{{params.x}}` interpolated; `python`
-  kinds receive JSON in `JARVIS_PARAMS` so parameters never enter source code.
+  kinds receive JSON in `JARVIS_PARAMS` and also honor `{{params.x}}`
+  placeholders (rendered into a temp file before execution — the stored script
+  is untouched).
 - **Its own risk level.** The manifest's `risk` is what the permission engine
   judges, so a `readonly` shortcut runs uninterrupted and a `destructive` one
   always asks.

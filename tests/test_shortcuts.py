@@ -163,6 +163,31 @@ class TestRunner:
             res = asyncio.run(run_shortcut_def(sc, {"path": "world"}))
         assert res["ok"] and "hello-world" in res["output"]
 
+    def test_python_file_kind_interpolates_params(self, sc_dir, tmp_path):
+        """python 文件类脚本里的 {{params.x}} 占位符必须在执行前渲染
+        （录制清洗产出的就是这种脚本——回归 login-ceb-system 参数未填入的 bug）。"""
+        from my_jarvis.shortcuts import create_shortcut, run_shortcut_def
+        import glob as _glob
+        import tempfile
+        before = set(_glob.glob(f"{tempfile.gettempdir()}/jarvis-run-*"))
+        sc = create_shortcut(_data(
+            script={"kind": "python", "risk": "readonly", "timeout": 30},
+            script_text=("import json, os\n"
+                         "print('interp-{{params.path}}')\n"
+                         "print('env-' + json.loads(os.environ['JARVIS_PARAMS'])['path'])\n"),
+            params={"path": {"type": "string", "default": "dv"}}))
+        with tool_ctx():
+            res = asyncio.run(run_shortcut_def(sc, {"path": "world"}))
+        assert res["ok"], res["output"]
+        assert "interp-world" in res["output"]   # 占位符被渲染
+        assert "env-world" in res["output"]      # JARVIS_PARAMS 仍然注入
+        assert "{{params" not in res["output"]   # 不再有字面占位符
+        # 渲染临时文件已清理
+        after = set(_glob.glob(f"{tempfile.gettempdir()}/jarvis-run-*"))
+        assert after == before
+        # 原脚本文件未被改写
+        assert "{{params.path}}" in sc.script_text()
+
     def test_missing_required_blocks(self, sc_dir):
         from my_jarvis.shortcuts import create_shortcut, run_shortcut_def
         sc = create_shortcut(_data(params={"token": {"required": True}}))

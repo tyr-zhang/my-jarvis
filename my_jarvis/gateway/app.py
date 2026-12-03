@@ -1680,10 +1680,16 @@ async def shortcut_fix(sc_id: str, _: None = Depends(auth)) -> dict:
     except Exception:
         pass
     if not failing or not error:
-        # 自动跑一遍逐行调试拿失败信息
+        # 自动跑一遍逐行调试拿失败信息（与 debug-run 同一执行语义：
+        # 默认值渲染占位符，文件类走 prepared_spec）
+        from my_jarvis.shortcuts.runner import cleanup_prepared, prepared_spec
         from my_jarvis.tools.base import ExecSpec, run_spec
+        from my_jarvis.workflow.engine import render
+        given = s.fill_defaults({})
+        variables = {f"params.{k}": v for k, v in given.items()}
         text = s.script_text()
-        lines = [l for l in text.split("\n") if l.strip() and not l.strip().startswith("#")]
+        lines = [render(l, variables) for l in text.split("\n")
+                 if l.strip() and not l.strip().startswith("#")]
         if s.script_kind == "shell":
             for line in lines:
                 r = await run_spec(ExecSpec(kind="shell", script_text=line, timeout=30))
@@ -1692,7 +1698,11 @@ async def shortcut_fix(sc_id: str, _: None = Depends(auth)) -> dict:
                     error = r.brief(limit=2000)
                     break
         else:
-            r = await run_spec(ExecSpec(kind=s.script_kind, script_text=text, timeout=s.timeout))
+            spec, tmp = prepared_spec(s, given)
+            try:
+                r = await run_spec(spec)
+            finally:
+                cleanup_prepared(tmp)
             if r.exit_code != 0:
                 failing = "(整体执行)"
                 error = r.brief(limit=2000)
@@ -1708,51 +1718,6 @@ async def shortcut_fix(sc_id: str, _: None = Depends(auth)) -> dict:
 
 
 # ── 快捷指令调试（逐行执行）──
-
-@app.post("/api/shortcuts/{sc_id}/debug-run")
-async def shortcut_debug_run(sc_id: str, _: None = Depends(auth)) -> dict:
-    """调试执行：shell 逐行（每行独立执行、带输出和耗时），其他类型整体执行。
-    带完整权限路径（同 /run）。"""
-    from my_jarvis.shortcuts import get_shortcut
-    from my_jarvis.tools.base import ExecSpec, run_spec
-    from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, ToolContext
-    s = get_shortcut(sc_id)
-    if s is None:
-        raise HTTPException(404, "shortcut not found")
-    ctx = ToolContext(
-        entrance=Entrance.web, session_id=f"debug-{sc_id}", engine=engine,
-        store=store, send=broadcast,
-        confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)),
-        workspace_id="")
-    token = CURRENT_CTX.set(ctx)
-    try:
-        from my_jarvis.tools.context import guard
-        await guard({"tool": "debug_shortcut", "kind": "command",
-                     "command": f"debug {sc_id}", "risk": s.risk},
-                    f"调试执行快捷指令《{s.name}》（{s.description}）")
-    except PermissionDenied as e:
-        return {"ok": False, "error": f"权限系统拒绝：{e}"}
-    finally:
-        CURRENT_CTX.reset(token)
-
-    text = s.script_text()
-    kind = s.script_kind
-    lines = [l for l in text.split("\n") if l.strip() and not l.strip().startswith("#")]
-    results = []
-    if kind == "shell":
-        for i, line in enumerate(lines):
-            r = await run_spec(ExecSpec(kind="shell", script_text=line, timeout=30))
-            results.append({"line": i + 1, "cmd": line, "output": r.brief(limit=2000),
-                            "exit_code": r.exit_code, "duration_ms": r.duration_ms})
-            if r.exit_code != 0:
-                break              # 逐行有错即停
-    else:
-        r = await run_spec(ExecSpec(kind=kind, script_text=text, timeout=s.timeout))
-        results = [{"line": 0, "cmd": "(整体执行)", "output": r.brief(limit=4000),
-                    "exit_code": r.exit_code, "duration_ms": r.duration_ms}]
-    return {"ok": all(x["exit_code"] == 0 for x in results), "kind": kind,
-            "total_lines": len(lines), "results": results}
-
 
 # ── 连接器（MCP server 接入）──
 

@@ -217,9 +217,22 @@ class WecomBot:
         userid = str((body.get("from") or {}).get("userid") or "")
         text = str((body.get("text") or {}).get("content") or "").strip()
         ok = allowed(userid)
+        if not text:
+            # 非文本消息（图片/语音/文件等）也要留痕——否则用户发了图、机器人没回，
+            # 排查时连「消息到底到没到」都无从确认
+            mtype = str(body.get("msgtype") or "?")
+            try:
+                if self._router is not None:
+                    self._router.store.log_channel_msg(
+                        "wecom", userid, str(body.get("chatid") or userid),
+                        f"[非文本消息 msgtype={mtype}]", ok)
+            except Exception:  # noqa: BLE001
+                pass
+            log.info("wecom 非文本消息: user=%s msgtype=%s accepted=%s", userid, mtype, ok)
+            return
         # 落库（含被拒）：通道页「会话」查看谁发了什么、一键加白
         try:
-            if self._router is not None and text:
+            if self._router is not None:
                 self._router.store.log_channel_msg(
                     "wecom", userid, str(body.get("chatid") or userid), text, ok)
         except Exception:  # noqa: BLE001
@@ -227,8 +240,6 @@ class WecomBot:
         if not ok:
             log.info("wecom msg rejected: userid=%r 不在白名单（当前白名单: %s）",
                      userid, _binding().allowed_userids if _binding() else None)
-            return
-        if not text:
             return
         req_id = str((frame.get("headers") or {}).get("req_id") or "")
         chatid = str(body.get("chatid") or userid)
