@@ -81,6 +81,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **File-kind shortcuts (python/playwright) never interpolated `{{params.x}}`**:
+  the scrubber rewrites recorded secrets into those placeholders and the
+  generated preamble promises they get replaced, but the runner executed the
+  file as-is (params only went via `JARVIS_PARAMS`) — so recorded logins
+  filled the literal text `{{params.username}}` into the form. The runner now
+  renders placeholders before execution (into a temp file, deleted after the
+  run; the stored script is never rewritten), while `JARVIS_PARAMS` keeps
+  working. Debug-run and AI-fix auto-run use the same prepared spec, and
+  shell debug lines render defaults too — both previously ran raw text, and
+  debug-run of python scripts failed outright (`run_spec` had no python kind
+  on that path).
 - **Windows desktop recordings fell back to coordinates for nearly every
   click**: pynput's mouse callback runs on its own thread and COM was never
   initialized there, so every `ControlFromPoint` call threw (silently) and
@@ -111,6 +122,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Shortcuts UI streamlined**: 试跑 renamed to 运行, the 演练 button removed
+  from the run drawer (CLI `--dry` and workflow rehearsal remain), the
+  line-by-line 调试 drawer is gone — its **AI fix** moved into the edit
+  drawer, where it runs the script once, captures the failure and applies the
+  repaired script back to the editor. The `/api/shortcuts/{id}/debug-run`
+  endpoint is removed.
 - **Single model config**: `models.model` replaces the `strong` / `light`
   aliases — one model for the agent, workflow nodes and utility calls. Legacy
   dual-alias configs keep working (falls back to `strong`), no migration
@@ -264,7 +281,7 @@ All notable changes to this project are documented here. The format follows
 - Docs: [Shortcuts](docs/shortcuts.md) and [Connectors](docs/connectors.md),
   with Chinese mirrors.
 
-### Changed
+### Changed（较早批次）
 
 - **Every console page now uses the full-viewport app-shell layout** (like the
   dev zones page): the top bar and page header stay fixed while the content
@@ -281,7 +298,7 @@ All notable changes to this project are documented here. The format follows
   into a readable cause, and the connect timeout follows each connector's
   `timeout` (a first `npx -y …` launch exceeds the old fixed 10s).
 
-### Fixed
+### Fixed（较早批次）
 
 - **Recording sessions survive a gateway restart.** The session table was
   in-memory only: after a restart "stop recording" 404'd, the recorder process

@@ -53,13 +53,15 @@ recorded_from: manual     # manual | browser | ui
 ### 参数
 
 文本类（`shell`、`applescript`、`jxa`）在执行前把 `{{params.x}}` 插值进脚本正文。
-文件类（`python`、`playwright`）原样执行，参数经 `JARVIS_PARAMS` 环境变量以 JSON
-传入——**参数永不拼进源码**：
+文件类（`python`、`playwright`）经 `JARVIS_PARAMS` 环境变量以 JSON 传参：
 
 ```python
 import json, os
 PARAMS = json.loads(os.environ.get("JARVIS_PARAMS") or "{}")
 ```
+
+文件类同样支持 `{{params.x}}` 占位符（录制清洗产出的就是这种）：执行前渲染、
+写临时文件跑，跑完即删——含参数值的渲染结果不会改写指令目录里的脚本本体。
 
 标了 `required: true` 且无默认值的参数未提供时拒绝执行；agent 收到的指引是回头问你，
 而不是自己猜一个。
@@ -108,11 +110,11 @@ playwright install chromium
 全部预填进表单，你审阅后保存。点击坐标按**窗口相对**记录（连同绝对坐标），
 窗口挪了也能点对；退格纠正合并成净文本，不产生删除+重打的噪音。
 
-### 调试与一键 AI 修复
+### AI 修复
 
-「**调试**」抽屉逐行执行脚本：每行显示命令、输出与耗时，配一句中文说明，
-在第一行失败处停下。失败的运行有「**🔧 AI 修复**」按钮：脚本 + 失败行 + 错误
-发给 LLM，返回修复后的脚本——左右对比查看，一键应用。
+编辑抽屉里有「**🔧 AI 修复**」按钮：先自动执行一遍脚本拿到失败信息，再把
+脚本 + 错误发给 LLM，返回修复后的脚本——左右对比查看，一键应用（写回编辑框，
+确认后再保存）。
 
 ### 桌面录制（macOS / Windows）
 
@@ -146,21 +148,21 @@ ControlType），这样挪了窗口也还能回放；取不到元素时退回屏
 
 ## 管理
 
-控制台 → **快捷指令**：新建、编辑（页内脚本编辑器）、启停、删除、演练或执行，
+控制台 → **快捷指令**：新建、编辑（页内脚本编辑器 + AI 修复）、启停、删除、运行，
 以及两个录制入口。也可以用 CLI：
 
 ```bash
 jarvis shortcuts list
 jarvis shortcuts list --category 系统
 jarvis shortcuts run disk-usage --params '{"path": "/tmp"}'
-jarvis shortcuts run disk-usage --dry            # 只跑 readonly
+jarvis shortcuts run disk-usage --dry            # 只跑 readonly（CLI 保留）
 jarvis shortcuts record browser --url https://example.com/login
 jarvis shortcuts record ui                       # 回车停止
 ```
 
-演练只执行 `readonly` 的指令——与工作流演练同一语义，且不会触发确认。
+`--dry` 只执行 `readonly` 的指令——与工作流演练同一语义，且不会触发确认。
 
-需要确认的试跑不会让你去别处找入口：抽屉就地轮询确认队列，运行等待期间把
+需要确认的运行不会让你去别处找入口：抽屉就地轮询确认队列，运行等待期间把
 **批准 / 拒绝按钮**直接渲染在结果区，结束后显示退出码、耗时与输出。
 
 ## 在别处用快捷指令

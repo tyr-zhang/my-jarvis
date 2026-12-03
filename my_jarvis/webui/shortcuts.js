@@ -90,8 +90,7 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
      (s.triggers && s.triggers.length ? "<div class=meta>触发: " + esc(s.triggers.join("、")) + "</div>" : "") +
      "<div class=actions>" +
      "<button class='btn sm' data-act=edit>编辑</button>" +
-     "<button class='btn sm' data-act=run>试跑</button>" +
-     "<button class='btn sm' data-act=debug>调试</button>" +
+     "<button class='btn sm' data-act=run>运行</button>" +
      (s.recorded_from !== "manual" ? "<button class='btn sm' data-act=rerecord>重录</button>" : "") +
      (s.status !== "active" ? "<button class='btn sm primary' data-act=enable>启用</button>" :
        "<button class='btn sm danger' data-act=disable>禁用</button>") +
@@ -106,7 +105,6 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
         try {
           if (act === "edit") { openEditor(await api("GET", "/api/shortcuts/" + id)); }
           else if (act === "run") { openRun(await api("GET", "/api/shortcuts/" + id)); }
-          else if (act === "debug") { openDebug(await api("GET", "/api/shortcuts/" + id)); }
           else if (act === "rerecord") { openRecord(s.recorded_from, s.id); }
           else if (act === "enable" || act === "disable") {
             await api("POST", "/api/shortcuts/" + id + "/status",
@@ -164,9 +162,43 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
      "<textarea id=sce-params rows=5>" + esc(JSON.stringify(s.params || {}, null, 2)) + "</textarea>" +
      "<label>触发说法（逗号分隔，帮助 agent 命中）</label>" +
      "<input type=text id=sce-trig value='" + esc((s.triggers || []).join("，")) + "'>" +
+     (isNew ? "" :
+       "<div class=actions style='margin-top:12px'>" +
+       "<button class='btn' id=sce-fix>🔧 AI 修复</button>" +
+       "<span class=meta id=sce-fix-out style='margin-left:10px'>自动跑一遍脚本，失败时给出修复建议</span></div>" +
+       "<div id=sce-fix-panel></div>") +
      "</div>";
     document.body.appendChild(w);
     w.querySelector("#sce-close").onclick = function () { w.remove(); };
+    var fixBtn = w.querySelector("#sce-fix");
+    if (fixBtn) {
+      fixBtn.onclick = async function () {
+        var fo = w.querySelector("#sce-fix-out");
+        fo.textContent = "AI 分析中（先自动执行一遍）…";
+        try {
+          var fr = await api("POST", "/api/shortcuts/" + s.id + "/fix");
+          fo.textContent = "";
+          if (fr.ok === false) { toast(fr.error, true); return; }
+          if (fr.message) { toast(fr.message); return; }
+          w.querySelector("#sce-fix-panel").innerHTML =
+            "<div class=panel style='margin-top:14px'>" +
+            "<h3>🔧 AI 修复建议</h3>" +
+            "<div class=meta style='margin:8px 0'>" + esc(fr.explanation) + "</div>" +
+            "<div class=form-row>" +
+            "<div><label>原始脚本</label>" +
+            "<textarea rows=10 readonly style='opacity:.6'>" + esc(fr.original) + "</textarea></div>" +
+            "<div><label>修复后</label>" +
+            "<textarea id=sce-fixed rows=10>" + esc(fr.fixed) + "</textarea></div></div>" +
+            "<div class=actions style='margin-top:10px'>" +
+            "<button class='btn primary' id=sce-apply>应用修复</button></div></div>";
+          w.querySelector("#sce-apply").onclick = function () {
+            w.querySelector("#sce-text").value = w.querySelector("#sce-fixed").value;
+            w.querySelector("#sce-fix-panel").innerHTML = "";
+            toast("已应用——确认无误后点「保存」");
+          };
+        } catch (e) { fo.textContent = ""; toast(e.message, true); }
+      };
+    }
     w.querySelector("#sce-save").onclick = async function () {
       var params;
       try { params = JSON.parse(w.querySelector("#sce-params").value.trim() || "{}"); }
@@ -194,17 +226,15 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
     };
   }
 
-  /* ── 试跑 ── */
+  /* ── 运行 ── */
   function openRun(s) {
     var names = Object.keys(s.params || {});
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body style='max-width:680px'>" +
-     "<div class=drawer-head><h2>试跑 " + esc(s.name) + "</h2>" +
+     "<div class=drawer-head><h2>运行 " + esc(s.name) + "</h2>" +
      "<button class='btn' id=scr-close>关闭</button>" +
-     "<button class='btn' id=scr-dry>演练</button>" +
      "<button class='btn primary' id=scr-run>执行</button></div>" +
-     "<div class=meta>风险级 " + esc(s.risk) + "——按权限引擎判定，可能弹确认。" +
-     "演练只执行 readonly。</div>" +
+     "<div class=meta>风险级 " + esc(s.risk) + "——按权限引擎判定，可能弹确认。</div>" +
      (names.length ? names.map(function (n) {
        var p = s.params[n] || {};
        return "<label>" + esc(n) + (p.required ? " *" : "") +
@@ -222,94 +252,17 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
       });
       return p;
     }
-    async function go(dry) {
+    w.querySelector("#scr-run").onclick = async function () {
       var out = w.querySelector("#scr-out");
       var watch = confirmWatch(out, "shortcut-" + s.id);
       try {
-        var r = await api("POST", "/api/shortcuts/" + s.id + "/run", {params: collect(), dry: dry});
+        var r = await api("POST", "/api/shortcuts/" + s.id + "/run",
+                          {params: collect(), dry: false});
         watch.stop();
         out.innerHTML = "<div class='badge " + (r.ok ? "active" : "destructive") + "'>" +
           (r.ok ? "成功" : "失败") + "</div> <span class=meta>exit " +
           esc(String(r.exit_code)) + " · " + (r.duration_ms || 0) + "ms</span>" +
           "<div class=out>" + esc(r.output || "(无输出)") + "</div>";
-      } catch (e) { watch.stop(); out.innerHTML = "<div class=warn-box>" + esc(e.message) + "</div>"; }
-    }
-    w.querySelector("#scr-dry").onclick = function () { go(true); };
-    w.querySelector("#scr-run").onclick = function () { go(false); };
-  }
-
-  /* ── 调试（逐行执行回放）── */
-  function openDebug(s) {
-    var w = document.createElement("div"); w.className = "drawer";
-    w.innerHTML = "<div class=drawer-body style='max-width:760px'>" +
-     "<div class=drawer-head><h2>调试 · " + esc(s.name) + "</h2>" +
-     "<button class='btn' id=dbg-close>关闭</button>" +
-     "<button class='btn primary' id=dbg-run>逐行执行</button></div>" +
-     '<div class=meta>逐行执行脚本（shell 逐行；jxa/python 整体），每行显示命令、输出、耗时——定位哪行有问题。</div>' +
-     (s.script_kind === "shell" ? "" : '<div class=meta>' + esc(s.script_kind) + ' 类型不做逐行拆分，整体执行后分段展示。</div>') +
-     '<div id=dbg-out></div></div>';
-    document.body.appendChild(w);
-    w.querySelector("#dbg-close").onclick = function () { w.remove(); };
-    w.querySelector("#dbg-run").onclick = async function () {
-      var out = w.querySelector("#dbg-out");
-      var watch = confirmWatch(out, "debug-" + s.id);
-      try {
-        var r = await api("POST", "/api/shortcuts/" + s.id + "/debug-run");
-        watch.stop();
-        if (r.ok === false) { out.innerHTML = "<div class=warn-box>" + esc(r.error) + "</div>"; return; }
-        var lines = (r.results || []).map(function (x) {
-          var cls = x.exit_code === 0 ? "ok" : "fail";
-          var icon = x.exit_code === 0 ? "✔" : "✘";
-          return "<div style='margin:6px 0'>" +
-            "<div style='font:12px var(--mono,monospace);color:var(--dim)'>" +
-              "第" + x.line + "行 · " + x.duration_ms + "ms</div>" +
-            "<div style='font:13px var(--mono,monospace);color:var(--bright)'>" + icon + " " + esc(x.cmd) + "</div>" +
-            (x.output ? "<div class=out style='margin-top:4px;max-height:180px'>" + esc(x.output) + "</div>" : "") +
-            "</div>";
-        }).join("");
-        var badge = r.ok ? "<span class='badge active'>✔ 全部通过</span>"
-          : "<span class='badge destructive'>✘ 有失败行</span>";
-        var fixBtn = r.ok ? "" :
-          "<div style='margin-top:14px'>" +
-          "<button class='btn' id=dbg-fix>🔧 AI 修复</button>" +
-          "<span class=meta id=dbg-fix-out style='margin-left:10px'></span></div>";
-        out.innerHTML = "<div style='margin-bottom:10px'>" + badge +
-          " <span class=meta>" + (r.total_lines || 1) + " 行 · " + (r.kind || "") + "</span></div>" + lines + fixBtn;
-        var fb = out.querySelector("#dbg-fix");
-        if (fb) {
-          fb.onclick = async function () {
-            var fo = out.querySelector("#dbg-fix-out");
-            fo.textContent = "AI 分析中…";
-            try {
-              var fr = await api("POST", "/api/shortcuts/" + s.id + "/fix");
-              fo.textContent = "";
-              if (fr.ok === false) { toast(fr.error, true); return; }
-              if (fr.message) { toast(fr.message); return; }
-              out.innerHTML += "<div class=panel style='margin-top:14px'>" +
-                "<h3>🔧 AI 修复建议</h3>" +
-                "<div class=meta style='margin:8px 0'>" + esc(fr.explanation) + "</div>" +
-                "<div class=form-row>" +
-                "<div><label>原始脚本</label>" +
-                "<textarea rows=10 readonly style='opacity:.6'>" + esc(fr.original) + "</textarea></div>" +
-                "<div><label>修复后</label>" +
-                "<textarea id=dbg-fixed rows=10>" + esc(fr.fixed) + "</textarea></div></div>" +
-                "<div class=actions style='margin-top:10px'>" +
-                "<button class='btn primary' id=dbg-apply>应用修复</button></div></div>";
-              out.querySelector("#dbg-apply").onclick = async function () {
-                var fixed = out.querySelector("#dbg-fixed").value;
-                try {
-                  await api("PUT", "/api/shortcuts/" + s.id,
-                            {name: s.name, description: s.description,
-                             category: s.category, subcategory: s.subcategory,
-                             script: {kind: s.script_kind, risk: s.risk, timeout: s.timeout},
-                             script_text: fixed, params: s.params, triggers: s.triggers});
-                  toast("已应用修复，可重新调试");
-                  w.remove(); load();
-                } catch (e) { toast(e.message, true); }
-              };
-            } catch (e) { fo.textContent = ""; toast(e.message, true); }
-          };
-        }
       } catch (e) { watch.stop(); out.innerHTML = "<div class=warn-box>" + esc(e.message) + "</div>"; }
     };
   }

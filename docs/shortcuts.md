@@ -57,14 +57,17 @@ a free second level means you never have to ask permission to invent a grouping.
 ### Parameters
 
 Text kinds (`shell`, `applescript`, `jxa`) get `{{params.x}}` interpolated into
-the script body before execution. File kinds (`python`, `playwright`) are
-executed as-is and receive the parameters as JSON in the `JARVIS_PARAMS`
-environment variable — parameters are never spliced into source code:
+the script body before execution. File kinds (`python`, `playwright`) receive
+the parameters as JSON in the `JARVIS_PARAMS` environment variable:
 
 ```python
 import json, os
 PARAMS = json.loads(os.environ.get("JARVIS_PARAMS") or "{}")
 ```
+
+File kinds also honor `{{params.x}}` placeholders (the recording scrubber emits
+exactly these): the script is rendered before execution into a temp file that is
+deleted after the run — the stored script is never rewritten with values.
 
 A parameter with `required: true` and no default blocks execution until supplied;
 the agent is told to ask you for it rather than guess.
@@ -119,13 +122,12 @@ all pre-filled into the form for you to review and save. Clicks record
 no longer breaks the replay, and backspace corrections are folded into the
 final text rather than producing delete-then-retype noise.
 
-### Debugging and one-click AI fix
+### AI fix
 
-The **调试** (Debug) drawer runs the script line by line, showing each line's
-command, output and duration with a plain-language explanation, and stops at
-the first failing line. A failing run shows a **🔧 AI Fix** button: the script,
-failing line and error go to the LLM, which returns a repaired script you can
-review side-by-side and apply with one click.
+The edit drawer has a **🔧 AI Fix** button: it first runs the script once to
+capture the failure, then sends script + error to the LLM and shows the
+repaired script side-by-side with the original — apply it to the editor with
+one click, review, then save.
 
 ### Desktop recording (macOS / Windows)
 
@@ -169,22 +171,22 @@ as well (the recorder runs in its own process group).
 
 ## Managing shortcuts
 
-Console → **Shortcuts**: create, edit (script editor in-page), enable/disable,
-delete, dry-run or run, and the two record buttons. Or from the CLI:
+Console → **Shortcuts**: create, edit (script editor in-page with AI fix),
+enable/disable, delete, run, and the two record buttons. Or from the CLI:
 
 ```bash
 jarvis shortcuts list
 jarvis shortcuts list --category 系统
 jarvis shortcuts run disk-usage --params '{"path": "/tmp"}'
-jarvis shortcuts run disk-usage --dry            # readonly only
+jarvis shortcuts run disk-usage --dry            # readonly only (CLI keeps it)
 jarvis shortcuts record browser --url https://example.com/login
 jarvis shortcuts record ui                       # press Enter to stop
 ```
 
-Dry run executes only `readonly` shortcuts — same semantics as a workflow
+`--dry` executes only `readonly` shortcuts — same semantics as a workflow
 rehearsal, and never triggers a confirmation.
 
-A test run that needs confirmation doesn't send you hunting elsewhere: the
+A run that needs confirmation doesn't send you hunting elsewhere: the
 drawer polls the confirmation queue and renders **approve / reject buttons in
 place** while the run waits, then shows exit code, duration and output.
 
