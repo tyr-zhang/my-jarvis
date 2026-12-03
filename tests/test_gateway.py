@@ -173,8 +173,11 @@ class TestModelRouting:
         monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
         core._CLIENTS.clear()
         from agents import OpenAIChatCompletionsModel
-        assert core._model_for("strong") == "gpt-4.1"
+        # 官方端点（无 base_url）与自定义端点都返回显式 Model（调试钩子全覆盖）
+        assert isinstance(core._model_for("strong"), OpenAIChatCompletionsModel)
         assert isinstance(core._model_for("light"), OpenAIChatCompletionsModel)
+        assert core._resolve_route("strong")[0] == "gpt-4.1"
+        assert core._resolve_route("light")[0] == "hy3"
 
     def test_client_shared_per_base_url(self, monkeypatch, tmp_path):
         import my_jarvis.gateway.paths as paths

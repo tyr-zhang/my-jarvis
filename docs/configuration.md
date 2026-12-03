@@ -102,6 +102,13 @@ system:
 permission verdict and result as a dim trace message — for troubleshooting.
 Hot-applied (no restart).
 
+Debug mode additionally writes **AI interaction logs** to
+`~/.my-jarvis/logs/ai-debug.log` (JSONL, rotating 20MB×3): every OpenAI
+request and response with the full payload, request/response byte sizes,
+message/tool counts, latency and `usage` token counts (`prompt_tokens` /
+`completion_tokens` / `total_tokens` — i.e. the context size). Turn debug off
+and logging stops; existing clients pick the change up per-request.
+
 `POST /api/config/test-model?alias=strong` performs a real one-token call and
 returns latency or the error — use it before blaming the agent.
 

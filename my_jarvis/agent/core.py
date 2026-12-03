@@ -71,28 +71,33 @@ _CLIENTS: dict[str, "object"] = {}
 
 
 def _client_for(base_url: str | None, api_key: str | None):
-    """按 base_url 复用 AsyncOpenAI client（同网关共享连接池）。"""
+    """按 base_url 复用 AsyncOpenAI client（同网关共享连接池）。
+
+    挂 AI 调试钩子（aidebug.event_hooks）：debug 模式开启时把每次请求/响应
+    报文写进 logs/ai-debug.log；官方端点（base_url 为空）同样覆盖。
+    """
+    import httpx
     import openai
+    from my_jarvis.agent.aidebug import event_hooks
     key = base_url or "__official__"
     if key not in _CLIENTS:
         kwargs = {"api_key": api_key} if api_key else {}
         if base_url:
             kwargs["base_url"] = base_url
+        kwargs["http_client"] = httpx.AsyncClient(
+            event_hooks=event_hooks(), timeout=600.0)
         _CLIENTS[key] = openai.AsyncOpenAI(**kwargs)
     return _CLIENTS[key]
 
 
 def _model_for(alias: str):
-    """别名 → Model 实例或模型名。
+    """别名 → OpenAIChatCompletionsModel（绑定共享 client）。
 
-    优先级（base_url）：模型别名内 base_url > models.base_url > OPENAI_BASE_URL 环境变量。
-    优先级（api_key）：api_key_env 指定的环境变量 > OPENAI_API_KEY > 系统钥匙串（keyring）。
-    自定义 base_url 时返回 OpenAIChatCompletionsModel（显式绑定 client），
-    否则返回模型名交由 SDK 用默认 client（官方端点/环境变量）。
+    统一显式 client（含官方端点）：AI 调试钩子才能覆盖全部报文——返回裸模型名
+    时 SDK 内部自建 client，钩子挂不上。AsyncOpenAI 默认同样读环境变量，
+    行为与 SDK 默认 client 等价。
     """
     name, base_url, api_key, _source, _env = _resolve_route(alias)
-    if not base_url:
-        return name  # SDK 默认 client（官方端点）
     from agents import OpenAIChatCompletionsModel
     return OpenAIChatCompletionsModel(model=name, openai_client=_client_for(base_url, api_key))
 

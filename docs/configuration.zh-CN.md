@@ -96,6 +96,12 @@ system:
 摘要、权限判定、执行结果），便于排查问题。修改即时生效，无需重启；也可在
 配置页「系统」Tab 直接开关。
 
+调试模式还会把 **AI 交互日志**写入 `~/.my-jarvis/logs/ai-debug.log`
+（JSONL，20MB×3 滚动）：每次 OpenAI 请求/响应的完整报文、请求/响应字节数、
+消息与工具数、耗时，以及 `usage` 的 token 统计（`prompt_tokens` /
+`completion_tokens` / `total_tokens`——即上下文大小）。关闭调试即停止记录；
+已创建的客户端按请求实时判定，无需重启。
+
 `POST /api/config/test-model?alias=strong` 会做一次真实的一 token 调用并返回耗时或错误——在怀疑 agent 之前先测它。
 
 ### `confirm`

@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **AI interaction debug log** (`logs/ai-debug.log`, JSONL, 20MB×3 rotation):
+  when `system.debug` is on, every OpenAI request/response is written with
+  the full payload, byte sizes, message/tool counts, latency and `usage`
+  token totals (context size). Implemented as httpx event hooks attached to
+  the shared AsyncOpenAI clients; the debug flag is evaluated per request so
+  toggling takes effect without rebuilding clients. The model factory now
+  always builds an explicit `OpenAIChatCompletionsModel` on the hooked
+  client, so the official-endpoint path is covered too (previously the SDK
+  created its own unhooked client).
 - **Chat history persistence**: workspace transcripts (user + jarvis replies)
   are stored in a `chat_msgs` table and replayed when the chat page opens —
   history finally survives page reloads and gateway restarts. Latest 200
