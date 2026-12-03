@@ -1,4 +1,4 @@
-# my-jarvis 一键安装脚本（Windows PowerShell）
+﻿# my-jarvis 一键安装脚本（Windows PowerShell）
 #
 # 安装： irm https://github.com/tyr-zhang/my-jarvis/raw/main/scripts/install.ps1 | iex
 # 更新： 同一命令重跑

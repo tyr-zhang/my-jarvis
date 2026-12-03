@@ -69,6 +69,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Night theme inputs unreadable on Windows**: the four themes never set
+  `color-scheme`, so Windows Chrome/Edge rendered native form internals
+  (select button/popup, number spinners, caret, scrollbars) with the light
+  system scheme — dark-on-dark in dark themes. Themes now declare
+  `color-scheme` (dark ×3, light for paper), plus explicit `::placeholder`,
+  `caret-color`, `select option` and `-webkit-autofill` colors.
+- **Garbled `install.ps1` / `uninstall.ps1` on Windows**: the scripts are
+  Chinese-heavy UTF-8 **without BOM**; Windows PowerShell 5.1 parses BOM-less
+  scripts as ANSI (GBK) — both `.\install.ps1` and `irm … | iex` (BOM-less
+  byte stream with no charset). Both files are now saved UTF-8 **with BOM**.
 - Recording session metadata was never written (`json.dumps` got a
   nonexistent `ensure_unicode` kwarg, silently swallowed) — restart
   re-attachment of recordings now actually has a `session.json` to read.

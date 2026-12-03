@@ -1,4 +1,4 @@
-# my-jarvis 完全卸载脚本（Windows PowerShell）
+﻿# my-jarvis 完全卸载脚本（Windows PowerShell）
 #
 # 卸载： irm https://github.com/tyr-zhang/my-jarvis/raw/main/scripts/uninstall.ps1 | iex
 
