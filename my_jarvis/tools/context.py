@@ -41,6 +41,15 @@ async def guard(tool_call: dict[str, Any], summary: str) -> int | None:
 
     v: Verdict = ctx.engine.judge(tool_call, ctx.entrance)
     risk = ctx.engine._risk_of(tool_call)
+
+    # 会话/运行级豁免：用户在确认弹窗点过「本次会话/运行允许」。destructive
+    # always 是硬约束，豁免不越过（防止一次批准后 rm 类操作静默放行）。
+    if v.decision == Decision.confirm and not ctx.engine.always_confirms(risk):
+        from my_jarvis.gateway import allowlist
+        src = allowlist.is_allowed(ctx.session_id, ctx.msg_id, tool_call)
+        if src:
+            v = Verdict(Decision.allow, f"{src}-allow", f"{src} allowlist hit")
+
     row_id = ctx.store.audit(ctx.entrance.value, ctx.session_id, tool_call.get("tool", "unknown"),
                              tool_call, v.decision.value, v.matched_rule, msg_id=ctx.msg_id,
                              workspace_id=ctx.workspace_id)
@@ -53,6 +62,9 @@ async def guard(tool_call: dict[str, Any], summary: str) -> int | None:
         action_id = ctx.store.add_pending(
             ctx.session_id, ctx.entrance,
             tool_call.get("tool", "unknown"), tool_call, risk, summary, timeout)
+        # 登记 pending → (session, msg_id)，供「本次运行允许」定位运行
+        from my_jarvis.gateway import allowlist
+        allowlist.register_pending(action_id, ctx.session_id, ctx.msg_id)
         from my_jarvis.gateway.protocol import ConfirmRequest, OutboundMessage, OutboundType
         await ctx.send(OutboundMessage(
             session_id=ctx.session_id, type=OutboundType.confirm_request,
@@ -64,6 +76,7 @@ async def guard(tool_call: dict[str, Any], summary: str) -> int | None:
         # 等待批准（/api/confirm 会 set 对应 event）
         from .confirmbus import wait_approved
         approved = await wait_approved(action_id, timeout_min=timeout)
+        allowlist.clear_pending(action_id)
         ctx.store.finish(action_id, approved)  # 状态机收尾：done / rejected
         if not approved:
             raise PermissionDenied("用户拒绝或确认超时")

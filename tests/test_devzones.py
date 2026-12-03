@@ -29,6 +29,8 @@ def client(tmp_path, monkeypatch):
     importlib.reload(router_mod)
     import my_jarvis.gateway.app as app_mod
     importlib.reload(app_mod)
+    # 确认闸口测试需要挂起语义：剥掉入口信任/夜间窗口（见 test_shortcuts）
+    app_mod.engine.contexts = {}
 
     async def fake_run_agent(text, script_tools=None, session=None, workspace=None):
         return f"agent: {text}"
@@ -62,7 +64,9 @@ def zone_dir(tmp_path, monkeypatch):
 
 
 @contextmanager
-def dz_ctx(store, perm=PERM_YAML, workspace_id="ws1"):
+def dz_ctx(store, perm=None, workspace_id="ws1"):
+    import tempfile
+    import permutil
     from my_jarvis.gateway.permission import PermissionEngine
     from my_jarvis.gateway.protocol import Entrance
     from my_jarvis.tools.context import CURRENT_CTX, ToolContext
@@ -71,8 +75,10 @@ def dz_ctx(store, perm=PERM_YAML, workspace_id="ws1"):
     async def send(msg):
         pushed.append(msg)
 
+    # 默认无信任配置（trust:full 会降级 write→allow，闸口测试需要挂起）
     ctx = ToolContext(entrance=Entrance.web, session_id="t",
-                      engine=PermissionEngine(perm), store=store,
+                      engine=PermissionEngine(perm or permutil.no_trust(tempfile.mkdtemp())),
+                      store=store,
                       send=send, confirm_timeout_min=1, workspace_id=workspace_id)
     token = CURRENT_CTX.set(ctx)
     try:
@@ -229,7 +235,7 @@ class TestRunner:
         runner = _fresh_runner()
         # 默认规则：write → confirm → 超时 → 拒绝
         async def scenario():
-            with dz_ctx(store, PERM_YAML) as (ctx, _):
+            with dz_ctx(store) as (ctx, _):  # 无信任配置：write→confirm 挂起语义
                 with pytest.raises(PermissionDenied):
                     await runner.launch(z, _echo_profile(), "任务", ctx)
         asyncio.run(scenario())
@@ -305,7 +311,7 @@ class TestTools:
         runner_mod.RUNNER = runner
         try:
             # 默认 write → 确认超时 → 工具返回拒绝说明（不抛异常）
-            with dz_ctx(store, PERM_YAML) as (ctx, _):
+            with dz_ctx(store) as (ctx, _):  # 无信任配置：write→confirm 挂起语义
                 out = asyncio.run(_run_code_agent_impl("zz1", "echo", "任务"))
             assert "权限系统拒绝" in out
             assert store.list_agent_runs() == []

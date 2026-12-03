@@ -69,15 +69,68 @@ def classify_command(cmd: str, platform: str = "darwin") -> RiskLevel:
 
 
 class PermissionEngine:
-    """求值：rules(先命中先赢) → categories → default_policy；always 后置强制。"""
+    """求值：rules(先命中先赢) → categories → default_policy；always 后置强制。
+
+    规则来源两份：用户手写的 permissions.yaml（不动，保注释）+ 「始终允许」
+    自动追加的 permissions.auto.yaml（同目录，缺失视为空）。主文件规则在前。
+
+    入口信任（contexts.entrances.<e>.trust: full）：只放宽 write 类、来自
+    categories/default_policy 的 confirm——network（MCP，可能对外发数据）不在
+    放宽范围；显式 rule 命中的 confirm 是用户有意为之，不被降级；夜间窗口与
+    destructive always 硬约束同样不受影响。
+    """
+
+    AUTO_HEADER = "# 由「始终允许」自动追加的规则，可手工删除整行\n"
 
     def __init__(self, config_path: Path, platform: str = "darwin"):
-        raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+        self.config_path = Path(config_path)
+        self.auto_path = self.config_path.with_name("permissions.auto.yaml")
+        raw = yaml.safe_load(self.config_path.read_text(encoding="utf-8")) or {}
         self.cfg = raw
         self.platform = platform
         self.categories: dict[str, dict] = raw.get("categories", {})
-        self.rules: list[dict] = raw.get("rules", [])
+        self.rules: list[dict] = list(raw.get("rules", []))
         self.contexts: dict = raw.get("contexts", {})
+        self.rules.extend(self._load_auto_rules())
+
+    def _load_auto_rules(self) -> list[dict]:
+        if not self.auto_path.exists():
+            return []
+        try:
+            raw = yaml.safe_load(self.auto_path.read_text(encoding="utf-8")) or {}
+        except Exception:  # noqa: BLE001
+            return []
+        return list(raw.get("rules", []))
+
+    def learn_allow(self, tool_call: dict[str, Any]) -> dict:
+        """「始终允许」：按 tool_call 生成一条 allow 规则追加到 auto 文件并就地生效。"""
+        rule = self._rule_for(tool_call)
+        rules = self._load_auto_rules()
+        rules.append(rule)
+        body = yaml.safe_dump({"rules": rules}, allow_unicode=True, sort_keys=False)
+        self.auto_path.write_text(self.AUTO_HEADER + body, encoding="utf-8")
+        self.rules.append(rule)
+        return rule
+
+    @staticmethod
+    def _rule_for(tool_call: dict[str, Any]) -> dict:
+        if tool_call.get("shortcut_id"):
+            return {"match": {"type": "shortcut", "id": tool_call["shortcut_id"]},
+                    "policy": "allow"}
+        if tool_call.get("mcp_server"):
+            m: dict[str, Any] = {"type": "mcp", "server": tool_call["mcp_server"]}
+            if tool_call.get("mcp_tool"):
+                m["tool"] = tool_call["mcp_tool"]
+            return {"match": m, "policy": "allow"}
+        if tool_call.get("script_id"):
+            return {"match": {"type": "script", "id": tool_call["script_id"]},
+                    "policy": "allow"}
+        cmd = (tool_call.get("command") or "").strip()
+        if cmd:
+            tok = re.escape(cmd.split()[0])
+            return {"match": {"type": "command", "pattern": f"^{tok}\\b"},
+                    "policy": "allow"}
+        raise ValueError("该调用没有可学习的标识（无 command/shortcut/mcp/script）")
 
     # ── 主入口 ──
     def judge(self, tool_call: dict[str, Any], entrance: Entrance, now: Optional[datetime] = None) -> Verdict:
@@ -97,6 +150,13 @@ class PermissionEngine:
         v = Decision(cat.get("policy", self.cfg.get("default_policy", "confirm")))
         if self._in_night_window(now):
             v = Decision.confirm
+        elif (v == Decision.confirm and risk == RiskLevel.write
+              and self._trust_of(entrance) == "full"):
+            # 受信入口：类别级 confirm 降级放行（always 硬约束在下方后置强制）
+            v = Decision.allow
+            v = self._enforce_always(v, risk)
+            return Verdict(v, f"trust:{entrance.value}",
+                           f"trusted entrance {entrance.value}")
         v = self._enforce_always(v, risk)
         return Verdict(v, f"category:{risk.value}", f"category {risk.value}")
 
@@ -136,6 +196,14 @@ class PermissionEngine:
             hit = fnmatch(srv, srv_pat) and fnmatch(tool or "", tool_pat)
             return hit, f"mcp:{srv_pat}/{tool_pat}"
         return False, ""
+
+    def _trust_of(self, entrance: Entrance) -> str:
+        return str(self.contexts.get("entrances", {}).get(entrance.value, {}).get("trust", ""))
+
+    def always_confirms(self, risk: RiskLevel) -> bool:
+        """destructive + always=true：硬确认，任何豁免（会话/运行/学习前已批准）都不越过。"""
+        return risk == RiskLevel.destructive and bool(
+            self.categories.get("destructive", {}).get("always"))
 
     def _enforce_always(self, v: Decision, risk: RiskLevel) -> Decision:
         if risk == RiskLevel.destructive:

@@ -298,19 +298,53 @@ async def workspace_delete(ws_id: str, _: None = Depends(auth)) -> dict:
 # ── 确认 ──
 class ConfirmIn(BaseModel):
     action_id: str
-    decision: str  # approve | reject
+    # approve | approve_session（本次会话允许）| approve_run（本次运行允许）
+    # | approve_always（始终允许，写 permissions.auto.yaml）| reject
+    decision: str
+
+
+_APPROVE_DECISIONS = ("approve", "approve_session", "approve_run", "approve_always")
 
 
 @app.post("/api/confirm")
 async def confirm(body: ConfirmIn, _: None = Depends(auth)) -> dict:
-    if body.decision not in ("approve", "reject"):
-        raise HTTPException(400, "decision must be approve|reject")
-    row = store.decide(body.action_id, body.decision)
+    if body.decision not in _APPROVE_DECISIONS + ("reject",):
+        raise HTTPException(400, f"decision must be one of {_APPROVE_DECISIONS + ('reject',)}")
+    approved = body.decision != "reject"
+    row = store.decide(body.action_id, "approve" if approved else "reject")
     if not row:
         raise HTTPException(404, "action not found")
-    notify(body.action_id, body.decision == "approve")
-    log.info("confirm %s → %s", body.action_id[:8], body.decision)
-    return {"ok": True, "status": row["status"]}
+    notify(body.action_id, approved)
+    extra = apply_extended_decision(body.decision, row)
+    log.info("confirm %s → %s %s", body.action_id[:8], body.decision, extra or "")
+    return {"ok": True, "status": row["status"], **({"grant": extra} if extra else {})}
+
+
+def apply_extended_decision(decision: str, row: dict) -> str:
+    """approve_session/run/always 的附加授予。返回授予描述（无附加授予→空串）。
+
+    row 是 store.decide 返回的 pending 行：params 为 tool_call 的 JSON 串。
+    """
+    if decision in ("approve", "reject"):
+        return ""
+    from my_jarvis.gateway import allowlist
+    try:
+        tc = json.loads(row.get("params") or "{}")
+    except Exception:  # noqa: BLE001
+        tc = {}
+    if decision == "approve_session":
+        fp = allowlist.grant_session(row.get("session_id", ""), tc)
+        return f"session:{fp}"
+    if decision == "approve_run":
+        ok = allowlist.grant_run(row["action_id"])
+        return "run" if ok else "run:expired"
+    if decision == "approve_always":
+        try:
+            rule = engine.learn_allow(tc)
+        except ValueError as e:
+            return f"always:failed:{e}"
+        return f"always:{rule['match']}"
+    return ""
 
 
 @app.get("/api/confirm")

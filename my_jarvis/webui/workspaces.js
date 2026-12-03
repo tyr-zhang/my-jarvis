@@ -40,13 +40,18 @@ register("workspaces",{title:"工作区",full:true,render:async function(el){
     if(o.type==="confirm_request"){
       var c=o.confirm;
       var d=add("confirm","[需要确认 "+c.risk_level+"] "+c.summary);
-      var y=document.createElement("button");y.textContent="批准";
-      var n=document.createElement("button");n.textContent="拒绝";n.className="no";
-      y.onclick=n.onclick=function(ev){
-        api("POST","/api/confirm",{action_id:c.action_id,
-          decision:ev.target===y?"approve":"reject"}).catch(function(e){toast(e.message,true)});
-        d.textContent="[已"+(ev.target===y?"批准":"拒绝")+"] "+c.summary};
-      d.appendChild(y);d.appendChild(n);
+      var opts=[["批准","approve"],["本次会话允许","approve_session"],
+                ["本次运行允许","approve_run"],["始终允许","approve_always"],["拒绝","reject"]];
+      opts.forEach(function(pair){
+        var b=document.createElement("button");
+        b.textContent=pair[0];
+        if(pair[1]==="reject")b.className="no";
+        b.onclick=function(){
+          api("POST","/api/confirm",{action_id:c.action_id,decision:pair[1]})
+            .catch(function(e){toast(e.message,true)});
+          d.textContent="[已"+(pair[1]==="reject"?"拒绝":"批准")+"] "+c.summary};
+        d.appendChild(b);
+      });
     } else if(o.type==="error"){add("confirm",o.text||"")}
     else if(o.text){add("jarvis",o.text);loadList()}
   });

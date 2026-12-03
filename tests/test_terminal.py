@@ -33,6 +33,8 @@ def client(tmp_path, monkeypatch):
     importlib.reload(router_mod)
     import my_jarvis.gateway.app as app_mod
     importlib.reload(app_mod)
+    # 确认闸口测试需要挂起语义：剥掉入口信任/夜间窗口（见 test_shortcuts）
+    app_mod.engine.contexts = {}
 
     async def fake_run_agent(text, script_tools=None, session=None, workspace=None):
         return f"agent: {text}"
@@ -61,7 +63,9 @@ def _allow_rules(tmp_path):
 
 
 @contextmanager
-def term_ctx(store, perm=PERM_YAML):
+def term_ctx(store, perm=None):
+    import tempfile
+    import permutil
     from my_jarvis.gateway.permission import PermissionEngine
     from my_jarvis.gateway.protocol import Entrance
     from my_jarvis.tools.context import CURRENT_CTX, ToolContext
@@ -69,8 +73,10 @@ def term_ctx(store, perm=PERM_YAML):
     async def send(_msg):
         return None
 
+    # 默认无信任配置（trust:full 会降级 write→allow，闸口测试需要挂起）
     ctx = ToolContext(entrance=Entrance.web, session_id="t",
-                      engine=PermissionEngine(perm), store=store,
+                      engine=PermissionEngine(perm or permutil.no_trust(tempfile.mkdtemp())),
+                      store=store,
                       send=send, confirm_timeout_min=1)
     token = CURRENT_CTX.set(ctx)
     try:

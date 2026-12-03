@@ -28,6 +28,9 @@ def client(tmp_path, monkeypatch):
     importlib.reload(router_mod)
     import my_jarvis.gateway.app as app_mod
     importlib.reload(app_mod)
+    # 确认闸口的 API 测试需要挂起语义：模板 cli/web trust:full 会把 write
+    # 降级放行。剥掉 contexts（入口信任 + 夜间窗口）恢复纯 category 判定
+    app_mod.engine.contexts = {}
 
     async def fake_run_agent(text, script_tools=None, session=None, workspace=None):
         return f"agent: {text}"
@@ -198,6 +201,8 @@ class TestRunner:
         from my_jarvis.gateway.protocol import Entrance
         cfg = yaml.safe_load(PERM_YAML.read_text())
         cfg["rules"] = [{"match": {"type": "shortcut", "id": "disk-*"}, "policy": "allow"}]
+        # 本例测规则命中/未命中，剥掉入口信任避免 write 被 trust 降级干扰
+        cfg.get("contexts", {}).pop("entrances", None)
         p = tmp_path / "perm.yaml"
         p.write_text(yaml.safe_dump(cfg, allow_unicode=True))
         engine = PermissionEngine(p)
@@ -229,15 +234,20 @@ def _noon():
 
 @contextmanager
 def tool_ctx(perm: "Path | None" = None):
-    """装一个真实 ToolContext（权限引擎 + 临时库），yield store 供断言。"""
+    """装一个真实 ToolContext（权限引擎 + 临时库），yield store 供断言。
+
+    默认用无信任配置：模板里 web 的 trust:full 会把 write 降级放行，
+    确认闸口的测试需要挂起语义。
+    """
     import tempfile
+    import permutil
     from my_jarvis.gateway.permission import PermissionEngine
     from my_jarvis.gateway.protocol import Entrance
     from my_jarvis.gateway.store import Store
     from my_jarvis.tools.context import CURRENT_CTX, ToolContext
 
     store = Store(Path(tempfile.mkdtemp()) / "t.db")
-    engine = PermissionEngine(perm or PERM_YAML)
+    engine = PermissionEngine(perm or permutil.no_trust(tempfile.mkdtemp()))
 
     async def send(_msg):
         return None

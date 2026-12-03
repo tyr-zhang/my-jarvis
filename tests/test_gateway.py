@@ -34,7 +34,11 @@ class TestPermissionEngine:
         assert v.decision == Decision.confirm
 
     def test_unknown_command_confirm(self):
+        # 受信入口（cli, trust:full）：write 类类别级 confirm 降级为 allow
         v = self.eng.judge({"tool": "run_command", "command": "some-unknown-cli --flag"}, Entrance.cli)
+        assert v.decision == Decision.allow and v.matched_rule.startswith("trust:")
+        # 非受信入口（wecom, partial）：仍需确认
+        v = self.eng.judge({"tool": "run_command", "command": "some-unknown-cli --flag"}, Entrance.wecom)
         assert v.decision == Decision.confirm
 
     def test_script_allow(self):

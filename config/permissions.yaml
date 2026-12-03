@@ -30,6 +30,8 @@ rules:
 
 contexts:
   entrances:
+    # trust: full = 受信入口的 write 类操作免确认（network/MCP 与显式 rule 的
+    # confirm 不受影响；destructive always 与夜间窗口仍强制确认）
     cli:   { trust: full }
     web:   { trust: full }
     wecom: { trust: partial }

@@ -172,9 +172,31 @@ contexts:
 3. 无规则命中时用 **categories**。
 4. 分类缺失时用 **`default_policy`**。
 5. **上下文覆盖**：定时时间窗可在夜间强制 `confirm`（默认 `23:00–07:00`）。
+   `trust: full` 的入口（默认 cli、web）会把 **write 类、来自类别的** `confirm`
+   降级为 `allow`——显式 `confirm` 规则、`network`（MCP）调用、夜间窗口与
+   destructive 的 `always` 保护都不会被降级。
 6. 分类上的 **`always: true`**（destructive）表示任何规则、时间窗或上下文都不能把它降为 `allow`；仍可被 deny。
 
 写入前会先用新内容构造一个权限引擎做校验；YAML 不合法会被拒绝并保留旧文件。
+
+### 确认的五种决定与 `permissions.auto.yaml`
+
+确认请求有五种回答方式——聊天页（按钮，或直接回「本次允许」/「始终允许」）、
+运行抽屉，或 `POST /api/confirm`：
+
+| 决定 | 效果 |
+|------|------|
+| `approve` | 只放行这一次 |
+| `approve_session` | 本会话内同指纹调用（命令首词 / 快捷指令 id / MCP server+tool）不再确认 |
+| `approve_run` | 本次 agent 运行的后续调用全部放行 |
+| `approve_always` | 追加一条 `allow` 规则到 `permissions.auto.yaml`（持久） |
+| `reject` | 取消 |
+
+会话/运行级豁免在内存里，网关重启即失效；`approve_always` 写的是
+`permissions.yaml` 旁边的 `permissions.auto.yaml`——你手写的文件（和注释）
+永不被改写。主文件规则在前，所以主文件里的 `deny` 永远压过学到的规则。
+撤销学习结果：直接删 auto 文件里对应行。以上豁免都不越过 destructive 的
+`always: true`。
 
 ### 写出安全的规则
 

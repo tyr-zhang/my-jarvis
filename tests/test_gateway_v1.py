@@ -150,12 +150,14 @@ class TestScriptsAPI:
 # ── 确认闭环（guard 全链路：pending → approve → finish→done）──
 
 def _make_ctx(tmp_path):
+    import permutil
     from my_jarvis.gateway.permission import PermissionEngine
     from my_jarvis.gateway.protocol import Entrance
     from my_jarvis.gateway.store import Store
     from my_jarvis.tools.context import ToolContext
     store = Store(tmp_path / "t.db")
-    engine = PermissionEngine(PERM_YAML)
+    # 无信任配置：cli 的 trust:full 会把 write 降级放行，确认闭环测的是挂起语义
+    engine = PermissionEngine(permutil.no_trust(tmp_path))
     sent = []
 
     async def send(out):
@@ -231,9 +233,13 @@ class TestUIToolPermissions:
         from my_jarvis.gateway.permission import Decision, PermissionEngine
         from my_jarvis.gateway.protocol import Entrance
         eng = PermissionEngine(PERM_YAML)
-        v = eng.judge({"tool": "ui_click", "kind": "command", "command": "ui_click 登录",
-                       "risk": "write"}, Entrance.cli)
+        tc = {"tool": "ui_click", "kind": "command", "command": "ui_click 登录",
+              "risk": "write"}
+        # 非受信入口仍需确认；受信入口（cli, trust:full）降级放行
+        v = eng.judge(tc, Entrance.wecom)
         assert v.decision == Decision.confirm
+        v = eng.judge(tc, Entrance.cli)
+        assert v.decision == Decision.allow
 
 
 # ── 脚本状态管理（registry）──

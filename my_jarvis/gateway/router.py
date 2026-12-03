@@ -41,6 +41,8 @@ class MessageRouter:
 
     # 对话内确认关键词（命中且队列里有本工作区的待确认项才拦截）
     _APPROVE_WORDS = {"确认", "批准", "同意", "是", "yes", "y", "approve", "ok"}
+    _SESSION_WORDS = {"本次允许", "会话允许", "本会话允许"}
+    _ALWAYS_WORDS = {"始终允许", "总是允许", "永久允许"}
     _REJECT_WORDS = {"拒绝", "取消", "否", "no", "n", "reject", "cancel"}
 
     def _try_inline_confirm(self, msg: InboundMessage, workspace_id: str) -> str | None:
@@ -51,24 +53,36 @@ class MessageRouter:
         确认（session=shortcut-*/devzone-*）不会被聊天回复误触。
         """
         text = msg.text.strip().lower()
-        approve = text in self._APPROVE_WORDS
-        reject = text in self._REJECT_WORDS
-        if not approve and not reject:
+        if text in self._SESSION_WORDS:
+            decision = "approve_session"
+        elif text in self._ALWAYS_WORDS:
+            decision = "approve_always"
+        elif text in self._APPROVE_WORDS:
+            decision = "approve"
+        elif text in self._REJECT_WORDS:
+            decision = "reject"
+        else:
             return None
         pendings = [a for a in self.store.pending_list()
                     if a["session_id"] == workspace_id]
         if not pendings:
             return None                      # 无挂起 → 正常路由给 agent
         action = pendings[0]                 # 最旧的先决（guard 按序等待）
-        decision = "approve" if approve else "reject"
-        row = self.store.decide(action["action_id"], decision)
+        row = self.store.decide(action["action_id"],
+                                "approve" if decision != "reject" else "reject")
         if row is None:
             return None
         from my_jarvis.tools.confirmbus import notify
-        notify(action["action_id"], approve)
+        notify(action["action_id"], decision != "reject")
+        # 扩展授予（会话豁免 / 规则学习），与 /api/confirm 同一条路径
+        from my_jarvis.gateway.app import apply_extended_decision
+        apply_extended_decision(decision, row)
         summary = (action.get("summary") or action.get("tool_name") or "")[:80]
-        icon = "✔" if approve else "✘"
-        head = "已批准，正在执行…" if approve else "已拒绝。"
+        icon = "✔" if decision != "reject" else "✘"
+        head = {"approve": "已批准，正在执行…",
+                "approve_session": "已批准，本次会话内同类操作不再确认。",
+                "approve_always": "已批准，并写入长期放行规则。",
+                "reject": "已拒绝。"}[decision]
         return f"{icon} {head}\n{summary}"
 
     def resolve_workspace(self, msg: InboundMessage) -> dict:

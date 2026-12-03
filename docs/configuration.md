@@ -189,13 +189,35 @@ classify ─► rules (first match wins) ─► categories ─► default_policy
 3. **Categories** apply when no rule matches.
 4. **`default_policy`** applies if the category is absent.
 5. **Context overrides**: a schedule time window can force `confirm` at night
-   (default: `23:00–07:00`).
+   (default: `23:00–07:00`). An entrance with `trust: full` (cli, web by
+   default) downgrades a **category-level** `confirm` for `write` calls to
+   `allow` — explicit `confirm` rules, `network` (MCP) calls, the night window
+   and the destructive `always` guard are never downgraded.
 6. **`always: true`** on a category (destructive) means no rule, time window or
    context can downgrade it to `allow`. It can still be denied.
 
 The file is validated by constructing a fresh permission engine before it is
 written; a malformed YAML is rejected with the parse error and the old file is
 kept.
+
+### Approval decisions and `permissions.auto.yaml`
+
+A confirmation can be answered five ways — in chat (buttons, or the words
+「本次允许」/「始终允许」), in the run drawer, or via `POST /api/confirm`:
+
+| decision | effect |
+|----------|--------|
+| `approve` | run this call once |
+| `approve_session` | also allow calls with the same fingerprint (command head / shortcut id / MCP server+tool) for the rest of this session |
+| `approve_run` | also allow every remaining call of the current agent run |
+| `approve_always` | also append an `allow` rule to `permissions.auto.yaml` (persistent) |
+| `reject` | cancel |
+
+Session/run grants live in memory and die with the gateway; `approve_always`
+writes to `permissions.auto.yaml` next to `permissions.yaml` — your hand-written
+file (and its comments) is never rewritten. Rules in the main file come first,
+so a `deny` there overrides anything learned. Delete lines from the auto file to
+revoke learned grants. None of these bypass a destructive `always: true`.
 
 ### Writing rules that stay safe
 

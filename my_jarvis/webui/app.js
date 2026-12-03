@@ -155,21 +155,23 @@ function confirmWatch(el, sessionId){
       return "<div class=warn-box>⏸ 等待确认："+esc(a.summary||a.tool_name)+
         "<div class=actions style='margin-top:6px'>"+
         "<button class='btn sm primary' data-cok='"+esc(a.action_id)+"'>批准</button> "+
+        "<button class='btn sm' data-cses='"+esc(a.action_id)+"'>本次会话允许</button> "+
+        "<button class='btn sm' data-crun='"+esc(a.action_id)+"'>本次运行允许</button> "+
+        "<button class='btn sm' data-calw='"+esc(a.action_id)+"'>始终允许</button> "+
         "<button class='btn sm danger' data-cno='"+esc(a.action_id)+"'>拒绝</button></div>"+
         "<div class=meta style='margin:0'>工具 "+esc(a.tool_name)+" · 风险 "+esc(a.risk_level||"")+
         " · 超时时间 "+esc(fmtTime(a.expires_at).slice(11,16))+"</div></div>";
     }).join(""):"<div class=meta style='margin-top:12px'>执行中…（如需确认会出现在这里）</div>";
-    el.querySelectorAll("[data-cok]").forEach(function(b){
-      b.onclick=async function(){
-        try{await api("POST","/api/confirm",{action_id:b.dataset.cok,decision:"approve"})}
-        catch(e){toast(e.message,true)}tick();
-      };
-    });
-    el.querySelectorAll("[data-cno]").forEach(function(b){
-      b.onclick=async function(){
-        try{await api("POST","/api/confirm",{action_id:b.dataset.cno,decision:"reject"})}
-        catch(e){toast(e.message,true)}tick();
-      };
+    [["[data-cok]","cok","approve"],["[data-cses]","cses","approve_session"],
+     ["[data-crun]","crun","approve_run"],
+     ["[data-calw]","calw","approve_always"],["[data-cno]","cno","reject"]
+    ].forEach(function(spec){
+      el.querySelectorAll(spec[0]).forEach(function(b){
+        b.onclick=async function(){
+          try{await api("POST","/api/confirm",{action_id:b.dataset[spec[1]],decision:spec[2]})}
+          catch(e){toast(e.message,true)}tick();
+        };
+      });
     });
   }
   tick();
