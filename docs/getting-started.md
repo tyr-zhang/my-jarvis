@@ -10,10 +10,10 @@ minutes, then walks through one conversation, one skill, and one workflow.
 | Requirement | Notes |
 |-------------|-------|
 | Python 3.12+ | `python3 --version` |
-| macOS 11+ or Windows 10+ | macOS is the primary target; Windows desktop-UI automation is planned, see [Limitations](#limitations) |
+| macOS 11+ or Windows 10+ | Desktop-UI automation works on both (JXA/Accessibility on macOS, UIA on Windows) |
 | A model endpoint | Official OpenAI, or any OpenAI-compatible relay (`OPENAI_BASE_URL`) |
 | Optional: `agent-browser` CLI | Only for web automation |
-| Optional: Accessibility permission | Only for desktop-UI automation on macOS |
+| Optional: Accessibility permission | Only for desktop-UI automation on macOS (Windows needs none) |
 
 ## 2. Install
 
@@ -163,8 +163,8 @@ commands for your Python interpreter.
 
 Being honest about scope:
 
-- **macOS first.** Windows shell/PowerShell works; Windows desktop-UI automation
-  (UIA) is not implemented yet — `ui_*` tools will say so.
+- **Desktop UI automation** runs on macOS (JXA/Accessibility) and Windows (UIA
+  via uiautomation); text input on Windows is clipboard-paste based.
 - **Single user, local only.** There is no multi-user auth; do not expose port 8080.
 - **Browser automation** relies on the external `agent-browser` CLI.
 - **WeCom** needs a public tunnel (frp / cloudflared) and keyring credentials;

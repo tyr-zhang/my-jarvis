@@ -141,9 +141,10 @@ metadata (two-level category, typed params, risk level). Text kinds get
 `{{params.x}}` interpolated; `python` kinds receive JSON in `JARVIS_PARAMS`.
 Execution reuses `ExecSpec → subprocess → ExecResult`, so there is no second
 execution path. Recording produces a draft: `playwright codegen` for the
-browser, a CGEventTap + accessibility recorder (separate process — an event tap
-needs a CFRunLoop) for macOS desktop. Browser drafts are scrubbed of literals
-typed into password fields before they can be saved.
+browser, and a separate-process desktop recorder — CGEventTap + accessibility
+on macOS (an event tap needs a CFRunLoop), pynput + UIA (uiautomation) on
+Windows, emitting a JXA or python replay script respectively. Browser drafts
+are scrubbed of literals typed into password fields before they can be saved.
 
 A **connector** is one MCP server in `connectors/<id>.yaml`; my-jarvis is the MCP
 client. Servers are connected in the gateway lifespan via the SDK's

@@ -116,10 +116,10 @@ append a note, query a site you had to log into.
 - **Its own risk level.** The manifest's `risk` is what the permission engine
   judges, so a `readonly` shortcut runs uninterrupted and a `destructive` one
   always asks.
-- **Recordable.** Record a browser session (`playwright codegen`) or your macOS
-  clicks and keystrokes, and save the generated script as a shortcut. Passwords
-  typed during a browser recording are replaced with parameter placeholders
-  before anything hits disk.
+- **Recordable.** Record a browser session (`playwright codegen`) or your
+  desktop clicks and keystrokes (macOS and Windows), and save the generated
+  script as a shortcut. Passwords typed during a browser recording are replaced
+  with parameter placeholders before anything hits disk.
 
 Invokable from chat (`run_shortcut`), the console, a workflow `shortcut` node,
 or a `kind: shortcut` schedule.

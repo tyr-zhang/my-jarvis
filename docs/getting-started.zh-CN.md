@@ -9,10 +9,10 @@
 | 要求 | 说明 |
 |------|------|
 | Python 3.12+ | `python3 --version` |
-| macOS 11+ 或 Windows 10+ | macOS 为一等公民；Windows 图形界面自动化尚未实现，见[已知限制](#已知限制) |
+| macOS 11+ 或 Windows 10+ | 两平台均支持桌面 UI 自动化（macOS 走 JXA/辅助功能，Windows 走 UIA） |
 | 模型端点 | 官方 OpenAI，或任意 OpenAI 兼容网关（`OPENAI_BASE_URL`） |
 | 可选：`agent-browser` CLI | 仅网页自动化需要 |
-| 可选：辅助功能授权 | 仅 macOS 桌面 UI 自动化需要 |
+| 可选：辅助功能授权 | 仅 macOS 桌面 UI 自动化需要（Windows 无需授权） |
 
 ## 2. 安装
 
@@ -150,7 +150,8 @@ Windows 上可用 NSSM 注册为服务——`jarvis install` 会打印对应命�
 
 如实说明边界：
 
-- **macOS 优先**。Windows 的 shell/PowerShell 可用；Windows 图形界面自动化（UIA）尚未实现，`ui_*` 工具会明确提示。
+- **桌面 UI 自动化**支持 macOS（JXA/辅助功能）与 Windows（UIA，uiautomation）；
+  Windows 上文本输入走剪贴板粘贴（会覆盖剪贴板）。
 - **单用户、仅本地**。没有多用户鉴权，不要把 8080 暴露到公网。
 - **网页自动化**依赖外部 `agent-browser` CLI。
 - **企微**需要公网隧道（frp / cloudflared）与钥匙串凭据；卡片按钮未实现（仅文本）。

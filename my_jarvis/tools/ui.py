@@ -3,9 +3,10 @@
 macOS：run_applescript（应用字典）+ System Events（JXA）实现 ui_inspect/ui_click/ui_type
 + screencapture 截图。System Events UI 脚本化要求宿主进程具备辅助功能权限，
 无权限时返回明确指引而非崩溃。
-Windows：UIA 适配待接入，工具返回说明。
+Windows：tools/ui_win.py（uiautomation），同一 "role:name" 匹配语义；截图用 PIL。
 """
 from __future__ import annotations
+import asyncio
 import json
 import time
 from pathlib import Path
@@ -14,14 +15,30 @@ from agents import function_tool
 
 from my_jarvis.platform import ADAPTER
 from my_jarvis.tools.base import ExecSpec
-from my_jarvis.tools.context import exec_guarded
+from my_jarvis.tools.context import CURRENT_CTX, exec_guarded, guard
 
 _NEED_AX_HINT = ("未获得辅助功能权限。请在 系统设置 → 隐私与安全性 → 辅助功能 中，"
                  "为运行 Gateway 的终端/应用授权后重试。")
 
+_WIN_NEED_DEPS = ('缺少 Windows 桌面依赖（uiautomation/pillow）。请安装可选依赖：'
+                  'uv pip install -p .venv/bin/python -e ".[record]"')
 
-def _win_unsupported(name: str) -> str:
-    return f"{name}：Windows UIA 适配待接入，当前仅支持 macOS。"
+
+async def _run_win(tool_call: dict, summary: str, fn) -> str:
+    """Windows 路径：guard（权限+审计）→ 工作线程执行（COM 在线程内初始化）。"""
+    row_id = await guard(tool_call, summary)
+    t0 = time.monotonic()
+    try:
+        out = await asyncio.to_thread(fn)
+        code = 0
+    except ImportError:
+        out, code = _WIN_NEED_DEPS, -1
+    except Exception as e:  # noqa: BLE001
+        out, code = f"{type(e).__name__}: {e}", -1
+    ctx = CURRENT_CTX.get()
+    if ctx is not None:
+        ctx.store.audit_set_result(row_id, code, int((time.monotonic() - t0) * 1000))
+    return out
 
 
 # ── JXA 脚本（System Events）──
@@ -154,14 +171,19 @@ async def run_applescript(script: str) -> str:
 
 @function_tool
 async def ui_inspect(max_depth: int = 3) -> str:
-    """读取前台应用的 UI 元素树（macOS System Events / Accessibility）。
+    """读取前台应用的 UI 元素树（macOS Accessibility / Windows UIA）。
 
     返回 JSON 树：窗口 → 元素（role/name/desc/value/children）。用于定位控件后再 ui_click。
 
     max_depth: 元素树深度上限（默认 3，太大输出冗长）
     """
     if not ADAPTER.is_mac:
-        return _win_unsupported("ui_inspect")
+        from my_jarvis.tools import ui_win
+        return await _run_win(
+            {"tool": "ui_inspect", "kind": "command", "command": "ui_inspect",
+             "risk": "readonly"},
+            "读取前台应用 UI 元素树（只读）",
+            lambda: ui_win.inspect_tree(max_depth))
     out = await _run_jxa(
         _INSPECT_JXA.replace("MAXDEPTH", str(max(1, min(max_depth, 6)))),
         {"tool": "ui_inspect", "kind": "command", "command": "ui_inspect", "risk": "readonly"},
@@ -175,12 +197,17 @@ async def ui_inspect(max_depth: int = 3) -> str:
 
 @function_tool
 async def ui_click(target: str) -> str:
-    """点击前台应用中匹配的 UI 元素（macOS，需辅助功能权限）。
+    """点击前台应用中匹配的 UI 元素（macOS 需辅助功能权限 / Windows UIA）。
 
     target: 元素定位描述。可用 "role:name" 精确（如 "button:登录"），或仅名称/描述（如 "登录"）
     """
     if not ADAPTER.is_mac:
-        return _win_unsupported("ui_click")
+        from my_jarvis.tools import ui_win
+        return await _run_win(
+            {"tool": "ui_click", "kind": "command", "command": f"ui_click {target}",
+             "risk": "write"},
+            f"点击 UI 元素: {target}",
+            lambda: ui_win.click(target))
     src = _click_jxa().replace("QUERY_JSON", json.dumps(target, ensure_ascii=False))
     return await _run_jxa(
         src,
@@ -190,12 +217,19 @@ async def ui_click(target: str) -> str:
 
 @function_tool
 async def ui_type(text: str) -> str:
-    """向当前聚焦的输入框键入文本（macOS，需辅助功能权限）。点击输入框后使用。
+    """向当前聚焦的输入框键入文本（macOS 需辅助功能权限 / Windows UIA）。点击输入框后使用。
+
+    Windows 实现走剪贴板粘贴（会覆盖剪贴板内容）。
 
     text: 要键入的文本
     """
     if not ADAPTER.is_mac:
-        return _win_unsupported("ui_type")
+        from my_jarvis.tools import ui_win
+        return await _run_win(
+            {"tool": "ui_type", "kind": "command", "command": f"ui_type {text[:40]}",
+             "risk": "write"},
+            f"键入文本: {text[:40]}",
+            lambda: ui_win.type_text(text))
     src = _TYPE_JXA.replace("TEXT_JSON", json.dumps(text, ensure_ascii=False))
     return await _run_jxa(
         src,
@@ -205,12 +239,10 @@ async def ui_type(text: str) -> str:
 
 @function_tool
 async def take_screenshot(path: str = "") -> str:
-    """截取全屏保存为 PNG（macOS screencapture），返回文件路径。
+    """截取全屏保存为 PNG（macOS screencapture / Windows PIL），返回文件路径。
 
     path: 保存路径，留空则存到 ~/.my-jarvis/screenshots/
     """
-    if not ADAPTER.is_mac:
-        return "take_screenshot：Windows 适配待接入（可用 Snipping Tool）。"
     from my_jarvis.gateway.paths import DATA_DIR
     if path:
         target = Path(path).expanduser()
@@ -218,6 +250,16 @@ async def take_screenshot(path: str = "") -> str:
         d = DATA_DIR / "screenshots"
         d.mkdir(parents=True, exist_ok=True)
         target = d / f"shot-{time.strftime('%Y%m%d-%H%M%S')}.png"
+    if not ADAPTER.is_mac:
+        from my_jarvis.tools import ui_win
+
+        def _shot(t=str(target)):
+            ui_win.screenshot(t)
+            return f"截图已保存: {t}"
+        return await _run_win(
+            {"tool": "take_screenshot", "kind": "command", "command": "screenshot",
+             "risk": "readonly"},
+            f"截屏保存到 {target}", _shot)
     result = await exec_guarded(
         {"tool": "take_screenshot", "kind": "command", "command": "screencapture",
          "risk": "readonly"},

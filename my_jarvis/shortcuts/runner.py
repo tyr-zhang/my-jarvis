@@ -6,14 +6,12 @@
   环境变量以 JSON 传入（不把参数拼进源码，避免注入）
 
 `run_spec` 不转发 ExecSpec.env，故文件类沿用工作流 entry 节点的做法：
-把环境变量前缀拼进 shell 命令（engine.py 同款）。
+把环境变量前缀拼进 shell 命令（engine.py 同款，平台方言见 file_run_command）。
 """
 from __future__ import annotations
-import json
-import shlex
 
 from my_jarvis.shortcuts.registry import ShortcutDef
-from my_jarvis.tools.base import ExecSpec
+from my_jarvis.tools.base import ExecSpec, file_run_command
 from my_jarvis.workflow.engine import render
 
 _FILE_KINDS = ("python", "playwright")
@@ -22,10 +20,9 @@ _FILE_KINDS = ("python", "playwright")
 def _spec_for(sc: ShortcutDef, params: dict) -> ExecSpec:
     kind = sc.script_kind
     if kind in _FILE_KINDS:
-        path = sc.script_path
-        env = f"JARVIS_PARAMS={shlex.quote(json.dumps(params, ensure_ascii=False))} "
-        runner = f'python3 {shlex.quote(str(path))}' if path.suffix == ".py" else f'bash {shlex.quote(str(path))}'
-        return ExecSpec(kind="shell", script_text=env + runner, timeout=sc.timeout)
+        return ExecSpec(kind="shell",
+                        script_text=file_run_command(sc.script_path, params),
+                        timeout=sc.timeout)
     text = render(sc.script_text(), {f"params.{k}": v for k, v in params.items()})
     return ExecSpec(kind=kind, script_text=text, timeout=sc.timeout)
 

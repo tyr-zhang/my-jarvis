@@ -103,8 +103,9 @@ triggers:
   以 JSON 收参，参数永不进源码。
 - **自带风险等级。** 清单里的 `risk` 就是权限引擎判定的风险，所以 `readonly`
   直接跑，`destructive` 永远要确认。
-- **可录制。** 录一次浏览器操作（`playwright codegen`）或你在 macOS 上的点击与键入，
-  把生成的脚本存成快捷指令。浏览器录制期间输入的密码，在落盘前就被替换成参数占位符。
+- **可录制。** 录一次浏览器操作（`playwright codegen`）或你在桌面上的点击与键入
+  （macOS / Windows），把生成的脚本存成快捷指令。浏览器录制期间输入的密码，
+  在落盘前就被替换成参数占位符。
 
 唤起方式：对话（`run_shortcut`）、控制台、工作流的 `shortcut` 节点、
 或 `kind: shortcut` 的定时任务。

@@ -230,15 +230,15 @@ class ProcessEngine:
             from my_jarvis.tools.base import ExecSpec, run_spec
             if s.get("kind") == "entry":
                 # legacy 单文件：从流程目录执行，参数经 JARVIS_PARAMS 注入
-                import json as _json
                 path = (self.wf_root / text) if self.wf_root else None
                 if path is None or not path.exists():
                     base.update(status="failed", output=f"entry 文件不存在: {text}")
                     return base
-                runner = f'python3 "{path}"' if path.suffix == ".py" else f'bash "{path}"'
-                env = f"JARVIS_PARAMS='{_json.dumps(self.wf_params, ensure_ascii=False)}' "
-                r = await run_spec(ExecSpec(kind="shell", script_text=env + runner,
-                                            timeout=int(s.get("timeout", 300))))
+                from my_jarvis.tools.base import file_run_command
+                r = await run_spec(ExecSpec(
+                    kind="shell",
+                    script_text=file_run_command(path, self.wf_params),
+                    timeout=int(s.get("timeout", 300))))
                 base.update(status="ok" if r.ok else "failed", output=r.brief(limit=1500),
                             duration_ms=int((time.monotonic() - t0) * 1000))
                 self.variables[f"steps.{nid}.output"] = r.stdout.strip()[-2000:]

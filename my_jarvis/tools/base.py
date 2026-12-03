@@ -1,11 +1,38 @@
 """统一执行底座：脚本生成 → 子进程执行 → 结构化结果。"""
 from __future__ import annotations
 import asyncio
+import json
+import shlex
+import sys
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from my_jarvis.platform import ADAPTER
+
+
+def file_run_command(path: Path, params: dict) -> str:
+    """文件类脚本（python / playwright）的执行命令行：JARVIS_PARAMS 注入 + 解释器。
+
+    - 解释器用 sys.executable（Windows 无 python3 别名，且保证用回 venv 解释器，
+      可选依赖如 uiautomation 才找得到）；
+    - 环境注入按 shell 方言：POSIX 前缀 / PowerShell $env: 语句（直接把
+      VAR=x cmd 塞给 powershell 是语法错误）。
+    """
+    params_json = json.dumps(params, ensure_ascii=False)
+    p = str(path)
+    if path.suffix == ".py":
+        exe, argv = sys.executable, p
+    else:
+        exe, argv = "bash", p
+    if ADAPTER.is_mac:
+        return f"JARVIS_PARAMS={shlex.quote(params_json)} {shlex.quote(exe)} {shlex.quote(argv)}"
+
+    def psq(s: str) -> str:
+        return "'" + s.replace("'", "''") + "'"
+
+    return f"$env:JARVIS_PARAMS={psq(params_json)}; & {psq(exe)} {psq(argv)}"
 
 
 @dataclass

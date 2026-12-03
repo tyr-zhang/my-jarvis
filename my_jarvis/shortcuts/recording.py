@@ -2,7 +2,8 @@
 
 两种录制共用一套会话模型：
   browser → playwright codegen 子进程，窗口关闭即自然结束
-  ui      → ui_recorder 子进程（macOS 事件 tap），由用户点「停止录制」结束
+  ui      → 桌面录制子进程（macOS: ui_recorder 事件 tap / Windows: win_recorder
+            pynput 钩子），由用户点「停止录制」结束
 
 会话表在内存里，但会话描述**落盘**（recordings/<rid>/session.json）：
 codegen / 事件监听子进程并不随网关死掉（浏览器窗口还开着），网关重启丢的只是
@@ -34,7 +35,20 @@ _MAX_AGE_S = 6 * 3600
 _SESSION_FILE = "session.json"
 # POSIX：录制子进程自成进程组，「停止」时整组终止——playwright 的 node 与浏览器
 # 窗口一起关掉（只杀 python 包装进程会留一个关不掉的浏览器）。
-_GROUP_KW = {"start_new_session": True} if hasattr(os, "setsid") else {}
+# Windows 无进程组语义：CREATE_NEW_PROCESS_GROUP 仅为隔离 Ctrl+C；os.kill 即
+# TerminateProcess 硬杀，win_recorder 靠键入去抖落盘保证缓冲不丢（见其 docstring）。
+if hasattr(os, "setsid"):
+    _GROUP_KW: dict = {"start_new_session": True}
+elif sys.platform == "win32":
+    _GROUP_KW = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+else:
+    _GROUP_KW = {}
+
+
+def ui_script_kind() -> str:
+    """桌面录制产物的脚本类型：macOS → JXA，Windows → python（uiautomation）。"""
+    from my_jarvis.platform import ADAPTER
+    return "jxa" if ADAPTER.is_mac else "python"
 
 
 @dataclass
@@ -62,7 +76,7 @@ class Recording:
              "url": self.url, "started_at": self.started_at,
              "elapsed_s": int(time.time() - self.started_at),
              "params": self.params, "warnings": self.warnings,
-             "script_kind": "python" if self.mode == "browser" else "jxa"}
+             "script_kind": "python" if self.mode == "browser" else ui_script_kind()}
         if include_text:
             d["script_text"] = self.script_text
         return d
@@ -157,7 +171,7 @@ def _save_meta(rec: Recording) -> None:
         (rec.root / _SESSION_FILE).write_text(json.dumps(
             {"rid": rec.rid, "mode": rec.mode, "url": rec.url,
              "started_at": rec.started_at, "pid": rec.pid,
-             "grouped": rec.grouped}, ensure_unicode=False), encoding="utf-8")
+             "grouped": rec.grouped}, ensure_ascii=False), encoding="utf-8")
     except Exception:  # noqa: BLE001
         log.warning("recording meta write failed: %s", rec.rid, exc_info=True)
 
@@ -183,9 +197,12 @@ async def start(mode: str, url: str = "") -> Recording:
             raise RuntimeError(hint)
     else:
         from my_jarvis.platform import ADAPTER
-        from my_jarvis.shortcuts.record_ui import recorder_available
-        if not ADAPTER.is_mac:
-            raise RuntimeError("桌面 UI 录制目前仅支持 macOS")
+        if ADAPTER.is_mac:
+            from my_jarvis.shortcuts.record_ui import recorder_available
+            recorder_mod = "my_jarvis.shortcuts.ui_recorder"
+        else:
+            from my_jarvis.shortcuts.record_ui_win import recorder_available
+            recorder_mod = "my_jarvis.shortcuts.win_recorder"
         ok, hint = recorder_available()
         if not ok:
             raise RuntimeError(hint)
@@ -196,8 +213,7 @@ async def start(mode: str, url: str = "") -> Recording:
         from my_jarvis.shortcuts.record_browser import codegen_argv
         argv = codegen_argv(rec.out_file, url)
     else:
-        argv = [sys.executable, "-m", "my_jarvis.shortcuts.ui_recorder",
-                str(rec.out_file)]
+        argv = [sys.executable, "-m", recorder_mod, str(rec.out_file)]
     log.info("recording start: %s mode=%s", rid, mode)
     rec.proc = await asyncio.create_subprocess_exec(
         *argv, stdout=asyncio.subprocess.DEVNULL,
@@ -249,8 +265,13 @@ async def _collect(rec: Recording) -> None:
         from my_jarvis.shortcuts.record_browser import collect
         rec.script_text, rec.params, rec.warnings = collect(rec.out_file)
     else:
-        from my_jarvis.shortcuts.record_ui import events_to_jxa, read_events
-        rec.script_text, rec.warnings = events_to_jxa(read_events(rec.out_file))
+        from my_jarvis.platform import ADAPTER
+        if ADAPTER.is_mac:
+            from my_jarvis.shortcuts.record_ui import events_to_jxa, read_events
+            rec.script_text, rec.warnings = events_to_jxa(read_events(rec.out_file))
+        else:
+            from my_jarvis.shortcuts.record_ui_win import events_to_py, read_events
+            rec.script_text, rec.warnings = events_to_py(read_events(rec.out_file))
         rec.params = {}
     if not rec.script_text:
         rec.state = "failed"
@@ -285,7 +306,7 @@ def save_as_shortcut(rid: str, data: dict):
     merged = {
         **data,
         "script_text": data.get("script_text") or rec.script_text,
-        "script": {"kind": "python" if rec.mode == "browser" else "jxa",
+        "script": {"kind": "python" if rec.mode == "browser" else ui_script_kind(),
                    "risk": (data.get("script") or {}).get("risk") or "write",
                    "timeout": int((data.get("script") or {}).get("timeout") or 300)},
         "params": {**rec.params, **(data.get("params") or {})},

@@ -127,20 +127,27 @@ the first failing line. A failing run shows a **🔧 AI Fix** button: the script
 failing line and error go to the LLM, which returns a repaired script you can
 review side-by-side and apply with one click.
 
-### Desktop recording (macOS)
+### Desktop recording (macOS / Windows)
 
-Records your clicks and keystrokes and emits a JXA script that replays them
-through the same System Events path as the `ui_click` / `ui_type` tools.
+Records your clicks and keystrokes and emits a script that replays them: **JXA
+(System Events) on macOS**, a **python script (uiautomation) on Windows** — the
+same path the `ui_click` / `ui_type` tools use on each platform.
 
-Each click is resolved to an accessibility element (`role:name`) so replay
-survives window moves. When no element can be read, it falls back to screen
-coordinates and **marks that step as fragile** — coordinate steps break when the
-resolution or window position changes. That is the ceiling of the method, not a
-bug: prefer re-recording such a step, or hand-edit it to an element selector.
+Each click is resolved to a UI element (`role:name` — accessibility role on
+macOS, UIA ControlType on Windows) so replay survives window moves. When no
+element can be read, it falls back to screen coordinates and **marks that step
+as fragile** — coordinate steps break when the resolution or window position
+changes. That is the ceiling of the method, not a bug: prefer re-recording such
+a step, or hand-edit it to an element selector. Typed text is replayed via the
+clipboard on Windows (paste), which handles CJK input that per-key simulation
+cannot.
 
-Requires the `record` extra plus two macOS permissions: **Accessibility** (read
-the element tree) and **Input Monitoring** (observe events), both under System
-Settings → Privacy & Security.
+Requires the `record` extra. On macOS you also need two permissions:
+**Accessibility** (read the element tree) and **Input Monitoring** (observe
+events), both under System Settings → Privacy & Security. On Windows no special
+permission is needed; stopping the recorder is a hard kill, so keystrokes are
+flushed after ~1.2s of idle typing — only the last unfinished word could be
+lost.
 
 The click that stops the recording is not kept as a step (it is part of the
 recording UI, not your flow), and special keys — delete, escape, arrows — are

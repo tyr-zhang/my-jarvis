@@ -112,9 +112,10 @@ pending ──批准──► executing ──► done
 **快捷指令** = `shortcuts/<id>/{manifest.yaml, script.*}`——一个脚本加一层元数据
 （两级分类、带类型参数、风险等级）。文本类插值 `{{params.x}}`；`python` 类经
 `JARVIS_PARAMS` 收 JSON。执行复用 `ExecSpec → 子进程 → ExecResult`，不新增执行路径。
-录制产出草稿：浏览器用 `playwright codegen`，macOS 桌面用 CGEventTap + 辅助功能
-录制器（独立进程——事件 tap 需要 CFRunLoop）。浏览器草稿在可保存之前就已清洗掉
-填进密码控件的明文。
+录制产出草稿：浏览器用 `playwright codegen`；桌面录制是独立进程——macOS 用
+CGEventTap + 辅助功能（事件 tap 需要 CFRunLoop），Windows 用 pynput + UIA
+（uiautomation），分别产出 JXA / python 回放脚本。浏览器草稿在可保存之前就已
+清洗掉填进密码控件的明文。
 
 **连接器** = `connectors/<id>.yaml` 里的一个 MCP server；my-jarvis 是 MCP 客户端。
 server 在网关 lifespan 中经 SDK 的 `MCPServerManager` 连接（并行连接，失败者记错误

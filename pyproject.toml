@@ -45,12 +45,16 @@ jarvis = "my_jarvis.entrances.cli:main"
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.24"]
 # 录制人工操作为快捷指令：浏览器录制需 playwright（另需 `playwright install chromium`），
-# 桌面录制需 pyobjc（仅 macOS，另需系统「辅助功能」与「输入监控」授权）
+# 桌面录制：macOS 需 pyobjc（另需系统「辅助功能」与「输入监控」授权）；
+# Windows 需 pynput（全局键鼠钩子）+ uiautomation（UIA 控件解析）+ pillow（截图）
 record = [
     "playwright>=1.47",
     "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
     "pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'",
     "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",
+    "pynput>=1.7; sys_platform == 'win32'",
+    "uiautomation>=2.0; sys_platform == 'win32'",
+    "pillow>=10; sys_platform == 'win32'",
 ]
 
 [build-system]

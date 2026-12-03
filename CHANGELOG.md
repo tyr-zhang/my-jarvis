@@ -8,6 +8,25 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Approval fatigue relief**: confirmation requests now offer five decisions
+  — approve once, **allow for this session** (same command head / shortcut id /
+  MCP tool skips further prompts), **allow for this run** (the rest of the
+  current agent run), **always allow** (appends an `allow` rule to
+  `permissions.auto.yaml`, persistent, revocable by deleting the line), and
+  reject. Chat replies 「本次允许」/「始终允许」 work too. Session/run grants
+  are in-memory; none of them bypass the destructive `always: true` guard.
+- **Entrance trust is now enforced**: `contexts.entrances.<e>.trust: full`
+  (cli/web by default) downgrades category-level `confirm` for `write` calls
+  to `allow`. Explicit `confirm` rules, `network` (MCP) calls, the night
+  window and destructive-always are never downgraded.
+- **Windows desktop recording**: `pynput` global hooks + UIA (`uiautomation`)
+  element resolution in a separate recorder process, emitting python replay
+  shortcuts (clipboard-based typing for CJK; window-relative coordinate
+  fallback). Keystrokes flush after ~1.2s idle so a hard-kill stop loses at
+  most the last unfinished word.
+- **Windows UI tools**: `ui_inspect` / `ui_click` / `ui_type` /
+  `take_screenshot` now work on Windows (UIA + PIL), same "role:name"
+  matching semantics as the macOS JXA path.
 - **One-line installer** (`scripts/install.sh` for macOS/Linux,
   `install.ps1` for Windows PowerShell): clones or updates to
   `~/.my-jarvis-src`, creates the venv, installs dependencies (uv first,
@@ -47,6 +66,16 @@ All notable changes to this project are documented here. The format follows
   closes cleanly when Python's side shuts down.
 - **Channel cleanup**: Telegram and WeChat official-account placeholders
   removed (only WeCom and WhatsApp are implemented).
+
+### Fixed
+
+- Recording session metadata was never written (`json.dumps` got a
+  nonexistent `ensure_unicode` kwarg, silently swallowed) — restart
+  re-attachment of recordings now actually has a `session.json` to read.
+- python-kind shortcuts and legacy workflow `entry` nodes now run with
+  `sys.executable` instead of a bare `python3`, and `JARVIS_PARAMS` is
+  injected with the platform's shell syntax (`$env:` on PowerShell) — both
+  were broken on Windows.
 
 ### Changed
 
