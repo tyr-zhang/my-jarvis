@@ -1,8 +1,9 @@
-"""网页终端：PTY 会话（双向流 + 窗口尺寸）。
+"""网页终端：会话（双向流 + 窗口尺寸）。
 
-「和终端一样」必须是真伪终端：子进程挂在 pty 的 slave 上，拿到 isatty、
-TERM、回显与作业控制；网页前端（xterm.js）经 WebSocket 双向转发字节，
-并同步窗口尺寸（TIOCSWINSZ）。
+POSIX 用真伪终端：子进程挂在 pty 的 slave 上，拿到 isatty、TERM、回显与作业
+控制；网页前端（xterm.js）经 WebSocket 双向转发字节，并同步窗口尺寸
+（TIOCSWINSZ）。Windows 标准库没有 pty/fcntl/termios，退化为管道模式：
+输入输出照常，但依赖真 TTY 的全屏 TUI 无法正确渲染。
 
 两类会话：
 - 通用命令/shell —— 不落日志（pty 会回显你敲的字符，日志等于把密码记下来）
@@ -15,12 +16,10 @@ attach——与 CLI 的 zones attach 同一语义。
 from __future__ import annotations
 import asyncio
 import base64
-import fcntl
 import logging
 import os
-import pty
 import struct
-import termios
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -29,32 +28,35 @@ from typing import Any
 log = logging.getLogger("jarvis.terminal")
 
 _READ_CHUNK = 65536
-_GROUP_KW = {"start_new_session": True} if hasattr(os, "setsid") else {}
+_IS_WINDOWS = sys.platform == "win32"
+_GROUP_KW = {} if _IS_WINDOWS else {"start_new_session": True}
 
 
 def _killpg(pid: int, sig: int) -> None:
-    if hasattr(os, "killpg"):
+    """杀进程组（POSIX）；Windows 没有进程组，退化为单进程。"""
+    if _IS_WINDOWS:
         try:
-            os.killpg(pid, sig)
-            return
-        except (ProcessLookupError, PermissionError):
-            return
+            os.kill(pid, sig)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+        return
     try:
-        os.kill(pid, sig)
+        os.killpg(pid, sig)
     except (ProcessLookupError, PermissionError):
         pass
 
 
 class TermSession:
-    """一个 PTY 会话：master fd + 子进程 + 已连接的 WebSocket 客户端。"""
+    """一个终端会话：POSIX 为 PTY master fd，Windows 为管道 + 子进程。"""
 
-    def __init__(self, sid: str, argv: list[str], cwd: str, master_fd: int,
+    def __init__(self, sid: str, argv: list[str], cwd: str, master_fd: int | None,
                  proc: asyncio.subprocess.Process, log_path: Path | None,
                  zone_id: str = "", agent: str = ""):
         self.sid = sid
         self.argv = argv
         self.cwd = cwd
         self.master = master_fd
+        self._use_pty = not _IS_WINDOWS
         self.proc = proc
         self.log_path = log_path
         self.zone_id = zone_id
@@ -63,7 +65,7 @@ class TermSession:
         self.exited = False
         self.exit_code: int | None = None
         self.started_at = time.strftime("%Y-%m-%dT%H:%M:%S")
-        self._log_fh = open(log_path, "a") if log_path else None
+        self._log_fh = open(log_path, "a", encoding="utf-8") if log_path else None
         self._reader_task: asyncio.Task | None = None
         self._waiter_task: asyncio.Task | None = None
         self.on_exit: Any = None          # 会话退出回调（开发区会话收尾记录用）
@@ -74,15 +76,40 @@ class TermSession:
         if self.exited:
             return
         try:
-            os.write(self.master, data)
-        except OSError:
+            if self._use_pty:
+                os.write(self.master, data)
+                return
+            stdin = self.proc.stdin
+            if stdin is None:
+                return
+            stdin.write(data)
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return
+            loop.create_task(self._drain_stdin())
+        except (OSError, ValueError):
+            pass
+
+    async def _drain_stdin(self) -> None:
+        stdin = self.proc.stdin
+        if stdin is None:
+            return
+        try:
+            await stdin.drain()
+        except (OSError, ConnectionError):
             pass
 
     def resize(self, cols: int, rows: int) -> None:
+        # Windows 管道模式没有 TIOCSWINSZ；xterm.js 的行列同步在彼端无效但无害。
+        if not self._use_pty:
+            return
         try:
+            import fcntl
+            import termios
             fcntl.ioctl(self.master, termios.TIOCSWINSZ,
                         struct.pack("HHHH", rows, cols, 0, 0))
-        except OSError:
+        except (ImportError, OSError):
             pass
 
     # ── 输出广播 ──
@@ -120,6 +147,26 @@ class TermSession:
         self._waiter_task = loop.create_task(self._wait_exit())
 
     async def _read_loop(self) -> None:
+        """输出 → 广播 + 落日志；POSIX 走 PTY fd，Windows 走管道。"""
+        if self._use_pty:
+            await self._read_loop_pty()
+        else:
+            await self._read_loop_pipe()
+
+    async def _read_loop_pipe(self) -> None:
+        stdout = self.proc.stdout
+        if stdout is None:
+            return
+        try:
+            while not self.exited:
+                chunk = await stdout.read(_READ_CHUNK)
+                if not chunk:
+                    break
+                await self.broadcast(chunk)
+        except (OSError, ValueError):
+            pass
+
+    async def _read_loop_pty(self) -> None:
         """master fd 上的输出 → 广播 + 落日志。EOF（EIO）即结束。"""
         loop = asyncio.get_event_loop()
         pending: list[bytes] = []
@@ -163,10 +210,18 @@ class TermSession:
             except asyncio.TimeoutError:
                 self._reader_task.cancel()
         self.exit_code = self.proc.returncode
-        try:
-            os.close(self.master)
-        except OSError:
-            pass
+        if self._use_pty:
+            try:
+                os.close(self.master)
+            except OSError:
+                pass
+        else:
+            stdin = self.proc.stdin
+            if stdin is not None:
+                try:
+                    stdin.close()
+                except OSError:
+                    pass
         if self._log_fh:
             self._log_fh.close()
         await self.send_exit()
@@ -182,18 +237,33 @@ class TermSession:
 
     # ── 停止 ──
     async def kill(self) -> None:
-        _killpg(self.proc.pid, 15)
-        try:
-            await asyncio.wait_for(self.proc.wait(), timeout=5)
-        except asyncio.TimeoutError:
-            _killpg(self.proc.pid, 9)
-            await self.proc.wait()
+        if self._use_pty:
+            _killpg(self.proc.pid, 15)
+            try:
+                await asyncio.wait_for(self.proc.wait(), timeout=5)
+            except asyncio.TimeoutError:
+                _killpg(self.proc.pid, 9)
+                await self.proc.wait()
+        else:
+            try:
+                self.proc.terminate()
+            except ProcessLookupError:
+                pass
+            try:
+                await asyncio.wait_for(self.proc.wait(), timeout=5)
+            except asyncio.TimeoutError:
+                try:
+                    self.proc.kill()
+                except ProcessLookupError:
+                    pass
+                await self.proc.wait()
         # 不清 clients：退出事件由 _wait_exit → send_exit 广播给在场客户端
         # （先清空会让前端永远等不到「会话已结束」）
 
     def brief(self) -> dict:
         return {"sid": self.sid, "command": self.argv, "cwd": self.cwd,
                 "zone_id": self.zone_id, "agent": self.agent,
+                "pty": self._use_pty,
                 "started_at": self.started_at, "exited": self.exited,
                 "clients": len(self.clients),
                 "log_path": str(self.log_path) if self.log_path else ""}
@@ -206,8 +276,9 @@ class TerminalManager:
     async def open(self, argv: list[str], cwd: str, ctx,
                    zone_id: str = "", agent: str = "",
                    log_path: Path | None = None) -> TermSession:
-        """guard（写级：一个终端能干任何事）→ pty 拉起 → 注册。
+        """guard（写级：一个终端能干任何事）→ 起会话 → 注册。
 
+        POSIX 用 PTY；Windows 用管道（无 fcntl/pty/termios）。
         需要调用方先设置 CURRENT_CTX。
         """
         from my_jarvis.tools.context import guard
@@ -225,11 +296,22 @@ class TerminalManager:
             f"在网页终端运行交互命令「{label}」（目录 {cwd}）")
 
         sid = uuid.uuid4().hex[:12]
-        master, slave = pty.openpty()
-        proc = await asyncio.create_subprocess_exec(
-            *argv, stdin=slave, stdout=slave, stderr=slave,
-            cwd=cwd, env=dict(os.environ), **_GROUP_KW)
-        os.close(slave)                        # 父进程只留 master
+        if _IS_WINDOWS:
+            # Windows 标准库没有 PTY（pty/fcntl/termios 均不存在）。退化为管道：
+            # 输出/输入/断线重连照常，但依赖真 TTY 的全屏 TUI 无法正确渲染。
+            master = None
+            proc = await asyncio.create_subprocess_exec(
+                *argv, stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                cwd=cwd, env=dict(os.environ))
+        else:
+            import pty
+            master, slave = pty.openpty()
+            proc = await asyncio.create_subprocess_exec(
+                *argv, stdin=slave, stdout=slave, stderr=slave,
+                cwd=cwd, env=dict(os.environ), **_GROUP_KW)
+            os.close(slave)                    # 父进程只留 master
         session = TermSession(sid=sid, argv=argv, cwd=cwd, master_fd=master,
                               proc=proc, log_path=log_path,
                               zone_id=zone_id, agent=agent)

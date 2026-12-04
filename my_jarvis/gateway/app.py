@@ -1448,13 +1448,14 @@ async def term_open(body: "TermSessionIn", _: None = Depends(auth)) -> dict:
         rid = _uuid.uuid4().hex[:12]
         log_path = z.runs_dir / f"{rid}.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(log_path, "w") as fh:
+        with open(log_path, "w", encoding="utf-8") as fh:
             fh.write(f"# my-jarvis 交互会话 {rid}\n# agent: {' '.join(argv)}\n"
                      f"# workdir: {cwd}\n\n")
     else:
         argv = [str(a) for a in (body.command or [])]
         if body.shell or not argv:
-            argv = [os.environ.get("SHELL") or "/bin/zsh"]
+            argv = ([os.environ.get("COMSPEC") or "cmd.exe"] if sys.platform == "win32"
+                    else [os.environ.get("SHELL") or "/bin/zsh"])
     ctx = ToolContext(
         entrance=Entrance.web, session_id=f"term-launch-{body.launch_id}"
         if body.launch_id else "term-launch", engine=engine,

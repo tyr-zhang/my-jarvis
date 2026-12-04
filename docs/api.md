@@ -260,9 +260,9 @@ so nothing un-reviewed runs unattended.
 | GET | `/api/agents` | agent profiles with `installed` flags |
 | PUT | `/api/agents/{name}` | save profile (user copy overrides builtin) |
 | POST | `/api/devzones/{id}/run` | `{agent, prompt, timeout_min?, launch_id?}` → gated, `{ok, run_id, …}` |
-| POST | `/api/term/sessions` | open an interactive PTY: `{command?, shell?, cwd?}` or `{zone, agent}` (interactive profile form); gated, `{ok, sid}` |
+| POST | `/api/term/sessions` | open an interactive terminal (PTY on POSIX, pipes on Windows): `{command?, shell?, cwd?}` or `{zone, agent}` (interactive profile form); gated, `{ok, sid}` |
 | GET | `/api/term/sessions` | live terminal sessions |
-| POST | `/api/term/sessions/{sid}/kill` | kill the process group |
+| POST | `/api/term/sessions/{sid}/kill` | kill the session (process group on POSIX) |
 | WS | `/api/term/{sid}/ws?token=` | bidirectional terminal: client sends `{"t":"i","d":<b64>}` (input) / `{"t":"r","c":cols,"w":rows}` (resize); server sends `{"t":"o","d":<b64>}` (output) / `{"t":"e","code"}` (exit) |
 | GET | `/api/devzones/{id}/runs` | run history |
 | GET | `/api/agent-runs/{run_id}` | status + output tail; `?since=<offset>` → `{chunk, next}` byte-offset delta (CLI live follow) |

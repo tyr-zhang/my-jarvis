@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import importlib
+import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -54,11 +55,11 @@ def client(tmp_path, monkeypatch):
 
 def _allow_rules(tmp_path):
     import yaml
-    cfg = yaml.safe_load(PERM_YAML.read_text())
+    cfg = yaml.safe_load(PERM_YAML.read_text(encoding="utf-8"))
     cfg["rules"] = [{"match": {"type": "command", "pattern": ".*"}, "policy": "allow"}]
     cfg["contexts"]["schedules"] = []
     p = tmp_path / "perm.yaml"
-    p.write_text(yaml.safe_dump(cfg, allow_unicode=True))
+    p.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
     return p
 
 
@@ -97,6 +98,7 @@ class _FakeWS:
 
 # ── PTY 会话（manager 直测）──
 
+@pytest.mark.skipif(sys.platform == "win32", reason="PTY 集成测试依赖 bash / POSIX PTY")
 class TestPty:
     def test_spawn_output_input_exit(self, tmp_path):
         import my_jarvis.terminal.manager as tm
@@ -186,6 +188,7 @@ class TestPty:
 
 # ── WebSocket 协议（TestClient 真连）──
 
+@pytest.mark.skipif(sys.platform == "win32", reason="WS 集成测试依赖 bash / POSIX PTY")
 class TestWs:
     def test_input_output_and_exit_frames(self, client):
         c, app_mod = client
@@ -244,6 +247,7 @@ class TestWs:
 
 # ── API ──
 
+@pytest.mark.skipif(sys.platform == "win32", reason="API 集成测试依赖 bash / POSIX PTY")
 class TestApi:
     def test_open_list_kill_and_default_shell(self, client, tmp_path):
         c, app_mod = client
@@ -293,6 +297,7 @@ class TestApi:
 
 # ── 开发区交互会话（agent_runs 集成）──
 
+@pytest.mark.skipif(sys.platform == "win32", reason="开发区会话测试依赖 bash / POSIX PTY")
 class TestZoneInteractive:
     def test_zone_agent_session_recorded_and_finished(self, client, tmp_path):
         c, app_mod = client
@@ -326,7 +331,118 @@ class TestZoneInteractive:
             time.sleep(0.25)
         assert run["status"] == "done" and run["exit_code"] == 0
         assert run["prompt"] == "（交互会话）"
-        assert "INTERACTIVE-RAN" in Path(run["log_path"]).read_text()
+        assert "INTERACTIVE-RAN" in Path(run["log_path"]).read_text(encoding="utf-8")
         # 区的运行历史里能看到
         runs = c.get("/api/devzones/term-z/runs", headers=h).json()
         assert any(x["run_id"] == sid for x in runs)
+
+
+# ── Windows 兼容（无 fcntl / pty / termios）──
+
+class TestWindowsFallback:
+    def test_module_imports_without_unix_modules(self, monkeypatch):
+        """Win32 下 reload 不得触碰 fcntl/pty/termios。"""
+        import builtins
+        import my_jarvis.terminal.manager as tm
+
+        real_import = builtins.__import__
+        banned = {"fcntl", "pty", "termios"}
+
+        def guarded(name, *args, **kwargs):
+            if name.split(".")[0] in banned:
+                raise ModuleNotFoundError(f"No module named '{name}'")
+            return real_import(name, *args, **kwargs)
+
+        try:
+            with monkeypatch.context() as m:
+                m.setattr(sys, "platform", "win32")
+                m.setattr(builtins, "__import__", guarded)
+                importlib.reload(tm)
+                assert tm._IS_WINDOWS is True
+        finally:
+            importlib.reload(tm)          # 恢复当前平台的常量
+        assert tm._IS_WINDOWS is (sys.platform == "win32")
+
+    def test_pipe_session_io_and_noop_resize(self, tmp_path, monkeypatch):
+        """管道模式：输入输出照常，resize 不依赖 TIOCSWINSZ。"""
+        import my_jarvis.terminal.manager as tm
+        from my_jarvis.gateway.store import Store
+
+        class _FakeStdin:
+            def __init__(self):
+                self.data = b""
+
+            def write(self, data):
+                self.data += data
+
+            async def drain(self):
+                return None
+
+            def close(self):
+                pass
+
+        class _FakeStdout:
+            def __init__(self):
+                self.chunks = [b"WIN-OK\n", b""]
+
+            async def read(self, _size):
+                return self.chunks.pop(0) if self.chunks else b""
+
+        class _FakeProc:
+            def __init__(self):
+                self.stdin = _FakeStdin()
+                self.stdout = _FakeStdout()
+                self.pid = 1
+                self.returncode = None
+                self.gate = asyncio.Event()
+                self.terminated = False
+
+            async def wait(self):
+                await self.gate.wait()
+                self.returncode = 0
+                return 0
+
+            def terminate(self):
+                self.terminated = True
+                self.gate.set()
+
+            def kill(self):
+                self.terminated = True
+                self.gate.set()
+
+        captured = {}
+        store = Store(tmp_path / "t.db")
+
+        async def scenario():
+            proc = _FakeProc()
+
+            async def fake_exec(*_args, **kwargs):
+                captured.update(kwargs)
+                return proc
+
+            monkeypatch.setattr(tm.asyncio, "create_subprocess_exec", fake_exec)
+            with term_ctx(store, _allow_rules(tmp_path)) as ctx:
+                s = await tm.TerminalManager().open(["fake"], str(tmp_path), ctx)
+                fake = _FakeWS()
+                s.clients.add(fake)
+                await asyncio.sleep(0.1)
+                s.write_input(b"ping\n")
+                s.resize(120, 40)            # Windows 下应为 no-op，不抛异常
+                await asyncio.sleep(0.1)
+                assert s._use_pty is False
+                assert captured["stdin"] == asyncio.subprocess.PIPE
+                assert captured["stderr"] == asyncio.subprocess.STDOUT
+                assert proc.stdin.data == b"ping\n"
+                out = b"".join(base64.b64decode(f["d"])
+                               for f in fake.frames if f["t"] == "o")
+                assert b"WIN-OK" in out
+                await s.kill()
+                assert proc.terminated is True
+
+        try:
+            with monkeypatch.context() as m:
+                m.setattr(sys, "platform", "win32")
+                importlib.reload(tm)
+                asyncio.run(scenario())
+        finally:
+            importlib.reload(tm)          # 恢复当前平台的常量
