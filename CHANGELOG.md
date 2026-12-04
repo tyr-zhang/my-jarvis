@@ -103,12 +103,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- **Windows web terminal crashed with `ModuleNotFoundError: fcntl`**: the
-  terminal manager imported `fcntl` / `pty` / `termios` at module load, so any
-  terminal API call failed on Windows. Unix-only imports are now lazy and the
-  Windows path uses asyncio pipes (input/output, detach and kill still work;
-  full-screen TUIs requiring a real TTY remain POSIX-only). Default shell on
-  Windows is now `COMSPEC`/`cmd.exe`; session logs are written as UTF-8.
+- **Windows web terminal now uses a real PTY**: the terminal manager used to
+  import `fcntl` / `pty` / `termios` at module load (crashing with
+  `ModuleNotFoundError`), then fell back to plain pipes — where CLI agents saw
+  non-TTY stdin, waited 3s, and errored out in `--print` mode. Unix-only imports
+  are now lazy; Windows launches a ConPTY through `pywinpty` (marker-isolated
+  dependency, winpty fallback on older builds), so TUI agents start normally.
+  Pipes remain only as a fallback when pywinpty is unavailable. Default shell
+  on Windows is `COMSPEC`/`cmd.exe`; session logs are written as UTF-8.
 - **File-kind shortcuts (python/playwright) never interpolated `{{params.x}}`**:
   the scrubber rewrites recorded secrets into those placeholders and the
   generated preamble promises they get replaced, but the runner executed the

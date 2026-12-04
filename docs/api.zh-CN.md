@@ -231,7 +231,7 @@ curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/shortcuts/disk-usage/run 
 | GET | `/api/agents` | 代理档案（含 installed 标记） |
 | PUT | `/api/agents/{name}` | 保存档案（用户副本覆盖内置） |
 | POST | `/api/devzones/{id}/run` | `{agent, prompt, timeout_min?, launch_id?}` → 过权限，`{ok, run_id, …}` |
-| POST | `/api/term/sessions` | 开交互终端会话（POSIX 为 PTY，Windows 为管道）：`{command?, shell?, cwd?}` 或 `{zone, agent}`（档案交互形态）；过权限，`{ok, sid}` |
+| POST | `/api/term/sessions` | 开交互终端会话（POSIX 为真 PTY，Windows 经 pywinpty 为 ConPTY）：`{command?, shell?, cwd?}` 或 `{zone, agent}`（档案交互形态）；过权限，`{ok, sid}` |
 | GET | `/api/term/sessions` | 活跃终端会话 |
 | POST | `/api/term/sessions/{sid}/kill` | 终止会话（POSIX 为进程组） |
 | WS | `/api/term/{sid}/ws?token=` | 终端双向流：客户端发 `{"t":"i","d":<b64>}`（输入）/ `{"t":"r","c":列,"w":行}`（尺寸）；服务端发 `{"t":"o","d":<b64>}`（输出）/ `{"t":"e","code"}`（退出） |

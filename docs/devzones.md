@@ -50,9 +50,9 @@ page); the selected zone has two tabs — agent profiles live behind a page-head
   click 启动代理 to start the agent in its TUI form (like running it in your
   own terminal — full colors, keystrokes, window-size sync via xterm.js), or
   **Shell** for a plain shell. Closing the page only detaches; sessions keep
-  running and can be re-attached. On **Windows** the same UI falls back to
-  pipe mode (no Unix PTY in the standard library): input/output and detach
-  still work, but full-screen TUIs that need a real TTY won't render correctly.
+  running and can be re-attached. On **Windows** pywinpty provides a real
+  ConPTY (falling back to winpty on older builds), so the same UI and TUI work;
+  plain pipes are used only if pywinpty is unavailable.
 - **任务 (Task)** — one-shot dispatch: the agent's `-p` command form with a
   task description, running in the background with completion push, full run
   history below.

@@ -443,6 +443,94 @@ class TestWindowsFallback:
             with monkeypatch.context() as m:
                 m.setattr(sys, "platform", "win32")
                 importlib.reload(tm)
+                m.setattr(tm, "_winpty_process_cls", lambda: None)
                 asyncio.run(scenario())
+        finally:
+            importlib.reload(tm)          # 恢复当前平台的常量
+
+    def test_winpty_session_gives_cli_a_real_tty(self, tmp_path, monkeypatch):
+        """pywinpty 可用时走真 PTY：CLI 看到 isatty 才不会落到 --print。"""
+        import sys
+        import threading
+        import types
+        import my_jarvis.terminal.manager as tm
+        from my_jarvis.gateway.store import Store
+
+        class _FakePty:
+            def __init__(self):
+                self.pid = 7
+                self.writes: list[str] = []
+                self.winsizes: list[tuple[int, int]] = []
+                self.chunks = [b"TUI-OK\n", b""]
+                self.done = threading.Event()
+                self.terminated = False
+                self.closed = False
+
+            @classmethod
+            def spawn(cls, _argv, cwd=None, env=None, dimensions=None):
+                inst = cls()
+                inst.winsizes.append(dimensions)  # (rows, cols)
+                return inst
+
+            def write(self, text):
+                self.writes.append(text)
+                return len(text)
+
+            def read(self, _size):
+                return self.chunks.pop(0) if self.chunks else b""
+
+            def setwinsize(self, rows, cols):
+                self.winsizes.append((rows, cols))
+
+            def isalive(self):
+                return not self.closed
+
+            def wait(self):
+                self.done.wait(timeout=5)
+                return 0
+
+            def terminate(self, force=False):
+                self.terminated = True
+                self.done.set()
+
+            def close(self):
+                self.closed = True
+                self.done.set()
+
+        fake_mod = types.ModuleType("winpty")
+        fake_mod.PtyProcess = _FakePty
+        store = Store(tmp_path / "t.db")
+
+        async def scenario():
+            with term_ctx(store, _allow_rules(tmp_path)) as ctx:
+                s = await tm.TerminalManager().open(["claude"], str(tmp_path), ctx)
+                fake = _FakeWS()
+                s.clients.add(fake)
+                await asyncio.sleep(0.1)
+                s.write_input(b"ping\n")
+                s.resize(100, 40)
+                await asyncio.sleep(0.1)
+                assert s.mode == "winpty" and s._use_pty is True
+                assert s.proc._pty.writes == ["ping\n"]
+                assert s.proc._pty.winsizes[0] == (32, 120)   # spawn 初始尺寸
+                assert s.proc._pty.winsizes[-1] == (40, 100)  # resize(col,row)
+                out = b"".join(base64.b64decode(f["d"])
+                               for f in fake.frames if f["t"] == "o")
+                assert b"TUI-OK" in out
+                await s.kill()
+                assert s.proc._pty.terminated is True
+
+        try:
+            with monkeypatch.context() as m:
+                m.setattr(sys, "platform", "win32")
+                m.setitem(sys.modules, "winpty", fake_mod)
+                importlib.reload(tm)
+
+                def fail_exec(*_args, **_kwargs):
+                    raise AssertionError("winpty 可用时不应走管道后端")
+
+                m.setattr(tm.asyncio, "create_subprocess_exec", fail_exec)
+                asyncio.run(scenario())
+            sys.modules.pop("winpty", None)
         finally:
             importlib.reload(tm)          # 恢复当前平台的常量

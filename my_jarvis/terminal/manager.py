@@ -2,8 +2,8 @@
 
 POSIX 用真伪终端：子进程挂在 pty 的 slave 上，拿到 isatty、TERM、回显与作业
 控制；网页前端（xterm.js）经 WebSocket 双向转发字节，并同步窗口尺寸
-（TIOCSWINSZ）。Windows 标准库没有 pty/fcntl/termios，退化为管道模式：
-输入输出照常，但依赖真 TTY 的全屏 TUI 无法正确渲染。
+（TIOCSWINSZ）。Windows 通过 pywinpty 使用 ConPTY/winpty 提供真 PTY；
+pywinpty 缺失时退化为管道模式（依赖 TTY 的 TUI 不可用）。
 
 两类会话：
 - 通用命令/shell —— 不落日志（pty 会回显你敲的字符，日志等于把密码记下来）
@@ -46,17 +46,101 @@ def _killpg(pid: int, sig: int) -> None:
         pass
 
 
+def _winpty_process_cls():
+    """Windows 真 PTY：pywinpty（ConPTY，旧系统回落 winpty）。缺失时返回 None。"""
+    try:
+        from winpty import PtyProcess
+    except ImportError:
+        return None
+    return PtyProcess
+
+
+class _WinPtyProcess:
+    """把 pywinpty 的 PtyProcess 适配成 asyncio 子进程接口。"""
+
+    def __init__(self, pty):
+        self._pty = pty
+        self.pid = pty.pid
+        self.returncode = None
+        self._wait_task: asyncio.Task | None = None
+        self._closed = False
+        self.stdin = self._Stdin(self)
+        self.stdout = self._Stdout(self)
+
+    class _Stdin:
+        def __init__(self, outer: "_WinPtyProcess"):
+            self._outer = outer
+
+        def write(self, data: bytes) -> None:
+            # pywinpty 的 write 接 str；xterm.js 发来的字节按 UTF-8 还原。
+            self._outer._pty.write(data.decode("utf-8", errors="replace"))
+
+        async def drain(self) -> None:
+            return None
+
+        def close(self) -> None:
+            self._outer.close()
+
+    class _Stdout:
+        def __init__(self, outer: "_WinPtyProcess"):
+            self._outer = outer
+
+        async def read(self, size: int) -> bytes:
+            if self._outer._closed:
+                return b""
+            try:
+                data = await asyncio.to_thread(self._outer._pty.read, size)
+            except (EOFError, OSError):
+                return b""
+            return data.encode("utf-8", errors="replace") if isinstance(data, str) else data
+
+    async def wait(self) -> int:
+        if self._wait_task is None:
+            self._wait_task = asyncio.create_task(
+                asyncio.to_thread(self._pty.wait))
+        code = await self._wait_task
+        self.returncode = code if code is not None else 0
+        return self.returncode
+
+    def terminate(self) -> None:
+        try:
+            self._pty.terminate(force=False)
+        except (OSError, RuntimeError):
+            pass
+
+    def kill(self) -> None:
+        try:
+            self._pty.terminate(force=True)
+        except (OSError, RuntimeError):
+            pass
+
+    def setwinsize(self, rows: int, cols: int) -> None:
+        try:
+            self._pty.setwinsize(rows, cols)
+        except (OSError, RuntimeError):
+            pass
+
+    def close(self) -> None:
+        if not self._closed:
+            self._closed = True
+            try:
+                self._pty.close()
+            except (OSError, RuntimeError):
+                pass
+
+
 class TermSession:
-    """一个终端会话：POSIX 为 PTY master fd，Windows 为管道 + 子进程。"""
+    """一个终端会话：POSIX/winpty 为真 PTY，管道模式为普通子进程。"""
 
     def __init__(self, sid: str, argv: list[str], cwd: str, master_fd: int | None,
                  proc: asyncio.subprocess.Process, log_path: Path | None,
-                 zone_id: str = "", agent: str = ""):
+                 zone_id: str = "", agent: str = "", mode: str | None = None):
         self.sid = sid
         self.argv = argv
         self.cwd = cwd
         self.master = master_fd
-        self._use_pty = not _IS_WINDOWS
+        self.mode = mode or ("pipe" if _IS_WINDOWS else "pty")
+        self._use_pty = self.mode in ("pty", "winpty")
         self.proc = proc
         self.log_path = log_path
         self.zone_id = zone_id
@@ -76,7 +160,7 @@ class TermSession:
         if self.exited:
             return
         try:
-            if self._use_pty:
+            if self.mode == "pty":
                 os.write(self.master, data)
                 return
             stdin = self.proc.stdin
@@ -101,7 +185,10 @@ class TermSession:
             pass
 
     def resize(self, cols: int, rows: int) -> None:
-        # Windows 管道模式没有 TIOCSWINSZ；xterm.js 的行列同步在彼端无效但无害。
+        if self.mode == "winpty":
+            self.proc.setwinsize(rows, cols)
+            return
+        # 管道模式没有 TIOCSWINSZ；xterm.js 的行列同步在彼端无效但无害。
         if not self._use_pty:
             return
         try:
@@ -148,7 +235,7 @@ class TermSession:
 
     async def _read_loop(self) -> None:
         """输出 → 广播 + 落日志；POSIX 走 PTY fd，Windows 走管道。"""
-        if self._use_pty:
+        if self.mode == "pty":
             await self._read_loop_pty()
         else:
             await self._read_loop_pipe()
@@ -210,7 +297,7 @@ class TermSession:
             except asyncio.TimeoutError:
                 self._reader_task.cancel()
         self.exit_code = self.proc.returncode
-        if self._use_pty:
+        if self.mode == "pty":
             try:
                 os.close(self.master)
             except OSError:
@@ -237,7 +324,7 @@ class TermSession:
 
     # ── 停止 ──
     async def kill(self) -> None:
-        if self._use_pty:
+        if self.mode == "pty":
             _killpg(self.proc.pid, 15)
             try:
                 await asyncio.wait_for(self.proc.wait(), timeout=5)
@@ -263,7 +350,7 @@ class TermSession:
     def brief(self) -> dict:
         return {"sid": self.sid, "command": self.argv, "cwd": self.cwd,
                 "zone_id": self.zone_id, "agent": self.agent,
-                "pty": self._use_pty,
+                "pty": self._use_pty, "mode": self.mode,
                 "started_at": self.started_at, "exited": self.exited,
                 "clients": len(self.clients),
                 "log_path": str(self.log_path) if self.log_path else ""}
@@ -278,7 +365,7 @@ class TerminalManager:
                    log_path: Path | None = None) -> TermSession:
         """guard（写级：一个终端能干任何事）→ 起会话 → 注册。
 
-        POSIX 用 PTY；Windows 用管道（无 fcntl/pty/termios）。
+        POSIX 用 PTY；Windows 优先 pywinpty（ConPTY），缺失时退化为管道。
         需要调用方先设置 CURRENT_CTX。
         """
         from my_jarvis.tools.context import guard
@@ -296,15 +383,25 @@ class TerminalManager:
             f"在网页终端运行交互命令「{label}」（目录 {cwd}）")
 
         sid = uuid.uuid4().hex[:12]
+        mode = "pty"
         if _IS_WINDOWS:
-            # Windows 标准库没有 PTY（pty/fcntl/termios 均不存在）。退化为管道：
-            # 输出/输入/断线重连照常，但依赖真 TTY 的全屏 TUI 无法正确渲染。
-            master = None
-            proc = await asyncio.create_subprocess_exec(
-                *argv, stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-                cwd=cwd, env=dict(os.environ))
+            PtyProcess = _winpty_process_cls()
+            if PtyProcess is not None:
+                # 真 PTY：claude/codex 等 CLI 看到 isatty 才会进 TUI，
+                # 否则会把 stdin 当管道并落到 --print 模式报错。
+                mode = "winpty"
+                master = None
+                proc = _WinPtyProcess(PtyProcess.spawn(
+                    argv, cwd=cwd, env=dict(os.environ), dimensions=(32, 120)))
+            else:
+                # 兜底：标准库没有 PTY 时退化为管道（依赖 TTY 的 TUI 不可用）。
+                mode = "pipe"
+                master = None
+                proc = await asyncio.create_subprocess_exec(
+                    *argv, stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                    cwd=cwd, env=dict(os.environ))
         else:
             import pty
             master, slave = pty.openpty()
@@ -314,7 +411,7 @@ class TerminalManager:
             os.close(slave)                    # 父进程只留 master
         session = TermSession(sid=sid, argv=argv, cwd=cwd, master_fd=master,
                               proc=proc, log_path=log_path,
-                              zone_id=zone_id, agent=agent)
+                              zone_id=zone_id, agent=agent, mode=mode)
         session.manager = self
         session.resize(120, 32)                # 初始窗口尺寸，attach 时再同步
         self._sessions[sid] = session
