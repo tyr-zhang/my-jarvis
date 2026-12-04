@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Readable ReAct trace log** (`logs/ai-react.log`, alongside `ai-debug.log`):
+  with debug on, every LLM round is expanded step by step — `[system]` context,
+  `[user]` prompt, `[assistant]` 💭 Thought / 🔧 Action (tool + args), `[tool]`
+  👁 Observation, and the response's 💭 Thought / 🔧 Action / 💬 Final — with
+  model, message count, context characters and token usage per round. JSONL
+  also gets `react-req`/`react-res` records for machine analysis.
 - **i18n (简体中文 / 繁體中文 / English)**: the console is fully translated
   (~650 dictionary entries across all pages; missing keys fall back to
   Simplified Chinese). Switch in Settings → Appearance → Language — the UI

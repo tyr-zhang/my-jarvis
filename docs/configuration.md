@@ -110,15 +110,22 @@ agent cache is cleared (happens automatically when `system` is saved).
 permission verdict and result as a dim trace message — for troubleshooting.
 Hot-applied (no restart).
 
-Debug mode additionally writes **AI interaction logs** to
-`~/.my-jarvis/logs/ai-debug.log` (JSONL, rotating 20MB×3): every OpenAI
-request and response with the full payload, request/response byte sizes,
-message/tool counts, latency and `usage` token counts (`prompt_tokens` /
-`completion_tokens` / `total_tokens` — i.e. the context size). Turn debug off
-and logging stops; existing clients pick the change up per-request.
+Debug mode writes **two logs** in `~/.my-jarvis/logs/` (rotating 20MB×3):
 
-`POST /api/config/test-model?alias=strong` performs a real one-token call and
-returns latency or the error — use it before blaming the agent.
+- `ai-debug.log` — JSONL: every OpenAI request/response with the full payload,
+  byte sizes, message/tool counts, latency and `usage` tokens
+  (`prompt_tokens` / `completion_tokens` / `total_tokens` = context size).
+- `ai-react.log` — human-readable **ReAct trace**: every LLM round expanded as
+  `[system]` context, `[user]` prompt, `[assistant] 💭 Thought` + `🔧 Action`,
+  `[tool] 👁 Observation`, and the response's `💭 Thought` / `🔧 Action` /
+  `💬 Final`, annotated with model, message count, context characters and
+  token usage.
+
+Turn debug off and both stop logging; existing clients pick the change up
+per-request.
+
+`POST /api/config/test-model` performs a real one-token call and reports
+latency or the error — use it before blaming the agent.
 
 ### `confirm`
 

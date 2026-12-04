@@ -103,13 +103,19 @@ shell/browser/ui 子 agent 提示词均内置三种语言）。主 agent 指令�
 摘要、权限判定、执行结果），便于排查问题。修改即时生效，无需重启；也可在
 配置页「系统」Tab 直接开关。
 
-调试模式还会把 **AI 交互日志**写入 `~/.my-jarvis/logs/ai-debug.log`
-（JSONL，20MB×3 滚动）：每次 OpenAI 请求/响应的完整报文、请求/响应字节数、
-消息与工具数、耗时，以及 `usage` 的 token 统计（`prompt_tokens` /
-`completion_tokens` / `total_tokens`——即上下文大小）。关闭调试即停止记录；
-已创建的客户端按请求实时判定，无需重启。
+调试模式写两份日志（均在 `~/.my-jarvis/logs/`，20MB×3 滚动）：
 
-`POST /api/config/test-model?alias=strong` 会做一次真实的一 token 调用并返回耗时或错误——在怀疑 agent 之前先测它。
+- `ai-debug.log`（JSONL）：每次 OpenAI 请求/响应的完整报文、请求/响应字节数、
+  消息与工具数、耗时，以及 `usage` 的 token 统计（`prompt_tokens` /
+  `completion_tokens` / `total_tokens`——即上下文大小）。
+- `ai-react.log`（人类可读的 **ReAct 推理轨迹**）：每轮 LLM 调用展开为
+  `[system]` 上下文、`[user]` 用户、`[assistant] 💭 Thought` + `🔧 Action`、
+  `[tool] 👁 Observation`，以及响应的 `💭 Thought` / `🔧 Action` / `💬 Final`；
+  每段标注模型、消息数、上下文字符数与 token 用量。
+
+关闭调试即停止记录；已创建的客户端按请求实时判定，无需重启。
+
+`POST /api/config/test-model` 会做一次真实的一 token 调用并返回耗时或错误——在怀疑 agent 之前先测它。
 
 ### `confirm`
 
