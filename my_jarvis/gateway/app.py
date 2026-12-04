@@ -2086,6 +2086,11 @@ async def config_put(body: ConfigIn, _: None = Depends(auth)) -> dict:
     (CONFIG_DIR / "jarvis.yaml").write_text(
         yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
     CFG.update(updates)
+    if "system" in updates:
+        # system.lang 切换：子 agent 提示词在 lru_cache 里，清缓存下次装配生效
+        # （主 agent 指令每轮重拼，本就即时生效）
+        from my_jarvis.agent.core import build_agents
+        build_agents.cache_clear()
     if "models" in updates:
         # 模型路由变更：清缓存让下次对话按新 url/key 装配；中转端点运行时关闭 tracing
         from my_jarvis.agent.core import reset_model_cache

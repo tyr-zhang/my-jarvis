@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **i18n (简体中文 / 繁體中文 / English)**: the console is fully translated
+  (~650 dictionary entries across all pages; missing keys fall back to
+  Simplified Chinese). Switch in Settings → Appearance → Language — the UI
+  re-renders instantly, and the choice is persisted as `system.lang`, which
+  also selects the agent **system-prompt language** (identity + shell /
+  browser / ui sub-agent prompts ship in all three languages; main-agent
+  instructions are rebuilt per run, sub-agents after the auto cache clear).
 - **AI interaction debug log** (`logs/ai-debug.log`, JSONL, 20MB×3 rotation):
   when `system.debug` is on, every OpenAI request/response is written with
   the full payload, byte sizes, message/tool counts, latency and `usage`

@@ -26,3 +26,12 @@ def system_cfg() -> dict:
 def debug_enabled() -> bool:
     """调试模式：工作区对话输出工具调用轨迹（判定/结果），便于排查。"""
     return bool(system_cfg().get("debug"))
+
+
+LANGS = ("zh-CN", "zh-TW", "en")
+
+
+def lang() -> str:
+    """界面 / agent 系统提示词语言：zh-CN（默认）| zh-TW | en。"""
+    v = str(system_cfg().get("lang") or "zh-CN")
+    return v if v in LANGS else "zh-CN"

@@ -10,9 +10,9 @@ var FE_COLORS = {
   exclusive: "var(--dim)", parallel: "var(--dim)"
 };
 var FE_LABELS = {
-  script: "脚本", llm: "LLM", skill: "技能", human: "人工任务",
-  shortcut: "快捷指令", connector: "连接器",
-  exclusive: "排他网关", parallel: "并行网关", start: "开始", end: "结束"
+  script: t("脚本"), llm: "LLM", skill: t("技能"), human: t("人工任务"),
+  shortcut: t("快捷指令"), connector: t("连接器"),
+  exclusive: t("排他网关"), parallel: t("并行网关"), start: t("开始"), end: t("结束")
 };
 var FE_TASK = ["script", "llm", "skill", "shortcut", "connector", "human"];
 
@@ -123,10 +123,10 @@ function openFlowEditor(wf, onSaved) {
   d.className = "drawer";
   d.innerHTML =
     '<div class="drawer-body fe-drawer">' +
-    '<div class="drawer-head"><h2 id="fe-title">' + (isNew ? "新建流程" : "编排 · " + esc(st.wf.id)) + '</h2>' +
+    '<div class="drawer-head"><h2 id="fe-title">' + (isNew ? esc(t("新建流程")) : esc(t("编排")) + " · " + esc(st.wf.id)) + '</h2>' +
     '<span class="badge ' + esc(st.wf.status || "candidate") + '">' + esc(st.wf.status || "candidate") + '</span>' +
-    '<button class="btn" id="fe-close">关闭</button>' +
-    '<button class="btn primary" id="fe-save">保存</button></div>' +
+    '<button class="btn" id="fe-close">' + esc(t("关闭")) + '</button>' +
+    '<button class="btn primary" id="fe-save">' + esc(t("保存")) + '</button></div>' +
     '<div class="fe-toolbar" id="fe-toolbar"></div>' +
     '<div class="fe-main"><div class="fe-canvas" id="fe-canvas">' +
     '<svg id="fe-svg"><defs><marker id="fe-arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">' +
@@ -145,15 +145,15 @@ function openFlowEditor(wf, onSaved) {
 
   /* 工具栏 */
   var pal = d.querySelector("#fe-toolbar");
-  pal.innerHTML = '<span class="fe-hint">添加节点：</span>' +
-    [["script", "+ 脚本"], ["llm", "+ LLM"], ["skill", "+ 技能"],
-     ["shortcut", "+ 快捷指令"], ["connector", "+ 连接器"], ["human", "+ 人工"],
-     ["exclusive", "+ 排他"], ["parallel", "+ 并行"], ["end", "+ 结束"]]
+  pal.innerHTML = '<span class="fe-hint">' + esc(t("添加节点：")) + '</span>' +
+    [["script", "+ " + t("脚本")], ["llm", "+ LLM"], ["skill", "+ " + t("技能")],
+     ["shortcut", "+ " + t("快捷指令")], ["connector", "+ " + t("连接器")], ["human", "+ " + t("人工")],
+     ["exclusive", "+ " + t("排他")], ["parallel", "+ " + t("并行")], ["end", "+ " + t("结束")]]
       .map(function (x) {
-        return '<button class="btn sm" data-add="' + x[0] + '">' + x[1] + '</button>';
+        return '<button class="btn sm" data-add="' + x[0] + '">' + esc(x[1]) + '</button>';
       }).join("") +
     '<span class="spacer"></span>' +
-    '<span class="fe-hint">菱形=排他网关 · 圆形=开始 · 双圆=结束 · 拖动节点移动 · 从右侧圆点拉线连接 · 选中后按 Delete 删除</span>';
+    '<span class="fe-hint">' + esc(t("菱形=排他网关 · 圆形=开始 · 双圆=结束 · 拖动节点移动 · 从右侧圆点拉线连接 · 选中后按 Delete 删除")) + '</span>';
   pal.querySelectorAll("[data-add]").forEach(function (b) {
     b.onclick = function () { addNode(b.dataset.add); };
   });
@@ -272,16 +272,16 @@ function openFlowEditor(wf, onSaved) {
       var src = nodeById(e.from);
       if (src && src.type === "exclusive" && typeof e.idx === "number") {
         var tr = (src.transitions || [])[e.idx];
-        var lab = tr && tr.default ? "默认" : (tr && tr.when ? tr.when : "");
+        var lab = tr && tr.default ? t("默认") : (tr && tr.when ? tr.when : "");
         if (lab) {
-          var t = document.createElementNS("http://www.w3.org/2000/svg", "text");
-          t.setAttribute("x", mx); t.setAttribute("y", (y1 + y2) / 2 - 6);
-          t.setAttribute("fill", "var(--warn)");
-          t.setAttribute("font-size", "10.5");
-          t.setAttribute("text-anchor", "middle");
-          t.setAttribute("font-family", "ui-monospace,monospace");
-          t.textContent = lab.length > 26 ? lab.slice(0, 26) + "…" : lab;
-          world.appendChild(t);
+          var tEl = document.createElementNS("http://www.w3.org/2000/svg", "text");
+          tEl.setAttribute("x", mx); tEl.setAttribute("y", (y1 + y2) / 2 - 6);
+          tEl.setAttribute("fill", "var(--warn)");
+          tEl.setAttribute("font-size", "10.5");
+          tEl.setAttribute("text-anchor", "middle");
+          tEl.setAttribute("font-family", "ui-monospace,monospace");
+          tEl.textContent = lab.length > 26 ? lab.slice(0, 26) + "…" : lab;
+          world.appendChild(tEl);
         }
       }
     });
@@ -343,12 +343,12 @@ function openFlowEditor(wf, onSaved) {
       var sub = "";
       if (n.type === "script") sub = (n.script || {}).kind + " · " + ((n.script || {}).text || "").slice(0, 22);
       else if (n.type === "llm") sub = (n.prompt || "").slice(0, 24);
-      else if (n.type === "skill") sub = n.skill || "(未选技能)";
-      else if (n.type === "shortcut") sub = n.shortcut || "(未选快捷指令)";
-      else if (n.type === "connector") sub = (n.connector || "(未选连接器)") + " · " + (n.tool || "?");
+      else if (n.type === "skill") sub = n.skill || t("(未选技能)");
+      else if (n.type === "shortcut") sub = n.shortcut || t("(未选快捷指令)");
+      else if (n.type === "connector") sub = (n.connector || t("(未选连接器)")) + " · " + (n.tool || "?");
       else if (n.type === "human") sub = (n.summary || "").slice(0, 24);
-      else if (n.type === "exclusive") sub = (n.transitions || []).length + " 个分支";
-      else if (n.type === "parallel") sub = (n.branches || []).length + " 路并行";
+      else if (n.type === "exclusive") sub = (n.transitions || []).length + " " + t("个分支");
+      else if (n.type === "parallel") sub = (n.branches || []).length + " " + t("路并行");
       else sub = FE_LABELS[n.type] || n.type;
 
       var t2 = document.createElementNS("http://www.w3.org/2000/svg", "text");
@@ -522,7 +522,7 @@ function openFlowEditor(wf, onSaved) {
     } else if (st.sel) {
       var n = nodeById(st.sel);
       if (!n || n.type === "start") return;
-      if (!confirm("删除节点 " + n.id + "？")) return;
+      if (!confirm(t("删除节点") + " " + n.id + "？")) return;
       st.nodes = st.nodes.filter(function (x) { return x.id !== n.id; });
       feDropRefs(st.nodes, n.id);
       st.sel = null; render(); renderInspector(); ev.preventDefault();
@@ -553,17 +553,17 @@ function openFlowEditor(wf, onSaved) {
   function renderEdgeInspector() {
     var e = st.selEdge;
     var from = nodeById(e.from);
-    insp.innerHTML = '<h3>连线</h3><div class="item"><b>' + esc(e.from) + '</b> → <b>' +
-      esc(e.to) + '</b><div class="meta">类型: ' + esc(e.kind) + '</div>' +
-      '<div class="actions"><button class="btn sm danger" id="fe-edgedel">删除连线</button></div></div>' +
-      '<div class="meta">提示：选中连线后按 Delete 也可删除。</div>';
+    insp.innerHTML = '<h3>' + esc(t("连线")) + '</h3><div class="item"><b>' + esc(e.from) + '</b> → <b>' +
+      esc(e.to) + '</b><div class="meta">' + t("类型") + ': ' + esc(e.kind) + '</div>' +
+      '<div class="actions"><button class="btn sm danger" id="fe-edgedel">' + esc(t("删除连线")) + '</button></div></div>' +
+      '<div class="meta">' + esc(t("提示：选中连线后按 Delete 也可删除。")) + '</div>';
     insp.querySelector("#fe-edgedel").onclick = function () {
       removeEdge(e); st.selEdge = null; render(); renderInspector();
     };
   }
 
   function nextOptions(cur, excludeId) {
-    return '<option value=""' + (!cur ? " selected" : "") + '>(无)</option>' +
+    return '<option value=""' + (!cur ? " selected" : "") + '>' + esc(t("(无)")) + '</option>' +
       st.nodes.filter(function (n) { return n.id !== excludeId; }).map(function (n) {
         return '<option value="' + esc(n.id) + '"' + (cur === n.id ? " selected" : "") + '>→ ' +
           esc(n.id) + ' · ' + (FE_LABELS[n.type] || n.type) + '</option>';
@@ -572,88 +572,88 @@ function openFlowEditor(wf, onSaved) {
 
   function renderNodeInspector(n) {
     if (!n) return renderFlowInspector();
-    var h = '<h3>节点 · ' + esc(n.id) + '</h3>' +
-      '<label>节点 id</label><input type="text" id="fe-nid" value="' + esc(n.id) + '">' +
-      '<label>类型</label><div class="meta">' + (FE_LABELS[n.type] || n.type) + '</div>';
+    var h = '<h3>' + t("节点") + ' · ' + esc(n.id) + '</h3>' +
+      '<label>' + esc(t("节点 id")) + '</label><input type="text" id="fe-nid" value="' + esc(n.id) + '">' +
+      '<label>' + esc(t("类型")) + '</label><div class="meta">' + (FE_LABELS[n.type] || n.type) + '</div>';
 
     if (n.type === "script") {
       var s = n.script || {};
-      h += '<label>脚本类型</label><select id="fe-skind">' +
+      h += '<label>' + esc(t("脚本类型")) + '</label><select id="fe-skind">' +
         ["shell", "applescript", "jxa", "browser"].map(function (k) {
           return '<option' + (s.kind === k ? " selected" : "") + '>' + k + '</option>';
         }).join("") + '</select>' +
-        '<label>风险级</label><select id="fe-srisk">' +
+        '<label>' + esc(t("风险级")) + '</label><select id="fe-srisk">' +
         ["readonly", "write", "destructive"].map(function (r) {
           return '<option' + (s.risk === r ? " selected" : "") + '>' + r + '</option>';
         }).join("") + '</select>' +
-        '<label>脚本内容（可用 {{params.x}} / {{steps.节点id.output}}）</label>' +
+        '<label>' + esc(t("脚本内容（可用 {{params.x}} / {{steps.节点id.output}}）")) + '</label>' +
         '<textarea id="fe-stext" rows="6">' + esc(s.text || "") + '</textarea>';
     } else if (n.type === "llm") {
-      h += '<label>提示词</label><textarea id="fe-prompt" rows="5">' + esc(n.prompt || "") + '</textarea>' +
-        '<label>输出变量名（可选）</label><input type="text" id="fe-nout" value="' + esc(n.output || "") + '">';
+      h += '<label>' + esc(t("提示词")) + '</label><textarea id="fe-prompt" rows="5">' + esc(n.prompt || "") + '</textarea>' +
+        '<label>' + esc(t("输出变量名（可选）")) + '</label><input type="text" id="fe-nout" value="' + esc(n.output || "") + '">';
     } else if (n.type === "skill") {
-      h += '<label>技能</label><select id="fe-skill">' +
+      h += '<label>' + esc(t("技能")) + '</label><select id="fe-skill">' +
         (WF_SKILLS.filter(function (s) { return s.status === "active"; }).map(function (s) {
           return '<option value="' + esc(s.name) + '"' + (n.skill === s.name ? " selected" : "") + '>' +
             esc(s.name) + ' · ' + esc(String(s.description).slice(0, 26)) + '</option>';
-        }).join("") || "<option>(无可用技能)</option>") + '</select>' +
-        '<label>任务内容</label><textarea id="fe-task" rows="3" placeholder="默认：按技能方法论执行">' +
+        }).join("") || "<option>" + esc(t("(无可用技能)")) + "</option>") + '</select>' +
+        '<label>' + esc(t("任务内容")) + '</label><textarea id="fe-task" rows="3" placeholder="' + esc(t("默认：按技能方法论执行")) + '">' +
         esc(n.task || "") + '</textarea>' +
-        '<label>输出变量名（可选）</label><input type="text" id="fe-nout" value="' + esc(n.output || "") + '">';
+        '<label>' + esc(t("输出变量名（可选）")) + '</label><input type="text" id="fe-nout" value="' + esc(n.output || "") + '">';
     } else if (n.type === "shortcut") {
-      h += '<label>快捷指令</label><select id="fe-sc">' +
-        '<option value="">(未选)</option>' +
+      h += '<label>' + esc(t("快捷指令")) + '</label><select id="fe-sc">' +
+        '<option value="">' + esc(t("(未选)")) + '</option>' +
         (WF_SHORTCUTS.filter(function (s) { return s.status === "active"; }).map(function (s) {
           return '<option value="' + esc(s.id) + '"' + (n.shortcut === s.id ? " selected" : "") + '>' +
             esc(s.name) + ' · ' + esc(s.category) + (s.subcategory ? "/" + esc(s.subcategory) : "") +
             ' · ' + esc(s.risk) + '</option>';
         }).join("") || "") + '</select>' +
-        '<label>参数 JSON（值可用 {{params.x}} / {{steps.节点id.output}}）</label>' +
+        '<label>' + esc(t("参数 JSON（值可用 {{params.x}} / {{steps.节点id.output}}）")) + '</label>' +
         '<textarea id="fe-scparams" rows="4">' + esc(JSON.stringify(n.params || {}, null, 2)) + '</textarea>' +
-        '<div class="meta">快捷指令按自身风险级单独过权限引擎，可能触发确认。</div>' +
-        '<label>输出变量名（可选）</label><input type="text" id="fe-nout" value="' + esc(n.output || "") + '">';
+        '<div class="meta">' + esc(t("快捷指令按自身风险级单独过权限引擎，可能触发确认。")) + '</div>' +
+        '<label>' + esc(t("输出变量名（可选）")) + '</label><input type="text" id="fe-nout" value="' + esc(n.output || "") + '">';
     } else if (n.type === "connector") {
       var conn = WF_CONNECTORS.find(function (c) { return c.id === n.connector; });
-      h += '<label>连接器</label><select id="fe-cn">' +
-        '<option value="">(未选)</option>' +
+      h += '<label>' + esc(t("连接器")) + '</label><select id="fe-cn">' +
+        '<option value="">' + esc(t("(未选)")) + '</option>' +
         WF_CONNECTORS.filter(function (c) { return c.status === "active"; }).map(function (c) {
           return '<option value="' + esc(c.id) + '"' + (n.connector === c.id ? " selected" : "") + '>' +
-            esc(c.name) + (c.online ? " · 在线" : " · 离线") + '</option>';
+            esc(c.name) + (c.online ? " · " + t("在线") : " · " + t("离线")) + '</option>';
         }).join("") + '</select>' +
-        '<label>工具</label><select id="fe-cntool">' +
-        '<option value="">(未选)</option>' +
-        ((conn && conn.tools || []).map(function (t) {
-          return '<option value="' + esc(t.name) + '"' + (n.tool === t.name ? " selected" : "") + '>' +
-            esc(t.name) + '</option>';
+        '<label>' + esc(t("工具")) + '</label><select id="fe-cntool">' +
+        '<option value="">' + esc(t("(未选)")) + '</option>' +
+        ((conn && conn.tools || []).map(function (tl) {
+          return '<option value="' + esc(tl.name) + '"' + (n.tool === tl.name ? " selected" : "") + '>' +
+            esc(tl.name) + '</option>';
         }).join("")) + '</select>' +
-        (conn && !conn.online ? '<div class="meta" style="color:var(--warn)">该连接器当前离线，工具清单可能为空；先到「连接器」页测试连接。</div>' : '') +
-        '<label>调用参数 JSON（值可用 {{params.x}} / {{steps.节点id.output}}）</label>' +
+        (conn && !conn.online ? '<div class="meta" style="color:var(--warn)">' + esc(t("该连接器当前离线，工具清单可能为空；先到「连接器」页测试连接。")) + '</div>' : '') +
+        '<label>' + esc(t("调用参数 JSON（值可用 {{params.x}} / {{steps.节点id.output}}）")) + '</label>' +
         '<textarea id="fe-cnargs" rows="4">' + esc(JSON.stringify(n.arguments || {}, null, 2)) + '</textarea>' +
-        '<div class="meta">连接器调用是对外副作用，每次单独过权限引擎（默认需确认）。</div>' +
-        '<label>输出变量名（可选）</label><input type="text" id="fe-nout" value="' + esc(n.output || "") + '">';
+        '<div class="meta">' + esc(t("连接器调用是对外副作用，每次单独过权限引擎（默认需确认）。")) + '</div>' +
+        '<label>' + esc(t("输出变量名（可选）")) + '</label><input type="text" id="fe-nout" value="' + esc(n.output || "") + '">';
     } else if (n.type === "human") {
-      h += '<label>确认说明</label><input type="text" id="fe-summary" value="' + esc(n.summary || "") + '">' +
-        '<label>超时（分钟）</label><input type="number" id="fe-hto" value="' + (n.timeout_min || 10) + '">';
+      h += '<label>' + esc(t("确认说明")) + '</label><input type="text" id="fe-summary" value="' + esc(n.summary || "") + '">' +
+        '<label>' + esc(t("超时（分钟）")) + '</label><input type="number" id="fe-hto" value="' + (n.timeout_min || 10) + '">';
     } else if (n.type === "exclusive") {
-      h += '<label>分支条件（按序求值；勾选默认分支兜底）</label><div id="fe-trs"></div>' +
-        '<button class="btn sm" id="fe-tradd">+ 分支</button>';
+      h += '<label>' + esc(t("分支条件（按序求值；勾选默认分支兜底）")) + '</label><div id="fe-trs"></div>' +
+        '<button class="btn sm" id="fe-tradd">+ ' + esc(t("分支")) + '</button>';
     } else if (n.type === "parallel") {
-      h += '<label>汇合节点（各分支走到它时汇集）</label><select id="fe-join">' + nextOptions(n.join, null) + '</select>' +
-        '<div class="meta">并行分支：从节点右侧圆点拉线到各分支起点。</div>';
+      h += '<label>' + esc(t("汇合节点（各分支走到它时汇集）")) + '</label><select id="fe-join">' + nextOptions(n.join, null) + '</select>' +
+        '<div class="meta">' + esc(t("并行分支：从节点右侧圆点拉线到各分支起点。")) + '</div>';
     }
     if (FE_TASK.indexOf(n.type) >= 0 || n.type === "start") {
-      h += '<label>后继节点</label><select id="fe-next">' + nextOptions(n.next, n.id) + '</select>';
+      h += '<label>' + esc(t("后继节点")) + '</label><select id="fe-next">' + nextOptions(n.next, n.id) + '</select>';
     }
     h += '<div class="actions" style="margin-top:14px">' +
-      (n.type !== "start" ? '<button class="btn sm danger" id="fe-ndel">删除节点</button>' : "") + '</div>';
+      (n.type !== "start" ? '<button class="btn sm danger" id="fe-ndel">' + esc(t("删除节点")) + '</button>' : "") + '</div>';
 
     insp.innerHTML = h;
 
     function bind(id, ev, fn) { var e = insp.querySelector(id); if (e) e.addEventListener(ev, fn); }
     bind("#fe-nid", "change", function () {
       var v = this.value.trim();
-      if (!v || !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(v)) { toast("id 不合法", true); renderInspector(); return; }
-      if (v !== n.id && nodeById(v)) { toast("id 已存在", true); renderInspector(); return; }
+      if (!v || !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(v)) { toast(t("id 不合法"), true); renderInspector(); return; }
+      if (v !== n.id && nodeById(v)) { toast(t("id 已存在"), true); renderInspector(); return; }
       var old = n.id; n.id = v;
       feRenameRefs(st.nodes, old, v);
       st.sel = v;
@@ -678,7 +678,7 @@ function openFlowEditor(wf, onSaved) {
     bind("#fe-next", "change", function () { n.next = this.value || null; render(); });
     bind("#fe-join", "change", function () { n.join = this.value || null; });
     bind("#fe-ndel", "click", function () {
-      if (!confirm("删除节点 " + n.id + "？")) return;
+      if (!confirm(t("删除节点") + " " + n.id + "？")) return;
       st.nodes = st.nodes.filter(function (x) { return x.id !== n.id; });
       feDropRefs(st.nodes, n.id);
       st.sel = null; render(); renderInspector();
@@ -687,12 +687,12 @@ function openFlowEditor(wf, onSaved) {
     if (n.type === "exclusive") {
       var box = insp.querySelector("#fe-trs");
       n.transitions = n.transitions || [];
-      box.innerHTML = n.transitions.map(function (t, i) {
-        return '<div class="fe-tr"><input type="text" data-when="' + i + '" value="' + esc(t.when || "") +
-          '" placeholder="条件，如 {{params.n}} > 10"><select data-to="' + i + '">' +
-          nextOptions(t.to, n.id) + '</select>' +
+      box.innerHTML = n.transitions.map(function (tr, i) {
+        return '<div class="fe-tr"><input type="text" data-when="' + i + '" value="' + esc(tr.when || "") +
+          '" placeholder="' + esc(t("条件，如 {{params.n}} > 10")) + '"><select data-to="' + i + '">' +
+          nextOptions(tr.to, n.id) + '</select>' +
           '<label class="fe-def"><input type="checkbox" data-def="' + i + '"' +
-          (t.default ? " checked" : "") + '>默认</label>' +
+          (tr.default ? " checked" : "") + '>' + esc(t("默认")) + '</label>' +
           '<button class="btn sm danger" data-trdel="' + i + '">×</button></div>';
       }).join("");
       box.querySelectorAll("[data-when]").forEach(function (e) {
@@ -722,23 +722,23 @@ function openFlowEditor(wf, onSaved) {
 
   function renderFlowInspector() {
     var w = st.wf;
-    insp.innerHTML = '<h3>流程属性</h3>' +
-      '<label>说明</label><input type="text" id="fv-desc" value="' + esc(w.description || "") + '">' +
-      '<label>触发说法（每行一条，供对话命中）</label>' +
+    insp.innerHTML = '<h3>' + esc(t("流程属性")) + '</h3>' +
+      '<label>' + esc(t("说明")) + '</label><input type="text" id="fv-desc" value="' + esc(w.description || "") + '">' +
+      '<label>' + esc(t("触发说法（每行一条，供对话命中）")) + '</label>' +
       '<textarea id="fv-trig" rows="3">' + esc((w.trigger_examples || []).join("\n")) + '</textarea>' +
-      '<label>失败策略</label><select id="fv-onfail">' +
+      '<label>' + esc(t("失败策略")) + '</label><select id="fv-onfail">' +
       ["abort", "continue", "notify"].map(function (x) {
         return '<option' + ((w.on_failure || "abort") === x ? " selected" : "") + '>' + x + '</option>';
       }).join("") + '</select>' +
-      '<label>定时触发 cron（留空不触发）</label>' +
+      '<label>' + esc(t("定时触发 cron（留空不触发）")) + '</label>' +
       '<input type="text" id="fv-cron" value="' + esc((w.on || {}).schedule || "") + '">' +
-      '<label>触发推送入口</label><select id="fv-entrance">' +
+      '<label>' + esc(t("触发推送入口")) + '</label><select id="fv-entrance">' +
       ["web", "cli", "wecom", "whatsapp"].map(function (x) {
         return '<option' + (((w.on || {}).entrance || "web") === x ? " selected" : "") + '>' + x + '</option>';
       }).join("") + '</select>' +
-      '<h3 style="margin-top:18px">全局参数</h3><div id="fv-params"></div>' +
-      '<button class="btn sm" id="fv-addparam">+ 参数</button>' +
-      '<div class="meta" style="margin-top:14px">提示：点击画布空白处取消选中；滚轮缩放；拖动空白处平移。</div>';
+      '<h3 style="margin-top:18px">' + esc(t("全局参数")) + '</h3><div id="fv-params"></div>' +
+      '<button class="btn sm" id="fv-addparam">+ ' + esc(t("参数")) + '</button>' +
+      '<div class="meta" style="margin-top:14px">' + esc(t("提示：点击画布空白处取消选中；滚轮缩放；拖动空白处平移。")) + '</div>';
 
     function bind(id, ev, fn) { var e = insp.querySelector(id); if (e) e.addEventListener(ev, fn); }
     bind("#fv-desc", "input", function () { w.description = this.value; });
@@ -762,9 +762,9 @@ function openFlowEditor(wf, onSaved) {
             return '<option' + (p.type === t ? " selected" : "") + '>' + t + '</option>';
           }).join("") + '</select>' +
           '<input type="text" data-pd="' + esc(k) + '" value="' + esc(p.default != null ? p.default : "") +
-          '" placeholder="默认值">' +
+          '" placeholder="' + esc(t("默认值")) + '">' +
           '<button class="btn sm danger" data-pdel="' + esc(k) + '">×</button></div>';
-      }).join("") || '<div class="empty" style="padding:4px 0">(无参数)</div>';
+      }).join("") || '<div class="empty" style="padding:4px 0">' + esc(t("(无参数)")) + '</div>';
       pbox.querySelectorAll("[data-pd]").forEach(function (e) {
         e.addEventListener("input", function () { w.params[this.dataset.pd].default = this.value; });
       });
@@ -817,10 +817,10 @@ function openFlowEditor(wf, onSaved) {
     try {
       if (isNew) {
         var r = await api("POST", "/api/workflows", body);
-        toast("已创建流程: " + r.id);
+        toast(t("已创建流程") + ": " + r.id);
       } else {
         await api("PUT", "/api/workflows/" + st.wf.id, body);
-        toast("已保存（版本 +1）");
+        toast(t("已保存（版本 +1）"));
       }
       removeListeners();
       d.remove();
@@ -832,7 +832,7 @@ function openFlowEditor(wf, onSaved) {
       var bar = document.createElement("div");
       bar.id = "fe-err";
       bar.className = "fe-err";
-      bar.textContent = "保存失败：" + e.message;
+      bar.textContent = t("保存失败：") + e.message;
       d.querySelector(".fe-toolbar").after(bar);
     }
   }

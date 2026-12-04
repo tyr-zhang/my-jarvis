@@ -28,6 +28,28 @@ def test_debug_enabled_reads_system_section(monkeypatch, tmp_path):
     assert not sysconfig.debug_enabled()
 
 
+def test_lang_and_prompts_switch(monkeypatch, tmp_path):
+    sysconfig = _patch_dir(monkeypatch, tmp_path)
+    assert sysconfig.lang() == "zh-CN"            # 无配置 → 默认简体
+    from my_jarvis.agent.core import prompts
+    assert "电脑上的私人 AI 助手" in prompts()["identity"]
+
+    def set_lang(v):
+        sysconfig._CACHE.update(mtime=None, data={})
+        (tmp_path / "jarvis.yaml").write_text(f"system:\n  lang: {v}\n",
+                                              encoding="utf-8")
+    set_lang("zh-TW")
+    sysconfig._CACHE.update(mtime=None, data={})
+    assert sysconfig.lang() == "zh-TW"
+    assert "電腦上的私人 AI 助手" in prompts()["identity"]
+    set_lang("en")
+    sysconfig._CACHE.update(mtime=None, data={})
+    assert "personal AI assistant" in prompts()["identity"]
+    set_lang("fr")                                 # 非法值回落简体
+    sysconfig._CACHE.update(mtime=None, data={})
+    assert sysconfig.lang() == "zh-CN"
+
+
 def test_guard_emits_debug_trace(monkeypatch, tmp_path):
     _patch_dir(monkeypatch, tmp_path)
     _write_cfg(tmp_path, True)

@@ -3,21 +3,21 @@
 
 var WS_STATE = {current: localStorage.getItem("jarvis-ws") || null, list: [], filter: "all"};
 
-register("workspaces",{title:"工作区",full:true,render:async function(el){
+register("workspaces",{title:t("工作区"),full:true,render:async function(el){
   el.innerHTML=
    '<div class="page-head">'+
-   '<h1>工作区</h1>'+
-   '<button class="btn primary" id="ws-new">新建会话</button>'+
-   '<button class="btn" id="ws-new-proj">新建项目</button>'+
+   '<h1>'+t("工作区")+'</h1>'+
+   '<button class="btn primary" id="ws-new">'+t("新建会话")+'</button>'+
+   '<button class="btn" id="ws-new-proj">'+t("新建项目")+'</button>'+
    '<div class="spacer"></div>'+
    '<div class="tabs" id="ws-tabs" style="border:none;margin:0">'+
-   '<button data-f="all" class="on">全部</button><button data-f="ephemeral">临时会话</button>'+
-   '<button data-f="project">项目</button></div></div>'+
+   '<button data-f="all" class="on">'+t("全部")+'</button><button data-f="ephemeral">'+t("临时会话")+'</button>'+
+   '<button data-f="project">'+t("项目")+'</button></div></div>'+
    '<div class="page-body fill"><div class="ws-layout">'+
    '<div class="ws-side"><div class="ws-list" id="ws-list"></div></div>'+
    '<div class="ws-main"><div class="ws-head" id="ws-head"></div>'+
    '<div id="chat-log"></div>'+
-   '<form class="chat-form" id="chat-form"><input id="chat-inp" placeholder="对 jarvis 说点什么…" autocomplete="off">'+
+   '<form class="chat-form" id="chat-form"><input id="chat-inp" placeholder="'+t("对 jarvis 说点什么…")+'" autocomplete="off">'+
    '<button class="btn primary">SEND</button></form></div></div></div>';
 
   el.querySelectorAll("#ws-tabs button").forEach(function(b){
@@ -39,9 +39,9 @@ register("workspaces",{title:"工作区",full:true,render:async function(el){
     if(o.session_id){WS_STATE.current=o.session_id;localStorage.setItem("jarvis-ws",o.session_id)}
     if(o.type==="confirm_request"){
       var c=o.confirm;
-      var d=add("confirm","[需要确认 "+c.risk_level+"] "+c.summary);
-      var opts=[["批准","approve"],["本次会话允许","approve_session"],
-                ["本次运行允许","approve_run"],["始终允许","approve_always"],["拒绝","reject"]];
+      var d=add("confirm","["+t("需要确认 ")+c.risk_level+"] "+c.summary);
+      var opts=[[t("批准"),"approve"],[t("本次会话允许"),"approve_session"],
+                [t("本次运行允许"),"approve_run"],[t("始终允许"),"approve_always"],[t("拒绝"),"reject"]];
       opts.forEach(function(pair){
         var b=document.createElement("button");
         b.textContent=pair[0];
@@ -49,7 +49,7 @@ register("workspaces",{title:"工作区",full:true,render:async function(el){
         b.onclick=function(){
           api("POST","/api/confirm",{action_id:c.action_id,decision:pair[1]})
             .catch(function(e){toast(e.message,true)});
-          d.textContent="[已"+(pair[1]==="reject"?"拒绝":"批准")+"] "+c.summary};
+          d.textContent="["+t("已")+(pair[1]==="reject"?t("拒绝"):t("批准"))+"] "+c.summary};
         d.appendChild(b);
       });
     } else if(o.type==="error"){add("confirm",o.text||"")}
@@ -59,12 +59,12 @@ register("workspaces",{title:"工作区",full:true,render:async function(el){
 
   el.querySelector("#chat-form").onsubmit=function(e){
     e.preventDefault();
-    var inp=el.querySelector("#chat-inp"),t=inp.value;if(!t)return;
-    if(!WS_STATE.current){toast("先选择或新建一个工作区",true);return}
-    add("user",t);inp.value="";
-    if(!sendWS({entrance:"web",text:t,workspace_id:WS_STATE.current})){
-      api("POST","/api/chat",{text:t,workspace_id:WS_STATE.current})
-        .then(function(d){add("jarvis",d.reply)}).catch(function(e){add("confirm","发送失败: "+e.message)});
+    var inp=el.querySelector("#chat-inp"),txt=inp.value;if(!txt)return;
+    if(!WS_STATE.current){toast(t("先选择或新建一个工作区"),true);return}
+    add("user",txt);inp.value="";
+    if(!sendWS({entrance:"web",text:txt,workspace_id:WS_STATE.current})){
+      api("POST","/api/chat",{text:txt,workspace_id:WS_STATE.current})
+        .then(function(d){add("jarvis",d.reply)}).catch(function(e){add("confirm",t("发送失败: ")+e.message)});
     }
   };
 
@@ -76,11 +76,11 @@ register("workspaces",{title:"工作区",full:true,render:async function(el){
       localStorage.setItem("jarvis-ws",WS_STATE.current)}
     el.querySelector("#ws-list").innerHTML=items.length?items.map(function(w){
       var badge=w.type==="project"?
-        "<span class='badge info'>项目</span>":"<span class='badge disabled'>临时</span>";
+        "<span class='badge info'>"+t("项目")+"</span>":"<span class='badge disabled'>"+t("临时")+"</span>";
       return "<div class='ws-item "+(w.id===WS_STATE.current?"on":"")+"' data-id='"+esc(w.id)+"'>"+
         "<div class='nm'>"+esc(w.name)+"</div>"+
-        "<div class='mt'>"+badge+" "+w.message_count+" 条 · "+fmtTime(w.last_active_at).slice(5,16)+"</div></div>";
-    }).join(""):"<div class=empty>(无工作区)</div>";
+        "<div class='mt'>"+badge+" "+w.message_count+t(" 条 · ")+fmtTime(w.last_active_at).slice(5,16)+"</div></div>";
+    }).join(""):"<div class=empty>"+t("(无工作区)")+"</div>";
     el.querySelectorAll(".ws-item").forEach(function(it){
       it.onclick=function(){WS_STATE.current=it.dataset.id;
         localStorage.setItem("jarvis-ws",WS_STATE.current);loadList();renderHead()};
@@ -90,16 +90,16 @@ register("workspaces",{title:"工作区",full:true,render:async function(el){
   function renderHead(){
     var w=WS_STATE.list.find(function(x){return x.id===WS_STATE.current});
     var head=el.querySelector("#ws-head");
-    if(!w){head.innerHTML='<span class="meta" style="color:var(--dim)">未选择工作区</span>';return}
+    if(!w){head.innerHTML='<span class="meta" style="color:var(--dim)">'+t("未选择工作区")+'</span>';return}
     head.innerHTML="<h2>"+esc(w.name)+"</h2>"+
-      (w.type==="project"?"<span class='badge info'>项目</span>":"<span class='badge disabled'>临时会话</span>")+
+      (w.type==="project"?"<span class='badge info'>"+t("项目")+"</span>":"<span class='badge disabled'>"+t("临时会话")+"</span>")+
       (w.workdir?"<span class='meta'><code>"+esc(w.workdir)+"</code></span>":"")+
       "<div class='spacer'></div>"+
-      "<button class='btn sm' id='ws-edit'>设置</button>"+
-      "<button class='btn sm danger' id='ws-del'>删除</button>";
+      "<button class='btn sm' id='ws-edit'>"+t("设置")+"</button>"+
+      "<button class='btn sm danger' id='ws-del'>"+t("删除")+"</button>";
     head.querySelector("#ws-edit").onclick=function(){openEdit(w)};
     head.querySelector("#ws-del").onclick=async function(){
-      if(!confirm("删除工作区 "+w.name+"？（对话记忆一并清除）"))return;
+      if(!confirm(t("删除工作区 ")+w.name+t("？（对话记忆一并清除）")))return;
       try{await api("DELETE","/api/workspaces/"+w.id);
         WS_STATE.current=null;localStorage.removeItem("jarvis-ws");
         log.innerHTML="";loadList();renderHead()}catch(e){toast(e.message,true)}
@@ -112,24 +112,24 @@ register("workspaces",{title:"工作区",full:true,render:async function(el){
       msgs.forEach(function(m){add(m.role==="user"?"user":"jarvis",m.text)});
     }).catch(function(){readyHint(w)});
     function readyHint(w){
-      add("jarvis", "工作区「"+w.name+"」已就绪"+
+      add("jarvis", t("工作区「")+w.name+t("」已就绪")+
         (w.description?"\n"+w.description:"")+
-        (w.type==="project"&&w.workdir?"\n工作目录: "+w.workdir:"")+
-      "\n（对话上下文按工作区隔离）");
+        (w.type==="project"&&w.workdir?"\n"+t("工作目录: ")+w.workdir:"")+
+      "\n"+t("（对话上下文按工作区隔离）"));
     }
   }
 
   function openCreate(type){
     var w=document.createElement("div");w.className="drawer";
     w.innerHTML="<div class=drawer-body style='max-width:520px'>"+
-     "<div class=drawer-head><h2>"+(type==="project"?"新建项目":"新建临时会话")+"</h2>"+
-     "<button class='btn' id=cw-close>关闭</button><button class='btn primary' id=cw-save>创建</button></div>"+
-     "<label>名称</label><input type=text id=cw-name placeholder='"+(type==="project"?"项目名（如：网银改造）":"会话名")+"'>"+
-     "<label>说明（可选）</label><input type=text id=cw-desc>"+
+     "<div class=drawer-head><h2>"+(type==="project"?t("新建项目"):t("新建临时会话"))+"</h2>"+
+     "<button class='btn' id=cw-close>"+t("关闭")+"</button><button class='btn primary' id=cw-save>"+t("创建")+"</button></div>"+
+     "<label>"+t("名称")+"</label><input type=text id=cw-name placeholder='"+(type==="project"?t("项目名（如：网银改造）"):t("会话名"))+"'>"+
+     "<label>"+t("说明（可选）")+"</label><input type=text id=cw-desc>"+
      (type==="project"?
-      "<label>工作目录（文件类操作优先在此目录）</label><input type=text id=cw-dir placeholder='~/Documents/project-x'>"+
-      "<label>项目笔记（注入上下文）</label><textarea id=cw-notes rows=5 placeholder='背景、约定、常用命令…'></textarea>"+
-      "<label>固定技能（逗号分隔技能名）</label><input type=text id=cw-skills placeholder='organize-downloads'>":"")+
+      "<label>"+t("工作目录（文件类操作优先在此目录）")+"</label><input type=text id=cw-dir placeholder='~/Documents/project-x'>"+
+      "<label>"+t("项目笔记（注入上下文）")+"</label><textarea id=cw-notes rows=5 placeholder='"+t("背景、约定、常用命令…")+"'></textarea>"+
+      "<label>"+t("固定技能（逗号分隔技能名）")+"</label><input type=text id=cw-skills placeholder='organize-downloads'>":"")+
      "</div>";
     document.body.appendChild(w);
     w.querySelector("#cw-close").onclick=function(){w.remove()};
@@ -144,7 +144,7 @@ register("workspaces",{title:"工作区",full:true,render:async function(el){
       try{
         var d=await api("POST","/api/workspaces",body);
         WS_STATE.current=d.workspace.id;localStorage.setItem("jarvis-ws",WS_STATE.current);
-        w.remove();await loadList();renderHead();toast("已创建");
+        w.remove();await loadList();renderHead();toast(t("已创建"));
       }catch(e){toast(e.message,true)}
     };
   }
@@ -152,14 +152,14 @@ register("workspaces",{title:"工作区",full:true,render:async function(el){
   function openEdit(w){
     var d=document.createElement("div");d.className="drawer";
     d.innerHTML="<div class=drawer-body style='max-width:520px'>"+
-     "<div class=drawer-head><h2>工作区设置</h2>"+
-     "<button class='btn' id=ew-close>关闭</button><button class='btn primary' id=ew-save>保存</button></div>"+
-     "<label>名称</label><input type=text id=ew-name value=\""+esc(w.name)+"\">"+
-     "<label>说明</label><input type=text id=ew-desc value=\""+esc(w.description||"")+"\">"+
+     "<div class=drawer-head><h2>"+t("工作区设置")+"</h2>"+
+     "<button class='btn' id=ew-close>"+t("关闭")+"</button><button class='btn primary' id=ew-save>"+t("保存")+"</button></div>"+
+     "<label>"+t("名称")+"</label><input type=text id=ew-name value=\""+esc(w.name)+"\">"+
+     "<label>"+t("说明")+"</label><input type=text id=ew-desc value=\""+esc(w.description||"")+"\">"+
      (w.type==="project"?
-      "<label>工作目录</label><input type=text id=ew-dir value=\""+esc(w.workdir||"")+"\">"+
-      "<label>项目笔记</label><textarea id=ew-notes rows=6>"+esc(w.notes||"")+"</textarea>"+
-      "<label>固定技能（逗号分隔）</label><input type=text id=ew-skills value=\""+esc((w.pinned_skills||[]).join(","))+"\">":"")+
+      "<label>"+t("工作目录")+"</label><input type=text id=ew-dir value=\""+esc(w.workdir||"")+"\">"+
+      "<label>"+t("项目笔记")+"</label><textarea id=ew-notes rows=6>"+esc(w.notes||"")+"</textarea>"+
+      "<label>"+t("固定技能（逗号分隔）")+"</label><input type=text id=ew-skills value=\""+esc((w.pinned_skills||[]).join(","))+"\">":"")+
      "</div>";
     document.body.appendChild(d);
     d.querySelector("#ew-close").onclick=function(){d.remove()};
@@ -172,7 +172,7 @@ register("workspaces",{title:"工作区",full:true,render:async function(el){
         body.pinned_skills=d.querySelector("#ew-skills").value.split(",").map(function(x){return x.trim()}).filter(Boolean);
       }
       try{await api("PUT","/api/workspaces/"+w.id,body);d.remove();
-        await loadList();renderHead();toast("已保存")}catch(e){toast(e.message,true)}
+        await loadList();renderHead();toast(t("已保存"))}catch(e){toast(e.message,true)}
     };
   }
 

@@ -96,7 +96,15 @@ gateway process. The console shows only *has key* and *key source*.
 ```yaml
 system:
   debug: false   # chat shows a trace line per tool call (verdict + result)
+  lang: zh-CN    # UI + agent system-prompt language: zh-CN | zh-TW | en
 ```
+
+`lang` drives two things at once: the console UI (a `t()`-wrapped dictionary
+over ~650 strings; the Appearance tab also stores it in the browser) and the
+agent **system prompts** (identity + shell/browser/ui sub-agent prompts ship in
+all three languages). The main agent's instructions are rebuilt every run, so a
+language change applies to the next message; sub-agent prompts apply after the
+agent cache is cleared (happens automatically when `system` is saved).
 
 `debug: true` makes workspace chats verbose: every tool call emits its summary,
 permission verdict and result as a dim trace message — for troubleshooting.

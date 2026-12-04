@@ -17,7 +17,7 @@ async function api(method, path, body){
   var opts={method:method,headers:{"X-Jarvis-Token":TOKEN}};
   if(body!==undefined){opts.headers["Content-Type"]="application/json";opts.body=JSON.stringify(body)}
   var r=await fetch(API_PREFIX+path,opts);
-  if(r.status===401){showGate();throw new Error("token 无效")}
+  if(r.status===401){showGate();throw new Error(t("token 无效"))}
   var data=await r.json().catch(function(){return{}});
   if(!r.ok){
     var d=data.detail;
@@ -49,7 +49,7 @@ document.getElementById("logout-btn").onclick=function(){
   localStorage.removeItem("jarvis-token");
   TOKEN="";
   showGate();
-  toast("已退出登录");
+  toast(t("已退出登录"));
 };
 
 /* ── 路由 ── */
@@ -62,7 +62,7 @@ function route(){
   el.innerHTML="";
   el.classList.add("full");   // 统一全幅脚手架：顶栏/页头固定，内容区内部滚动
   Promise.resolve(r.render(el)).catch(function(e){
-    el.innerHTML='<div class="panel"><h3>视图渲染失败</h3><pre style="color:var(--bad)">'+
+    el.innerHTML='<div class="panel"><h3>'+t("视图渲染失败")+'</h3><pre style="color:var(--bad)">'+
       esc((e&&e.stack)||String(e))+'</pre></div>';
     console.error("view render failed:",e);
   });
@@ -75,28 +75,29 @@ async function pollStatus(){
   try{
     var s=await api("GET","/api/status");
     document.getElementById("pill").textContent=
-      "v"+s.version+" · 待确认 "+s.pending+" · 指令 "+(s.shortcuts_active||0)+
-      " · 流程 "+s.scripts_active+" · 连接器 "+(s.connectors_online||0)+" · 定时 "+s.schedules;
+      "v"+s.version+t(" · 待确认 ")+s.pending+t(" · 指令 ")+(s.shortcuts_active||0)+
+      t(" · 流程 ")+s.scripts_active+t(" · 连接器 ")+(s.connectors_online||0)+t(" · 定时 ")+s.schedules;
     document.getElementById("ver").textContent="v"+s.version;
-  }catch(e){document.getElementById("pill").textContent="离线"}
+  }catch(e){document.getElementById("pill").textContent=t("离线")}
 }
 
 function boot(){
   applyTheme(localStorage.getItem("jarvis-theme")||"night");
+  translateStatic();
   document.getElementById("gate-btn").onclick=async function(){
     var btn=document.getElementById("gate-btn");
-    btn.disabled=true;btn.textContent="验证中…";
+    btn.disabled=true;btn.textContent=t("验证中…");
     TOKEN=document.getElementById("gate-input").value.trim();
     try{
       await api("GET","/api/status");
       localStorage.setItem("jarvis-token",TOKEN);
       hideGate();route();pollStatus();
-      btn.disabled=false;btn.textContent="登 录";
+      btn.disabled=false;btn.textContent=t("登 录");
     }catch(e){
-      btn.disabled=false;btn.textContent="登 录";
+      btn.disabled=false;btn.textContent=t("登 录");
       document.getElementById("gate-input").classList.add("bad");
       setTimeout(function(){document.getElementById("gate-input").classList.remove("bad")},800);
-      toast("Token 无效",true);
+      toast(t("Token 无效"),true);
     }
   };
   document.getElementById("gate-input").onkeydown=function(e){
@@ -146,22 +147,22 @@ function confirmWatch(el, sessionId){
     if(!mine.length){
       var had=Object.keys(seen).length>0;
       el.innerHTML="<div class=meta style='margin-top:12px'>"+
-        (had?"已批准，正在执行…（脚本含延时与界面搜索，长流程请稍候）"
-            :"执行中…（如需确认会出现在这里）")+"</div>";
+        (had?t("已批准，正在执行…（脚本含延时与界面搜索，长流程请稍候）")
+            :t("执行中…（如需确认会出现在这里）"))+"</div>";
       return;
     }
     mine.forEach(function(a){seen[a.action_id]=1;});
     el.innerHTML=mine.length?mine.map(function(a){
-      return "<div class=warn-box>⏸ 等待确认："+esc(a.summary||a.tool_name)+
+      return "<div class=warn-box>"+t("⏸ 等待确认：")+esc(a.summary||a.tool_name)+
         "<div class=actions style='margin-top:6px'>"+
-        "<button class='btn sm primary' data-cok='"+esc(a.action_id)+"'>批准</button> "+
-        "<button class='btn sm' data-cses='"+esc(a.action_id)+"'>本次会话允许</button> "+
-        "<button class='btn sm' data-crun='"+esc(a.action_id)+"'>本次运行允许</button> "+
-        "<button class='btn sm' data-calw='"+esc(a.action_id)+"'>始终允许</button> "+
-        "<button class='btn sm danger' data-cno='"+esc(a.action_id)+"'>拒绝</button></div>"+
-        "<div class=meta style='margin:0'>工具 "+esc(a.tool_name)+" · 风险 "+esc(a.risk_level||"")+
-        " · 超时时间 "+esc(fmtTime(a.expires_at).slice(11,16))+"</div></div>";
-    }).join(""):"<div class=meta style='margin-top:12px'>执行中…（如需确认会出现在这里）</div>";
+        "<button class='btn sm primary' data-cok='"+esc(a.action_id)+"'>"+t("批准")+"</button> "+
+        "<button class='btn sm' data-cses='"+esc(a.action_id)+"'>"+t("本次会话允许")+"</button> "+
+        "<button class='btn sm' data-crun='"+esc(a.action_id)+"'>"+t("本次运行允许")+"</button> "+
+        "<button class='btn sm' data-calw='"+esc(a.action_id)+"'>"+t("始终允许")+"</button> "+
+        "<button class='btn sm danger' data-cno='"+esc(a.action_id)+"'>"+t("拒绝")+"</button></div>"+
+        "<div class=meta style='margin:0'>"+t("工具 ")+esc(a.tool_name)+t(" · 风险 ")+esc(a.risk_level||"")+
+        t(" · 超时时间 ")+esc(fmtTime(a.expires_at).slice(11,16))+"</div></div>";
+    }).join(""):"<div class=meta style='margin-top:12px'>"+t("执行中…（如需确认会出现在这里）")+"</div>";
     [["[data-cok]","cok","approve"],["[data-cses]","cses","approve_session"],
      ["[data-crun]","crun","approve_run"],
      ["[data-calw]","calw","approve_always"],["[data-cno]","cno","reject"]

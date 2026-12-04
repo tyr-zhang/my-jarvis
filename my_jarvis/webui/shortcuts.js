@@ -3,21 +3,21 @@
 
 var SC_META = {categories: [], script_kinds: [], tree: []};
 
-register("shortcuts", {title: "快捷指令", render: async function (el) {
+register("shortcuts", {title: t("快捷指令"), render: async function (el) {
   el.innerHTML =
-   '<div class="page-head"><h1>快捷指令</h1>' +
-   '<button class="btn primary" id="sc-new">新建</button>' +
-   '<button class="btn" id="sc-rec-browser">录制网页操作</button>' +
-   '<button class="btn" id="sc-rec-ui">录制桌面操作</button>' +
-   '<div class="sub">快捷指令 = 一个<b>脚本</b>（单步到位），按「一级/二级」分类归档。' +
-   '可在对话里一句话唤起（run_shortcut）、作为工作流节点编排、也可定时执行。' +
-   '多步带闸门的流程请用<b>工作流</b>。</div></div>' +
+   '<div class="page-head"><h1>' + t("快捷指令") + '</h1>' +
+   '<button class="btn primary" id="sc-new">' + t("新建") + '</button>' +
+   '<button class="btn" id="sc-rec-browser">' + t("录制网页操作") + '</button>' +
+   '<button class="btn" id="sc-rec-ui">' + t("录制桌面操作") + '</button>' +
+   '<div class="sub">' + t("快捷指令 = 一个<b>脚本</b>（单步到位），按「一级/二级」分类归档。") +
+   t("可在对话里一句话唤起（run_shortcut）、作为工作流节点编排、也可定时执行。") +
+   t("多步带闸门的流程请用<b>工作流</b>。") + '</div></div>' +
    '<div class=page-body>' +
    '<div class="sc-layout">' +
-   '<div class="sc-side" id="sc-tree">加载中…</div>' +
+   '<div class="sc-side" id="sc-tree">' + t("加载中…") + '</div>' +
    '<div><div class="tabs" id="sc-tabs">' +
-   '<button data-f="all" class="on">全部</button><button data-f="active">启用</button>' +
-   '<button data-f="disabled">禁用</button></div>' +
+   '<button data-f="all" class="on">' + t("全部") + '</button><button data-f="active">' + t("启用") + '</button>' +
+   '<button data-f="disabled">' + t("禁用") + '</button></div>' +
    '<div id="sc-list"></div></div></div>' + '</div>';
 
   var filter = "all", cat = null, sub = null;
@@ -37,7 +37,8 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
     SC_META = await api("GET", "/api/shortcut-categories").catch(function () {
       return {categories: [], script_kinds: [], tree: []};
     });
-    var h = '<div class="sc-cat' + (cat === null ? " on" : "") + '" data-cat="">全部' +
+    var tAll = t("全部"), tUngrouped = t("(未分组)");
+    var h = '<div class="sc-cat' + (cat === null ? " on" : "") + '" data-cat="">' + tAll +
       '<span class="sc-cnt">' + SC_META.tree.reduce(function (a, t) { return a + t.count; }, 0) + '</span></div>';
     SC_META.tree.forEach(function (t) {
       h += '<div class="sc-cat' + (cat === t.category && sub === null ? " on" : "") +
@@ -47,7 +48,7 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
         t.subcategories.forEach(function (s) {
           h += '<div class="sc-sub' + (sub === s.name ? " on" : "") + '" data-cat="' +
             esc(t.category) + '" data-sub="' + esc(s.name) + '">' +
-            esc(s.name || "(未分组)") + '<span class="sc-cnt">' + s.count + '</span></div>';
+            esc(s.name || tUngrouped) + '<span class="sc-cnt">' + s.count + '</span></div>';
         });
       }
     });
@@ -71,7 +72,7 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
       .catch(function () { return []; });
     var rows = filter === "all" ? items : items.filter(function (s) { return s.status === filter; });
     el.querySelector("#sc-list").innerHTML = rows.length ? rows.map(card).join("") :
-      '<div class=empty>(此分类下暂无快捷指令——点「新建」，或直接录制一次人工操作)</div>';
+      '<div class=empty>' + t("(此分类下暂无快捷指令——点「新建」，或直接录制一次人工操作)") + '</div>';
     bind();
   }
 
@@ -82,19 +83,19 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
      " <span class='badge " + esc(s.risk) + "'>" + esc(s.risk) + "</span>" +
      " <span class='badge info'>" + esc(s.script_kind) + "</span>" +
      (s.recorded_from !== "manual" ? " <span class='badge info'>" +
-        (s.recorded_from === "browser" ? "网页录制" : "桌面录制") + "</span>" : "") +
+        (s.recorded_from === "browser" ? t("网页录制") : t("桌面录制")) + "</span>" : "") +
      " <span class=meta>" + esc(s.id) + " · " + esc(s.category) +
      (s.subcategory ? " / " + esc(s.subcategory) : "") + " · " + esc(s.source) + "</span><br>" +
      esc(String(s.description || "").split("\n").slice(0, 2).join("\n")) +
-     (ps.length ? "<div class=meta>参数: " + esc(ps.join("、")) + "</div>" : "") +
-     (s.triggers && s.triggers.length ? "<div class=meta>触发: " + esc(s.triggers.join("、")) + "</div>" : "") +
+     (ps.length ? "<div class=meta>" + t("参数: ") + esc(ps.join("、")) + "</div>" : "") +
+     (s.triggers && s.triggers.length ? "<div class=meta>" + t("触发: ") + esc(s.triggers.join("、")) + "</div>" : "") +
      "<div class=actions>" +
-     "<button class='btn sm' data-act=edit>编辑</button>" +
-     "<button class='btn sm' data-act=run>运行</button>" +
-     (s.recorded_from !== "manual" ? "<button class='btn sm' data-act=rerecord>重录</button>" : "") +
-     (s.status !== "active" ? "<button class='btn sm primary' data-act=enable>启用</button>" :
-       "<button class='btn sm danger' data-act=disable>禁用</button>") +
-     (s.source === "user" ? "<button class='btn sm danger' data-act=del>删除</button>" : "") +
+     "<button class='btn sm' data-act=edit>" + t("编辑") + "</button>" +
+     "<button class='btn sm' data-act=run>" + t("运行") + "</button>" +
+     (s.recorded_from !== "manual" ? "<button class='btn sm' data-act=rerecord>" + t("重录") + "</button>" : "") +
+     (s.status !== "active" ? "<button class='btn sm primary' data-act=enable>" + t("启用") + "</button>" :
+       "<button class='btn sm danger' data-act=disable>" + t("禁用") + "</button>") +
+     (s.source === "user" ? "<button class='btn sm danger' data-act=del>" + t("删除") + "</button>" : "") +
      "</div></div>";
   }
 
@@ -109,11 +110,11 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
           else if (act === "enable" || act === "disable") {
             await api("POST", "/api/shortcuts/" + id + "/status",
                       {status: act === "enable" ? "active" : "disabled"});
-            toast("已" + (act === "enable" ? "启用" : "禁用")); loadMeta(); load();
+            toast(t("已") + (act === "enable" ? t("启用") : t("禁用"))); loadMeta(); load();
           } else if (act === "del") {
-            if (!confirm("删除快捷指令 " + id + "？脚本文件一并删除。")) return;
+            if (!confirm(t("删除快捷指令 ") + id + t("？脚本文件一并删除。"))) return;
             await api("DELETE", "/api/shortcuts/" + id);
-            toast("已删除"); loadMeta(); load();
+            toast(t("已删除")); loadMeta(); load();
           }
         } catch (e) { toast(e.message, true); }
       };
@@ -127,45 +128,45 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
               script_kind: "shell", risk: "write", timeout: 120, script_text: ""};
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body>" +
-     "<div class=drawer-head><h2>" + (isNew ? "新建快捷指令" : "编辑 " + esc(s.id)) + "</h2>" +
-     "<button class='btn' id=sce-close>关闭</button>" +
-     "<button class='btn primary' id=sce-save>保存</button></div>" +
+     "<div class=drawer-head><h2>" + (isNew ? t("新建快捷指令") : t("编辑 ") + esc(s.id)) + "</h2>" +
+     "<button class='btn' id=sce-close>" + t("关闭") + "</button>" +
+     "<button class='btn primary' id=sce-save>" + t("保存") + "</button></div>" +
      "<div class=form-row>" +
-     "<div><label>id" + (isNew ? "（小写字母/数字/连字符）" : "（不可改）") + "</label>" +
+     "<div><label>id" + (isNew ? t("（小写字母/数字/连字符）") : t("（不可改）")) + "</label>" +
      "<input type=text id=sce-id value='" + esc(s.id || "") + "'" + (isNew ? "" : " disabled") + "></div>" +
-     "<div><label>名字</label><input type=text id=sce-name value='" + esc(s.name || "") + "'></div>" +
+     "<div><label>" + t("名字") + "</label><input type=text id=sce-name value='" + esc(s.name || "") + "'></div>" +
      "</div>" +
-     "<label>操作说明（第一句一句话总结，agent 靠它命中；下面可写操作步骤）</label>" +
+     "<label>" + t("操作说明（第一句一句话总结，agent 靠它命中；下面可写操作步骤）") + "</label>" +
      "<textarea id=sce-desc rows=4>" + esc(s.description || "") + "</textarea>" +
      "<div class=form-row>" +
-     "<div><label>一级分类</label><select id=sce-cat>" +
+     "<div><label>" + t("一级分类") + "</label><select id=sce-cat>" +
        SC_META.categories.map(function (c) {
          return "<option" + (s.category === c ? " selected" : "") + ">" + esc(c) + "</option>";
        }).join("") + "</select></div>" +
-     "<div><label>二级分类（自由填写）</label>" +
-     "<input type=text id=sce-sub value='" + esc(s.subcategory || "") + "' placeholder='如 巡检 / 报表'></div>" +
+     "<div><label>" + t("二级分类（自由填写）") + "</label>" +
+     "<input type=text id=sce-sub value='" + esc(s.subcategory || "") + "' placeholder='" + t("如 巡检 / 报表") + "'></div>" +
      "</div>" +
      "<div class=form-row>" +
-     "<div><label>脚本类型</label><select id=sce-kind>" +
+     "<div><label>" + t("脚本类型") + "</label><select id=sce-kind>" +
        SC_META.script_kinds.map(function (k) {
          return "<option" + (s.script_kind === k ? " selected" : "") + ">" + esc(k) + "</option>";
        }).join("") + "</select></div>" +
-     "<div><label>风险级（决定是否需要确认）</label><select id=sce-risk>" +
+     "<div><label>" + t("风险级（决定是否需要确认）") + "</label><select id=sce-risk>" +
        ["readonly", "write", "destructive", "network"].map(function (r) {
          return "<option" + (s.risk === r ? " selected" : "") + ">" + esc(r) + "</option>";
        }).join("") + "</select></div>" +
-     "<div><label>超时（秒）</label><input type=number id=sce-to value='" + (s.timeout || 120) + "'></div>" +
+     "<div><label>" + t("超时（秒）") + "</label><input type=number id=sce-to value='" + (s.timeout || 120) + "'></div>" +
      "</div>" +
-     "<label>脚本内容（文本类可用 {{params.x}} 插值；python 类经 JARVIS_PARAMS 取参数）</label>" +
+     "<label>" + t("脚本内容（文本类可用 {{params.x}} 插值；python 类经 JARVIS_PARAMS 取参数）") + "</label>" +
      "<textarea id=sce-text rows=14>" + esc(s.script_text || "") + "</textarea>" +
-     "<label>参数定义 JSON，如 {\"path\": {\"type\":\"string\",\"default\":\"~\",\"required\":false}}</label>" +
+     "<label>" + t("参数定义 JSON，如 ") + "{\"path\": {\"type\":\"string\",\"default\":\"~\",\"required\":false}}</label>" +
      "<textarea id=sce-params rows=5>" + esc(JSON.stringify(s.params || {}, null, 2)) + "</textarea>" +
-     "<label>触发说法（逗号分隔，帮助 agent 命中）</label>" +
+     "<label>" + t("触发说法（逗号分隔，帮助 agent 命中）") + "</label>" +
      "<input type=text id=sce-trig value='" + esc((s.triggers || []).join("，")) + "'>" +
      (isNew ? "" :
        "<div class=actions style='margin-top:12px'>" +
-       "<button class='btn' id=sce-fix>🔧 AI 修复</button>" +
-       "<span class=meta id=sce-fix-out style='margin-left:10px'>自动跑一遍脚本，失败时给出修复建议</span></div>" +
+       "<button class='btn' id=sce-fix>" + t("🔧 AI 修复") + "</button>" +
+       "<span class=meta id=sce-fix-out style='margin-left:10px'>" + t("自动跑一遍脚本，失败时给出修复建议") + "</span></div>" +
        "<div id=sce-fix-panel></div>") +
      "</div>";
     document.body.appendChild(w);
@@ -174,7 +175,7 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
     if (fixBtn) {
       fixBtn.onclick = async function () {
         var fo = w.querySelector("#sce-fix-out");
-        fo.textContent = "AI 分析中（先自动执行一遍）…";
+        fo.textContent = t("AI 分析中（先自动执行一遍）…");
         try {
           var fr = await api("POST", "/api/shortcuts/" + s.id + "/fix");
           fo.textContent = "";
@@ -182,19 +183,19 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
           if (fr.message) { toast(fr.message); return; }
           w.querySelector("#sce-fix-panel").innerHTML =
             "<div class=panel style='margin-top:14px'>" +
-            "<h3>🔧 AI 修复建议</h3>" +
+            "<h3>" + t("🔧 AI 修复建议") + "</h3>" +
             "<div class=meta style='margin:8px 0'>" + esc(fr.explanation) + "</div>" +
             "<div class=form-row>" +
-            "<div><label>原始脚本</label>" +
+            "<div><label>" + t("原始脚本") + "</label>" +
             "<textarea rows=10 readonly style='opacity:.6'>" + esc(fr.original) + "</textarea></div>" +
-            "<div><label>修复后</label>" +
+            "<div><label>" + t("修复后") + "</label>" +
             "<textarea id=sce-fixed rows=10>" + esc(fr.fixed) + "</textarea></div></div>" +
             "<div class=actions style='margin-top:10px'>" +
-            "<button class='btn primary' id=sce-apply>应用修复</button></div></div>";
+            "<button class='btn primary' id=sce-apply>" + t("应用修复") + "</button></div></div>";
           w.querySelector("#sce-apply").onclick = function () {
             w.querySelector("#sce-text").value = w.querySelector("#sce-fixed").value;
             w.querySelector("#sce-fix-panel").innerHTML = "";
-            toast("已应用——确认无误后点「保存」");
+            toast(t("已应用——确认无误后点「保存」"));
           };
         } catch (e) { fo.textContent = ""; toast(e.message, true); }
       };
@@ -202,7 +203,7 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
     w.querySelector("#sce-save").onclick = async function () {
       var params;
       try { params = JSON.parse(w.querySelector("#sce-params").value.trim() || "{}"); }
-      catch (e) { toast("参数 JSON 不合法", true); return; }
+      catch (e) { toast(t("参数 JSON 不合法"), true); return; }
       var body = {
         id: w.querySelector("#sce-id").value.trim(),
         name: w.querySelector("#sce-name").value.trim(),
@@ -221,7 +222,7 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
       try {
         if (isNew) await api("POST", "/api/shortcuts", body);
         else await api("PUT", "/api/shortcuts/" + s.id, body);
-        toast("已保存"); w.remove(); loadMeta(); load();
+        toast(t("已保存")); w.remove(); loadMeta(); load();
       } catch (e) { toast(e.message, true); }
     };
   }
@@ -231,17 +232,17 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
     var names = Object.keys(s.params || {});
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body style='max-width:680px'>" +
-     "<div class=drawer-head><h2>运行 " + esc(s.name) + "</h2>" +
-     "<button class='btn' id=scr-close>关闭</button>" +
-     "<button class='btn primary' id=scr-run>执行</button></div>" +
-     "<div class=meta>风险级 " + esc(s.risk) + "——按权限引擎判定，可能弹确认。</div>" +
+     "<div class=drawer-head><h2>" + t("运行 ") + esc(s.name) + "</h2>" +
+     "<button class='btn' id=scr-close>" + t("关闭") + "</button>" +
+     "<button class='btn primary' id=scr-run>" + t("执行") + "</button></div>" +
+     "<div class=meta>" + t("风险级 ") + esc(s.risk) + t("——按权限引擎判定，可能弹确认。") + "</div>" +
      (names.length ? names.map(function (n) {
        var p = s.params[n] || {};
        return "<label>" + esc(n) + (p.required ? " *" : "") +
          (p.description ? "（" + esc(p.description) + "）" : "") + "</label>" +
          "<input type=text data-p='" + esc(n) + "' value='" +
          esc(p.default === undefined ? "" : String(p.default)) + "'>";
-     }).join("") : "<div class=meta style='margin-top:10px'>（无参数）</div>") +
+     }).join("") : "<div class=meta style='margin-top:10px'>" + t("（无参数）") + "</div>") +
      "<div id=scr-out></div></div>";
     document.body.appendChild(w);
     w.querySelector("#scr-close").onclick = function () { w.remove(); };
@@ -260,9 +261,9 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
                           {params: collect(), dry: false});
         watch.stop();
         out.innerHTML = "<div class='badge " + (r.ok ? "active" : "destructive") + "'>" +
-          (r.ok ? "成功" : "失败") + "</div> <span class=meta>exit " +
+          (r.ok ? t("成功") : t("失败")) + "</div> <span class=meta>exit " +
           esc(String(r.exit_code)) + " · " + (r.duration_ms || 0) + "ms</span>" +
-          "<div class=out>" + esc(r.output || "(无输出)") + "</div>";
+          "<div class=out>" + esc(r.output || t("(无输出)")) + "</div>";
       } catch (e) { watch.stop(); out.innerHTML = "<div class=warn-box>" + esc(e.message) + "</div>"; }
     };
   }
@@ -277,20 +278,20 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
       existing = await api("GET", "/api/shortcuts/" + overwriteId).catch(function () { return null; });
     }
     w.innerHTML = "<div class=drawer-body style='max-width:760px'>" +
-     "<div class=drawer-head><h2>" + (isBrowser ? "录制网页操作" : "录制桌面操作") + "</h2>" +
-     "<button class='btn' id=rc-close>关闭</button></div>" +
+     "<div class=drawer-head><h2>" + (isBrowser ? t("录制网页操作") : t("录制桌面操作")) + "</h2>" +
+     "<button class='btn' id=rc-close>" + t("关闭") + "</button></div>" +
      (isBrowser ?
-       (overwriteId ? "<div class=warn-box>重录模式：录制完成后将<b>覆盖</b>现有快捷指令。</div>" : "") +
-       "<div class=meta>会打开一个真实浏览器窗口：照常登录、点击、查询，<b>关掉窗口即结束录制</b>。" +
-       "录制中手输的密码会被自动替换为参数占位符，不会明文落盘。</div>" +
-       "<label>起始网址（可选）</label><input type=text id=rc-url placeholder='https://example.com/login'>" :
-       "<div class=meta>开始后，你在桌面上的点击与键入会被记录（优先记成可定位的界面元素，" +
-       "取不到才退回坐标）。完成后点「停止录制」。macOS 需 <b>辅助功能</b> 与 <b>输入监控</b> " +
-       "两项系统授权；Windows 无需授权。</div>") +
+       (overwriteId ? "<div class=warn-box>" + t("重录模式：录制完成后将<b>覆盖</b>现有快捷指令。") + "</div>" : "") +
+       "<div class=meta>" + t("会打开一个真实浏览器窗口：照常登录、点击、查询，<b>关掉窗口即结束录制</b>。") +
+       t("录制中手输的密码会被自动替换为参数占位符，不会明文落盘。") + "</div>" +
+       "<label>" + t("起始网址（可选）") + "</label><input type=text id=rc-url placeholder='https://example.com/login'>" :
+       "<div class=meta>" + t("开始后，你在桌面上的点击与键入会被记录（优先记成可定位的界面元素，") +
+       t("取不到才退回坐标）。完成后点「停止录制」。macOS 需 <b>辅助功能</b> 与 <b>输入监控</b> ") +
+       t("两项系统授权；Windows 无需授权。") + "</div>") +
      "<div id=rc-sessions></div>" +
      "<div class=actions style='margin-top:14px'>" +
-     "<button class='btn primary' id=rc-start>开始录制</button>" +
-     "<button class='btn danger hidden' id=rc-stop>停止录制</button></div>" +
+     "<button class='btn primary' id=rc-start>" + t("开始录制") + "</button>" +
+     "<button class='btn danger hidden' id=rc-stop>" + t("停止录制") + "</button></div>" +
      "<div id=rc-state></div></div>";
     document.body.appendChild(w);
     var rid = null, timer = null;
@@ -309,24 +310,24 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
       try { list = await api("GET", "/api/shortcuts/record"); }
       catch (e) { box.innerHTML = ""; return; }
       if (!list.length) { box.innerHTML = ""; return; }
-      box.innerHTML = "<label>已有录制会话（刷新或重启后可从这里接续）</label>" +
+      box.innerHTML = "<label>" + t("已有录制会话（刷新或重启后可从这里接续）") + "</label>" +
         list.map(function (r) {
           var cls = r.state === "running" ? "info" :
             (r.state === "finished" ? "active" : "destructive");
-          var st = r.state === "running" ? "录制中" :
-            (r.state === "finished" ? "已完成" : "失败");
+          var st = r.state === "running" ? t("录制中") :
+            (r.state === "finished" ? t("已完成") : t("失败"));
           return "<div class=item style='padding:8px 12px'>" +
-            "<b>" + (r.mode === "browser" ? "网页录制" : "桌面录制") + "</b>" +
+            "<b>" + (r.mode === "browser" ? t("网页录制") : t("桌面录制")) + "</b>" +
             " <span class='badge " + cls + "'>" + st + "</span>" +
-            " <span class=meta>已 " + r.elapsed_s + "s" +
+            " <span class=meta>" + t("已 ") + r.elapsed_s + "s" +
             (r.url ? " · " + esc(r.url) : "") + "</span>" +
             "<div class=actions>" +
             (r.state === "running" ?
-              "<button class='btn sm' data-attach='" + r.rid + "'>接续</button>" +
-              "<button class='btn sm danger' data-stop2='" + r.rid + "'>停止</button>" : "") +
+              "<button class='btn sm' data-attach='" + r.rid + "'>" + t("接续") + "</button>" +
+              "<button class='btn sm danger' data-stop2='" + r.rid + "'>" + t("停止") + "</button>" : "") +
             (r.state === "finished" ?
-              "<button class='btn sm' data-view='" + r.rid + "'>查看草稿</button>" : "") +
-            "<button class='btn sm danger' data-drop2='" + r.rid + "'>丢弃</button>" +
+              "<button class='btn sm' data-view='" + r.rid + "'>" + t("查看草稿") + "</button>" : "") +
+            "<button class='btn sm danger' data-drop2='" + r.rid + "'>" + t("丢弃") + "</button>" +
             "</div></div>";
         }).join("");
       box.querySelectorAll("[data-attach]").forEach(function (b) {
@@ -348,10 +349,10 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
       });
       box.querySelectorAll("[data-drop2]").forEach(function (b) {
         b.onclick = async function () {
-          if (!confirm("丢弃该录制（进程与草稿一并清除）？")) return;
+          if (!confirm(t("丢弃该录制（进程与草稿一并清除）？"))) return;
           try {
             await api("DELETE", "/api/shortcuts/record/" + b.dataset.drop2);
-            toast("已丢弃"); loadSessions();
+            toast(t("已丢弃")); loadSessions();
           } catch (e) { toast(e.message, true); }
         };
       });
@@ -372,8 +373,8 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
       w.querySelector("#rc-start").classList.add("hidden");
       w.querySelector("#rc-stop").classList.remove("hidden");
       w.querySelector("#rc-state").innerHTML =
-        "<div class=meta style='margin-top:12px'>录制中…" +
-        (isBrowser ? "（关掉浏览器窗口即结束）" : "（完成后点「停止录制」）") + "</div>";
+        "<div class=meta style='margin-top:12px'>" + t("录制中…") +
+        (isBrowser ? t("（关掉浏览器窗口即结束）") : t("（完成后点「停止录制」）")) + "</div>";
       cleanup();
       timer = setInterval(tick, 1500);
     }
@@ -390,8 +391,8 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
         if (r.state !== "running") { cleanup(); showDraft(r); loadSessions(); }
         else {
           w.querySelector("#rc-state").innerHTML =
-            "<div class=meta style='margin-top:12px'>录制中… 已 " + r.elapsed_s + "s" +
-            (isBrowser ? "（关掉浏览器窗口即结束）" : "（完成后点「停止录制」）") + "</div>";
+            "<div class=meta style='margin-top:12px'>" + t("录制中… 已 ") + r.elapsed_s + "s" +
+            (isBrowser ? t("（关掉浏览器窗口即结束）") : t("（完成后点「停止录制」）")) + "</div>";
         }
       } catch (e) { cleanup(); }
     }
@@ -401,45 +402,45 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
       w.querySelector("#rc-stop").classList.add("hidden");
       if (r.state === "failed") {
         w.querySelector("#rc-state").innerHTML =
-          "<div class=warn-box>录制未产出脚本：<br>" +
-          esc((r.warnings || []).join("\n") || "未知原因") + "</div>";
+          "<div class=warn-box>" + t("录制未产出脚本：") + "<br>" +
+          esc((r.warnings || []).join("\n") || t("未知原因")) + "</div>";
         return;
       }
       w.querySelector("#rc-state").innerHTML =
         ((r.warnings || []).length ? "<div class=warn-box>" + esc(r.warnings.join("\n")) + "</div>" : "") +
         "<div class=actions style='margin-top:10px'>" +
-        "<button class='btn' id=rc-refine>✨ 智能整理（AI）</button>" +
+        "<button class='btn' id=rc-refine>" + t("✨ 智能整理（AI）") + "</button>" +
         "<span class=meta id=rc-refine-out style='margin-left:10px'></span></div>" +
         "<div class=form-row style='margin-top:10px'>" +
-        "<div><label>id" + (existing ? "（重录·不可改）" : "") + "</label>" +
+        "<div><label>id" + (existing ? t("（重录·不可改）") : "") + "</label>" +
         "<input type=text id=rc-id value='" + esc((existing && existing.id) || "") + "'" +
         (existing ? " readonly" : "") + "></div>" +
-        "<div><label>名字</label><input type=text id=rc-name value='" +
+        "<div><label>" + t("名字") + "</label><input type=text id=rc-name value='" +
         esc((existing && existing.name) || "") + "'></div></div>" +
-        "<label>操作说明（第一句一句话总结，下面可写操作步骤）</label>" +
+        "<label>" + t("操作说明（第一句一句话总结，下面可写操作步骤）") + "</label>" +
         "<textarea id=rc-desc rows=4>" + esc((existing && existing.description) || "") + "</textarea>" +
         "<div class=form-row>" +
-        "<div><label>一级分类</label><select id=rc-cat>" +
+        "<div><label>" + t("一级分类") + "</label><select id=rc-cat>" +
           SC_META.categories.map(function (c) {
             var def = existing ? existing.category : (isBrowser ? "网页" : "办公");
             return "<option" + (c === def ? " selected" : "") + ">" + esc(c) + "</option>";
           }).join("") + "</select></div>" +
-        "<div><label>二级分类</label><input type=text id=rc-sub value='" +
+        "<div><label>" + t("二级分类") + "</label><input type=text id=rc-sub value='" +
         esc((existing && existing.subcategory) || "") + "'></div>" +
-        "<div><label>风险级</label><select id=rc-risk>" +
+        "<div><label>" + t("风险级") + "</label><select id=rc-risk>" +
           ["readonly", "write", "destructive", "network"].map(function (x) {
             return "<option" + (x === "write" ? " selected" : "") + ">" + x + "</option>";
           }).join("") + "</select></div></div>" +
-        "<label>脚本草稿（" + esc(r.script_kind) + "，可直接改）</label>" +
+        "<label>" + t("脚本草稿（") + esc(r.script_kind) + t("，可直接改）") + "</label>" +
         "<textarea id=rc-text rows=16>" + esc(r.script_text) + "</textarea>" +
         // 参数区始终显示：桌面录制不会自动抽参，但可手工把脚本里的
         // 文本/路径抽成参数（jxa 用 {{params.x}} 插值；python 读 JARVIS_PARAMS）
-        "<label>参数（可空。jxa 脚本里写 {{params.名}}；python 脚本自行解析 JARVIS_PARAMS）</label>" +
+        "<label>" + t("参数（可空。jxa 脚本里写 {{params.名}}；python 脚本自行解析 JARVIS_PARAMS）") + "</label>" +
         "<textarea id=rc-params rows=4 placeholder='{}'>" +
         esc(JSON.stringify(r.params || {}, null, 2)) + "</textarea>" +
         "<div class=actions style='margin-top:12px'>" +
-        "<button class='btn primary' id=rc-save>保存为快捷指令</button>" +
-        "<button class='btn danger' id=rc-drop>丢弃</button></div>";
+        "<button class='btn primary' id=rc-save>" + t("保存为快捷指令") + "</button>" +
+        "<button class='btn danger' id=rc-drop>" + t("丢弃") + "</button></div>";
       w.querySelector("#rc-drop").onclick = async function () {
         try { await api("DELETE", "/api/shortcuts/record/" + rid); } catch (e) {}
         rid = null; w.remove();
@@ -448,7 +449,7 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
       if (refineBtn) {
         refineBtn.onclick = async function () {
           var out2 = w.querySelector("#rc-refine-out");
-          out2.textContent = "AI 整理中…";
+          out2.textContent = t("AI 整理中…");
           try {
             var r = await api("POST", "/api/shortcuts/record/" + rid + "/refine");
             if (r.ok === false) { out2.textContent = ""; toast(r.error, true); return; }
@@ -469,7 +470,7 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
               if (pe) pe.value = JSON.stringify(d.params, null, 2);
             }
             out2.textContent = "";
-            toast("已智能整理，可编辑后保存");
+            toast(t("已智能整理，可编辑后保存"));
           } catch (e) { out2.textContent = ""; toast(e.message, true); }
         };
       }
@@ -477,7 +478,7 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
         var params = {};
         var pe = w.querySelector("#rc-params");
         if (pe) { try { params = JSON.parse(pe.value.trim() || "{}"); }
-                  catch (e) { toast("参数 JSON 不合法", true); return; } }
+                  catch (e) { toast(t("参数 JSON 不合法"), true); return; } }
         try {
           var body = {
             id: overwriteId || w.querySelector("#rc-id").value.trim(),
@@ -491,7 +492,7 @@ register("shortcuts", {title: "快捷指令", render: async function (el) {
             params: params
           };
           await api("POST", "/api/shortcuts/record/" + rid + "/save", body);
-          toast(overwriteId ? "已覆盖写入" : "已保存为快捷指令");
+          toast(overwriteId ? t("已覆盖写入") : t("已保存为快捷指令"));
           rid = null; w.remove(); loadMeta(); load();
         } catch (e) { toast(e.message, true); }
       };

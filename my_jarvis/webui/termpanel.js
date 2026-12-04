@@ -34,10 +34,10 @@ function mountTermPanel(box, opts) {
         return "<option value='" + esc(a.name) + "'>" + esc(a.name) + "</option>";
       }).join("") +
     '</select>' +
-    '<button class="btn sm primary" id=dzta-open>启动代理（交互）</button>' +
+    '<button class="btn sm primary" id=dzta-open>' + t("启动代理（交互）") + '</button>' +
     '<button class="btn sm" id=dzta-shell>Shell</button>' +
-    '<button class="btn sm" id=dzta-full>⤢ 全屏</button>' +
-    '<button class="btn sm danger" id=dzta-kill>结束会话</button>' +
+    '<button class="btn sm" id=dzta-full>' + t("⤢ 全屏") + '</button>' +
+    '<button class="btn sm danger" id=dzta-kill>' + t("结束会话") + '</button>' +
     '<span id=dzta-info class=meta></span></div>' +
     '<div id=dzta-tabs class=dz-term-tabs></div>' +
     '<div id=dzta-term class=dz-term-box></div>';
@@ -61,7 +61,7 @@ function mountTermPanel(box, opts) {
     var bar = box.querySelector(".dz-term-bar");
     var exitBtn = document.createElement("button");
     exitBtn.className = "btn sm dz-full-exit";
-    exitBtn.textContent = "⤡ 退出全屏";
+    exitBtn.textContent = t("⤡ 退出全屏");
     exitBtn.style.cssText = "position:fixed;top:12px;right:16px;z-index:210;" +
       "background:rgba(0,0,0,0.8);border:1px solid rgba(255,255,255,0.3)";
     exitBtn.onclick = function () { toggleFull(false); };
@@ -102,8 +102,8 @@ function mountTermPanel(box, opts) {
 
   box.querySelector("#dzta-kill").onclick = async function () {
     if (!current) return;
-    if (!confirm("结束该会话？（进程组终止）")) return;
-    try { await api("POST", "/api/term/sessions/" + current + "/kill"); toast("已结束"); refresh(); }
+    if (!confirm(t("结束该会话？（进程组终止）"))) return;
+    try { await api("POST", "/api/term/sessions/" + current + "/kill"); toast(t("已结束")); refresh(); }
     catch (e) { toast(e.message, true); }
   };
 
@@ -170,14 +170,14 @@ function mountTermPanel(box, opts) {
         for (var j = 0; j < bin.length; j++) bytes[j] = bin.charCodeAt(j);
         term.write(new TextDecoder().decode(bytes));
       } else if (m.t === "e") {
-        term.write("\r\n\x1b[90m—— 会话已结束" +
+        term.write("\r\n\x1b[90m" + t("—— 会话已结束") +
                    (m.code != null ? " · exit " + m.code : "") + " ——\x1b[0m\r\n");
         _wsCloseQuiet(ws);
       }
     };
     ws.onclose = function () {
       if (opened) return;
-      term.write("\r\n\x1b[31m（连接断开——会话可能在后台运行，稍候刷新会话列表）\x1b[0m\r\n");
+      term.write("\r\n\x1b[31m" + t("（连接断开——会话可能在后台运行，稍候刷新会话列表）") + "\x1b[0m\r\n");
     };
     term.onData(function (d) {
       if (ws.readyState === 1) {
@@ -208,7 +208,7 @@ function mountTermPanel(box, opts) {
       return '<button class="btn sm' + (s.sid === current ? " primary" : "") +
         '" data-sid="' + esc(s.sid) + '">' + esc(label) +
         " <span class=meta>" + (s.clients ? "●" : "○") + "</span></button>";
-    }).join("") : '<span class="meta">（本区无会话）</span>';
+    }).join("") : '<span class="meta">' + t("（本区无会话）") + '</span>';
     tabs.querySelectorAll("[data-sid]").forEach(function (b) {
       b.onclick = function () { connect(b.dataset.sid); };
     });

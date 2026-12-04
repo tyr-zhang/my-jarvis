@@ -4,17 +4,17 @@
 
 var _dz_agents = [];       // 已安装代理档案（面板/表单共用）
 
-register("devzones", {title: "开发区", render: async function (el) {
+register("devzones", {title: t("开发区"), render: async function (el) {
   el.innerHTML =
-   '<div class="page-head"><h1>开发区</h1>' +
-   '<button class="btn primary" id="dz-new">新建开发区</button>' +
-   '<button class="btn" id="dz-agents-btn">代理档案</button>' +
-   '<div class="sub">一个开发区 = 一个代码目录 + 编码代理的终端与任务。' +
-   '<b>终端</b>=交互式会话（TUI，和本机终端一致）；<b>任务</b>=一次性派发（-p 单发，' +
-   '后台执行、完成推送）。启动都过权限引擎（写级默认确认）。</div></div>' +
+   '<div class="page-head"><h1>' + t("开发区") + '</h1>' +
+   '<button class="btn primary" id="dz-new">' + t("新建开发区") + '</button>' +
+   '<button class="btn" id="dz-agents-btn">' + t("代理档案") + '</button>' +
+   '<div class="sub">' + t("一个开发区 = 一个代码目录 + 编码代理的终端与任务。") +
+   t("<b>终端</b>=交互式会话（TUI，和本机终端一致）；<b>任务</b>=一次性派发（-p 单发，") +
+   t("后台执行、完成推送）。启动都过权限引擎（写级默认确认）。") + '</div></div>' +
    '<div class="page-body fill"><div class="dz-layout">' +
    '<div class="dz-side" id="dz-side"></div>' +
-   '<div class="dz-main" id="dz-main">选择或新建一个开发区</div></div></div>';
+   '<div class="dz-main" id="dz-main">' + t("选择或新建一个开发区") + '</div></div></div>';
 
   var selected = null;          // 当前选中区 id
   var zones = await api("GET", "/api/devzones").catch(function () { return []; });
@@ -31,9 +31,9 @@ register("devzones", {title: "开发区", render: async function (el) {
       return "<div class=dz-item" + (z.id === selected ? " on" : "") +
         " data-id='" + esc(z.id) + "'>" +
         "<div class=nm>" + esc(z.name) +
-        (z.running ? " <span class='badge info'>" + z.running + " 运行中</span>" : "") +
+        (z.running ? " <span class='badge info'>" + z.running + " " + t("运行中") + "</span>" : "") +
         "</div><div class=mt>" + esc(z.workdir) + "</div></div>";
-    }).join("") || "<div class=empty style='padding:14px'>(无开发区)</div>";
+    }).join("") || "<div class=empty style='padding:14px'>" + t("(无开发区)") + "</div>";
     side.querySelectorAll("[data-id]").forEach(function (n) {
       n.onclick = function () { selected = n.dataset.id; renderSide(); renderMain(); };
     });
@@ -43,22 +43,22 @@ register("devzones", {title: "开发区", render: async function (el) {
   function renderMain() {
     var main = el.querySelector("#dz-main");
     var z = zones.find(function (x) { return x.id === selected; });
-    if (!z) { main.innerHTML = "<div class=empty>选择或新建一个开发区</div>"; return; }
+    if (!z) { main.innerHTML = "<div class=empty>" + t("选择或新建一个开发区") + "</div>"; return; }
     main.innerHTML =
      '<div class="dz-head"><h2>' + esc(z.name) + '</h2>' +
      '<span class=meta>' + esc(z.workdir) + '</span>' +
      '<span class=spacer></span>' +
-     '<button class="btn sm" id=dz-edit>编辑</button>' +
-     '<button class="btn sm danger" id=dz-del>删除</button></div>' +
+     '<button class="btn sm" id=dz-edit>' + t("编辑") + '</button>' +
+     '<button class="btn sm danger" id=dz-del>' + t("删除") + '</button></div>' +
      '<div class="tabs" id="dz-tabs">' +
-     '<button data-t="term" class="on">终端</button>' +
-     '<button data-t="tasks">任务</button></div>' +
+     '<button data-t="term" class="on">' + t("终端") + '</button>' +
+     '<button data-t="tasks">' + t("任务") + '</button></div>' +
      '<div id="dz-body"></div>';
     main.querySelector("#dz-edit").onclick = async function () {
       openZoneEditor(await api("GET", "/api/devzones/" + z.id));
     };
     main.querySelector("#dz-del").onclick = async function () {
-      if (!confirm("删除开发区 " + z.name + "？（运行日志一并删除）")) return;
+      if (!confirm(t("删除开发区 ") + z.name + t("？（运行日志一并删除）"))) return;
       try {
         await api("DELETE", "/api/devzones/" + z.id);
         selected = null; await reload(); renderSide(); renderMain();
@@ -97,19 +97,19 @@ register("devzones", {title: "开发区", render: async function (el) {
        _dz_agents.map(function (a) {
          return "<option value='" + esc(a.name) + "'>" + esc(a.name) + "</option>";
        }).join("") + '</select>' +
-     '<input type=number id=dzrk-to class=dz-input style="width:90px" placeholder="超时分" value=0>' +
-     '<button class="btn sm primary" id=dzrk-run>启动任务</button></div>' +
+     '<input type=number id=dzrk-to class=dz-input style="width:90px" placeholder="' + t("超时分") + '" value=0>' +
+     '<button class="btn sm primary" id=dzrk-run>' + t("启动任务") + '</button></div>' +
      '<div><textarea id=dzrk-prompt rows=3 class=dz-wide ' +
-     "placeholder=\"给代理的任务（目标、验收、约束）\"></textarea></div>" +
+     'placeholder="' + t("给代理的任务（目标、验收、约束）") + '"></textarea></div>' +
      '<div id=dzrk-out></div>' +
-     '<div id=dzrk-list>加载中…</div>';
+     '<div id=dzrk-list>' + t("加载中…") + '</div>';
     var timer = null;
     async function loadRuns() {
       var runs = await api("GET", "/api/devzones/" + z.id + "/runs?limit=50")
         .catch(function () { return []; });
       var live = runs.some(function (r) { return r.status === "running"; });
       body.querySelector("#dzrk-list").innerHTML = runs.length ?
-       "<table><tr><th>运行</th><th>代理</th><th>任务</th><th>状态</th><th>exit</th><th>开始</th><th>耗时</th><th></th></tr>" +
+       "<table><tr><th>" + t("运行") + "</th><th>" + t("代理") + "</th><th>" + t("任务") + "</th><th>" + t("状态") + "</th><th>exit</th><th>" + t("开始") + "</th><th>" + t("耗时") + "</th><th></th></tr>" +
        runs.map(function (r) {
          var cls = r.status === "done" ? "active" :
            (r.status === "running" ? "info" : "destructive");
@@ -123,11 +123,11 @@ register("devzones", {title: "开发区", render: async function (el) {
           "<td class=mono>" + dur + "</td>" +
           "<td style='white-space:nowrap'>" +
           (r.status === "running"
-            ? "<button class='btn sm' data-view='" + esc(r.run_id) + "'>输出</button> " +
-              "<button class='btn sm danger' data-stop='" + esc(r.run_id) + "'>停止</button>"
-            : "<button class='btn sm' data-view='" + esc(r.run_id) + "'>输出</button>") +
+            ? "<button class='btn sm' data-view='" + esc(r.run_id) + "'>" + t("输出") + "</button> " +
+              "<button class='btn sm danger' data-stop='" + esc(r.run_id) + "'>" + t("停止") + "</button>"
+            : "<button class='btn sm' data-view='" + esc(r.run_id) + "'>" + t("输出") + "</button>") +
           "</td></tr>";
-       }).join("") + "</table>" : "<div class=empty>(无运行记录)</div>";
+       }).join("") + "</table>" : "<div class=empty>" + t("(无运行记录)") + "</div>";
       body.querySelectorAll("[data-view]").forEach(function (b) {
         b.onclick = function () { openRunViewer(b.dataset.view); };
       });
@@ -143,7 +143,7 @@ register("devzones", {title: "开发区", render: async function (el) {
     body.querySelector("#dzrk-run").onclick = async function () {
       var out = body.querySelector("#dzrk-out");
       var prompt = body.querySelector("#dzrk-prompt").value.trim();
-      if (!prompt) { toast("任务内容不能为空", true); return; }
+      if (!prompt) { toast(t("任务内容不能为空"), true); return; }
       var nonce = Math.random().toString(36).slice(2, 8);
       var watch = confirmWatch(out, "devzone-" + z.id + "-" + nonce);
       try {
@@ -153,7 +153,7 @@ register("devzones", {title: "开发区", render: async function (el) {
           timeout_min: parseInt(body.querySelector("#dzrk-to").value || 0)});
         watch.stop();
         if (r.ok === false) { out.innerHTML = "<div class=warn-box>" + esc(r.error) + "</div>"; return; }
-        toast("已启动任务（运行 " + r.run_id + "），完成推送结果");
+        toast(t("已启动任务（运行 ") + r.run_id + t("），完成推送结果"));
         body.querySelector("#dzrk-prompt").value = "";
         loadRuns();
       } catch (e) { watch.stop(); out.innerHTML = "<div class=warn-box>" + esc(e.message) + "</div>"; }
@@ -165,12 +165,12 @@ register("devzones", {title: "开发区", render: async function (el) {
   function openAgentsDrawer() {
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body style='max-width:920px'>" +
-     "<div class=drawer-head><h2>代理档案</h2>" +
-     "<button class='btn' id=ag-close>关闭</button>" +
-     "<button class='btn primary' id=ag-new>新建档案</button></div>" +
-     '<div class=meta>命令模板数组直接 exec（不经 shell）；<code>{prompt}</code> 是唯一占位符。' +
-     '交互形态（终端 tab 启动代理用）独立声明；编辑存的是用户目录副本。</div>' +
-     "<div id=ag-list>加载中…</div></div>";
+     "<div class=drawer-head><h2>" + t("代理档案") + "</h2>" +
+     "<button class='btn' id=ag-close>" + t("关闭") + "</button>" +
+     "<button class='btn primary' id=ag-new>" + t("新建档案") + "</button></div>" +
+     '<div class=meta>' + t("命令模板数组直接 exec（不经 shell）；<code>{prompt}</code> 是唯一占位符。") +
+     t("交互形态（终端 tab 启动代理用）独立声明；编辑存的是用户目录副本。") + '</div>' +
+     "<div id=ag-list>" + t("加载中…") + "</div></div>";
     document.body.appendChild(w);
     w.querySelector("#ag-close").onclick = function () { w.remove(); };
     w.querySelector("#ag-new").onclick = function () { openProfileEditor(null, load); };
@@ -178,15 +178,15 @@ register("devzones", {title: "开发区", render: async function (el) {
     function card(a) {
       return "<div class=item data-name='" + esc(a.name) + "'>" +
        "<b>" + esc(a.name) + "</b>" +
-       (a.installed ? " <span class='badge active'>已安装</span>" : " <span class='badge disabled'>未安装</span>") +
-       (a.builtin ? " <span class='badge info'>内置</span>" : "") +
+       (a.installed ? " <span class='badge active'>" + t("已安装") + "</span>" : " <span class='badge disabled'>" + t("未安装") + "</span>") +
+       (a.builtin ? " <span class='badge info'>" + t("内置") + "</span>" : "") +
        " <span class=badge " + esc(a.risk) + ">" + esc(a.risk) + "</span>" +
-       " <span class=meta>超时 " + a.timeout_min + " 分钟 · 探测 " + esc(a.detect || "—") + "</span><br>" +
+       " <span class=meta>" + t("超时 ") + a.timeout_min + t(" 分钟 · 探测 ") + esc(a.detect || "—") + "</span><br>" +
        esc(a.description) +
-       '<div class=meta style="margin-top:4px">单发: <code>' + esc(a.command.join(" ")) + '</code>' +
+       '<div class=meta style="margin-top:4px">' + t("单发: ") + '<code>' + esc(a.command.join(" ")) + '</code>' +
        (a.interactive && a.interactive.length && a.interactive.join(" ") !== a.command.join(" ")
-         ? ' · 交互: <code>' + esc(a.interactive.join(" ")) + '</code>' : '') + '</div>' +
-       "<div class=actions><button class='btn sm' data-act=edit>编辑模板</button></div>" +
+         ? t(" · 交互: ") + '<code>' + esc(a.interactive.join(" ")) + '</code>' : '') + '</div>' +
+       "<div class=actions><button class='btn sm' data-act=edit>" + t("编辑模板") + "</button></div>" +
        "</div>";
     }
 
@@ -194,7 +194,7 @@ register("devzones", {title: "开发区", render: async function (el) {
       var agents = await api("GET", "/api/agents").catch(function () { return []; });
       _dz_agents = agents.filter(function (x) { return x.installed; });
       w.querySelector("#ag-list").innerHTML = agents.length ? agents.map(card).join("") :
-        "<div class=empty>(无档案——点「新建档案」)</div>";
+        "<div class=empty>" + t("(无档案——点「新建档案」)") + "</div>";
       w.querySelectorAll("[data-act=edit]").forEach(function (b) {
         b.onclick = function () {
           openProfileEditor(agents.find(function (x) {
@@ -211,16 +211,16 @@ register("devzones", {title: "开发区", render: async function (el) {
     z = z || {name: "", workdir: "", description: "", id: ""};
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body style='max-width:640px'>" +
-     "<div class=drawer-head><h2>" + (isNew ? "新建开发区" : "编辑 " + esc(z.name)) + "</h2>" +
-     "<button class='btn' id=ze-close>关闭</button>" +
-     "<button class='btn primary' id=ze-save>保存</button></div>" +
+     "<div class=drawer-head><h2>" + (isNew ? t("新建开发区") : t("编辑 ") + esc(z.name)) + "</h2>" +
+     "<button class='btn' id=ze-close>" + t("关闭") + "</button>" +
+     "<button class='btn primary' id=ze-save>" + t("保存") + "</button></div>" +
      "<div class=form-row>" +
-     "<div><label>id" + (isNew ? "（小写字母/数字/连字符）" : "") + "</label>" +
+     "<div><label>id" + (isNew ? t("（小写字母/数字/连字符）") : "") + "</label>" +
      "<input type=text id=ze-id value='" + esc(z.id || "") + "'" + (isNew ? "" : " disabled") + "></div>" +
-     "<div><label>名字</label><input type=text id=ze-name value='" + esc(z.name) + "'></div></div>" +
-     "<label>代码目录（绝对路径或 ~/ 开头，须已存在）</label>" +
+     "<div><label>" + t("名字") + "</label><input type=text id=ze-name value='" + esc(z.name) + "'></div></div>" +
+     "<label>" + t("代码目录（绝对路径或 ~/ 开头，须已存在）") + "</label>" +
      "<input type=text id=ze-dir value='" + esc(z.workdir || "") + "' placeholder='~/work/my-project'>" +
-     "<label>说明</label>" +
+     "<label>" + t("说明") + "</label>" +
      "<input type=text id=ze-desc value='" + esc(z.description || "") + "'></div>";
     document.body.appendChild(w);
     w.querySelector("#ze-close").onclick = function () { w.remove(); };
@@ -232,7 +232,7 @@ register("devzones", {title: "开发区", render: async function (el) {
       try {
         if (isNew) await api("POST", "/api/devzones", body);
         else await api("PUT", "/api/devzones/" + z.id, body);
-        toast("已保存"); w.remove();
+        toast(t("已保存")); w.remove();
         await reload();
         if (isNew) selected = body.id;
         renderSide(); renderMain();
@@ -247,21 +247,21 @@ register("devzones", {title: "开发区", render: async function (el) {
               detect: "", timeout_min: 30, risk: "write"};
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body style='max-width:640px'>" +
-     "<div class=drawer-head><h2>" + (isNew ? "新建代理档案" : "代理档案 · " + esc(a.name)) + "</h2>" +
-     "<button class='btn' id=ap-close>关闭</button>" +
-     "<button class='btn primary' id=ap-save>保存</button></div>" +
-     (isNew ? "<label>档案名（小写字母/数字/连字符）</label>" +
+     "<div class=drawer-head><h2>" + (isNew ? t("新建代理档案") : t("代理档案 · ") + esc(a.name)) + "</h2>" +
+     "<button class='btn' id=ap-close>" + t("关闭") + "</button>" +
+     "<button class='btn primary' id=ap-save>" + t("保存") + "</button></div>" +
+     (isNew ? "<label>" + t("档案名（小写字母/数字/连字符）") + "</label>" +
              "<input type=text id=ap-name placeholder='my-agent'>" : "") +
-     "<label>说明</label><input type=text id=ap-desc value='" + esc(a.description) + "'>" +
-     "<label>单发命令模板（每行一个参数，须含 {prompt}）</label>" +
+     "<label>" + t("说明") + "</label><input type=text id=ap-desc value='" + esc(a.description) + "'>" +
+     "<label>" + t("单发命令模板（每行一个参数，须含 {prompt}）") + "</label>" +
      "<textarea id=ap-cmd rows=4>" + esc(a.command.join("\n")) + "</textarea>" +
-     "<label>交互形态（终端用；每行一个参数，可留空=单发去掉 {prompt}）</label>" +
+     "<label>" + t("交互形态（终端用；每行一个参数，可留空=单发去掉 {prompt}）") + "</label>" +
      "<textarea id=ap-ic rows=3>" + esc((a.interactive || []).join("\n")) + "</textarea>" +
      "<div class=form-row>" +
-     "<div><label>探测命令（留空=命令首项）</label>" +
+     "<div><label>" + t("探测命令（留空=命令首项）") + "</label>" +
      "<input type=text id=ap-detect value='" + esc(a.detect || "") + "'></div>" +
-     "<div><label>超时（分钟）</label><input type=number id=ap-to value='" + a.timeout_min + "'></div>" +
-     "<div><label>风险级</label><select id=ap-risk>" +
+     "<div><label>" + t("超时（分钟）") + "</label><input type=number id=ap-to value='" + a.timeout_min + "'></div>" +
+     "<div><label>" + t("风险级") + "</label><select id=ap-risk>" +
        ["readonly", "write", "destructive"].map(function (r) {
          return "<option" + (a.risk === r ? " selected" : "") + ">" + r + "</option>";
        }).join("") + "</select></div></div></div>";
@@ -273,7 +273,7 @@ register("devzones", {title: "开发区", render: async function (el) {
           .map(function (x) { return x.trim(); }).filter(Boolean);
       }
       var name = isNew ? w.querySelector("#ap-name").value.trim() : a.name;
-      if (isNew && !name) { toast("档案名必填", true); return; }
+      if (isNew && !name) { toast(t("档案名必填"), true); return; }
       try {
         await api("PUT", "/api/agents/" + name, {
           name: name, description: w.querySelector("#ap-desc").value.trim(),
@@ -281,7 +281,7 @@ register("devzones", {title: "开发区", render: async function (el) {
           detect: w.querySelector("#ap-detect").value.trim(),
           timeout_min: parseInt(w.querySelector("#ap-to").value || 30),
           risk: w.querySelector("#ap-risk").value});
-        toast("已保存"); w.remove();
+        toast(t("已保存")); w.remove();
         _dz_agents = (await api("GET", "/api/agents")).filter(function (x) { return x.installed; });
         if (onSaved) onSaved();     // 抽屉里的列表刷新；不再强刷右侧
       } catch (e) { toast(e.message, true); }
@@ -292,20 +292,20 @@ register("devzones", {title: "开发区", render: async function (el) {
   async function openRunViewer(runId) {
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body style='max-width:900px'>" +
-     "<div class=drawer-head><h2>运行 " + esc(runId) + "</h2>" +
-     "<button class='btn' id=rv-close>关闭</button>" +
+     "<div class=drawer-head><h2>" + t("运行 ") + esc(runId) + "</h2>" +
+     "<button class='btn' id=rv-close>" + t("关闭") + "</button>" +
      "<span id=rv-state class=meta></span></div>" +
-     "<div id=rv-out class=out style='max-height:60vh'>加载中…</div></div>";
+     "<div id=rv-out class=out style='max-height:60vh'>" + t("加载中…") + "</div></div>";
     document.body.appendChild(w);
     var timer = null;
     w.querySelector("#rv-close").onclick = function () { if (timer) clearInterval(timer); w.remove(); };
     async function load() {
       var r = await api("GET", "/api/agent-runs/" + runId).catch(function () { return null; });
-      if (!r) { w.querySelector("#rv-out").textContent = "(运行不存在)"; return; }
+      if (!r) { w.querySelector("#rv-out").textContent = t("(运行不存在)"); return; }
       w.querySelector("#rv-state").textContent =
         r.agent + " @ " + r.zone_id + " · " + r.status +
-        (r.live ? "（进行中）" : "") + (r.exit_code != null ? " · exit " + r.exit_code : "");
-      w.querySelector("#rv-out").textContent = r.tail || "(暂无输出)";
+        (r.live ? t("（进行中）") : "") + (r.exit_code != null ? " · exit " + r.exit_code : "");
+      w.querySelector("#rv-out").textContent = r.tail || t("(暂无输出)");
       if (timer) clearInterval(timer);
       if (r.live) timer = setInterval(load, 2500);
     }
