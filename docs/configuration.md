@@ -95,8 +95,9 @@ gateway process. The console shows only *has key* and *key source*.
 
 ```yaml
 system:
-  debug: false   # chat shows a trace line per tool call (verdict + result)
-  lang: zh-CN    # UI + agent system-prompt language: zh-CN | zh-TW | en
+  debug: false     # chat shows a trace line per tool call (verdict + result)
+  devzones: true   # dev zones: off hides the console menu and disables the API
+  lang: zh-CN      # UI + agent system-prompt language: zh-CN | zh-TW | en
 ```
 
 `lang` drives two things at once: the console UI (a `t()`-wrapped dictionary
@@ -124,6 +125,16 @@ Debug mode writes **two logs** in `~/.my-jarvis/logs/` (rotating 20MB×3):
 
 Turn debug off and both stop logging; existing clients pick the change up
 per-request.
+
+**The Debug page.** With `debug: true` the console top bar gains a *Debug*
+menu (hidden otherwise, hot-applied): **model calls** — every request/response
+line with model, attributed agent, status, latency and token usage — and the
+**reasoning trace**, i.e. the ReAct rounds above rendered per round. The data
+comes from `ai-debug.log`; the full payloads never leave the gateway.
+
+`devzones: false` hides the console's *Dev Zones* menu and the dev-zone API
+answers `404`; the dev-zone listing is no longer injected into agent prompts
+either. It does not touch existing zone directories.
 
 `POST /api/config/test-model` performs a real one-token call and reports
 latency or the error — use it before blaming the agent.

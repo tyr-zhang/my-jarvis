@@ -49,8 +49,13 @@ def session_cfg() -> dict:
 
 
 def debug_enabled() -> bool:
-    """调试模式：工作区对话输出工具调用轨迹（判定/结果），便于排查。"""
+    """调试模式：工作区对话输出工具调用轨迹；调试页（模型调用记录/推理过程）随之出现。"""
     return bool(system_cfg().get("debug"))
+
+
+def devzones_enabled() -> bool:
+    """开发区开关（默认开）：关闭时控制台隐藏「开发区」菜单，开发区 API 一并停用。"""
+    return bool(system_cfg().get("devzones", True))
 
 
 LANGS = ("zh-CN", "zh-TW", "en")

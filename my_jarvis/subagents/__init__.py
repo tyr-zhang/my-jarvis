@@ -23,9 +23,13 @@ from my_jarvis.subagents.registry import (
     Built,
     SubAgentSet,
     build,
+    delete_user_def,
+    get_yaml_text,
     instructions_for,
     listing,
     load,
+    save_from_text,
+    set_status,
     strip_legacy_handoffs,
 )
 
@@ -40,9 +44,13 @@ __all__ = [
     "SubAgentSet",
     "build",
     "deep_merge",
+    "delete_user_def",
+    "get_yaml_text",
     "instructions_for",
     "listing",
     "load",
     "parse_def",
+    "save_from_text",
+    "set_status",
     "strip_legacy_handoffs",
 ]

@@ -133,8 +133,13 @@ def isolated_agent(monkeypatch):
         orchestrator=_FakeAgent(),
         max_turns=10,
         identity="",
-        executor_tools={"fake": SimpleNamespace(name="execute_fake_executor")},
+        # fake 挂在 Orchestrator 上；ghost 装配了但没挂——nudge 只能提挂上的
+        executor_tools={
+            "fake": SimpleNamespace(name="execute_fake_executor"),
+            "ghost": SimpleNamespace(name="execute_ghost"),
+        },
     )
+    built.orchestrator.tools = (SimpleNamespace(name="execute_fake_executor"),)
     captured.clear()
     monkeypatch.setattr(core, "build_orchestrator", lambda *a, **k: built)
     for name in (
@@ -158,6 +163,7 @@ class TestBlankReply:
         assert out == "这是最终答复"
         assert len(calls) == 2 and calls[1].startswith("[系统提示]")
         assert "execute_fake_executor" in calls[1] and "正式的工具调用" in calls[1]
+        assert "execute_ghost" not in calls[1]  # 装配了但没挂的执行 agent 不进提示
         assert "transfer_to_" not in calls[1]
         # 每次运行都带旧会话兼容过滤与"工具不存在回给模型"策略
         run_config = captured["run_config"]

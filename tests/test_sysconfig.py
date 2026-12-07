@@ -28,6 +28,35 @@ def test_debug_enabled_reads_system_section(monkeypatch, tmp_path):
     assert not sysconfig.debug_enabled()
 
 
+def test_devzones_enabled_defaults_on_and_toggles(monkeypatch, tmp_path):
+    sysconfig = _patch_dir(monkeypatch, tmp_path)
+    assert sysconfig.devzones_enabled() is True   # 无配置 → 开（向后兼容）
+    (tmp_path / "jarvis.yaml").write_text("system:\n  devzones: false\n", encoding="utf-8")
+    assert sysconfig.devzones_enabled() is False  # 关：菜单隐藏、API 停用
+    (tmp_path / "jarvis.yaml").write_text("system:\n  devzones: true\n", encoding="utf-8")
+    assert sysconfig.devzones_enabled() is True
+
+
+def test_devzone_section_empty_when_toggle_off(monkeypatch, tmp_path):
+    """开发区关闭：运行时清单不再注入（与控制台隐藏菜单一致），注册器根本不被触到。"""
+    _patch_dir(monkeypatch, tmp_path)
+    from my_jarvis.agent import core
+    from my_jarvis.devzones import registry as dzreg
+
+    def _boom(*_a):
+        raise AssertionError("devzones registry must not be loaded")
+
+    monkeypatch.setattr(dzreg, "load_zones", _boom)
+    monkeypatch.setattr(dzreg, "load_profiles", _boom)
+    (tmp_path / "jarvis.yaml").write_text("system:\n  devzones: false\n", encoding="utf-8")
+    assert core._devzone_section() == ""
+    # 开关打开后走正常路径：注册器被读取（这里替身返回空 → 段为空串，原有语义不变）
+    (tmp_path / "jarvis.yaml").write_text("system:\n  devzones: true\n", encoding="utf-8")
+    monkeypatch.setattr(dzreg, "load_zones", lambda *_a: [])
+    monkeypatch.setattr(dzreg, "load_profiles", lambda *_a: [])
+    assert core._devzone_section() == ""
+
+
 def _orchestrator_identity(lang: str) -> str:
     """按语言装配一次 Orchestrator（不触网：model 给字符串名），取其提示词。"""
     from my_jarvis.subagents import build

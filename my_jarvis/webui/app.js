@@ -61,6 +61,9 @@ document.getElementById("logout-btn").onclick=function(){
 /* ── 路由 ── */
 function route(){
   var name=(location.hash||"#/workspaces").slice(2).split("?")[0]||"workspaces";
+  // 开关关闭的功能页重定向回工作区（配置保存后 features 会随 pollStatus 刷新）
+  if((name==="devzones"&&!FEATURES.devzones)||(name==="debug"&&!FEATURES.debug)){
+    location.hash="#/workspaces";return}
   var r=ROUTES[name]||ROUTES.workspaces;
   document.querySelectorAll("#nav a").forEach(function(a){
     a.classList.toggle("active",a.dataset.route===name)});
@@ -77,9 +80,21 @@ window.addEventListener("hashchange",route);
 
 function register(name,view){ROUTES[name]=view}
 
+/* ── 功能开关驱动的导航显隐（开发区 / 调试）──
+   FEATURES 来自 /api/status 的 features 段，随 pollStatus 刷新：
+   配置页保存开关后最多 8 秒（或保存时主动触发）菜单即显隐。 */
+var FEATURES={debug:false,devzones:true};
+function applyNavFeatures(){
+  var dz=document.querySelector('#nav a[data-route="devzones"]');
+  if(dz)dz.style.display=FEATURES.devzones?"":"none";
+  var db=document.querySelector('#nav a[data-route="debug"]');
+  if(db)db.style.display=FEATURES.debug?"":"none";
+}
+
 async function pollStatus(){
   try{
     var s=await api("GET","/api/status");
+    if(s.features){FEATURES=s.features;applyNavFeatures();}
     var pill=document.getElementById("pill");
     if(!s.authenticated){pill.textContent="v"+s.version+t(" · 未登录")}
     else pill.textContent=

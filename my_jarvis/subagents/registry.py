@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from agents import Agent, MaxTurnsExceeded, ModelBehaviorError
+from agents import Agent, ItemHelpers, MaxTurnsExceeded, ModelBehaviorError
 from agents.run_config import CallModelData
 
 from my_jarvis.platform import current_platform
@@ -130,7 +130,11 @@ def _load_snippets(
 
 
 def _find_cycles(defs: list[SubAgentDef]) -> set[str]:
-    """subagents 引用成环的定义名（DFS 染色）。"""
+    """subagents 引用成环的定义名（DFS 染色）。
+
+    只有执行 agent 的引用参与成环判定：执行 agent 指回 Orchestrator 的引用不是环
+    （它按"引用了非 executor"单独报告），别把照常装配的 Orchestrator 也算成环。
+    """
     by_name = {d.name: d for d in defs}
     color: dict[str, int] = {}  # 0 未访问 / 1 栈中 / 2 完成
     cyclic: set[str] = set()
@@ -138,14 +142,15 @@ def _find_cycles(defs: list[SubAgentDef]) -> set[str]:
     def visit(name: str, stack: list[str]) -> None:
         color[name] = 1
         stack.append(name)
-        for ref in by_name[name].subagents:
-            if ref not in by_name:
-                continue  # 引用不存在：装配时丢弃并告警，不算环
-            state = color.get(ref, 0)
-            if state == 1:
-                cyclic.update(stack[stack.index(ref) :])
-            elif state == 0:
-                visit(ref, stack)
+        if by_name[name].kind == KIND_EXECUTOR:  # Orchestrator 的引用不从它继续走
+            for ref in by_name[name].subagents:
+                if ref not in by_name:
+                    continue  # 引用不存在：装配时丢弃并告警，不算环
+                state = color.get(ref, 0)
+                if state == 1:
+                    cyclic.update(stack[stack.index(ref) :])
+                elif state == 0:
+                    visit(ref, stack)
         stack.pop()
         color[name] = 2
 
@@ -213,9 +218,14 @@ def load(lang: str | None = None) -> SubAgentSet:
         overridden_builtin = source == "user" and data.get("name") in builtin
         try:
             defs.append(parse_def(data, source=source, path=path, lang_hint=lang))
-        except DefError as e:
+        except Exception as e:  # noqa: BLE001  # parse_def 之外也可能炸（畸形类型等）：记错误、跳过
+            reason = (
+                str(e)
+                if isinstance(e, DefError)
+                else f"{type(e).__name__}: {str(e)[:200]}"
+            )
             if not overridden_builtin:
-                errors[f"{source}:{path.name}"] = str(e)
+                errors[f"{source}:{path.name}"] = reason
                 continue
             # 用户覆盖把内置定义改坏了：回退到内置原定义，错误照样报告
             original, original_path = builtin[data["name"]]
@@ -225,9 +235,11 @@ def load(lang: str | None = None) -> SubAgentSet:
                         original, source="builtin", path=original_path, lang_hint=lang
                     )
                 )
-            except DefError:  # 内置定义本身也坏：没有可用回退
+            except Exception:  # noqa: BLE001, S112  # 内置定义本身也坏：没有可用回退
                 continue
-            errors[f"{source}:{path.name}"] = f"用户覆盖不合法，已回退内置定义 — {e}"
+            errors[f"{source}:{path.name}"] = (
+                f"用户覆盖不合法，已回退内置定义 — {reason}"
+            )
 
     defs, dupes = _dedupe(defs)
     for name, why in dupes:
@@ -241,7 +253,8 @@ def load(lang: str | None = None) -> SubAgentSet:
     executor_names = {d.name for d in defs if d.kind == KIND_EXECUTOR}
     for d in defs:
         unknown = [r for r in d.subagents if r not in executor_names]
-        if unknown:
+        if unknown and f"definition:{d.name}" not in errors:
+            # 已有成环等诊断时不覆盖（保留最先、更具体的那条）
             errors[f"definition:{d.name}"] = (
                 f"subagents 引用了不存在或非 executor 的定义: {', '.join(unknown)}"
                 "（装配时忽略该引用）"
@@ -344,7 +357,8 @@ def _result_text(run_result: Any) -> str:
     for item in reversed(getattr(run_result, "new_items", []) or []):
         kind = type(item).__name__
         if kind == "MessageOutputItem":
-            text = str(getattr(item, "content", "") or "")
+            # 文本在 raw_item.content 的列表里（item 本身没有 .content 属性）
+            text = ItemHelpers.text_message_output(item)
         elif kind == "ToolCallOutputItem":
             text = getattr(item, "output", "")
             if not isinstance(text, str):
@@ -559,11 +573,157 @@ def listing(agents: SubAgentSet | None = None, platform: str | None = None) -> d
     """控制台/API 用的清单：定义概要 + 加载错误。"""
     agents = agents or load()
     platform = platform or current_platform()
+    from my_jarvis.gateway import paths
+
+    user_dir = paths.SUBAGENTS_DIR
+    user_names = (
+        {p.stem for p in user_dir.glob("*.yaml")} if user_dir.is_dir() else set()
+    )
+    builtin = builtin_names()
+    from my_jarvis.subagents.definition import pick_lang
+
     return {
         "items": [
             d.brief()
-            | {"enabled": d.is_enabled(platform), "cyclic": d.name in agents.cyclic}
+            | {
+                "enabled": d.is_enabled(platform),
+                "cyclic": d.name in agents.cyclic,
+                # 内置定义被用户同名文件覆盖（deep merge）时标出，便于"恢复内置"
+                "overridden": d.name in builtin and d.name in user_names,
+                "description": pick_lang(d.description, None),
+            }
             for d in agents.defs
         ],
         "errors": dict(agents.errors),
     }
+
+
+# ── 控制台管理（Agent 管理页的增删改与启停）──
+
+
+def _user_def_path(name: str) -> Path:
+    """用户目录里该定义的文件路径；name 不合法直接拒绝（防路径拼接逃逸）。"""
+    from my_jarvis.gateway.paths import SUBAGENTS_DIR
+    from my_jarvis.subagents.definition import NAME_RE
+
+    if not NAME_RE.fullmatch(str(name)):
+        raise ValueError(
+            "name 须为 2-64 位小写字母/数字/下划线/连字符，且以字母或数字开头"
+        )
+    return SUBAGENTS_DIR / f"{name}.yaml"
+
+
+def builtin_names() -> set[str]:
+    """内置定义名（随包 builtin 目录，与用户覆盖无关）。"""
+    errors: dict[str, str] = {}
+    return set(_collect(BUILTIN_DIR, "builtin", errors))
+
+
+def _builtin_raw(name: str) -> dict:
+    errors: dict[str, str] = {}
+    path = _collect(BUILTIN_DIR, "builtin", errors)[name][1]
+    return _read_yaml(path)
+
+
+def _validate_data(data: dict, name: str, path: Path) -> None:
+    """校验一份将写入用户目录的定义；覆盖内置时先按装载语义深合并再校验。
+
+    parse_def 之外的异常同样拦成 ValueError（畸形类型等）：管理接口要把原因
+    回给用户，而不是 500。
+    """
+    from my_jarvis.subagents.definition import deep_merge, parse_def
+
+    if name in builtin_names():
+        data = deep_merge(_builtin_raw(name), data)
+    try:
+        parse_def(data, source="user", path=path)
+    except (
+        Exception
+    ) as e:  # DefError 与漏网的畸形输入都归一成 ValueError（re-raise 不吞异常）
+        raise ValueError(
+            str(e) if isinstance(e, DefError) else f"{type(e).__name__}: {str(e)[:200]}"
+        ) from e
+
+
+def _write_def(name: str, data: dict) -> None:
+    path = _user_def_path(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8"
+    )
+
+
+def get_yaml_text(name: str) -> dict | None:
+    """编辑器用的单份定义原文：用户文件优先（覆盖/自定义），其次内置原文。"""
+    try:
+        path = _user_def_path(name)
+    except ValueError:
+        return None
+    if path.is_file():
+        return {
+            "name": name,
+            "source": "user",
+            "overridden": name in builtin_names(),
+            "yaml": path.read_text(encoding="utf-8"),
+        }
+    if name in builtin_names():
+        return {
+            "name": name,
+            "source": "builtin",
+            "overridden": False,
+            "yaml": _collect(BUILTIN_DIR, "builtin", {})[name][1].read_text(
+                encoding="utf-8"
+            ),
+        }
+    return None
+
+
+def save_from_text(name: str, text: str) -> None:
+    """校验并写入用户目录（新建自定义定义或覆盖内置定义）。不合法抛 ValueError。"""
+    path = _user_def_path(name)  # name 不合法 → ValueError
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        raise ValueError(f"YAML 语法错误: {e}") from e
+    if not isinstance(data, dict) or data is None:
+        raise ValueError(
+            f"顶层须为映射，且 yaml 里的 name 须与路径一致（应为 {name!r}）"
+        )
+    if data.get("name") != name:
+        raise ValueError(
+            f"yaml 里的 name 须与路径一致（{data.get('name')!r} ≠ {name!r}）"
+        )
+    _validate_data(data, name, path)
+    _write_def(name, data)
+
+
+def delete_user_def(name: str) -> bool:
+    """删除用户目录里的定义文件（自定义定义删除 / 内置覆盖还原）。"""
+    try:
+        path = _user_def_path(name)
+    except ValueError:
+        return False
+    if not path.is_file():
+        return False
+    path.unlink()
+    return True
+
+
+def set_status(name: str, status: str) -> None:
+    """启停一个定义：有用户文件就地改；没有（内置且未被覆盖）写一份最小覆盖文件。"""
+    from my_jarvis.subagents.definition import STATUSES
+
+    if status not in STATUSES:
+        raise ValueError(f"status 须为 {'/'.join(STATUSES)}")
+    path = _user_def_path(name)
+    if path.is_file():
+        data = _read_yaml(path)
+        data["status"] = status
+        _validate_data(data, name, path)
+        _write_def(name, data)
+    elif name in builtin_names():
+        data = {"name": name, "status": status}
+        _validate_data(data, name, path)
+        _write_def(name, data)
+    else:
+        raise ValueError(f"未知定义: {name}")

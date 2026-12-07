@@ -199,7 +199,15 @@ def _shortcut_section() -> str:
 
 
 def _devzone_section() -> str:
-    """开发区与已安装代理档案清单（派发编码任务的前提）。每次运行时重取。"""
+    """开发区与已安装代理档案清单（派发编码任务的前提）。每次运行时重取。
+
+    开发区开关（system.devzones）关闭时整个段不注入——agent 没有开发区可用，
+    与控制台菜单隐藏一致。
+    """
+    from my_jarvis.gateway.sysconfig import devzones_enabled
+
+    if not devzones_enabled():
+        return ""
     from my_jarvis.devzones.registry import load_profiles, load_zones
 
     zones = load_zones()
@@ -418,7 +426,9 @@ async def run_agent(
                 "agent run returned no action and no reply; nudging once (text=%r)",
                 text[:80],
             )
-            nudge = _nudge(lang_code, [t.name for t in built.executor_tools.values()])
+            # 只报 Orchestrator 实际挂着的工具名：executor_tools 里可能有装配了
+            # 但没挂到任何 agent 上的执行 agent，提示它调一个不存在的工具会再空一轮。
+            nudge = _nudge(lang_code, [t.name for t in orchestrator.tools])
             output = (
                 await Runner.run(
                     orchestrator,

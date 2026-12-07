@@ -389,12 +389,206 @@ class TestLoad:
         )
         assert "shell 操作规则" in instructions and "额外规则" in instructions
 
+    def test_unexpected_parse_errors_do_not_break_the_turn(self, user_dir, monkeypatch):
+        """parse_def 抛出 DefError 之外的异常（畸形类型等）也不能让整轮对话失败：
+        记错误、跳过；被覆盖的内置定义回退到内置原定义。"""
+        from my_jarvis.subagents import registry as reg
+
+        real = reg.parse_def
+
+        def flaky(data, **kw):
+            if data.get("name") == "shortcuts_execute" and kw.get("source") == "user":
+                raise TypeError("boom")
+            return real(data, **kw)
+
+        monkeypatch.setattr(reg, "parse_def", flaky)
+        _write(user_dir, "shortcuts_execute", "name: shortcuts_execute\nmax_turns: 7\n")
+        agents = reg.load("zh-CN")
+        assert agents.get("shortcuts_execute").source == "builtin"  # 回退内置
+        assert agents.orchestrator() is not None
+        assert any("TypeError" in v for v in agents.errors.values())
+
+        def flaky_orch(data, **kw):
+            if data.get("name") == "jarvis-core" and kw.get("source") == "user":
+                raise TypeError("boom")
+            return real(data, **kw)
+
+        monkeypatch.setattr(reg, "parse_def", flaky_orch)
+        _write(user_dir, "jarvis-core", "name: jarvis-core\nmax_turns: 9\n")
+        agents = reg.load("zh-CN")
+        assert agents.orchestrator() is not None  # Orchestrator 永远在：覆盖炸了就回退
+        assert agents.orchestrator().source == "builtin"
+
+    def test_executor_pointing_back_at_orchestrator_is_not_a_cycle(self, user_dir):
+        """执行 agent 的 subagents 指回 jarvis-core：按"引用了非 executor"报告，
+        不把照常装配的 Orchestrator 标成环。"""
+        _write(
+            user_dir, "skill_execute", "name: skill_execute\nsubagents: [jarvis-core]\n"
+        )
+        agents = _load()
+        assert agents.cyclic == set()
+        assert agents.orchestrator() is not None
+        assert "jarvis-core" in agents.errors.get("definition:skill_execute", "")
+
+    def test_cyclic_error_is_not_overwritten_by_unknown_reference(self, user_dir):
+        """成环的定义同时引用了不存在的名字：成环诊断保留，不被未知引用覆盖。"""
+        _write(
+            user_dir,
+            "cyc_a",
+            "name: cyc_a\nkind: executor\ntitle: a\ndescription:\n  zh-CN: a\n"
+            "instructions:\n  zh-CN: |\n    a\nsubagents: [cyc_b, no_such]\n",
+        )
+        _write(
+            user_dir,
+            "cyc_b",
+            "name: cyc_b\nkind: executor\ntitle: b\ndescription:\n  zh-CN: b\n"
+            "instructions:\n  zh-CN: |\n    b\nsubagents: [cyc_a]\n",
+        )
+        agents = _load()
+        assert {"cyc_a", "cyc_b"} <= agents.cyclic
+        assert "成环" in agents.errors.get("definition:cyc_a", "")
+
     def test_language_fallback(self):
         from my_jarvis.subagents.definition import pick_lang
 
         assert pick_lang({"en": "E", "zh-CN": "C"}, "zh-TW") == "C"  # zh-TW 缺 → zh-CN
         assert pick_lang({"en": "E"}, "zh-CN") == "E"  # → en
         assert pick_lang({"fr": "F"}, "en") == "F"  # → 第一个可用
+
+
+# ── 控制台管理（Agent 管理页的保存 / 删除 / 启停）──
+
+
+CUSTOM_AGENT = """\
+name: research_helper
+kind: executor
+title: 研究小助手
+description:
+  zh-CN: 查资料并汇总
+instructions:
+  zh-CN: |
+    查资料并汇总，如实返回。
+tools: [use_skill]
+inputs:
+  - name: task
+    type: string
+    required: true
+    description: 任务描述
+"""
+
+
+class TestManage:
+    def test_save_creates_custom_def_and_listing_reports_it(self, user_dir):
+        from my_jarvis.subagents import listing, save_from_text
+
+        save_from_text("research_helper", CUSTOM_AGENT)
+        items = {d["name"]: d for d in listing()["items"]}
+        d = items["research_helper"]
+        assert d["source"] == "user" and d["enabled"] and not d["overridden"]
+        assert d["tool_name"] == "execute_research_helper"
+        # 装配可见：可被引用
+        agents = _load()
+        assert agents.get("research_helper").tools == ["use_skill"]
+
+    def test_save_overrides_builtin_and_listing_marks_overridden(self, user_dir):
+        from my_jarvis.subagents import delete_user_def, listing, save_from_text
+
+        save_from_text(
+            "shortcuts_execute",
+            "name: shortcuts_execute\nmax_turns: 11\n",
+        )
+        items = {d["name"]: d for d in listing()["items"]}
+        assert items["shortcuts_execute"]["source"] == "user"
+        assert items["shortcuts_execute"]["overridden"] is True
+        assert items["shortcuts_execute"]["max_turns"] == 11
+        # 覆盖文件只写了 max_turns：其余字段沿用内置（深合并）
+        assert items["shortcuts_execute"]["tool_name"] == "execute_shortcuts"
+        # 删除覆盖 → 回到内置
+        assert delete_user_def("shortcuts_execute") is True
+        items = {d["name"]: d for d in listing()["items"]}
+        assert items["shortcuts_execute"]["source"] == "builtin"
+        assert items["shortcuts_execute"]["overridden"] is False
+
+    def test_save_rejects_invalid_definitions_without_writing(self, user_dir):
+        from my_jarvis.subagents import get_yaml_text, save_from_text
+
+        with pytest.raises(ValueError, match="YAML 语法错误"):
+            save_from_text("bad-yaml", "name: [unclosed\n")
+        with pytest.raises(ValueError, match="name"):
+            save_from_text(
+                "other-name", "name: mismatched\ninstructions:\n  zh-CN: x\n"
+            )
+        with pytest.raises(ValueError, match="未知工具"):
+            save_from_text(
+                "bad-tool",
+                CUSTOM_AGENT.replace("[use_skill]", "[no_such_tool]").replace(
+                    "research_helper", "bad-tool"
+                ),
+            )
+        with pytest.raises(ValueError):  # name 不合法（路径逃逸也不放行）
+            save_from_text("../escape", "name: x\n")
+        assert get_yaml_text("research_helper") is None  # 一个文件都没写出来
+        assert not (user_dir / "bad-yaml.yaml").exists()
+
+    def test_save_requires_executor_description(self, user_dir):
+        from my_jarvis.subagents import save_from_text
+
+        with pytest.raises(ValueError, match="description"):
+            save_from_text(
+                "no-desc",
+                "name: no-desc\nkind: executor\ninstructions:\n  zh-CN: |\n    x\n",
+            )
+
+    def test_get_yaml_text_prefers_user_then_builtin(self, user_dir):
+        from my_jarvis.subagents import get_yaml_text, save_from_text
+
+        assert get_yaml_text("plan_execute")["source"] == "builtin"
+        assert "name: plan_execute" in get_yaml_text("plan_execute")["yaml"]
+        save_from_text("plan_execute", "name: plan_execute\nmax_turns: 20\n")
+        got = get_yaml_text("plan_execute")
+        assert got["source"] == "user" and got["overridden"] is True
+        assert got["yaml"] == "name: plan_execute\nmax_turns: 20\n"
+        assert get_yaml_text("no-such-agent") is None
+
+    def test_set_status_writes_minimal_override_for_builtin(self, user_dir):
+        from my_jarvis.subagents import listing, set_status
+
+        set_status("skill_execute", "disabled")
+        items = {d["name"]: d for d in listing()["items"]}
+        assert items["skill_execute"]["status"] == "disabled"
+        assert items["skill_execute"]["enabled"] is False
+        assert items["skill_execute"]["overridden"] is True
+        # 其余字段不受影响（深合并），装配里也没有它（jarvis-core 引用了它 → 报错清单可见）
+        assert items["skill_execute"]["tool_name"] == "execute_skill"
+        set_status("skill_execute", "active")
+        items = {d["name"]: d for d in listing()["items"]}
+        assert items["skill_execute"]["enabled"] is True
+
+    def test_set_status_edits_user_file_in_place(self, user_dir):
+        from my_jarvis.subagents import listing, save_from_text, set_status
+
+        save_from_text("research_helper", CUSTOM_AGENT)
+        set_status("research_helper", "disabled")
+        items = {d["name"]: d for d in listing()["items"]}
+        assert items["research_helper"]["status"] == "disabled"
+        assert items["research_helper"]["title"] == "研究小助手"  # 其它字段没丢
+
+    def test_set_status_rejects_unknown_name_and_bad_status(self, user_dir):
+        from my_jarvis.subagents import set_status
+
+        with pytest.raises(ValueError, match="未知定义"):
+            set_status("no-such-agent", "disabled")
+        with pytest.raises(ValueError, match="status"):
+            set_status("skill_execute", "paused")
+
+    def test_delete_user_def_scope(self, user_dir):
+        from my_jarvis.subagents import delete_user_def, save_from_text
+
+        save_from_text("research_helper", CUSTOM_AGENT)
+        assert delete_user_def("research_helper") is True
+        assert delete_user_def("researcher-helper") is False  # 已删
+        assert delete_user_def("jarvis-core") is False  # 内置且无覆盖：没有文件可删
+        assert delete_user_def("../escape") is False  # 非法 name：直接拒绝
 
 
 # ── 装配 ──
@@ -677,12 +871,23 @@ class TestExecutorInternals:
             out = await _output_extractor(d)(long)
             after_long = CURRENT_SUBAGENT.get()
             CURRENT_SUBAGENT.set("plan_execute")
-            # 最终输出为空 → 退到最后一条非空消息
+            # 最终输出为空 → 退到最后一条非空消息（真 SDK 项的文本在 raw_item.content 里）
             blank = SimpleNamespace(
                 final_output=None,
                 new_items=[
                     _item("ToolCallOutputItem", output=""),
-                    _item("MessageOutputItem", content="最后一句话"),
+                    _item(
+                        "MessageOutputItem",
+                        raw_item=SimpleNamespace(
+                            content=[
+                                ResponseOutputText(
+                                    text="最后一句话",
+                                    annotations=[],
+                                    type="output_text",
+                                )
+                            ]
+                        ),
+                    ),
                 ],
             )
             return (
@@ -1115,6 +1320,190 @@ class TestSubagentsAPI:
         _write(tmp_path / "subagents", "broken", "name: broken\n")
         listing = c.get("/api/subagents", headers=h).json()  # 每次请求重新加载
         assert "user:broken.yaml" in listing["errors"]
+
+    def test_crud_round_trip(self, client, tmp_path):
+        """管理页闭环：GET 详情 → PUT 保存（校验失败 400）→ 清单可见 → DELETE 还原。"""
+        c, app_mod, paths = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        base = paths.SUBAGENTS_DIR
+
+        # 详情：内置定义给内置原文
+        d = c.get("/api/subagents/plan_execute", headers=h)
+        assert d.status_code == 200
+        assert d.json()["source"] == "builtin"
+        assert "name: plan_execute" in d.json()["yaml"]
+        assert c.get("/api/subagents/no-such", headers=h).status_code == 404
+
+        # 新建自定义定义
+        r = c.put(
+            "/api/subagents/research_helper",
+            headers=h,
+            json={"yaml_text": CUSTOM_AGENT},
+        )
+        assert r.status_code == 200
+        assert (base / "research_helper.yaml").exists()
+        d = c.get("/api/subagents/research_helper", headers=h).json()
+        assert d["source"] == "user" and d["overridden"] is False
+        items = {
+            i["name"]: i for i in c.get("/api/subagents", headers=h).json()["items"]
+        }
+        assert items["research_helper"]["source"] == "user"
+
+        # 覆盖内置：校验失败（未知工具）400 且不落盘
+        r = c.put(
+            "/api/subagents/skill_execute",
+            headers=h,
+            json={"yaml_text": "name: skill_execute\ntools: [nope]\n"},
+        )
+        assert r.status_code == 400
+        assert not (base / "skill_execute.yaml").exists()
+        # 校验通过的最小覆盖落盘
+        r = c.put(
+            "/api/subagents/skill_execute",
+            headers=h,
+            json={"yaml_text": "name: skill_execute\nmax_turns: 13\n"},
+        )
+        assert r.status_code == 200
+        items = {
+            i["name"]: i for i in c.get("/api/subagents", headers=h).json()["items"]
+        }
+        assert items["skill_execute"]["max_turns"] == 13
+        assert items["skill_execute"]["overridden"] is True
+
+        # 删除：自定义定义删除；内置覆盖还原
+        assert c.delete("/api/subagents/skill_execute", headers=h).status_code == 200
+        assert not (base / "skill_execute.yaml").exists()
+        assert c.delete("/api/subagents/research_helper", headers=h).status_code == 200
+        assert c.delete("/api/subagents/research_helper", headers=h).status_code == 404
+
+    def test_status_toggle_endpoint(self, client):
+        c, app_mod, paths = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        r = c.post(
+            "/api/subagents/skill_execute/status",
+            headers=h,
+            json={"status": "disabled"},
+        )
+        assert r.status_code == 200
+        assert (paths.SUBAGENTS_DIR / "skill_execute.yaml").exists()
+        items = {
+            i["name"]: i for i in c.get("/api/subagents", headers=h).json()["items"]
+        }
+        assert items["skill_execute"]["enabled"] is False
+        assert (
+            c.post(
+                "/api/subagents/skill_execute/status",
+                headers=h,
+                json={"status": "paused"},
+            ).status_code
+            == 400
+        )
+        assert (
+            c.post(
+                "/api/subagents/no-such/status", headers=h, json={"status": "disabled"}
+            ).status_code
+            == 400
+        )
+        c.post(
+            "/api/subagents/skill_execute/status", headers=h, json={"status": "active"}
+        )
+
+    def test_status_exposes_feature_flags(self, client, tmp_path):
+        """features 段驱动控制台导航显隐：缺省调试关/开发区开，改配置即时反映。"""
+        c, app_mod, paths = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.get("/api/status", headers=h).json()["features"] == {
+            "debug": False,
+            "devzones": True,
+        }
+        paths.CONFIG_DIR.mkdir(exist_ok=True)
+        (paths.CONFIG_DIR / "jarvis.yaml").write_text(
+            "system:\n  debug: true\n  devzones: false\n", encoding="utf-8"
+        )
+        assert c.get("/api/status", headers=h).json()["features"] == {
+            "debug": True,
+            "devzones": False,
+        }
+
+    def test_devzones_toggle_guards_the_api(self, client, tmp_path):
+        c, app_mod, paths = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.get("/api/devzones", headers=h).status_code == 200  # 默认开
+        paths.CONFIG_DIR.mkdir(exist_ok=True)
+        (paths.CONFIG_DIR / "jarvis.yaml").write_text(
+            "system:\n  devzones: false\n", encoding="utf-8"
+        )
+        assert c.get("/api/devzones", headers=h).status_code == 404
+        assert c.get("/api/devzones/anything", headers=h).status_code == 404
+        assert c.post("/api/devzones", headers=h, json={"id": "x"}).status_code == 404
+        assert (
+            c.post(
+                "/api/devzones/x/run", headers=h, json={"agent": "a", "prompt": "p"}
+            ).status_code
+            == 404
+        )
+
+    def test_debug_endpoints_require_debug_mode(self, client, tmp_path):
+        c, app_mod, paths = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.get("/api/debug/calls", headers=h).status_code == 404  # 调试关
+        assert c.get("/api/debug/react", headers=h).status_code == 404
+
+        paths.CONFIG_DIR.mkdir(exist_ok=True)
+        (paths.CONFIG_DIR / "jarvis.yaml").write_text(
+            "system:\n  debug: true\n", encoding="utf-8"
+        )
+        paths.LOG_DIR.mkdir(exist_ok=True)
+        records = [
+            {
+                "ts": "2026-12-07T10:00:00",
+                "kind": "openai-req",
+                "model": "m1",
+                "messages": 3,
+                "tools": 5,
+                "stream": False,
+                "payload": {"secret": "should-not-leak"},
+            },
+            {
+                "ts": "2026-12-07T10:00:01",
+                "kind": "openai-res",
+                "status": 200,
+                "elapsed_ms": 120,
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+                "payload": {"x": 1},
+            },
+            {
+                "ts": "2026-12-07T10:00:00",
+                "kind": "react-req",
+                "model": "m1",
+                "context_chars": 99,
+                "steps": ["[user/1] 用户: hi"],
+            },
+            {
+                "ts": "2026-12-07T10:00:01",
+                "kind": "react-res",
+                "status": 200,
+                "usage": {"prompt_tokens": 10},
+                "steps": ["💬 Final: done"],
+            },
+            "not-json",
+        ]
+        (paths.LOG_DIR / "ai-debug.log").write_text(
+            "\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n",
+            encoding="utf-8",
+        )
+        calls = c.get("/api/debug/calls", headers=h)
+        assert calls.status_code == 200
+        calls = calls.json()
+        assert [x["kind"] for x in calls] == ["openai-req", "openai-res"]
+        assert all("payload" not in x for x in calls)  # 完整 payload 不出网关
+        react = c.get("/api/debug/react", headers=h).json()
+        assert [x["kind"] for x in react] == ["react-req", "react-res"]
+        assert react[0]["steps"] == ["[user/1] 用户: hi"]
+        # limit 裁剪：只回最近的 n 条
+        assert [
+            x["kind"] for x in c.get("/api/debug/calls?limit=1", headers=h).json()
+        ] == ["openai-res"]
 
 
 def test_aidebug_records_the_calling_agent(monkeypatch):

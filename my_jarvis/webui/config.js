@@ -153,11 +153,18 @@ register("config",{title:t("配置"),render:async function(el){
        '<div class="panel"><h3>'+t("系统")+'</h3>'+
        '<label style="display:flex;gap:6px;align-items:center"><input type=checkbox id=cf-debug '+
        (sysc.debug?"checked":"")+' style=width:auto>'+t("开启调试")+'</label>'+
-       '<div class=meta style="margin-top:6px">'+t("开启后，工作区对话会输出每次工具调用的轨迹（工具、摘要、权限判定、执行结果），便于排查问题；关闭即恢复安静输出。即时生效，无需重启。")+'</div>'+
+       '<div class=meta style="margin-top:6px">'+t("开启后，工作区对话会输出每次工具调用的轨迹（工具、摘要、权限判定、执行结果），顶栏出现「调试」页（模型调用记录、推理过程）。即时生效，无需重启。")+'</div>'+
+       '<label style="display:flex;gap:6px;align-items:center;margin-top:14px"><input type=checkbox id=cf-dz '+
+       (sysc.devzones!==false?"checked":"")+' style=width:auto>'+t("显示开发区")+'</label>'+
+       '<div class=meta style="margin-top:6px">'+t("关闭后控制台隐藏「开发区」菜单，开发区接口一并停用（agent 提示词里也不再注入开发区清单）。")+'</div>'+
        '<button class="btn primary" id=cf-sys-save style="margin-top:14px">'+t("保存")+'</button></div>';
       el.querySelector("#cf-sys-save").onclick=async function(){
-        try{await api("PUT","/api/config",{system:{debug:el.querySelector("#cf-debug").checked}});
-          cfg=await api("GET","/api/config");toast(t("已保存（即时生效）"));}
+        // system 段整段保存：带上当前 lang，避免只提交一个开关把其它字段冲掉
+        try{await api("PUT","/api/config",{system:{
+          debug:el.querySelector("#cf-debug").checked,
+          devzones:el.querySelector("#cf-dz").checked,
+          lang:sysc.lang||getLang()}});
+          cfg=await api("GET","/api/config");pollStatus();toast(t("已保存（即时生效）"));}
         catch(e){toast(e.message,true)}
       };
     }
@@ -185,7 +192,9 @@ register("config",{title:t("配置"),render:async function(el){
       el.querySelectorAll("[data-lang-pick]").forEach(function(d){
         d.onclick=async function(){
           var l=d.dataset.langPick;
-          try{await api("PUT","/api/config",{system:{lang:l}});cfg=await api("GET","/api/config");}
+          // system 段整段保存：合并现有字段（debug/devzones），切换语言不清掉开关
+          try{await api("PUT","/api/config",{system:Object.assign({},cfg.system||{},{lang:l})});
+            cfg=await api("GET","/api/config");pollStatus();}
           catch(e){toast(e.message,true)}
           setLang(l);render();
         };

@@ -291,3 +291,46 @@ async def _on_response(response) -> None:
 def event_hooks() -> dict:
     """httpx AsyncClient 的 event_hooks 挂载点（始终挂；落笔按请求实时判定）。"""
     return {"request": [_on_request], "response": [_on_response]}
+
+
+# ── 调试页读取（GET /api/debug/*）：从 ai-debug.log 尾部取最近的记录 ──
+
+_CALL_KINDS = ("openai-req", "openai-res")
+_REACT_KINDS = ("react-req", "react-res")
+_TAIL_BYTES = 2 * 1024 * 1024  # 只读文件尾部 2MB（单条上限 128KB，足够最近几百条）
+
+
+def _tail_records(path, kinds: set[str], limit: int) -> list[dict]:
+    """读 JSONL 尾部最近的 limit 条指定 kind 记录（时间正序；坏行跳过）。"""
+    from my_jarvis.gateway.paths import LOG_DIR
+
+    p = LOG_DIR / path
+    if not p.is_file() or limit <= 0:
+        return []
+    size = p.stat().st_size
+    out: list[dict] = []
+    with p.open("rb") as f:
+        if size > _TAIL_BYTES:
+            f.seek(size - _TAIL_BYTES)
+            f.readline()  # 丢弃被截断的残行
+        for raw in f:
+            try:
+                rec = json.loads(raw)
+            except Exception:  # noqa: BLE001, S112  # 坏行（截断/半行）静默跳过
+                continue
+            if isinstance(rec, dict) and rec.get("kind") in kinds:
+                out.append(rec)
+    return out[-limit:]
+
+
+def recent_calls(limit: int = 150) -> list[dict]:
+    """模型调用记录（请求/响应各一条；不含完整 payload——那条太大，进 UI 前剥掉）。"""
+    out = _tail_records("ai-debug.log", set(_CALL_KINDS), limit)
+    for rec in out:
+        rec.pop("payload", None)
+    return out
+
+
+def recent_react(limit: int = 60) -> list[dict]:
+    """ReAct 轨迹记录：每轮请求的步骤展开 + 响应摘要（调试页「推理过程」）。"""
+    return _tail_records("ai-debug.log", set(_REACT_KINDS), limit)

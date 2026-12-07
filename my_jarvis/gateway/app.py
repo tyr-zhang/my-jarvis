@@ -1147,8 +1147,17 @@ async def shortcut_run(sc_id: str, body: ShortcutRunIn, _: None = Depends(auth))
 
 # ── 开发区（代码目录 + 编码代理运行）──
 
+def _require_devzones() -> None:
+    """开发区开关（system.devzones）：关闭时整组接口停用——菜单藏了，API 也不给绕过。"""
+    from my_jarvis.gateway.sysconfig import devzones_enabled
+
+    if not devzones_enabled():
+        raise HTTPException(404, "开发区已关闭（配置 → 系统）")
+
+
 @app.get("/api/devzones")
 async def devzones_list(_: None = Depends(auth)) -> list:
+    _require_devzones()
     from my_jarvis.devzones import load_zones
     out = []
     for z in load_zones():
@@ -1162,6 +1171,7 @@ async def devzones_list(_: None = Depends(auth)) -> list:
 
 @app.get("/api/devzones/{zid}")
 async def devzone_get(zid: str, _: None = Depends(auth)) -> dict:
+    _require_devzones()
     from my_jarvis.devzones import get_zone
     z = get_zone(zid)
     if z is None:
@@ -1180,6 +1190,7 @@ class DevZoneIn(BaseModel):
 
 @app.post("/api/devzones")
 async def devzone_create(body: DevZoneIn, _: None = Depends(auth)) -> dict:
+    _require_devzones()
     from my_jarvis.devzones import create_zone
     try:
         z = create_zone(body.model_dump())
@@ -1190,6 +1201,7 @@ async def devzone_create(body: DevZoneIn, _: None = Depends(auth)) -> dict:
 
 @app.put("/api/devzones/{zid}")
 async def devzone_update(zid: str, body: DevZoneIn, _: None = Depends(auth)) -> dict:
+    _require_devzones()
     from my_jarvis.devzones import update_zone
     data = body.model_dump()
     data.pop("id", None)
@@ -1204,6 +1216,7 @@ async def devzone_update(zid: str, body: DevZoneIn, _: None = Depends(auth)) -> 
 
 @app.delete("/api/devzones/{zid}")
 async def devzone_delete(zid: str, _: None = Depends(auth)) -> dict:
+    _require_devzones()
     from my_jarvis.devzones import delete_zone
     running = [r for r in store.list_agent_runs(zone_id=zid, limit=1000)
                if r["status"] == "running"]
@@ -1255,6 +1268,7 @@ class AgentRunIn(BaseModel):
 @app.post("/api/devzones/{zid}/run")
 async def devzone_run(zid: str, body: AgentRunIn, _: None = Depends(auth)) -> dict:
     """启动代理运行：走完整权限路径（写级默认确认），完成后推送摘要。"""
+    _require_devzones()
     from my_jarvis.devzones import get_profile, get_zone
     from my_jarvis.devzones.runner import RUNNER
     from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, ToolContext
@@ -1288,6 +1302,7 @@ async def devzone_run(zid: str, body: AgentRunIn, _: None = Depends(auth)) -> di
 @app.get("/api/devzones/{zid}/runs")
 async def devzone_runs(zid: str, limit: int = 50,
                        _: None = Depends(auth)) -> list:
+    _require_devzones()
     return store.list_agent_runs(zone_id=zid, limit=limit)
 
 
@@ -2237,6 +2252,82 @@ async def subagents_list(_: None = Depends(auth)) -> dict:
     return listing()
 
 
+class SubAgentDocIn(BaseModel):
+    yaml_text: str
+
+
+class SubAgentStatusIn(BaseModel):
+    status: str
+
+
+@app.get("/api/subagents/{name}")
+async def subagent_get(name: str, _: None = Depends(auth)) -> dict:
+    """单份定义的 YAML 原文（编辑器用）：用户文件优先，其次内置原文。"""
+    from my_jarvis.subagents import get_yaml_text
+    d = get_yaml_text(name)
+    if d is None:
+        raise HTTPException(404, "subagent not found")
+    return d
+
+
+@app.put("/api/subagents/{name}")
+async def subagent_put(name: str, body: SubAgentDocIn,
+                       _: None = Depends(auth)) -> dict:
+    """新建/覆盖定义（写入用户目录；同名内置定义按深合并覆盖）。落盘前先校验。"""
+    from my_jarvis.subagents import save_from_text
+    try:
+        save_from_text(name, body.yaml_text)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    log.info("subagent saved: %s", name)
+    return {"ok": True, "name": name}
+
+
+@app.delete("/api/subagents/{name}")
+async def subagent_delete(name: str, _: None = Depends(auth)) -> dict:
+    """删除用户目录里的定义文件：自定义定义删除；内置的覆盖还原为内置。"""
+    from my_jarvis.subagents import delete_user_def
+    if not delete_user_def(name):
+        raise HTTPException(404, "subagent not found")
+    log.info("subagent user file deleted: %s", name)
+    return {"ok": True}
+
+
+@app.post("/api/subagents/{name}/status")
+async def subagent_status(name: str, body: SubAgentStatusIn,
+                          _: None = Depends(auth)) -> dict:
+    """启停一个定义（写用户文件的最小覆盖或就地修改），下一条对话消息生效。"""
+    from my_jarvis.subagents import set_status
+    try:
+        set_status(name, body.status)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    log.info("subagent %s -> %s", name, body.status)
+    return {"ok": True, "name": name, "status": body.status}
+
+
+@app.get("/api/debug/calls")
+async def debug_calls(limit: int = 150, _: None = Depends(auth)) -> list:
+    """模型调用记录（ai-debug.log 尾部，不含完整 payload）。仅调试模式可用。"""
+    from my_jarvis.gateway.sysconfig import debug_enabled
+
+    if not debug_enabled():
+        raise HTTPException(404, "调试模式未开启（配置 → 系统）")
+    from my_jarvis.agent.aidebug import recent_calls
+    return recent_calls(min(max(limit, 1), 400))
+
+
+@app.get("/api/debug/react")
+async def debug_react(limit: int = 60, _: None = Depends(auth)) -> list:
+    """ReAct 推理轨迹（每轮步骤展开 + 响应摘要）。仅调试模式可用。"""
+    from my_jarvis.gateway.sysconfig import debug_enabled
+
+    if not debug_enabled():
+        raise HTTPException(404, "调试模式未开启（配置 → 系统）")
+    from my_jarvis.agent.aidebug import recent_react
+    return recent_react(min(max(limit, 1), 200))
+
+
 @app.get("/api/permissions")
 async def permissions_get(_: None = Depends(auth)) -> dict:
     return {"yaml": (CONFIG_DIR / "permissions.yaml").read_text(encoding="utf-8")}
@@ -2360,6 +2451,8 @@ async def status(x_jarvis_token: str | None = Header(default=None)) -> dict:
     from my_jarvis.shortcuts import load_shortcuts
     scripts = load_scripts()
     shortcuts = load_shortcuts()
+    from my_jarvis.gateway.sysconfig import debug_enabled, devzones_enabled
+
     return {"status": "online", "version": __version__, "authenticated": True,
             "uptime_s": int(time.time() - _STARTED_AT),
             "pending": len(store.pending_list()),
@@ -2367,6 +2460,8 @@ async def status(x_jarvis_token: str | None = Header(default=None)) -> dict:
             "shortcuts_active": sum(1 for s in shortcuts if s.is_active()),
             "connectors_online": len(MANAGER.active_servers()),
             "schedules": len(scheduler.list_schedules()),
+            # 控制台据此显隐导航（开发区/调试页）；配置页保存后会拉取刷新
+            "features": {"debug": debug_enabled(), "devzones": devzones_enabled()},
             "ws_clients": len(_ws_clients)}
 
 

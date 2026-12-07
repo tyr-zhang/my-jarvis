@@ -108,6 +108,25 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Agents management page** in the console: every orchestration definition —
+  builtin and custom — with kind, status, tools, sub-agents, inputs and load
+  errors in one view. Create a custom agent from a YAML template, edit any
+  definition in place (validation runs before anything is written), override a
+  builtin via deep merge, restore a builtin by deleting your override, and
+  enable/disable any definition — all hot-applied to the next chat message.
+  Backed by `GET/PUT/DELETE /api/subagents[/{name}]` and
+  `POST /api/subagents/{name}/status`. See [docs/subagents.md](docs/subagents.md).
+- **Debug page** (console): when `system.debug` is on, the top bar gains a
+  *Debug* menu with **model calls** — every request/response line with model,
+  attributed agent, status, latency and token usage, read from the tail of
+  `ai-debug.log` (full payloads never leave the gateway) — and the **reasoning
+  trace**, the ReAct rounds rendered step by step. Hidden again when debug is
+  off.
+- **Dev-zones switch** (`system.devzones`, default on): off hides the console's
+  *Dev Zones* menu, makes the dev-zone API answer `404`, and stops injecting
+  the dev-zone listing into agent prompts. `/api/status` now reports
+  `features: {debug, devzones}` so the console can show/hide these menus
+  without a restart.
 - **Sub-agent definitions as YAML.** The orchestrator and the four executors
   are defined in `my_jarvis/subagents/builtin/` — name, role, per-language
   prompt and tool description, tool list, inputs, `max_turns`, model alias,
