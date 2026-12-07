@@ -1,4 +1,4 @@
-"""浏览器工具（browser-agent）：探索 + 固化。
+"""浏览器工具（browser_agent）：探索 + 固化。
 
 依赖外部能力：agent-browser（探索）、playwright-cli（固化 shell 脚本）。
 当前提供结构化封装；若外部 CLI 不可用则返回明确错误。

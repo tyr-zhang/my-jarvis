@@ -1,4 +1,4 @@
-"""桌面 UI 工具（ui-agent）：平台自适应。
+"""桌面 UI 工具（ui_agent）：平台自适应。
 
 macOS：run_applescript（应用字典）+ System Events（JXA）实现 ui_inspect/ui_click/ui_type
 + screencapture 截图。System Events UI 脚本化要求宿主进程具备辅助功能权限，

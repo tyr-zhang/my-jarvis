@@ -127,6 +127,8 @@ A workflow is a directed graph of nodes (`workflow/graph.py`, `engine.py`).
   `shortcut` and `connector` nodes are judged the same way. Parameters declared
   `integer` / `number` / `boolean` are coerced before they are interpolated, and
   template rendering never re-expands placeholders that arrive inside a value.
+- The night window does not apply to `script` / `shortcut` nodes whose effective
+  risk is read-only; write and destructive steps still confirm at night.
 - `entry` nodes must resolve to a file inside the workflow's own directory.
 
 ## Skills

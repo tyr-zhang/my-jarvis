@@ -1,4 +1,4 @@
-"""shell 工具（shell-agent）：命令执行 + 文件操作。"""
+"""shell 工具（shell_agent）：命令执行 + 文件操作。"""
 from __future__ import annotations
 
 from agents import function_tool

@@ -102,6 +102,7 @@ pending ──批准──► executing ──► done
   渲染后的脚本文本同样会分类，取较高者——标成 `readonly` 而正文是 `sudo …` 的节点按
   `destructive` 强制确认。`shortcut` 与 `connector` 节点同理。声明为 `integer` / `number` /
   `boolean` 的参数先做类型转换再插值；模板渲染不对值里出现的占位符二次展开。
+- 夜间窗口不作用于实际风险为只读的 `script` / `shortcut` 节点；写操作与 destructive 步骤夜里仍要确认。
 - `entry` 节点必须解析到流程目录内的文件。
 
 ## 技能

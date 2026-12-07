@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from functools import lru_cache
 
-from agents import Agent, ModelSettings, Runner
+from agents import Agent, Runner
 
 log = logging.getLogger("jarvis.agent")
 
@@ -24,7 +24,7 @@ _IDENTITY_ZH_CN = """你是 my jarvis，用户 Mac/Windows 电脑上的私人 AI
    则直接调用 run_shortcut；命中工作流则调用 run_script（固化操作照常过权限引擎，
    需要确认属于预期行为）。两者都命中时优先快捷指令（单步、更轻）。
 2. 任务与某个技能（方法论文档）相关时，先调用 use_skill 获取指引再执行——技能教你怎么做，工作流是照着跑的固化流程，两者不要混淆。
-3. 未命中则 handoff 给对应底座子 agent：命令/文件 → shell-agent；网页 → browser-agent；桌面软件 → ui-agent。
+3. 未命中则 handoff 给对应底座子 agent：命令/文件 → shell_agent；网页 → browser_agent；桌面软件 → ui_agent。
    在开发区里写代码/改代码/修测试这类仓库工作，优先用 run_code_agent 派给对应的编码代理
    （立即返回，结果完成后推送回来），不要自己一行行写大段代码。
 4. 连接器（MCP）工具连接的是外部系统，调用会产生对外副作用：调用前先向用户说明要取什么数据、
@@ -62,7 +62,7 @@ _IDENTITY_ZH_TW = """你是 my jarvis，用戶 Mac/Windows 電腦上的私人 AI
    則直接調用 run_shortcut；命中工作流則調用 run_script（固化操作照常過權限引擎，
    需要確認屬於預期行為）。兩者都命中時優先快捷指令（單步、更輕）。
 2. 任務與某個技能（方法論文檔）相關時，先調用 use_skill 獲取指引再執行——技能教你怎麼做，工作流是照著跑的固化流程，兩者不要混淆。
-3. 未命中則 handoff 給對應底座子 agent：命令/檔案 → shell-agent；網頁 → browser-agent；桌面軟體 → ui-agent。
+3. 未命中則 handoff 給對應底座子 agent：命令/檔案 → shell_agent；網頁 → browser_agent；桌面軟體 → ui_agent。
    在開發區裡寫程式/改程式/修測試這類倉庫工作，優先用 run_code_agent 派給對應的編碼代理
    （立即返回，結果完成後推送回來），不要自己一行行寫大段程式。
 4. 連接器（MCP）工具連接的是外部系統，調用會產生對外副作用：調用前先向用戶說明要取什麼資料、
@@ -98,7 +98,7 @@ _IDENTITY_EN = """You are my jarvis, a personal AI assistant on the user's Mac/W
 Working principles:
 1. On receiving a task, first check whether it matches a registered shortcut or workflow (listed below). If a shortcut matches and all params are known, call run_shortcut directly; if a workflow matches, call run_script (both are fixed replay operations that still pass the permission engine — a confirmation prompt is expected behavior). If both match, prefer the shortcut (single step, lighter).
 2. If the task relates to a skill (methodology document), call use_skill first for guidance before executing — a skill teaches you HOW, a workflow is a fixed sequence you RUN. Don't confuse them.
-3. Otherwise hand off to the right base sub-agent: commands/files → shell-agent; web pages → browser-agent; desktop apps → ui-agent.
+3. Otherwise hand off to the right base sub-agent: commands/files → shell_agent; web pages → browser_agent; desktop apps → ui_agent.
    For repo work in dev zones (writing/changing code, fixing tests), prefer dispatching to the coding agent via run_code_agent (returns immediately, result pushed back on completion) instead of writing large code blocks yourself line by line.
 4. Connector (MCP) tools reach external systems and have outward side effects: before calling, tell the user what data you'll read or what state you'll change. Being held for confirmation by the permission system is expected behavior.
 5. Orchestrate multi-step tasks yourself, report progress step by step, and summarize when done.
@@ -361,14 +361,17 @@ def build_agents() -> tuple[Agent, dict[str, Agent]]:
     strong = _model_for("strong")
     p = prompts()
 
+    # 子 agent 名必须是合法的工具标识符：SDK 用名字生成转交工具
+    # `transfer_to_<name>`，带连字符的名字会被 SDK 改写（transfer_to_shell-agent →
+    # transfer_to_shell_agent）并每轮告警，提示词里的名字与模型实际看到的工具名对不上。
     shell_agent = Agent(
-        name="shell-agent", instructions=p["shell"],
+        name="shell_agent", instructions=p["shell"],
         tools=[run_command, make_candidate, propose_sop], model=strong)
     browser_agent = Agent(
-        name="browser-agent", instructions=p["browser"],
+        name="browser_agent", instructions=p["browser"],
         tools=[browser_explore, solidify_browser], model=strong)
     ui_agent = Agent(
-        name="ui-agent", instructions=p["ui"],
+        name="ui_agent", instructions=p["ui"],
         tools=UI_TOOLS, model=strong)
 
     main = Agent(
@@ -428,6 +431,44 @@ _RUNTIME_NOTE = {
 }
 _RUNTIME_NOTE_END = "\n</runtime-data>"
 
+_EMPTY_REPLY_NUDGE = {
+    # 模型偶尔把工具调用写成思考文本里的标记（如 <tool_call:…>transfer_to_shell_agent
+    # </tool_call:…>），而不是结构化 tool_calls：这一轮既没有动作也没有答复，直接结束
+    # 的话用户收到的是一条空回复。补一轮提示，让它要么发正式工具调用、要么明确答复。
+    "zh-CN": (
+        "[系统提示] 你上一条回复没有产生任何可执行的动作，也没有给用户答复——工具调用"
+        "没有生效。如果你需要调用工具（包括用 transfer_to_shell_agent / "
+        "transfer_to_browser_agent / transfer_to_ui_agent 转交给子 agent），现在就通过"
+        "正式的工具调用发起，不要把工具调用写进思考或正文；如果不需要调用工具，请直接"
+        "给用户最终答复。"),
+    "zh-TW": (
+        "[系統提示] 你上一條回覆沒有產生任何可執行的動作，也沒有給用戶答覆——工具調用"
+        "沒有生效。如果你需要調用工具（包括用 transfer_to_shell_agent / "
+        "transfer_to_browser_agent / transfer_to_ui_agent 轉交給子 agent），現在就通過"
+        "正式的工具調用發起，不要把工具調用寫進思考或正文；如果不需要調用工具，請直接"
+        "給用戶最終答覆。"),
+    "en": (
+        "[System notice] Your previous reply produced no executable action and no answer to "
+        "the user — the tool call did not go through. If you need a tool (including handing "
+        "off via transfer_to_shell_agent / transfer_to_browser_agent / "
+        "transfer_to_ui_agent), issue it now as a proper tool call; never write tool calls "
+        "inside your reasoning or message text. If no tool is needed, answer the user's "
+        "request directly with a final reply."),
+}
+_EMPTY_REPLY_NOTICE = {
+    "zh-CN": "模型连续两轮都没有给出可执行的动作或答复，本次没有执行任何操作。"
+             "请换个说法重试；若反复出现，请检查模型或中转网关（配置 → 模型）。",
+    "zh-TW": "模型連續兩輪都沒有給出可執行的動作或答覆，本次沒有執行任何操作。"
+             "請換個說法重試；若反覆出現，請檢查模型或中轉閘道（設定 → 模型）。",
+    "en": "The model produced no executable action and no reply in two consecutive rounds; "
+          "nothing was executed. Try rephrasing; if this keeps happening, check the model "
+          "or relay gateway (Config → Model).",
+}
+
+
+def _blank(output) -> bool:
+    return output is None or not str(output).strip()
+
 
 async def run_agent(text: str, script_tools: list | None = None,
                     session: "object | None" = None,
@@ -437,18 +478,29 @@ async def run_agent(text: str, script_tools: list | None = None,
     script_tools: 注册器动态生成的固化脚本 function tools（命中优先）。
     session: Agents SDK Session（SQLiteSession），传入即获得跨轮对话记忆。
     workspace: 工作区（临时会话 / 项目），注入上下文（目录/说明/固定技能）。
+
+    返回值恒为非空字符串：模型的最终输出为空（只有思考、没有动作也没有答复）时补一轮
+    提示；仍为空则给用户一条明确说明，而不是把空回复落库、推送。
     """
     from my_jarvis.gateway.sysconfig import lang as _lang
+    lang_code = _lang()
     main, _ = build_agents()
     # 指令每次运行时重拼：快捷指令/工作流清单、技能清单与长期记忆在变更后立即生效
     runtime = (_workspace_section(workspace) + _shortcut_section() + _script_section()
                + _devzone_section() + "\n" + skill_prompt_section() + "\n"
                + memory_prompt(workspace_id=(workspace or {}).get("id", "")))
     instructions = (prompts()["identity"]
-                    + _RUNTIME_NOTE.get(_lang(), _RUNTIME_NOTE["zh-CN"])
+                    + _RUNTIME_NOTE.get(lang_code, _RUNTIME_NOTE["zh-CN"])
                     + runtime + _RUNTIME_NOTE_END)
     main = main.clone(tools=[*main.tools, *(script_tools or [])],
                       instructions=instructions,
                       mcp_servers=_mcp_servers())
-    result = await Runner.run(main, text, session=session, max_turns=MAX_TURNS)
-    return result.final_output
+    output = (await Runner.run(main, text, session=session, max_turns=MAX_TURNS)).final_output
+    if _blank(output):
+        log.warning("agent run returned no action and no reply; nudging once (text=%r)", text[:80])
+        output = (await Runner.run(main, _EMPTY_REPLY_NUDGE.get(lang_code, _EMPTY_REPLY_NUDGE["zh-CN"]),
+                                   session=session, max_turns=MAX_TURNS)).final_output
+    if _blank(output):
+        log.warning("agent run still blank after nudge (text=%r)", text[:80])
+        return _EMPTY_REPLY_NOTICE.get(lang_code, _EMPTY_REPLY_NOTICE["zh-CN"])
+    return output

@@ -105,9 +105,9 @@ CLI / Web 控制台 / 企微  ──►  Gateway（FastAPI · 127.0.0.1:8080 · 
                               │  调度器 · 审计日志
                               ▼
                          jarvis-core（OpenAI Agents SDK）
-                           ├─ shell-agent    命令与文件
-                           ├─ browser-agent  网页自动化
-                           └─ ui-agent       桌面 UI（AppleScript / 辅助功能）
+                           ├─ shell_agent     命令与文件
+                           ├─ browser_agent   网页自动化
+                           └─ ui_agent        桌面 UI（AppleScript / 辅助功能）
                               │
              ┌────────────────┼────────────────┐
              ▼                ▼                ▼

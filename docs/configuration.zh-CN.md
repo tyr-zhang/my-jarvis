@@ -205,6 +205,9 @@ contexts:
    `trust: full` 的入口（默认 cli、web）会把 **write 类、来自类别的** `confirm`
    降级为 `allow`——显式 `confirm` 规则、`network`（MCP）调用、夜间窗口与
    destructive 的 `always` 保护都不会被降级。
+   夜间窗口不作用于实际风险为只读的工作流 `script` / `shortcut` 节点（声明 `readonly`
+   且内容核验为只读），所以夜间触发的流程其只读步骤照常无人值守运行；写操作与
+   destructive 步骤仍要确认。
 6. 分类上的 **`always: true`**（destructive）表示任何规则、时间窗或上下文都不能把它降为 `allow`；仍可被 deny。
 
 #### 命令是怎么分类的

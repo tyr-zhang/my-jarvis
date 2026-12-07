@@ -8,6 +8,8 @@
   （见 _run_guarded_node）；节点声明的 risk 不得低于脚本内容的实际等级
 - 演练（dry）：script/shortcut 仅执行「声明与内容都只读」的步骤；llm/skill/
   connector/human 跳过并记录。演练不需要确认——需要确认的步骤直接跳过
+- 夜间窗口（contexts.schedules）对「实际风险为 readonly」的 script / shortcut 节点
+  不生效（声明与内容都只读才免）；写操作与 destructive 在夜里照常要求确认
 - 失败策略：abort（中止）/ continue（继续后续）/ notify（中止并推送摘要）
 - 无权限上下文（无 PermissionEngine 或 Store，仅见于单测直调）：脚本节点只放行
   内容可核验为只读的步骤，其余拒绝执行（与 guard() 的 fail-closed 一致）
@@ -319,7 +321,8 @@ class ProcessEngine:
                       for k, v in (node.get("params") or {}).items()}
             dry = mode == "dry"
             out = await self._run_guarded_node(
-                lambda: self._run_shortcut(sc, params, dry), f"快捷指令 {sc.id}", dry=dry)
+                lambda: self._run_shortcut(sc, params, dry), f"快捷指令 {sc.id}",
+                dry=dry, readonly_at_night=True)
             base.update(**out)
             self._export_output(nid, node, out)
             base["duration_ms"] = int((time.monotonic() - t0) * 1000)
@@ -438,7 +441,7 @@ class ProcessEngine:
                                        f"（{verdict.matched_rule}）] {display[:120]}")
         out = await self._run_guarded_node(
             lambda: self._exec_script(tool_call, f"执行脚本节点 {nid}: {display[:200]}", spec),
-            f"脚本节点 {nid}", dry=(mode == "dry"))
+            f"脚本节点 {nid}", dry=(mode == "dry"), readonly_at_night=True)
         return finish(done(out["status"], out["output"], stdout=out.get("stdout", "")))
 
     async def _exec_script(self, tool_call: dict, summary: str, spec) -> dict:
@@ -469,19 +472,25 @@ class ProcessEngine:
         return {"status": "ok", "output": out[:2000]}
 
     # ── 外部依赖 ──
-    def _tool_context(self, dry: bool = False):
+    def _tool_context(self, dry: bool = False, readonly_at_night: bool = False):
         """为需要过权限引擎的节点准备 ToolContext（与 _run_agent 同款）。"""
         from my_jarvis.tools.context import ToolContext
         return ToolContext(entrance=self._entrance(), session_id=f"workflow-{self.workflow_id}",
                            engine=self.perm_engine, store=self.store, send=self.send,
                            confirm_timeout_min=self.confirm_timeout_min, dry_run=dry,
+                           readonly_at_night=readonly_at_night,
                            destructive_timeout_min=self.destructive_timeout_min)
 
-    async def _run_guarded_node(self, fn, what: str, dry: bool = False) -> dict:
+    async def _run_guarded_node(self, fn, what: str, dry: bool = False,
+                                readonly_at_night: bool = False) -> dict:
         """在权限上下文内执行一个节点动作（script / shortcut / connector）。
 
         每个节点各自判定、各留一行审计：脚本节点声明 risk，快捷指令有自己的
         风险等级，连接器是对外副作用——工作流入口的一次确认不能替它们全包。
+
+        readonly_at_night：节点实际风险为 readonly（声明与内容都只读）时不受夜间
+        窗口影响——夜里触发的定时流程不必为一个 `echo` / `df` 等人批准；写操作
+        与 destructive 照常按夜间窗口确认。
         """
         from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied
         if self.perm_engine is None or self.store is None:
@@ -489,7 +498,7 @@ class ProcessEngine:
                     "output": f"{what} 需要权限上下文（无 PermissionEngine/Store，已拒绝执行）"}
         token = None
         if CURRENT_CTX.get() is None:
-            token = CURRENT_CTX.set(self._tool_context(dry))
+            token = CURRENT_CTX.set(self._tool_context(dry, readonly_at_night))
         try:
             return await fn()
         except PermissionDenied as e:

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any, Awaitable, Callable
 
 from my_jarvis.gateway.permission import Decision, PermissionEngine, Verdict
-from my_jarvis.gateway.protocol import Entrance
+from my_jarvis.gateway.protocol import Entrance, RiskLevel
 from my_jarvis.gateway.store import Store
 
 
@@ -22,6 +22,9 @@ class ToolContext:
     msg_id: str = ""
     workspace_id: str = ""
     dry_run: bool = False     # 演练：只跑只读内容，夜间窗口不把演练卡成挂起确认
+    # 实际风险为 readonly 的调用不受夜间窗口影响（工作流节点用：声明与内容都只读的
+    # 脚本 / 快捷指令在夜里照常跑，写操作仍按夜间窗口确认）
+    readonly_at_night: bool = False
     # destructive 类的确认窗口：None → 取配置 confirm.destructive_timeout_min；
     # 无人值守场景（定时任务）显式给一个短窗口
     destructive_timeout_min: int | None = None
@@ -41,9 +44,20 @@ def audit_params(tool_call: dict[str, Any]) -> dict[str, Any]:
 
 
 def rehearsal_now() -> datetime:
-    """演练的求值时刻取「今天中午」：夜间窗口不该把演练卡成挂起确认；规则的
-    expires 仍按当天判断。"""
+    """"今天中午"：不受夜间窗口影响的求值时刻。演练、以及已核验为只读的调用用它；
+    规则的 expires 仍按当天判断。"""
     return datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
+
+
+def _judged_at(ctx: ToolContext, tool_call: dict[str, Any]) -> datetime | None:
+    """这次判定用哪个时刻：None = 墙上时钟（夜间窗口生效）。"""
+    if ctx.dry_run:                      # 演练只执行内容可核验为只读的步骤
+        return rehearsal_now()
+    # 夜间窗口的本意是拦无人值守的写操作：声明 + 内容都只读的节点不在其列。
+    # 风险等级由引擎按内容算出（`_exact`），自报 readonly 而内容是写操作的仍按夜间确认。
+    if ctx.readonly_at_night and ctx.engine.risk_of(tool_call) == RiskLevel.readonly:
+        return rehearsal_now()
+    return None
 
 
 async def guard(tool_call: dict[str, Any], summary: str) -> int | None:
@@ -55,9 +69,7 @@ async def guard(tool_call: dict[str, Any], summary: str) -> int | None:
     if ctx is None:  # 无 Gateway 上下文（如测试直跑）→ 收紧
         raise PermissionDenied("no gateway context")
 
-    # 演练只执行内容可核验为只读的步骤，按「今天中午」求值（见 rehearsal_now）
-    now = rehearsal_now() if ctx.dry_run else None
-    v: Verdict = ctx.engine.judge(tool_call, ctx.entrance, now=now)
+    v: Verdict = ctx.engine.judge(tool_call, ctx.entrance, now=_judged_at(ctx, tool_call))
     risk = ctx.engine.risk_of(tool_call)
 
     # 会话/运行级豁免：用户在确认弹窗点过「本次会话/运行允许」。destructive

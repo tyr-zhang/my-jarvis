@@ -117,9 +117,9 @@ CLI / Web console / WeCom  ──►  Gateway  (FastAPI · 127.0.0.1:8080 · tok
                                  │  scheduler · audit log
                                  ▼
                             jarvis-core (OpenAI Agents SDK)
-                              ├─ shell-agent     commands & files
-                              ├─ browser-agent   web automation
-                              └─ ui-agent        desktop UI (AppleScript / a11y)
+                              ├─ shell_agent      commands & files
+                              ├─ browser_agent    web automation
+                              └─ ui_agent         desktop UI (AppleScript / a11y)
                                  │
               ┌──────────────────┼──────────────────┐
               ▼                  ▼                  ▼

@@ -183,6 +183,29 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`read_skill_file` never worked.** The tool body called the decorated tool
+  object instead of the registry function (`TypeError: 'FunctionTool' object is
+  not callable`), so the model only ever saw "An error occurred while running
+  the tool." — every recorded call since the tool was introduced failed, and
+  the agent would give up on skill attachments.
+- **An empty model reply is no longer returned to the user as an empty
+  message.** When a round produced neither a tool call nor an answer (a handoff
+  written as text inside the model's reasoning, for example), `run_agent`
+  returned `None` and nothing was executed. It now sends one corrective prompt
+  asking for a proper tool call or a final answer and, if the model is still
+  blank, returns an explicit notice that nothing was executed.
+- Sub-agents are named `shell_agent` / `browser_agent` / `ui_agent`. The Agents
+  SDK derives the `transfer_to_<name>` tool from the agent name and rewrote
+  hyphenated names with a warning on every round, so the names in the prompts
+  did not match the tools the model saw.
+- Workflow `script` / `shortcut` nodes whose effective risk is read-only are
+  not subject to the night window, so a flow triggered at night still runs its
+  read-only steps unattended. Write and destructive steps still confirm.
+- **The test suite no longer depends on the hour.** GitHub runners run on UTC,
+  so a CI run started inside the 23:00–07:00 night window turned every
+  permission decision into a confirmation: tests failed and the two pytest jobs
+  took about 16 minutes. The permission clock is now pinned to daytime in
+  tests; explicit `now=` arguments (night window, rule expiry) are unaffected.
 - **Skill-market sources now apply without a gateway restart**: launching the
   gateway with `python -m my_jarvis.gateway.app` executes `app.py` as `__main__`,
   so later `import my_jarvis.gateway.app` created a second module with its own

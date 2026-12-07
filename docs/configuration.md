@@ -224,6 +224,10 @@ classify ─► rules (first match wins) ─► categories ─► default_policy
    default) downgrades a **category-level** `confirm` for `write` calls to
    `allow` — explicit `confirm` rules, `network` (MCP) calls, the night window
    and the destructive `always` guard are never downgraded.
+   The night window does not apply to workflow `script` / `shortcut` nodes whose
+   effective risk is read-only (declared `readonly` **and** verified read-only by
+   content), so a scheduled flow keeps running unattended at night for its
+   read-only steps; write and destructive steps still require a confirmation.
 6. **`always: true`** on a category (destructive) means no rule, time window or
    context can downgrade it to `allow`. It can still be denied.
 
