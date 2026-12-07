@@ -4,7 +4,9 @@
 （用户目录同名优先，加载器已保证）；git 源缓存在 ~/.my-jarvis/market/<name>/。
 """
 from __future__ import annotations
+import asyncio
 import logging
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -27,8 +29,17 @@ def _market_cache() -> Path:
 
 
 def _cfg() -> dict:
-    from my_jarvis.gateway.app import CFG  # 避免循环：运行期读取
-    return CFG.get("skill_market") or {}
+    # 工具层不能反向 import gateway.app（-m 启动会造出第二套 CFG 单例）；
+    # 走带 mtime 缓存的配置读取，PUT /api/config 落盘后即时生效。
+    from my_jarvis.gateway.sysconfig import skill_market_cfg
+    return skill_market_cfg()
+
+
+def _valid_source_name(name: object) -> bool:
+    """源名会作为 market 缓存目录名：拒绝路径分隔符与穿越，防止 clone 到别处/误删。"""
+    return (isinstance(name, str) and bool(name.strip()) and name not in (".", "..")
+            and not any(c in name for c in ("/", "\\", ":", "\0"))
+            and Path(name).name == name)
 
 
 def market_sources() -> list[dict]:
@@ -37,7 +48,8 @@ def market_sources() -> list[dict]:
             "detail": "随包分发的示例技能"}]
     seen = {"builtin"}
     for s in _cfg().get("sources") or []:
-        if not isinstance(s, dict) or s.get("type") not in SOURCE_TYPES or s.get("name") in seen:
+        if (not isinstance(s, dict) or s.get("type") not in SOURCE_TYPES
+                or not _valid_source_name(s.get("name")) or s.get("name") in seen):
             continue
         seen.add(s.get("name"))
         out.append({**s, "enabled": bool(s.get("enabled", True))})
@@ -53,36 +65,58 @@ def _source_dir(src: dict) -> Path | None:
         p = Path(str(src.get("path", ""))).expanduser()
         return p if p.is_dir() else None
     if t == "git":
+        if not _valid_source_name(name):
+            return None
         d = _market_cache() / name
         return d if d.is_dir() else None
     return None
 
 
 async def refresh_source(source_name: str) -> dict:
-    """刷新 git 源（首次克隆 / 之后 pull）。返回 {ok, detail}。"""
+    """刷新 git 源（首次克隆 / 之后 pull）。返回 {ok, detail}。
+
+    git 子进程在线程里跑：最长 300s 的超时不能阻塞网关事件循环（WS/心跳/其它请求）。
+    """
     src = next((s for s in market_sources() if s["name"] == source_name), None)
     if src is None:
         return {"ok": False, "detail": f"源 {source_name} 不存在"}
     if src["type"] != "git":
         return {"ok": False, "detail": f"源 {source_name} 是 {src['type']} 类型，无需刷新"}
-    url = src.get("url")
+    url = str(src.get("url") or "")
     if not url:
         return {"ok": False, "detail": "git 源缺少 url"}
+    if not _valid_source_name(source_name):
+        return {"ok": False, "detail": "源名非法（不能含路径分隔符）"}
     cache = _market_cache() / source_name
     cache.parent.mkdir(parents=True, exist_ok=True)
-    if cache.exists():
-        cmd = ["git", "-C", str(cache), "pull", "--ff-only"]
-    else:
-        cmd = ["git", "clone", "--depth", "1", str(url), str(cache)]
+    is_repo = (cache / ".git").is_dir()
+    if cache.exists() and not is_repo:
+        # 上次克隆中断留下的空目录/半成品：不清理就永远走 pull，报 "not a git repository"
+        log.warning("market cache %s is not a git repo, removing before clone", cache)
+        if cache.is_symlink():
+            cache.unlink()
+        else:
+            shutil.rmtree(cache)
+    cmd = (["git", "-C", str(cache), "pull", "--ff-only"] if is_repo else
+           ["git", "clone", "--depth", "1", url, str(cache)])
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}  # 私有仓库不弹凭据提示
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        r = await asyncio.to_thread(
+            subprocess.run, cmd, capture_output=True, encoding="utf-8",
+            errors="replace", timeout=300, env=env)
     except subprocess.TimeoutExpired:
         return {"ok": False, "detail": "git 操作超时（300s）"}
     if r.returncode != 0:
-        return {"ok": False, "detail": (r.stderr or r.stdout or "git 失败")[:300]}
+        err = (r.stderr or r.stdout or "git 失败").strip()[:300]
+        return {"ok": False,
+                "detail": (f"同步 {source_name} 失败（{url}）：{err}；"
+                           "请检查仓库地址、SSH key/凭据与项目权限")}
     n = len(scan_dir(cache))
     log.info("market source %s refreshed: %d skills", source_name, n)
-    return {"ok": True, "detail": f"已同步，{n} 个技能"}
+    detail = f"已同步，{n} 个技能"
+    if n == 0:
+        detail += "（未发现 SKILL.md；技能包需含 SKILL.md 且目录层级 ≤4）"
+    return {"ok": True, "detail": detail}
 
 
 def _refetch(s: SkillDoc) -> SkillDoc:

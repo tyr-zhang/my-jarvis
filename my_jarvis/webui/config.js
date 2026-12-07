@@ -134,6 +134,8 @@ register("config",{title:t("配置"),render:async function(el){
         var type=el.querySelector("#cf-mk-type").value;
         var url=el.querySelector("#cf-mk-url").value.trim();
         if(!name||!url){toast(t("源名与地址必填"),true);return}
+        if(/[\/\\:]/.test(name)||name==="."||name===".."){
+          toast(t("源名不能包含路径分隔符"),true);return}
         var cur=srcs.slice();
         if(cur.some(function(x){return x.name===name})||name==="builtin"){toast(t("源名已存在"),true);return}
         var s={name:name,type:type};
@@ -141,7 +143,7 @@ register("config",{title:t("配置"),render:async function(el){
         cur.push(s);
         await api("PUT","/api/config",{skill_market:{sources:cur}});
         await api("POST","/api/reload");cfg=await api("GET","/api/config");render();
-        toast(t("已添加"));
+        toast(type==="git"?t("已添加；到「技能」页点该源的「刷新」完成克隆"):t("已添加"));
       };
     }
 

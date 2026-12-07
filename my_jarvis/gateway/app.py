@@ -10,6 +10,14 @@ import sys
 import time
 from pathlib import Path
 
+# `python -m my_jarvis.gateway.app`（jarvis CLI / launchd / NSSM 的启动方式）会让本文件
+# 以 __main__ 身份执行；此后任何 `import my_jarvis.gateway.app` 会按规范名二次导入，
+# 复制出第二套 CFG/store/router 单例——配置页 PUT 只更新 __main__.CFG，而工具层
+# （skills/market、tools/memory）读到的是旧快照，表现为"改配置要重启才生效"。
+# 在运行任何其它导入前把规范名指向同一模块对象，保证全局只有一份状态。
+if __name__ == "__main__":
+    sys.modules["my_jarvis.gateway.app"] = sys.modules[__name__]
+
 # tracing 降级：仅官方 OpenAI 端点启用 tracing，中转网关自动关闭（消除 401/403 噪音）。
 # 必须在 agents SDK 被导入（经 router→core）之前完成：同时覆盖环境变量与配置文件两种 base_url 配置方式。
 def _relay_configured() -> bool:
@@ -2162,6 +2170,14 @@ def _reload_engine() -> None:
 
 @app.post("/api/reload")
 async def reload_all(_: None = Depends(auth)) -> dict:
+    # 配置段可能被外部编辑（或经 PUT 落盘）：就地重读，保持所有持有 CFG 引用的地方同步
+    try:
+        fresh = load_config()
+    except Exception as e:  # noqa: BLE001  # 配置文件损坏时保留旧值，其余组件照常重载
+        log.warning("config reload failed: %s", e)
+    else:
+        CFG.clear()
+        CFG.update(fresh)
     _reload_engine()
     from my_jarvis.agent.core import build_agents
     import my_jarvis.agent.core as core_mod

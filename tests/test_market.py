@@ -203,3 +203,136 @@ class TestMarketAPI:
                       json={"path": "helper.sh"})
         assert r.status_code == 200
         assert c.get("/api/skills/att-api", headers=h).json()["files"] == []
+
+
+class TestMarketConfigHotReload:
+    """回归：-m 启动造成 app.py 双导入 → 配置热更新只落在 __main__.CFG。"""
+
+    def test_put_then_market_is_immediate(self, client, tmp_path):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        market_dir = tmp_path / "market-src"
+        _mk_market_skill(market_dir, "hot-skill")
+        r = c.put("/api/config", headers=h, json={"skill_market": {"sources": [
+            {"name": "hot-mkt", "type": "local", "path": str(market_dir)}]}})
+        assert r.status_code == 200
+        d = c.get("/api/market", headers=h).json()
+        assert "hot-mkt" in [s["name"] for s in d["sources"]]
+        assert any(s["name"] == "hot-skill" and s["source"] == "hot-mkt"
+                   for s in d["skills"])
+        # 热重载不能把配置退回旧值
+        assert c.post("/api/reload", headers=h).status_code == 200
+        assert "hot-mkt" in [s["name"] for s in
+                             c.get("/api/market", headers=h).json()["sources"]]
+
+    def test_minus_m_launch_has_one_cfg_and_hot_reload(self, tmp_path):
+        """以 __main__ 身份执行 app.py（等价 -m 启动）：规范名导入必须复用同一模块。"""
+        import os
+        import subprocess
+        import sys
+        root = Path(__file__).parent.parent
+        script = '''
+import asyncio, runpy, sys
+import uvicorn
+uvicorn.run = lambda *a, **k: None          # 只装配模块，不启服务
+ns = runpy.run_module("my_jarvis.gateway.app", run_name="__main__", alter_sys=True)
+import my_jarvis.gateway.app as canon
+assert canon.app is ns["app"], "duplicate FastAPI app object"
+assert canon.CFG is ns["CFG"], "duplicate CFG object"
+assert canon.store is ns["store"], "duplicate store singleton"
+import my_jarvis.skills.market as market
+asyncio.run(ns["config_put"](ns["ConfigIn"](skill_market={"sources": [
+    {"name": "hot-mkt", "type": "git", "url": "https://example.com/x"}]}), None))
+assert "hot-mkt" in [s["name"] for s in market.market_sources()], \\
+    "config PUT did not reach market_sources without restart"
+assert (canon.CFG.get("skill_market") or {}).get("sources")[0]["name"] == "hot-mkt"
+'''
+        env = {**os.environ, "JARVIS_HOME": str(tmp_path), "PYTHONPATH": str(root)}
+        r = subprocess.run([sys.executable, "-c", script], cwd=str(root), env=env,
+                           capture_output=True, encoding="utf-8",
+                           errors="replace", timeout=120, check=False)
+        assert r.returncode == 0, r.stdout + r.stderr
+
+
+class TestMarketRefresh:
+    """git 源刷新：线程化 / 编码 / 失败自愈 / 路径穿越防护。"""
+
+    URL = "https://example.com/repo.git"
+
+    def _market(self, monkeypatch, tmp_path, sources=None):
+        from my_jarvis.gateway import paths
+        from my_jarvis.skills import market
+        monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
+        monkeypatch.setattr(market, "MARKET_CACHE", None)
+        monkeypatch.setattr(market, "_cfg", lambda: {"sources": sources or [
+            {"name": "git-mkt", "type": "git", "url": self.URL}]})
+        return market
+
+    def _fake_run(self, monkeypatch, returncode=0, stderr=""):
+        import subprocess
+        import threading
+
+        from my_jarvis.skills import market
+        calls = []
+
+        def fake(cmd, **kwargs):
+            calls.append((cmd, kwargs, threading.current_thread().name))
+            return subprocess.CompletedProcess(cmd, returncode, stdout="", stderr=stderr)
+        monkeypatch.setattr(market.subprocess, "run", fake)
+        return calls
+
+    def test_clone_runs_in_thread_with_utf8_and_no_prompt(self, monkeypatch, tmp_path):
+        import asyncio
+        import threading
+        market = self._market(monkeypatch, tmp_path)
+        calls = self._fake_run(monkeypatch)
+        r = asyncio.run(market.refresh_source("git-mkt"))
+        assert r["ok"] is True and "未发现 SKILL.md" in r["detail"]
+        assert len(calls) == 1
+        cmd, kw, thread = calls[0]
+        assert cmd == ["git", "clone", "--depth", "1", self.URL,
+                       str(tmp_path / "market" / "git-mkt")]
+        assert kw["encoding"] == "utf-8" and kw["errors"] == "replace"
+        assert kw["capture_output"] is True and kw["timeout"] == 300
+        assert kw["env"]["GIT_TERMINAL_PROMPT"] == "0"
+        assert thread != threading.main_thread().name   # 未阻塞事件循环
+
+    def test_pull_when_cache_is_a_repo(self, monkeypatch, tmp_path):
+        import asyncio
+        market = self._market(monkeypatch, tmp_path)
+        (tmp_path / "market" / "git-mkt" / ".git").mkdir(parents=True)
+        calls = self._fake_run(monkeypatch)
+        assert asyncio.run(market.refresh_source("git-mkt"))["ok"] is True
+        assert calls[0][0] == ["git", "-C", str(tmp_path / "market" / "git-mkt"),
+                               "pull", "--ff-only"]
+
+    def test_stale_cache_dir_is_cleaned_before_clone(self, monkeypatch, tmp_path):
+        import asyncio
+        market = self._market(monkeypatch, tmp_path)
+        cache = tmp_path / "market" / "git-mkt"
+        cache.mkdir(parents=True)
+        (cache / "leftover").write_text("half clone", encoding="utf-8")
+        calls = self._fake_run(monkeypatch)
+        assert asyncio.run(market.refresh_source("git-mkt"))["ok"] is True
+        assert not cache.exists()
+        assert calls[0][0][1] == "clone"
+
+    def test_failure_detail_has_url_and_permission_hint(self, monkeypatch, tmp_path):
+        import asyncio
+        market = self._market(monkeypatch, tmp_path)
+        self._fake_run(monkeypatch, returncode=128,
+                       stderr="fatal: remote error: GF Git: Repository not found.")
+        r = asyncio.run(market.refresh_source("git-mkt"))
+        assert r["ok"] is False
+        assert self.URL in r["detail"] and "Repository not found" in r["detail"]
+        assert "权限" in r["detail"]
+
+    def test_traversal_source_name_is_rejected(self, monkeypatch, tmp_path):
+        import asyncio
+        market = self._market(monkeypatch, tmp_path, sources=[
+            {"name": "../evil", "type": "git", "url": self.URL}])
+        calls = self._fake_run(monkeypatch)
+        r = asyncio.run(market.refresh_source("../evil"))
+        assert r["ok"] is False and calls == []
+        assert [s["name"] for s in market.market_sources()] == ["builtin"]
+        assert not (tmp_path / "market" / "evil").exists()

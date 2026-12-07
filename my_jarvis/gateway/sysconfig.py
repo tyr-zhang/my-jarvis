@@ -1,26 +1,41 @@
-"""系统级开关（jarvis.yaml 的 system 段）：读取带 mtime 缓存。
+"""jarvis.yaml 配置读取（带 mtime 缓存）：配置段落盘即热生效，无需重启。
 
-独立于 app.py 的 CFG 全局：工具层（tools/context 等）不能反向 import gateway.app，
-而 system 段随 /api/config PUT 落盘，mtime 变化即刷新，热生效无需重启。
+独立于 app.py 的 CFG 全局：工具层（tools/context、skills 等）不能反向 import
+gateway.app，而配置段随 /api/config PUT 落盘，mtime 变化即刷新。缓存键同时含
+路径，避免切换 JARVIS_HOME（测试/多实例）后误用另一份配置的快照。
 """
 from __future__ import annotations
 
-_CACHE: dict = {"mtime": None, "data": {}}
+_CACHE: dict = {"mtime": None, "data": {}}   # data = 整个 jarvis.yaml
 
 
-def system_cfg() -> dict:
+def _all_cfg() -> dict:
     import yaml
     from my_jarvis.gateway.paths import CONFIG_DIR
     p = CONFIG_DIR / "jarvis.yaml"
     try:
-        mt = p.stat().st_mtime
-        if mt != _CACHE["mtime"]:
+        key = (str(p), p.stat().st_mtime_ns)
+        if key != _CACHE["mtime"]:
             raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-            _CACHE["data"] = raw.get("system") or {}
-            _CACHE["mtime"] = mt
+            _CACHE["data"] = raw if isinstance(raw, dict) else {}
+            _CACHE["mtime"] = key
     except Exception:  # noqa: BLE001  # 文件缺失/损坏 → 沿用上次（默认全关）
         pass
     return _CACHE["data"]
+
+
+def _section(name: str) -> dict:
+    v = _all_cfg().get(name)
+    return v if isinstance(v, dict) else {}
+
+
+def system_cfg() -> dict:
+    return _section("system")
+
+
+def skill_market_cfg() -> dict:
+    """skill_market 段：市场源增删改后即时生效（不依赖 gateway.app.CFG）。"""
+    return _section("skill_market")
 
 
 def debug_enabled() -> bool:

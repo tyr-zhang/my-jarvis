@@ -103,6 +103,23 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Skill-market sources now apply without a gateway restart**: launching the
+  gateway with `python -m my_jarvis.gateway.app` executes `app.py` as `__main__`,
+  so later `import my_jarvis.gateway.app` created a second module with its own
+  `CFG`/`store` singletons. `PUT /api/config` only updated `__main__.CFG`, while
+  `skills/market.py` read the stale copy — new sources appeared in Settings but
+  not in the market until a restart. The canonical module name is now aliased to
+  the same module object, market config reads go through the mtime-cached
+  `gateway/sysconfig.py` (the pattern already used for `system.*`), and
+  `/api/reload` re-reads `jarvis.yaml` in place so external edits hot-apply too.
+- **Market refresh no longer freezes the gateway**: `refresh_source` ran a
+  blocking `git clone`/`pull` (up to 300 s) directly inside an async endpoint.
+  It now runs in a worker thread with explicit UTF-8 decoding and
+  `GIT_TERMINAL_PROMPT=0`, cleans up a stale/incomplete cache directory before
+  re-cloning, validates source names against path traversal, and reports the
+  failing URL plus a credentials/permissions hint instead of raw truncated
+  git stderr. Refreshing a repo with no `SKILL.md` also says so explicitly.
+
 - **Windows web terminal now uses a real PTY**: the terminal manager used to
   import `fcntl` / `pty` / `termios` at module load (crashing with
   `ModuleNotFoundError`), then fell back to plain pipes — where CLI agents saw

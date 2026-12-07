@@ -50,6 +50,42 @@ def test_lang_and_prompts_switch(monkeypatch, tmp_path):
     assert sysconfig.lang() == "zh-CN"
 
 
+def test_skill_market_cfg_hot_reloads(monkeypatch, tmp_path):
+    sysconfig = _patch_dir(monkeypatch, tmp_path)
+    assert sysconfig.skill_market_cfg() == {}
+    (tmp_path / "jarvis.yaml").write_text(
+        "skill_market:\n  sources:\n    - {name: x, type: local, path: /x}\n",
+        encoding="utf-8")
+    assert sysconfig.skill_market_cfg()["sources"][0]["name"] == "x"
+    (tmp_path / "jarvis.yaml").write_text(
+        "system:\n  debug: true\nskill_market:\n  sources: []\n", encoding="utf-8")
+    assert sysconfig.skill_market_cfg()["sources"] == []
+    assert sysconfig.debug_enabled() is True     # 同一份缓存同时服务两个配置段
+
+
+def test_cache_key_includes_config_path(monkeypatch, tmp_path):
+    """切换 JARVIS_HOME 后即使 mtime 相同，也不能误用另一份配置的快照。"""
+    import os
+
+    from my_jarvis.gateway import paths
+    sysconfig = _patch_dir(monkeypatch, tmp_path)
+    a = tmp_path / "a"
+    b = tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    (a / "jarvis.yaml").write_text("skill_market:\n  sources: [one]\n", encoding="utf-8")
+    (b / "jarvis.yaml").write_text("skill_market:\n  sources: [two]\n", encoding="utf-8")
+    stamp = 1_700_000_000_000_000_000
+    for p in (a / "jarvis.yaml", b / "jarvis.yaml"):
+        os.utime(p, ns=(stamp, stamp))
+    assert (a / "jarvis.yaml").stat().st_mtime_ns == \
+           (b / "jarvis.yaml").stat().st_mtime_ns
+    monkeypatch.setattr(paths, "CONFIG_DIR", a)
+    assert sysconfig.skill_market_cfg()["sources"] == ["one"]
+    monkeypatch.setattr(paths, "CONFIG_DIR", b)
+    assert sysconfig.skill_market_cfg()["sources"] == ["two"]
+
+
 def test_guard_emits_debug_trace(monkeypatch, tmp_path):
     _patch_dir(monkeypatch, tmp_path)
     _write_cfg(tmp_path, True)
