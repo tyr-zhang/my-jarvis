@@ -13,7 +13,7 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-3776AB">
   <img alt="Platform" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-165%20passing-brightgreen">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-393%20tests-brightgreen">
 </p>
 
 ---
@@ -95,11 +95,11 @@ uv pip install -p .venv/bin/python -e ".[dev]"
 
 Model credentials go into the system keyring via **Config → Model → API Key**
 (never written to config or the database). The console is at
-`http://127.0.0.1:8080/jarvis` (all endpoints live under the `/jarvis`
-prefix; LAN access works out of the box — `host: 0.0.0.0` by default).
-
-Then open the console at <http://127.0.0.1:8080/web> and paste the token printed by
-`jarvis token`.
+`http://127.0.0.1:8080/jarvis` (all endpoints live under the `/jarvis` prefix).
+The gateway binds to `127.0.0.1` by default. LAN access is an explicit opt-in —
+the API is plain HTTP guarded by a single token, so only set `server.host` to
+`0.0.0.0` behind a TLS + authentication proxy. Paste the token printed by
+`jarvis token` to log in.
 
 To keep it running in the background:
 
@@ -159,10 +159,11 @@ Read [docs/concepts.md](docs/concepts.md) for the full model.
 
 my-jarvis runs commands on your machine — treat it accordingly.
 
-- The gateway binds to `127.0.0.1` only and requires a token for every request; the token file is created with `0600` permissions.
-- The permission engine defaults to `confirm`; `destructive` categories are **always** confirmed and cannot be overridden by a rule.
-- Model API keys live in environment variables or the system keychain — never in `jarvis.yaml`, the database, or logs.
-- Workflow dry-run executes only `readonly` nodes, so you can rehearse safely.
+- The gateway binds to `127.0.0.1` by default and requires a token for every request (the token file is `0600`, the data directory `0700`); browser WebSocket handshakes must be same-origin.
+- The permission engine defaults to `confirm`; `destructive` categories are **always** confirmed and cannot be overridden by a rule, a time window or a self-reported risk level. Compound commands (`ls; …`, pipes, `bash -c "…"`) are split and judged segment by segment, so a harmless-looking first command cannot smuggle a dangerous one through as *readonly*.
+- Every executable path — agent tools, workflow nodes, shortcuts, schedules and console actions — goes through the same permission decision and leaves an audit row.
+- Model API keys live in environment variables or the system keychain — never in `jarvis.yaml`, the database or logs, and never handed to the processes the agent starts. Plain `http://` endpoints are only allowed for loopback / private hosts.
+- Workflow dry-run executes only nodes that are *both* declared and verified `readonly`, so you can rehearse safely.
 
 See [SECURITY.md](SECURITY.md) for the threat model and how to report vulnerabilities.
 
@@ -171,7 +172,7 @@ See [SECURITY.md](SECURITY.md) for the threat model and how to report vulnerabil
 Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```bash
-.venv/bin/python -m pytest tests/ -q                     # 96 unit tests, no API key needed
+.venv/bin/python -m pytest tests/ -q                     # unit tests, no API key needed
 JARVIS_E2E=1 .venv/bin/python -m pytest tests/e2e/ -v    # real-LLM regression
 ```
 

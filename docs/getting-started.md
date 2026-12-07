@@ -70,11 +70,13 @@ curl -s -X POST http://127.0.0.1:8080/jarvis/api/config/test-model \
 ```
 
 First start creates `~/.my-jarvis/` with a config template, a `0600` token file,
-and an empty database. The gateway listens on `127.0.0.1:8080` only.
+and an empty database. The gateway listens on `127.0.0.1:8080` by default; LAN
+access is an explicit opt-in via `server.host` and belongs behind a TLS +
+authentication proxy (the API is plain HTTP with a single token).
 
 ## 5. Open the console
 
-<http://127.0.0.1:8080/web> — paste the token from `jarvis token`. You will see
+<http://127.0.0.1:8080/jarvis> — paste the token from `jarvis token`. You will see
 six pages: **Workspaces · Skills · Workflows · Schedules · Audit · Config**.
 
 Prefer the terminal?

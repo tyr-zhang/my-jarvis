@@ -15,10 +15,13 @@ from agents import function_tool
 
 from my_jarvis.platform import ADAPTER
 from my_jarvis.tools.base import ExecSpec
-from my_jarvis.tools.context import CURRENT_CTX, exec_guarded, guard
+from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, exec_guarded, guard
+from my_jarvis.tools.embedded_shell import embedded_shell_text
+from my_jarvis.tools.shell import denial_text
 
 _NEED_AX_HINT = ("未获得辅助功能权限。请在 系统设置 → 隐私与安全性 → 辅助功能 中，"
                  "为运行 Gateway 的终端/应用授权后重试。")
+
 
 def _win_need_deps() -> str:
     return ('缺少 Windows 桌面依赖（uiautomation/pillow）。请安装可选依赖：'
@@ -27,7 +30,10 @@ def _win_need_deps() -> str:
 
 async def _run_win(tool_call: dict, summary: str, fn) -> str:
     """Windows 路径：guard（权限+审计）→ 工作线程执行（COM 在线程内初始化）。"""
-    row_id = await guard(tool_call, summary)
+    try:
+        row_id = await guard(tool_call, summary)
+    except PermissionDenied as e:
+        return denial_text(e)
     t0 = time.monotonic()
     try:
         out = await asyncio.to_thread(fn)
@@ -149,8 +155,11 @@ SE.keystroke(TEXT_JSON);
 
 async def _run_jxa(source: str, tool_call: dict, summary: str, timeout: int = 30) -> str:
     """osascript -l JavaScript 执行（guard → 执行 → 结果回填审计）。"""
-    result = await exec_guarded(tool_call, summary,
-                                ExecSpec(kind="jxa", script_text=source, timeout=timeout))
+    try:
+        result = await exec_guarded(tool_call, summary,
+                                    ExecSpec(kind="jxa", script_text=source, timeout=timeout))
+    except PermissionDenied as e:
+        return denial_text(e)
     if not result.ok and ("assistive" in result.stderr.lower() or "-1719" in result.stderr
                           or "-25211" in result.stderr or "not allowed" in result.stderr.lower()):
         return _NEED_AX_HINT
@@ -163,10 +172,17 @@ async def run_applescript(script: str) -> str:
 
     script: AppleScript 脚本文本
     """
-    result = await exec_guarded(
-        {"tool": "run_applescript", "kind": "applescript", "script_text": script},
-        f"AppleScript: {script[:120]}",
-        ExecSpec(kind="applescript", script_text=script, timeout=60))
+    script = str(script or "")
+    try:
+        # 自报 write；内嵌 `do shell script` 的命令按内容复核，sudo/rm 等抬级为 destructive
+        result = await exec_guarded(
+            {"tool": "run_applescript", "kind": "applescript", "script_text": script,
+             "risk": "write", "_exact": True,
+             "_classify": embedded_shell_text("applescript", script)},
+            f"AppleScript: {script[:120]}",
+            ExecSpec(kind="applescript", script_text=script, timeout=60))
+    except PermissionDenied as e:
+        return denial_text(e)
     return result.brief()
 
 
@@ -246,28 +262,34 @@ async def take_screenshot(path: str = "") -> str:
     """
     from my_jarvis.gateway.paths import DATA_DIR
     if path:
-        target = Path(path).expanduser()
+        target = Path(str(path)).expanduser()
     else:
         d = DATA_DIR / "screenshots"
         d.mkdir(parents=True, exist_ok=True)
         target = d / f"shot-{time.strftime('%Y%m%d-%H%M%S')}.png"
+    target_s = str(target)
     if not ADAPTER.is_mac:
         from my_jarvis.tools import ui_win
 
-        def _shot(t=str(target)):
+        def _shot(t=target_s):
             ui_win.screenshot(t)
             return f"截图已保存: {t}"
         return await _run_win(
             {"tool": "take_screenshot", "kind": "command", "command": "screenshot",
-             "risk": "readonly"},
-            f"截屏保存到 {target}", _shot)
-    result = await exec_guarded(
-        {"tool": "take_screenshot", "kind": "command", "command": "screencapture",
-         "risk": "readonly"},
-        f"截屏保存到 {target}",
-        ExecSpec(kind="shell", script_text=f'screencapture -x "{target}"', timeout=15))
+             "risk": "write"},                 # 落盘写文件：不是只读
+            f"截屏保存到 {target_s}", _shot)
+    # 路径来自模型：按方言引用成单个字面量，不拼进 shell 语法
+    try:
+        result = await exec_guarded(
+            {"tool": "take_screenshot", "kind": "command",
+             "command": f"screencapture {target_s}", "risk": "write"},
+            f"截屏保存到 {target_s}",
+            ExecSpec(kind="shell", script_text=f"screencapture -x {ADAPTER.quote_arg(target_s)}",
+                     timeout=15))
+    except PermissionDenied as e:
+        return denial_text(e)
     if result.ok:
-        return f"截图已保存: {target}"
+        return f"截图已保存: {target_s}"
     return result.brief()
 
 

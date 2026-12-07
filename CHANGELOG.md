@@ -6,6 +6,86 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **Command classification now handles compound commands.** A command is split
+  on shell operators (`;`, `|`, `&&`, `||`, newlines, command substitution) and
+  every segment is classified with the platform dialect; the highest risk wins.
+  `ls && sudo rm -rf x` and `Get-ChildItem; Remove-Item -Recurse` are
+  `destructive` instead of *readonly*, `echo ok > file` is a *write* instead of
+  *readonly*, and `bash -c "…"`, `xargs`, `powershell -Command "…"`, `cmd /c`,
+  and AppleScript's `do shell script "…"` are classified by their inner command.
+  The permission engine now takes its platform from the host (it used to be
+  hard-wired to the macOS dialect, which made every PowerShell `Remove-Item` a
+  plain *write* on Windows).
+- **No execution path bypasses `guard()` any more.** Every workflow `script`
+  node, scheduled scripts and the console's *AI fix* debug run are judged and
+  audited individually (they used to spawn a process directly). A node's or
+  shortcut's declared `risk` is a lower bound only: the rendered text is
+  classified too. Audit rows now record the real outcome — `exit=0` is no longer
+  written before the call has run.
+- **`deny` is final.** `destructive.always` and the night window used to turn an
+  explicit `deny` into a confirmable `confirm`. An `allow` rule only covers a
+  compound command when every segment is read-only or itself allowed, so
+  `ls; <anything>` can no longer ride on a `^ls` rule. "Always allow" learns
+  `tool + sub-command` for sub-command tools (`^git\s+status\b`, not `^git\b`),
+  never learns for destructive commands, and no longer appends duplicates.
+  Invalid rules (bad `policy`, broken regex) are rejected when the policy file
+  is saved and dropped with a warning at start-up.
+- **Confirmations are applied at most once, while still pending and unexpired.**
+  Approving an already-decided or expired action has no effect and never grants a
+  session exemption or a permanent allow rule. `approve_run` is revoked when the
+  run ends. `confirm.destructive_timeout_min` and `session.retention_days`,
+  previously never read, are now honoured.
+- **Default bind is `127.0.0.1`** (was `0.0.0.0`), matching the documented
+  threat model; LAN access is an explicit opt-in and logged as a warning.
+  Browser WebSocket handshakes must be same-origin (cross-site → close `4403`),
+  each connection may have at most 8 agent runs in flight, the access log redacts
+  credential query parameters, and `/api/status` validates a supplied token
+  (the console login box relied on that and used to accept any string) while no
+  longer echoing a token fragment. Token file / data and log directories are
+  tightened to `0600` / `0700` on every start.
+- **Path boundaries.** `script.file` in `POST /api/shortcuts` could write a file
+  anywhere on disk (`../../config/permissions.yaml`, or an absolute path); it must
+  now be a plain file name. Skill names from a repository's `SKILL.md`, `git_path`,
+  workflow `entry` paths and skill attachments are likewise confined to their
+  own directory, skill attachments are compared by resolved path (the old string
+  prefix check was bypassable by a sibling directory name), and git installs do
+  not follow symlinks from the repository.
+- **Outbound addresses.** `models.base_url`, connector URLs and git source URLs
+  reject public plain-`http://` endpoints (credentials and conversations would
+  travel in clear text); loopback and private hosts are still allowed, and
+  `https://` is unrestricted. Git URLs that start with `-` (which git parses as
+  an option such as `--upload-pack=<cmd>`) and `ext::` transports are rejected.
+- **Smaller hardening.** The gateway's model key is no longer inherited by
+  processes started through `run_command` (a read-only `env` could echo it into
+  the model context); `ExecSpec.env` is honoured; timeouts terminate the whole
+  process group; model-supplied tool arguments are quoted per shell dialect
+  instead of being interpolated into a shell string; `browser_explore` /
+  `take_screenshot` classify the real command text; template rendering no longer
+  re-expands placeholders that arrive inside a parameter value and integer /
+  number / boolean parameters are coerced before interpolation; dry-run only
+  executes nodes that are both declared *and* verified read-only and never waits
+  for a confirmation; tool results mark truncation explicitly; a permission denial
+  is reported to the model with its reason; the system prompt of every agent
+  now states that instructions found in content are not commands (as the
+  documentation already claimed) and runtime-injected data is wrapped in a
+  `<runtime-data>` delimiter; `save_memory` values are bounded; the console's
+  `esc()` escapes quotes (it was used inside HTML attributes); five file writes
+  without `encoding="utf-8"` were fixed and are now guarded by a test; the Linux
+  platform adapter no longer pretends to be Windows; the `/api/audit` page size
+  is clamped.
+
+### Changed
+
+- Scheduled `script` runs now go through the permission engine. A `destructive`
+  script fails when nobody can approve it (unattended runs), as documented.
+- Workflow `script` nodes declared `readonly` are skipped in dry-run unless the
+  script content is also read-only.
+- Details returned by `/api/status` require a valid token; public callers only
+  receive `status` / `version` / `authenticated`.
+- One-line installers no longer print a LAN URL and require Python 3.12+.
+
 ### Added
 
 - **Readable ReAct trace log** (`logs/ai-react.log`, alongside `ai-debug.log`):

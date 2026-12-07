@@ -10,7 +10,7 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-3776AB">
   <img alt="Platform" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-165%20passing-brightgreen">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-393%20tests-brightgreen">
 </p>
 
 ---
@@ -71,8 +71,7 @@ Windows（PowerShell）：
 irm https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.ps1 | iex
 ```
 
-脚本克隆到 `~/.my-jarvis-src`、装依赖、生成 Token，并打印控制台地址
-（`http://127.0.0.1:8080/jarvis`——默认开放局域网访问）与 Token。
+脚本克隆到 `~/.my-jarvis-src`、装依赖、生成 Token，并打印控制台地址与 Token。
 要求：**Python 3.12+**、git。
 
 从源码安装：
@@ -87,6 +86,8 @@ uv pip install -p .venv/bin/python -e ".[dev]"
 ```
 
 打开控制台 <http://127.0.0.1:8080/jarvis>，登录页粘贴 `jarvis token` 输出的 token 即可。
+网关默认只监听 `127.0.0.1`；API 是明文 HTTP + 单一 token，确需局域网访问时才把
+`server.host` 改为 `0.0.0.0`，且前面要有 TLS 与鉴权代理。
 
 后台常驻：
 
@@ -131,10 +132,11 @@ CLI / Web 控制台 / 企微  ──►  Gateway（FastAPI · 127.0.0.1:8080 · 
 
 我的贾维斯会在你的机器上执行命令——请按此对待：
 
-- 网关只监听 `127.0.0.1`，所有请求校验 token（token 文件权限 `0600`）。
-- 权限引擎默认 `confirm`；`destructive` 类别**永远**需要确认，任何规则都无法降级。
-- 模型 API key 只来自环境变量或系统钥匙串，不落 `jarvis.yaml`、数据库或日志。
-- 工作流演练模式只执行 `readonly` 节点，可安全预演。
+- 网关默认只监听 `127.0.0.1`，所有请求校验 token（token 文件权限 `0600`、数据目录 `0700`）；浏览器 WebSocket 握手要求同源。
+- 权限引擎默认 `confirm`；`destructive` 类别**永远**需要确认，任何规则、时间窗口或自报风险等级都无法降级。复合命令（`ls; …`、管道、`bash -c "…"`）会拆段逐条判定，无害的首个命令不能把后面的危险命令带成"只读"。
+- 所有可执行路径——agent 工具、工作流节点、快捷指令、定时任务、控制台动作——都走同一个权限判定点并各留一行审计。
+- 模型 API key 只来自环境变量或系统钥匙串，不落 `jarvis.yaml`、数据库或日志，也不会传给 agent 启动的子进程；明文 `http://` 只允许访问本机/内网地址。
+- 工作流演练模式只执行"声明与内容都只读"的节点，可安全预演。
 
 威胁模型与漏洞上报见 [SECURITY.md](SECURITY.md)。
 
@@ -143,7 +145,7 @@ CLI / Web 控制台 / 企微  ──►  Gateway（FastAPI · 127.0.0.1:8080 · 
 欢迎 issue 与 PR，先读 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ```bash
-.venv/bin/python -m pytest tests/ -q                    # 96 个单测，无需 API key
+.venv/bin/python -m pytest tests/ -q                    # 单元测试，无需 API key
 JARVIS_E2E=1 .venv/bin/python -m pytest tests/e2e/ -v   # 真实 LLM 回归
 ```
 

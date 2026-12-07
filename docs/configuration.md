@@ -227,9 +227,35 @@ classify ─► rules (first match wins) ─► categories ─► default_policy
 6. **`always: true`** on a category (destructive) means no rule, time window or
    context can downgrade it to `allow`. It can still be denied.
 
+#### How a command is classified
+
+A command is never judged by its first word alone. It is split on shell
+operators (`;`, `|`, `&&`, `||`, newlines, command substitution, sub-shells) and
+every segment is classified with the platform dialect (zsh on macOS,
+PowerShell on Windows); the highest risk wins:
+
+- `ls && sudo rm -rf /tmp/x` → `destructive`, not `readonly`.
+- `echo ok > ~/.ssh/authorized_keys` → `write` (an output redirect is a write).
+- `bash -c "… sudo tee …"`, `xargs …`, `powershell -Command "…"`, `cmd /c …`
+  and AppleScript's `do shell script "…"` are unwrapped and the inner command
+  is classified.
+- A command that cannot be split reliably (unbalanced quotes) is treated as
+  *unrecognized* = `write`, never as read-only.
+- Unrecognized commands are `write`. Interpreters (`python -c …`, `node -e …`,
+  `osascript`) therefore count as `write` — which `trust: full` entrances
+  auto-allow. Remove `trust: full` if you want a confirmation for those.
+
+An `allow` rule only covers a **single-segment** command as written. For a
+compound command every segment must be read-only or itself covered by an `allow`
+rule, so `^ls` cannot let `ls; python evil.py` through.
+
+`deny` is final: neither the night window nor `destructive.always` can turn a
+`deny` rule into a confirmable `confirm`.
+
 The file is validated by constructing a fresh permission engine before it is
-written; a malformed YAML is rejected with the parse error and the old file is
-kept.
+written; a malformed YAML, an unknown `policy`, a broken `command` regex or an
+invalid category policy is rejected and the old file is kept. At start-up an
+invalid rule is dropped with a warning instead of failing every tool call.
 
 ### Approval decisions and `permissions.auto.yaml`
 
@@ -241,19 +267,23 @@ A confirmation can be answered five ways — in chat (buttons, or the words
 | `approve` | run this call once |
 | `approve_session` | also allow calls with the same fingerprint (command head / shortcut id / MCP server+tool) for the rest of this session |
 | `approve_run` | also allow every remaining call of the current agent run |
-| `approve_always` | also append an `allow` rule to `permissions.auto.yaml` (persistent) |
+| `approve_always` | also append an `allow` rule to `permissions.auto.yaml` (persistent). For commands the rule is anchored to the command's first token; for sub-command tools (`git`, `brew`, `pip`, `docker`, …) it is narrowed to tool + sub-command (`^git\s+status\b`), so it does not cover `git push` or `git clean`. `destructive` commands cannot be learned at all. |
 | `reject` | cancel |
 
-Session/run grants live in memory and die with the gateway; `approve_always`
-writes to `permissions.auto.yaml` next to `permissions.yaml` — your hand-written
-file (and its comments) is never rewritten. Rules in the main file come first,
-so a `deny` there overrides anything learned. Delete lines from the auto file to
-revoke learned grants. None of these bypass a destructive `always: true`.
+Session/run grants live in memory and die with the gateway; `approve_run` is
+revoked as soon as that agent run ends; `approve_always` writes to
+`permissions.auto.yaml` next to `permissions.yaml` — your hand-written file
+(and its comments) is never rewritten. Rules in the main file come first, so a
+`deny` there overrides anything learned. Delete lines from the auto file to
+revoke learned grants. None of these bypass a destructive `always: true`, and
+none of them can be applied to an action that was already decided or has expired.
 
 ### Writing rules that stay safe
 
-- Prefer **specific** commands (`git status|git log`) over `git .*`.
-- Allow **paths**, not verbs: `~/Downloads/**` rather than `rm`.
+- Prefer **specific**, **anchored** commands (`^git status`) over `git .*`.
+- `path` rules only apply to tool calls that carry a `path` field — the
+  built-in shell tools do not, so they do not scope `run_command`. There is no
+  path-scoped allowance for shell commands; keep destructive at `confirm`.
 - Put exceptions **above** broad rules — first match wins.
 - Leave destructive at `confirm` with `always: true`. If a flow needs
   unattended destructive work, gate it with a `human` node in a workflow instead

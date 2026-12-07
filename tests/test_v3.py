@@ -209,11 +209,23 @@ class TestScheduleExecution:
             "kind": "shell", "text": "echo scheduled-ok", "risk": "readonly"},
             "web", "test-job"))
         assert status == "ok" and "scheduled-ok" in out
-        # 审计落库（kind=schedule:script）
+        # 审计落库：定时脚本与手工执行同一条权限路径（判定 + 真实结果回填）
         row = app_mod.store.conn.execute(
-            "SELECT tool_name, exit_code FROM audit_log WHERE matched_rule='schedule:script'"
-        ).fetchone()
-        assert row["exit_code"] == 0
+            "SELECT tool_name, exit_code, decision, params_json FROM audit_log"
+            " WHERE session_id='cron-test-job'").fetchone()
+        assert row["tool_name"] == "run_script" and row["exit_code"] == 0
+        assert row["decision"] == "allow"
+        assert "schedule:script" in row["params_json"]
+
+    def test_script_kind_destructive_needs_approval(self, client):
+        """无人值守：destructive 脚本过不了权限引擎就失败，而不是静默执行。"""
+        c, app_mod = client
+        s = app_mod.scheduler
+        status, out = asyncio.run(s._execute("script", {
+            "kind": "shell", "text": "echo before; rm -rf /tmp/never-created", "risk": "readonly"},
+            "web", "test-destructive"))
+        assert status == "failed" and "权限系统拒绝" in out
+        assert not Path("/tmp/never-created").exists()
 
     def test_llm_kind_via_router(self, client):
         c, app_mod = client

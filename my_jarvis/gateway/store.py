@@ -319,16 +319,26 @@ class Store:
         return aid
 
     def decide(self, action_id: str, decision: str) -> Optional[dict]:
-        """approve / reject；超时的由 expire_sweep 流转。"""
-        row = self.conn.execute("SELECT * FROM pending_actions WHERE action_id=?", (action_id,)).fetchone()
-        if not row or row["status"] != "pending":
-            return dict(row) if row else None
+        """approve / reject：只在动作仍为 pending 且未过期时生效（条件更新）。
+
+        返回该行并附 `applied` 标记（action 不存在返回 None）。已决/已过期的
+        调用返回 applied=False——调用方不得据此再发通知或做扩展授予（会话/运行
+        豁免、「始终允许」规则），否则一条从未执行的调用也能学出永久放行规则。
+        """
+        now = datetime.now()
         status = "executing" if decision == "approve" else "rejected"
-        self.conn.execute("UPDATE pending_actions SET status=?, decided_at=? WHERE action_id=?",
-                          (status, datetime.now().isoformat(), action_id))
+        cur = self.conn.execute(
+            "UPDATE pending_actions SET status=?, decided_at=? "
+            "WHERE action_id=? AND status='pending' AND expires_at > ?",
+            (status, now.isoformat(), action_id, now.isoformat()))
         self.conn.commit()
-        row = self.conn.execute("SELECT * FROM pending_actions WHERE action_id=?", (action_id,)).fetchone()
-        return dict(row)
+        row = self.conn.execute("SELECT * FROM pending_actions WHERE action_id=?",
+                                (action_id,)).fetchone()
+        if row is None:
+            return None
+        out = dict(row)
+        out["applied"] = cur.rowcount == 1
+        return out
 
     def finish(self, action_id: str, ok: bool) -> None:
         self.conn.execute("UPDATE pending_actions SET status=? WHERE action_id=?",

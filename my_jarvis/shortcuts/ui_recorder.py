@@ -121,13 +121,13 @@ def main(out_path: str) -> int:
         import Quartz
     except Exception as e:  # noqa: BLE001
         from my_jarvis.platform import ADAPTER
-        with open(out_path, "a") as fh:
+        with open(out_path, "a", encoding="utf-8") as fh:
             _emit(fh, {"t": "error", "message":
                        f"缺少 pyobjc（桌面录制依赖）：{e}。"
                        f"请安装可选依赖：{ADAPTER.extra_install_hint('record')}"})
         return 2
 
-    fh = open(out_path, "a")
+    fh = open(out_path, "a", encoding="utf-8")     # _emit 用 ensure_ascii=False：必须 UTF-8
     pending_keys: list[str] = []
     last_app = {"name": ""}
 

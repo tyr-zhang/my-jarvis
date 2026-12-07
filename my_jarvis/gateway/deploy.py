@@ -54,12 +54,15 @@ def install() -> str:
     PLIST.parent.mkdir(parents=True, exist_ok=True)
     PLIST.write_text(_PLIST_TMPL.format(
         label=LABEL, python=sys.executable, workdir=workdir,
-        stdout=LOG_DIR / "launchd.out.log", stderr=LOG_DIR / "launchd.err.log"))
+        stdout=LOG_DIR / "launchd.out.log", stderr=LOG_DIR / "launchd.err.log"),
+        encoding="utf-8")
 
-    uid = subprocess.run(["id", "-u"], capture_output=True, text=True).stdout.strip()
+    uid = subprocess.run(["id", "-u"], capture_output=True, text=True,
+                         encoding="utf-8", errors="replace").stdout.strip()
     for cmd in (["launchctl", "bootstrap", f"gui/{uid}", str(PLIST)],
                 ["launchctl", "load", "-w", str(PLIST)]):  # 旧版 macOS 兜底
-        r = subprocess.run(cmd, capture_output=True, text=True)
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace")
         if r.returncode == 0:
             log.info("launchd installed: %s", PLIST)
             return (f"已安装并启动 LaunchAgent（开机自启，崩溃自动拉起）。\n"

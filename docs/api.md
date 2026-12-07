@@ -79,11 +79,19 @@ socket. Any number of clients may connect; pushes go to all of them.
 | Method | Path | Body | Result |
 |--------|------|------|--------|
 | GET | `/api/confirm` | — | pending list |
-| POST | `/api/confirm` | `{action_id, decision: "approve"\|"reject"}` | `{status}` |
+| POST | `/api/confirm` | `{action_id, decision}` | `{ok, status, grant?}` |
 
+`decision ∈ approve | approve_session | approve_run | approve_always | reject`
+(`approve_*` variants are the console's 批准 / 本次会话允许 / 本次运行允许 / 始终允许).
 `status ∈ pending | executing | done | rejected`. Approving wakes the waiting
 tool call; rejecting fails it with a clear message. Pending items expire after
 `confirm.default_timeout_min` (or `destructive_timeout_min`).
+
+A decision only applies while the action is still `pending` and unexpired. For an
+already-decided or expired action the endpoint returns `{ok: false, status, error}`
+without waking anything and **without** granting a session exemption or an
+"always allow" rule — so a rejected or timed-out call can never be turned into a
+permanent grant after the fact.
 
 ```bash
 curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/confirm \
@@ -136,6 +144,11 @@ curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/skills/from-git \
 | DELETE | `/api/shortcuts/{id}` | delete (user shortcuts only) |
 | POST | `/api/shortcuts/{id}/status` | `{status: "active"\|"disabled"}` |
 | POST | `/api/shortcuts/{id}/run` | `{params, dry}` → `{ok, output, exit_code, duration_ms}` |
+| POST | `/api/shortcuts/{id}/fix` | optional `{failing, error}` → `{ok, original, fixed, explanation}` |
+
+`script.file`, when sent, must be a plain file name inside the shortcut's
+directory — anything with a path separator, an absolute path or `..` is
+rejected with `400`.
 
 `run` takes the full permission path: a `write` shortcut suspends into the
 confirmation queue exactly as it would from chat — the request **blocks** until
@@ -143,6 +156,13 @@ approved, rejected, or the confirmation times out. Clients surface this by
 polling `GET /api/confirm` (match on `session_id: "shortcut-<id>"`) and calling
 `POST /api/confirm`. `dry: true` executes only `readonly` shortcuts and cannot
 block.
+
+`fix` (the console's *AI fix*) runs the script line by line to locate the
+failure when no `{failing, error}` is supplied. That debug run is a real
+execution and takes the same permission path as `run` — each line is judged,
+confirmed and audited (`session_id: "shortcut-<id>"`). A line that is denied or
+not approved stops the debug run and the endpoint returns `{ok: false, error}`
+instead of a fix.
 
 ```bash
 curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/shortcuts/disk-usage/run \
@@ -352,9 +372,15 @@ Query: `page` (1-based), `size` (≤ 200), `decision`, `tool_name` (substring),
 ### `GET /api/status`
 
 ```json
-{"ok": true, "version": "1.0.0", "uptime_s": 5123, "workspaces": 4,
- "pending": 0, "schedules": 3, "model": {"has_key": true, "key_source": "env:OPENAI_API_KEY"}}
+{"status": "online", "version": "1.0.0", "authenticated": true, "uptime_s": 5123,
+ "pending": 0, "schedules": 3, "scripts_active": 2, "shortcuts_active": 5,
+ "connectors_online": 1, "ws_clients": 1}
 ```
+
+Without an `X-Jarvis-Token` header only `status` / `version` /
+`authenticated: false` are returned. With a header the token must be valid
+(otherwise `401`) — the console login box relies on this — and the run details
+are included. No token fragment is ever echoed.
 
 ## WeCom callback
 
@@ -365,5 +391,5 @@ signature instead of the JSON token. Disable WeCom if you do not use it.
 ## Rate and size limits
 
 There is no rate limiting — this is a local, single-user service. Uploads are
-capped (zip bundles and bundle files), and audit pages are capped at 200 rows per
-request.
+capped (zip bundles and bundle files), and audit pages are capped at 500 rows per
+request. Each WebSocket connection may have at most 8 agent runs in flight.

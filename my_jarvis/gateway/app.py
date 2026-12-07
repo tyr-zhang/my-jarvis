@@ -9,6 +9,7 @@ import secrets
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # `python -m my_jarvis.gateway.app`（jarvis CLI / launchd / NSSM 的启动方式）会让本文件
 # 以 __main__ 身份执行；此后任何 `import my_jarvis.gateway.app` 会按规范名二次导入，
@@ -57,6 +58,7 @@ from my_jarvis.gateway.protocol import Entrance, InboundMessage, OutboundMessage
 from my_jarvis.gateway.router import MessageRouter
 from my_jarvis.gateway.scheduler import JarvisScheduler
 from my_jarvis.gateway.store import Store
+from my_jarvis.netpolicy import is_private_host, plain_http_problem
 from my_jarvis.tools.confirmbus import notify
 
 _STARTED_AT = time.time()
@@ -74,10 +76,30 @@ def load_config() -> dict:
 
 
 CFG = load_config()
+
+
+def _harden_dir(path: Path) -> None:
+    """数据/日志目录收紧到仅属主可进（POSIX）：里面有 token、对话与工具输出日志。"""
+    if sys.platform == "win32":
+        return
+    try:
+        if path.is_dir() and (path.stat().st_mode & 0o077):
+            os.chmod(path, 0o700)
+    except OSError:
+        log.warning("cannot tighten permissions of %s", path)
+
+
 if not TOKEN_PATH.exists():
     TOKEN_PATH.write_text(secrets.token_hex(24), encoding="utf-8")
-    os.chmod(TOKEN_PATH, 0o600)
+if sys.platform != "win32":
+    try:
+        # 每次启动都收紧：已存在但权限过宽的 token 文件同样处理（Windows 的只读位不代表 ACL）
+        os.chmod(TOKEN_PATH, 0o600)
+    except OSError:
+        pass
 TOKEN = TOKEN_PATH.read_text(encoding="utf-8").strip() if TOKEN_PATH.exists() else ""
+for _d in (DATA_DIR, LOG_DIR):
+    _harden_dir(_d)
 
 
 def auth(x_jarvis_token: str | None = Header(default=None)) -> None:
@@ -138,6 +160,11 @@ async def _lifespan(app: FastAPI):
     except Exception:  # noqa: BLE001
         log.warning("connector startup failed", exc_info=True)
     yield
+    try:   # 停机：整组终止在跑的脚本子进程，不留孤儿
+        from my_jarvis.tools.base import kill_all
+        await kill_all()
+    except Exception:  # noqa: BLE001
+        pass
     try:
         await MANAGER.stop()
     except Exception:  # noqa: BLE001
@@ -199,17 +226,40 @@ router = MessageRouter(store, engine, broadcast,
                        confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)))
 scheduler = JarvisScheduler(router)
 
+_WS_MAX_INFLIGHT = 8     # 每个 WS 连接同时在跑的 agent 任务数上限（无界建任务=低成本 DoS）
+
+
+def _ws_origin_ok(ws: WebSocket) -> bool:
+    """浏览器发起的 WS 握手带 Origin：只接受与本站同源的，防跨站劫持
+    （WebSocket 握手不受 CORS 约束）。非浏览器客户端不带 Origin，照旧只凭 token。"""
+    origin = ws.headers.get("origin")
+    if not origin:
+        return True
+    try:
+        o = urlsplit(origin)
+    except ValueError:
+        return False
+    if not o.netloc:
+        return False
+    hosts = {h.strip().lower() for h in
+             (ws.headers.get("host"), ws.headers.get("x-forwarded-host")) if h}
+    return o.netloc.lower() in hosts
+
 
 # ── 消息入口 ──
 @app.websocket("/api/ws")
 async def ws_endpoint(ws: WebSocket) -> None:
-    # WS 鉴权：query 参数携带 token（与 REST 同源同强度）
+    # WS 鉴权：query 参数携带 token（与 REST 同源同强度；访问日志对 token 脱敏）
+    if not _ws_origin_ok(ws):
+        await ws.close(code=4403)   # 跨站握手
+        return
     supplied = ws.query_params.get("token", "")
     if not TOKEN or not secrets.compare_digest(supplied, TOKEN):
         await ws.close(code=4401)  # 握手期拒绝（HTTP 403）
         return
     await ws.accept()
     _ws_clients.append(ws)
+    pending: set[asyncio.Task] = set()
     try:
         while True:
             raw = await ws.receive_text()
@@ -219,7 +269,12 @@ async def ws_endpoint(ws: WebSocket) -> None:
             except Exception as e:  # noqa: BLE001
                 await ws.send_text(json.dumps({"type": "error", "text": f"bad message: {e}"}))
                 continue
-            asyncio.create_task(router.handle(msg))
+            if len(pending) >= _WS_MAX_INFLIGHT:
+                await ws.send_text(json.dumps({"type": "error", "text": "忙碌：并发消息过多，请稍后再发"}))
+                continue
+            task = asyncio.create_task(router.handle(msg))
+            pending.add(task)
+            task.add_done_callback(pending.discard)
     except WebSocketDisconnect:
         pass
     finally:
@@ -329,6 +384,11 @@ async def confirm(body: ConfirmIn, _: None = Depends(auth)) -> dict:
     row = store.decide(body.action_id, "approve" if approved else "reject")
     if not row:
         raise HTTPException(404, "action not found")
+    if not row.get("applied", True):
+        # 已决 / 已过期的动作：不重复通知，也不做任何扩展授予——否则一条从未
+        # 执行（被拒或超时）的调用也能学出永久的「始终允许」规则或会话豁免
+        log.info("confirm %s ignored: already %s", body.action_id[:8], row["status"])
+        return {"ok": False, "status": row["status"], "error": "该确认已处理或已过期"}
     notify(body.action_id, approved)
     extra = apply_extended_decision(body.decision, row)
     log.info("confirm %s → %s %s", body.action_id[:8], body.decision, extra or "")
@@ -1524,6 +1584,9 @@ async def term_kill(sid: str, _: None = Depends(auth)) -> dict:
 async def term_ws(ws: WebSocket, sid: str) -> None:
     import base64 as _b64
     from my_jarvis.terminal import MANAGER
+    if not _ws_origin_ok(ws):
+        await ws.close(code=4403)
+        return
     supplied = ws.query_params.get("token", "")
     if not TOKEN or not secrets.compare_digest(supplied, TOKEN):
         await ws.close(code=4401)
@@ -1652,7 +1715,7 @@ async def memory_delete(mid: int, _: None = Depends(auth)) -> dict:
 @app.post("/api/shortcuts/record/{rid}/refine")
 async def record_refine(rid: str, _: None = Depends(auth)) -> dict:
     """录制草稿 → LLM 整理（生成说明/清理脚本/提炼参数/自动 ID）。"""
-    from my_jarvis.shortcuts.recording import get as get_recording, poll
+    from my_jarvis.shortcuts.recording import poll
     rec = await poll(rid)
     if rec is None or rec.state != "finished":
         raise HTTPException(400, "录制草稿不可用（需先完成录制）")
@@ -1661,8 +1724,7 @@ async def record_refine(rid: str, _: None = Depends(auth)) -> dict:
     if "error" in result:
         return {"ok": False, "error": result["error"]}
     # 验证整理后的脚本
-    from my_jarvis.shortcuts.registry import CATEGORIES, SCRIPT_KINDS
-    errs = []
+    from my_jarvis.shortcuts.registry import CATEGORIES
     if result.get("category") not in CATEGORIES:
         result["category"] = "其他"
     if result.get("id") and not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,63}", result["id"]):
@@ -1670,51 +1732,79 @@ async def record_refine(rid: str, _: None = Depends(auth)) -> dict:
     return {"ok": True, "refined": result}
 
 
+class _FixIn(BaseModel):
+    failing: str = ""      # 已知的失败行/失败点；留空则自动试跑定位
+    error: str = ""
+
+
 @app.post("/api/shortcuts/{sc_id}/fix")
-async def shortcut_fix(sc_id: str, _: None = Depends(auth)) -> dict:
-    """调试失败的脚本 → LLM 修复建议。"""
+async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
+                      _: None = Depends(auth)) -> dict:
+    """调试失败的脚本 → LLM 修复建议。
+
+    自动试跑与手工「运行」是同一种执行：逐行经权限引擎判定、确认、审计
+    （此前这里直接起子进程，判定/确认/审计全部绕过）。请求体可选传
+    {failing, error}（前端有调试结果就传，省掉自动试跑）。
+    """
+    from my_jarvis.params import coerce_params
     from my_jarvis.shortcuts import get_shortcut
     from my_jarvis.shortcuts.refine import fix_script
+    from my_jarvis.shortcuts.runner import prepared_spec
+    from my_jarvis.tools.base import ExecSpec
+    from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, ToolContext, exec_guarded
+    from my_jarvis.tools.shell import denial_text
     s = get_shortcut(sc_id)
     if s is None:
         raise HTTPException(404, "shortcut not found")
-    # 请求体可选传失败信息（前端调试结果有就传；没有就自动跑）
-    failing = ""
-    error = ""
-    try:
-        import inspect as _insp
-        from starlette.requests import Request
-        # 通过 request body 读
-        from fastapi import Request as _Req
-    except Exception:
-        pass
+    failing, error = (body.failing if body else ""), (body.error if body else "")
+    denied = ""
     if not failing or not error:
-        # 自动跑一遍逐行调试拿失败信息（与 debug-run 同一执行语义：
-        # 默认值渲染占位符，文件类走 prepared_spec）
-        from my_jarvis.shortcuts.runner import cleanup_prepared, prepared_spec
-        from my_jarvis.tools.base import ExecSpec, run_spec
-        from my_jarvis.workflow.engine import render
-        given = s.fill_defaults({})
-        variables = {f"params.{k}": v for k, v in given.items()}
-        text = s.script_text()
-        lines = [render(l, variables) for l in text.split("\n")
-                 if l.strip() and not l.strip().startswith("#")]
-        if s.script_kind == "shell":
-            for line in lines:
-                r = await run_spec(ExecSpec(kind="shell", script_text=line, timeout=30))
-                if r.exit_code != 0:
-                    failing = line
-                    error = r.brief(limit=2000)
-                    break
-        else:
-            spec, tmp = prepared_spec(s, given)
-            try:
-                r = await run_spec(spec)
-            finally:
-                cleanup_prepared(tmp)
-            if r.exit_code != 0:
-                failing = "(整体执行)"
-                error = r.brief(limit=2000)
+        given, errs = coerce_params(s.params, s.fill_defaults({}))
+        if errs:
+            return {"ok": False, "error": "; ".join(errs)}
+        spec, tmp, classify_text = prepared_spec(s, given)
+        ctx = ToolContext(
+            entrance=Entrance.web, session_id=f"shortcut-{sc_id}", engine=engine,
+            store=store, send=broadcast,
+            confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)),
+            workspace_id="")
+        token = CURRENT_CTX.set(ctx)
+        try:
+            if s.script_kind == "shell":
+                # 逐行试跑：每行都是一次经判定的工具调用，定位第一处失败
+                from my_jarvis.shortcuts.runner import tool_call_for
+                from my_jarvis.workflow.engine import render
+                variables = {f"params.{k}": v for k, v in given.items()}
+                for line in s.script_text().split("\n"):
+                    if not line.strip() or line.strip().startswith("#"):
+                        continue
+                    rendered = render(line, variables)
+                    try:
+                        r = await exec_guarded(
+                            tool_call_for(s, given, classify_text=rendered),
+                            f"[调试] 试跑《{s.name}》的一行: {rendered[:120]}",
+                            ExecSpec(kind="shell", script_text=rendered, timeout=30))
+                    except PermissionDenied as e:
+                        denied = denial_text(e)
+                        break
+                    if r.exit_code != 0:
+                        failing, error = rendered, r.brief(limit=2000)
+                        break
+            else:
+                try:
+                    r = await exec_guarded(
+                        tool_call_for(s, given, classify_text), f"[调试] 试跑《{s.name}》", spec)
+                except PermissionDenied as e:
+                    denied = denial_text(e)
+                else:
+                    if r.exit_code != 0:
+                        failing, error = "(整体执行)", r.brief(limit=2000)
+        finally:
+            from my_jarvis.shortcuts.runner import cleanup_prepared
+            cleanup_prepared(tmp)
+            CURRENT_CTX.reset(token)
+    if denied:
+        return {"ok": False, "error": denied}
     if not failing:
         return {"ok": True, "message": "脚本执行正常，无需修复"}
     result = await fix_script(s.script_text(), failing, error, s.script_kind)
@@ -2089,7 +2179,14 @@ async def config_put(body: ConfigIn, _: None = Depends(auth)) -> dict:
     if not updates:
         raise HTTPException(400, "无可更新段")
     if "models" in updates:
-        updates["models"] = _apply_models_update(updates["models"])
+        # 先落 keyring（保存动作不应因校验失败而半途丢失），再校验出站地址
+        models = _apply_models_update(updates["models"])
+        base_url = str(models.get("base_url") or "")
+        if base_url:
+            problem = plain_http_problem(base_url)
+            if problem:
+                raise HTTPException(400, f"models.base_url 不合法：{problem}")
+        updates["models"] = models
     raw = yaml.safe_load((CONFIG_DIR / "jarvis.yaml").read_text(encoding="utf-8")) or {}
     raw.update(updates)
     (CONFIG_DIR / "jarvis.yaml").write_text(
@@ -2149,11 +2246,15 @@ async def permissions_put(body: PermissionsIn, _: None = Depends(auth)) -> dict:
             raise ValueError("顶层须为映射")
         from my_jarvis.gateway.permission import PermissionEngine as _PE
         import tempfile
-        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", encoding="utf-8", delete=False) as f:
             f.write(body.yaml_text)
             tmp = f.name
-        _PE(Path(tmp))
-        Path(tmp).unlink()
+        try:
+            # 严格校验：policy 非法 / 正则写坏 / 类别策略不合法都在落盘前拦下
+            # （运行期引擎只是丢弃坏规则，那等于用户以为配了，实际没生效）
+            _PE.check(Path(tmp))
+        finally:
+            Path(tmp).unlink(missing_ok=True)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, f"权限配置不合法: {e}")
     (CONFIG_DIR / "permissions.yaml").write_text(body.yaml_text, encoding="utf-8")
@@ -2208,6 +2309,12 @@ async def audit(page: int = 1, size: int = 50, decision: str | None = None,
                 tool_name: str | None = None, entrance: str | None = None,
                 session_id: str | None = None,
                 _: None = Depends(auth)) -> dict:
+    # 分页参数来自请求：钳到有界范围，防止 size=10^7 这种一次拉全表
+    try:
+        page = max(1, min(int(page or 1), 100000))
+        size = max(1, min(int(size or 50), 500))
+    except (TypeError, ValueError):
+        page, size = 1, 50
     off = (page - 1) * size
     conds, args = [], []
     if decision:
@@ -2233,22 +2340,28 @@ async def schedule_runs(sid: str, limit: int = 50,
 
 
 @app.get("/api/status")
-async def status() -> dict:
+async def status(x_jarvis_token: str | None = Header(default=None)) -> dict:
+    """运行状态。不带 token 的调用只拿到在线状态与版本；带了 token 就必须有效
+    （无效 → 401：控制台登录框据此校验，此前这个端点不校验，任何字符串都能"登录"），
+    有效才返回运行细节。不再回显 token 片段。"""
     from my_jarvis import __version__
+    public = {"status": "online", "version": __version__, "authenticated": False}
+    if not x_jarvis_token:
+        return public
+    auth(x_jarvis_token)
     from my_jarvis.connectors.manager import MANAGER
     from my_jarvis.scripts import load_scripts
     from my_jarvis.shortcuts import load_shortcuts
     scripts = load_scripts()
     shortcuts = load_shortcuts()
-    return {"status": "online", "version": __version__,
+    return {"status": "online", "version": __version__, "authenticated": True,
             "uptime_s": int(time.time() - _STARTED_AT),
             "pending": len(store.pending_list()),
             "scripts_active": sum(1 for s in scripts if s.is_active()),
             "shortcuts_active": sum(1 for s in shortcuts if s.is_active()),
             "connectors_online": len(MANAGER.active_servers()),
             "schedules": len(scheduler.list_schedules()),
-            "ws_clients": len(_ws_clients),
-            "token_hint": f"{TOKEN[:4]}…" if TOKEN else "(none)"}
+            "ws_clients": len(_ws_clients)}
 
 
 # ── Web 控制台（静态，强制协商缓存：更新即时可见）──
@@ -2315,7 +2428,12 @@ def main() -> None:  # python -m my_jarvis.gateway.app
               sys.version.split()[0], PREFIX or "(none)")
     server = CFG.get("server", {})
     port = int(os.environ.get("JARVIS_PORT", server.get("port", 8080)))
-    uvicorn.run(asgi_app, host=server.get("host", "127.0.0.1"), port=port, log_config=None)
+    host = str(server.get("host") or "127.0.0.1")
+    if not is_private_host(host):
+        # 明文 HTTP + 单一 bearer token：监听非回环地址等于把整机控制面暴露给同网段
+        log.warning("server.host=%s：网关将监听非本机地址（明文 HTTP、单一 token）。"
+                    "除非确实需要局域网访问（且有 TLS/鉴权代理），请改回 127.0.0.1", host)
+    uvicorn.run(asgi_app, host=host, port=port, log_config=None)
 
 
 if __name__ == "__main__":

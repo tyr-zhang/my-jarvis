@@ -14,6 +14,7 @@ _RUN_ALLOW: set[tuple[str, str]] = set()
 # 那次 agent 运行；confirm 端点拿不到 msg_id，由 guard 建 pending 时登记
 _PENDING_RUN: dict[str, tuple[str, str]] = {}
 _MAX_SESSIONS = 512
+_MAX_RUNS = 512
 
 
 def fingerprint(tool_call: dict) -> str:
@@ -45,6 +46,9 @@ def grant_session(session_id: str, tool_call: dict) -> str:
 
 
 def register_pending(action_id: str, session_id: str, msg_id: str) -> None:
+    if len(_PENDING_RUN) >= _MAX_RUNS:      # 没有等待者接手的登记（如流程 human 节点）不留垃圾
+        for key in list(_PENDING_RUN)[: _MAX_RUNS // 2]:
+            _PENDING_RUN.pop(key, None)
     _PENDING_RUN[action_id] = (session_id, msg_id or "")
 
 
@@ -57,8 +61,17 @@ def grant_run(action_id: str) -> bool:
     key = _PENDING_RUN.get(action_id)
     if key is None:
         return False
+    if len(_RUN_ALLOW) >= _MAX_RUNS:
+        for old in list(_RUN_ALLOW)[: _MAX_RUNS // 2]:
+            _RUN_ALLOW.discard(old)
     _RUN_ALLOW.add(key)
     return True
+
+
+def finish_run(session_id: str, msg_id: str) -> None:
+    """一次 agent 运行结束：撤销它的「本次运行允许」——豁免只属于这次运行。"""
+    if msg_id:
+        _RUN_ALLOW.discard((session_id, msg_id))
 
 
 def is_allowed(session_id: str, msg_id: str, tool_call: dict) -> str:

@@ -246,7 +246,7 @@ A cron entry with a typed target:
 |------|---------|--------|
 | `llm` | `{prompt}` | agent run, result pushed to the chosen entrance |
 | `skill` | `{skill, task?}` | agent run seeded with the skill's methodology |
-| `script` | `{kind, text, risk}` | direct subprocess, audited as `schedule:script` |
+| `script` | `{kind, text, risk}` | script run through the permission engine (audit row carries the real decision; a `destructive` script fails unattended because nobody can approve it) |
 | `shortcut` | `{shortcut, params?}` | shortcut run through the permission engine (1-minute confirm window — nobody is watching a cron job) |
 | `workflow` | `{workflow, params?}` | graph execution, recorded with `trigger=schedule:<id>` |
 

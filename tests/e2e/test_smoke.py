@@ -72,7 +72,9 @@ async def _ws_roundtrip(text: str, auto_approve_token: str | None = None,
     session_id 提供 → 复用会话（多轮记忆场景）。
     """
     import websockets
-    async with websockets.connect(f"ws://127.0.0.1:{PORT}/api/ws") as ws:
+    # WS 握手需要 token（缺失 → 4401）：从 fixture 注入的 JARVIS_HOME 读
+    ws_token = _env_token() or ""
+    async with websockets.connect(f"ws://127.0.0.1:{PORT}/api/ws?token={ws_token}") as ws:
         await ws.send(json.dumps({"entrance": "cli", "text": text,
                                   "session_id": session_id}))
         confirm_seen = None

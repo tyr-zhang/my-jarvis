@@ -116,12 +116,18 @@ A workflow is a directed graph of nodes (`workflow/graph.py`, `engine.py`).
   [Workflows](workflows.md#conditions).
 - Failure policy: `abort` (default) / `continue` / `notify`. A run record with
   per-node status and output is written to `workflow_runs`.
-- Dry-run executes only `readonly` script and shortcut nodes and skips
-  everything else (including all connector nodes).
-- `script` nodes are **not** judged individually — the workflow was confirmed
-  once at its entry. `shortcut` and `connector` nodes **are**: a shortcut has its
-  own risk level, and a connector call is an outbound side effect that a blanket
-  approval of the flow should not cover.
+- Dry-run executes only script and shortcut nodes that are *both* declared
+  `readonly` **and** verified read-only by content, and skips everything else
+  (including all connector nodes). A step that would need a confirmation is
+  skipped, never awaited — a rehearsal cannot block.
+- Every `script` node is judged individually through `guard()` and leaves its own
+  audit row. The node's declared `risk` is a lower bound only: the rendered
+  script text is classified too and the higher level wins, so a node labelled
+  `readonly` whose text runs `sudo …` is `destructive` and is always confirmed.
+  `shortcut` and `connector` nodes are judged the same way. Parameters declared
+  `integer` / `number` / `boolean` are coerced before they are interpolated, and
+  template rendering never re-expands placeholders that arrive inside a value.
+- `entry` nodes must resolve to a file inside the workflow's own directory.
 
 ## Skills
 
@@ -196,10 +202,10 @@ active workspace. Workspace deletion cascades to its scoped memories.
 
 | Boundary | Control |
 |----------|---------|
-| Network | binds `127.0.0.1`; every request needs the token; WS handshake rejects missing/invalid tokens |
-| Model | only tool *results* go to the model; the API key never leaves env/keyring |
-| Execution | all calls pass `guard()`; destructive actions always confirm |
-| Untrusted content | web/file content enters the context as data; the prompt states that instructions inside content are not commands |
+| Network | binds `127.0.0.1` by default; every request needs the token; WS handshake rejects missing/invalid tokens and cross-site browser origins; access log redacts credential query parameters |
+| Model | only tool *results* go to the model; the API key never leaves env/keyring and is not inherited by agent-started subprocesses; plain `http://` only for loopback/private hosts |
+| Execution | every executable path passes `guard()` (agent tools, workflow nodes, shortcuts, schedules, console actions); destructive actions always confirm; compound commands are judged segment by segment |
+| Untrusted content | web/file content enters the context as data; every agent's prompt states that instructions inside content are not commands, and runtime-injected data is wrapped in a `<runtime-data>` delimiter |
 | Secrets | keyring (keychain / Credential Manager); config stores only references |
 
 ## Roadmap

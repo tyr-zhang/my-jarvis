@@ -78,9 +78,6 @@ if (-not $token) { Fail "Token 生成超时，查看日志：$env:TEMP\jarvis-in
 try { $proc.Kill() } catch {}
 Ok "Token: $token"
 
-# ── 局域网 IP ──
-$LAN_IP = (Get-NetIPAddress -AddressFamily IPv4 -PrefixOrigin Dhcp -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -ne "127.0.0.1" } | Select-Object -First 1).IPAddress
-
 Write-Host ""
 Say "========================================"
 Say "安装完成！"
@@ -90,7 +87,6 @@ Write-Host ""
 Write-Host "  下一步："
 Write-Host "  1. 启动:  $InstallDir\.venv\Scripts\python.exe -m my_jarvis.gateway.app"
 Write-Host "  2. 打开:  http://127.0.0.1:8080/jarvis"
-if ($LAN_IP) { Write-Host "  局域网:  http://${LAN_IP}:8080/jarvis" }
 Write-Host ""
 Write-Host "  Token 也可用命令查看:  $InstallDir\.venv\Scripts\jarvis.exe token"
 Write-Host ""
@@ -101,7 +97,8 @@ Write-Host "    jarvis shortcuts list     快捷指令"
 Write-Host "    jarvis schedule add <cron> <kind> <target>"
 Write-Host ""
 Write-Host "  配置文件在 %USERPROFILE%\.my-jarvis\config\jarvis.yaml"
-Write-Host "  局域网访问：将 server.host 改为 0.0.0.0"
+Write-Host "  默认只监听本机。确需局域网访问时把 server.host 改为 0.0.0.0，"
+Write-Host "  并放在 TLS + 鉴权代理之后（API 是明文 HTTP + 单一 token）"
 Write-Host ""
 Write-Host "========================================"
 Write-Host ""

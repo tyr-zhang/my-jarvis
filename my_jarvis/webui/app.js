@@ -5,7 +5,13 @@ var TOKEN = localStorage.getItem("jarvis-token") || "";
 var ROUTES = {};
 var THEMES = ["night", "paper", "amber", "forest"];
 
-function esc(s){var d=document.createElement("div");d.textContent=s==null?"":String(s);return d.innerHTML}
+/* HTML 转义。textContent→innerHTML 只管文本节点（& < >），而本文件大量把
+   esc() 的结果拼进单/双引号属性（data-cok='…'、title="…"）：引号不转义就是
+   属性注入面——服务端数据里一个 ' 就能闭合属性、挂上新事件处理器。 */
+function esc(s){
+  return (s==null?"":String(s)).replace(/&/g,"&amp;").replace(/</g,"&lt;")
+    .replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+}
 function toast(msg, isErr){
   var t=document.createElement("div");t.className="toast"+(isErr?" err":"");t.textContent=msg;
   document.body.appendChild(t);setTimeout(function(){t.remove()},2800);
@@ -74,7 +80,9 @@ function register(name,view){ROUTES[name]=view}
 async function pollStatus(){
   try{
     var s=await api("GET","/api/status");
-    document.getElementById("pill").textContent=
+    var pill=document.getElementById("pill");
+    if(!s.authenticated){pill.textContent="v"+s.version+t(" · 未登录")}
+    else pill.textContent=
       "v"+s.version+t(" · 待确认 ")+s.pending+t(" · 指令 ")+(s.shortcuts_active||0)+
       t(" · 流程 ")+s.scripts_active+t(" · 连接器 ")+(s.connectors_online||0)+t(" · 定时 ")+s.schedules;
     document.getElementById("ver").textContent="v"+s.version;
@@ -86,8 +94,9 @@ function boot(){
   translateStatic();
   document.getElementById("gate-btn").onclick=async function(){
     var btn=document.getElementById("gate-btn");
-    btn.disabled=true;btn.textContent=t("验证中…");
     TOKEN=document.getElementById("gate-input").value.trim();
+    if(!TOKEN){toast(t("请输入 token"),true);return}
+    btn.disabled=true;btn.textContent=t("验证中…");
     try{
       await api("GET","/api/status");
       localStorage.setItem("jarvis-token",TOKEN);

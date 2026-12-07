@@ -28,14 +28,14 @@ if ! command -v git >/dev/null 2>&1; then
 fi
 
 PYTHON=""
-for c in python3.12 python3.11 python3; do
+for c in python3.12 python3.13 python3 python3.11; do
   if command -v $c >/dev/null 2>&1; then
     ver=$($c --version 2>&1 | awk '{print $2}')
     major=${ver%%.*}; minor=${ver#*.}; minor=${minor%%.*}
-    if [ "$major" -ge 3 ] && [ "$minor" -ge 10 ]; then PYTHON=$c; break; fi
+    if [ "$major" -ge 3 ] && [ "$minor" -ge 12 ]; then PYTHON=$c; break; fi
   fi
 done
-[ -z "$PYTHON" ] && err "需要 Python 3.10+（当前未找到）。https://python.org 下载安装"
+[ -z "$PYTHON" ] && err "需要 Python 3.12+（当前未找到）。https://python.org 下载安装"
 ok "Python: $($PYTHON --version)"
 
 # ── 克隆 / 更新 ──
@@ -76,9 +76,6 @@ TOKEN=$(.venv/bin/jarvis token)
 kill $GW_PID 2>/dev/null || true
 ok "Token: $TOKEN"
 
-# ── 获取本机 IP ──
-LAN_IP=$(ipconfig getifaddr en0 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "")
-
 # ── 可选：安装系统服务 ──
 if [ "${1:-}" = "--service" ]; then
   if [[ "$OSTYPE" == "darwin"* ]]; then
@@ -97,7 +94,6 @@ echo ""
 echo "  下一步："
 echo "  1. 启动：  $INSTALL_DIR/.venv/bin/python -m my_jarvis.gateway.app"
 echo "  2. 打开:   http://127.0.0.1:8080/jarvis"
-[ -n "$LAN_IP" ] && echo "  局域网:   http://$LAN_IP:8080/jarvis"
 echo ""
 echo "  Token 也可用命令查看:  $INSTALL_DIR/.venv/bin/jarvis token"
 echo ""
@@ -108,7 +104,8 @@ echo "    jarvis shortcuts list    快捷指令"
 echo "    jarvis schedule add <cron> <kind> <target>"
 echo ""
 echo "  配置文件在 ~/.my-jarvis/config/jarvis.yaml"
-echo "  局域网访问：将 server.host 改为 0.0.0.0"
+echo "  默认只监听本机。确需局域网访问时把 server.host 改为 0.0.0.0，"
+echo "  并放在 TLS + 鉴权代理之后（API 是明文 HTTP + 单一 token）"
 echo ""
 echo "════════════════════════════════════════════"
 echo ""

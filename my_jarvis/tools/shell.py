@@ -1,23 +1,54 @@
 """shell 工具（shell-agent）：命令执行 + 文件操作。"""
 from __future__ import annotations
+
 from agents import function_tool
 
-from my_jarvis.tools.base import ExecSpec
-from my_jarvis.tools.context import CURRENT_CTX, exec_guarded
+from my_jarvis.tools.base import ExecResult, ExecSpec
+from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, exec_guarded
+
+MAX_TIMEOUT = 600     # 单条命令超时上限（秒）：timeout 由模型给出，不能无界
 
 
-@function_tool
-async def run_command(command: str, timeout: int = 60) -> str:
+def denial_text(err: Exception) -> str:
+    """权限拒绝回传给模型的文案：说明原因并明确不许绕过。
+
+    SDK 默认只回 "An error occurred while running the tool."，模型既不知道被拒
+    也不知道原因，容易换个工具再试一遍。
+    """
+    return (f"[权限系统拒绝，命令未执行] {err}。请把原因如实告诉用户；"
+            "不要改写命令、换工具或换路径再试。")
+
+
+async def run_guarded(command: str, timeout: int = 60) -> ExecResult:
+    """run_command 的执行体（工具与调试端点共用）：判定 → 执行 → 回填审计。"""
+    try:
+        seconds = max(1, min(int(timeout or 60), MAX_TIMEOUT))
+    except (TypeError, ValueError):
+        seconds = 60
+    return await exec_guarded(
+        {"tool": "run_command", "kind": "command", "command": command},
+        f"将执行命令: {command}",
+        ExecSpec(kind="shell", script_text=command, timeout=seconds))
+
+
+async def _run_command_impl(command: str, timeout: int = 60) -> str:
     """执行一条 shell 命令并返回结果。用于命令执行与文件管理类任务。
 
     command: 要执行的 shell 命令（macOS 为 zsh，Windows 为 PowerShell）
-    timeout: 超时秒数，默认 60
+    timeout: 超时秒数（1–600），默认 60
     """
-    result = await exec_guarded(
-        {"tool": "run_command", "kind": "command", "command": command},
-        f"将执行命令: {command}",
-        ExecSpec(kind="shell", script_text=command, timeout=timeout))
+    command = str(command or "")
+    if not command.strip():
+        return "命令为空，未执行。"
+    try:
+        result = await run_guarded(command, timeout)
+    except PermissionDenied as e:
+        return denial_text(e)
     return result.brief()
+
+
+# function_tool 包装（agent 调用面）；实现体供测试直调
+run_command = function_tool(_run_command_impl, name_override="run_command")
 
 
 @function_tool

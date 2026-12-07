@@ -1,6 +1,9 @@
-# ~/.my-jarviss/config/jarvis.yaml — 主配置模板（首次启动自动落盘）
+# ~/.my-jarvis/config/jarvis.yaml — 主配置模板（首次启动自动落盘）
 server:
-  host: 0.0.0.0
+  # 默认只监听本机回环地址。API 是明文 HTTP + 单一 token（持有 token 即可驱动整机），
+  # 改成 0.0.0.0 等于把控制台与全部 API 暴露给同网段设备——仅在确有局域网访问需求、
+  # 且前面有 TLS/鉴权代理时才改。从手机等其它设备访问请优先用通道（企微/WhatsApp）。
+  host: 127.0.0.1
   port: 8080
 
 models:

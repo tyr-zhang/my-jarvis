@@ -212,7 +212,7 @@ CLI——CodeBuddy、Claude Code、Codex、opencode、Cursor Agent。一次运�
 |------|---------|------|
 | `llm` | `{prompt}` | agent 推理，结果推送到选定入口 |
 | `skill` | `{skill, task?}` | 载入技能方法论后由 agent 执行 |
-| `script` | `{kind, text, risk}` | 直接子进程，审计记为 `schedule:script` |
+| `script` | `{kind, text, risk}` | 过权限引擎执行脚本（审计行记录真实判定；`destructive` 脚本无人值守时因无人批准而失败） |
 | `shortcut` | `{shortcut, params?}` | 过权限引擎执行快捷指令（确认窗口 1 分钟——定时任务没人盯着） |
 | `workflow` | `{workflow, params?}` | 流程图执行，记录 `trigger=schedule:<id>` |
 

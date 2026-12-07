@@ -1,13 +1,13 @@
 """工具执行上下文：权限判定 + 确认挂起（contextvar 注入，避免工具签名污染）。"""
 from __future__ import annotations
-import asyncio
+
 import contextvars
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Awaitable, Callable
 
 from my_jarvis.gateway.permission import Decision, PermissionEngine, Verdict
-from my_jarvis.gateway.protocol import Entrance, RiskLevel
+from my_jarvis.gateway.protocol import Entrance
 from my_jarvis.gateway.store import Store
 
 
@@ -21,6 +21,10 @@ class ToolContext:
     confirm_timeout_min: int = 10
     msg_id: str = ""
     workspace_id: str = ""
+    dry_run: bool = False     # 演练：只跑只读内容，夜间窗口不把演练卡成挂起确认
+    # destructive 类的确认窗口：None → 取配置 confirm.destructive_timeout_min；
+    # 无人值守场景（定时任务）显式给一个短窗口
+    destructive_timeout_min: int | None = None
 
 
 CURRENT_CTX: contextvars.ContextVar[ToolContext | None] = contextvars.ContextVar("jarvis_ctx", default=None)
@@ -28,6 +32,18 @@ CURRENT_CTX: contextvars.ContextVar[ToolContext | None] = contextvars.ContextVar
 
 class PermissionDenied(Exception):
     pass
+
+
+def audit_params(tool_call: dict[str, Any]) -> dict[str, Any]:
+    """落库用的调用参数：以 `_` 开头的键只参与判定，不进审计/确认队列
+    （`_classify` 是真实执行体——脚本里可能写着密钥，不该长期留在库里）。"""
+    return {k: v for k, v in tool_call.items() if not k.startswith("_")}
+
+
+def rehearsal_now() -> datetime:
+    """演练的求值时刻取「今天中午」：夜间窗口不该把演练卡成挂起确认；规则的
+    expires 仍按当天判断。"""
+    return datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
 
 
 async def guard(tool_call: dict[str, Any], summary: str) -> int | None:
@@ -39,8 +55,10 @@ async def guard(tool_call: dict[str, Any], summary: str) -> int | None:
     if ctx is None:  # 无 Gateway 上下文（如测试直跑）→ 收紧
         raise PermissionDenied("no gateway context")
 
-    v: Verdict = ctx.engine.judge(tool_call, ctx.entrance)
-    risk = ctx.engine._risk_of(tool_call)
+    # 演练只执行内容可核验为只读的步骤，按「今天中午」求值（见 rehearsal_now）
+    now = rehearsal_now() if ctx.dry_run else None
+    v: Verdict = ctx.engine.judge(tool_call, ctx.entrance, now=now)
+    risk = ctx.engine.risk_of(tool_call)
 
     # 会话/运行级豁免：用户在确认弹窗点过「本次会话/运行允许」。destructive
     # always 是硬约束，豁免不越过（防止一次批准后 rm 类操作静默放行）。
@@ -50,9 +68,10 @@ async def guard(tool_call: dict[str, Any], summary: str) -> int | None:
         if src:
             v = Verdict(Decision.allow, f"{src}-allow", f"{src} allowlist hit")
 
+    params = audit_params(tool_call)
     row_id = ctx.store.audit(ctx.entrance.value, ctx.session_id, tool_call.get("tool", "unknown"),
-                             tool_call, v.decision.value, v.matched_rule, msg_id=ctx.msg_id,
-                             workspace_id=ctx.workspace_id)
+                            params, v.decision.value, v.matched_rule, msg_id=ctx.msg_id,
+                            workspace_id=ctx.workspace_id)
 
     # 调试模式：把判定轨迹推到对话里（排障用），非 reply 类型，前端弱化展示
     from my_jarvis.gateway.sysconfig import debug_enabled
@@ -71,14 +90,32 @@ async def guard(tool_call: dict[str, Any], summary: str) -> int | None:
         raise PermissionDenied(f"denied by {v.matched_rule}")
 
     if v.decision == Decision.confirm:
+        if ctx.send is None:
+            # 没有确认通道（无人值守 / 直调测试）就没有批准者：按未批准处理，
+            # 不建挂起项（建了也永远等不到决定，只会留一条 pending 垃圾）
+            raise PermissionDenied("需要确认，但本次运行没有确认通道（无人值守），按未批准处理")
         timeout = ctx.confirm_timeout_min
+        if ctx.engine.always_confirms(risk):
+            # destructive 给更长的窗口：删库类的操作值得多想一会儿
+            from my_jarvis.gateway.sysconfig import confirm_cfg
+            configured = ctx.destructive_timeout_min
+            if configured is None:
+                configured = confirm_cfg().get("destructive_timeout_min")
+            try:
+                timeout = max(1, int(configured or timeout))
+            except (TypeError, ValueError):
+                pass                      # 配置写坏了 → 沿用普通窗口
         action_id = ctx.store.add_pending(
             ctx.session_id, ctx.entrance,
-            tool_call.get("tool", "unknown"), tool_call, risk, summary, timeout)
+            tool_call.get("tool", "unknown"), params, risk, summary, timeout)
         # 登记 pending → (session, msg_id)，供「本次运行允许」定位运行
         from my_jarvis.gateway import allowlist
         allowlist.register_pending(action_id, ctx.session_id, ctx.msg_id)
-        from my_jarvis.gateway.protocol import ConfirmRequest, OutboundMessage, OutboundType
+        from my_jarvis.gateway.protocol import (
+            ConfirmRequest,
+            OutboundMessage,
+            OutboundType,
+        )
         await ctx.send(OutboundMessage(
             session_id=ctx.session_id, type=OutboundType.confirm_request,
             text=f"需要确认：{summary}\n（回复「确认」批准 /「拒绝」取消，或在管理台处理）",

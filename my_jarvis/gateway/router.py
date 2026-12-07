@@ -70,7 +70,8 @@ class MessageRouter:
         action = pendings[0]                 # 最旧的先决（guard 按序等待）
         row = self.store.decide(action["action_id"],
                                 "approve" if decision != "reject" else "reject")
-        if row is None:
+        if row is None or not row.get("applied", True):
+            # 不存在 / 已决 / 已过期：不算这次确认，也不做扩展授予
             return None
         from my_jarvis.tools.confirmbus import notify
         notify(action["action_id"], decision != "reject")
@@ -136,6 +137,9 @@ class MessageRouter:
                     reply += f"\n\n提示：配置的 base_url（{_r.get('base_url')}）返回了地域屏蔽错误，可能中转回源到 OpenAI 被拦，请更换可用中转或检查网络。"
         finally:
             CURRENT_CTX.reset(token)
+            # 运行结束即撤销「本次运行允许」——豁免只属于这次运行
+            from my_jarvis.gateway import allowlist
+            allowlist.finish_run(workspace_id, msg.msg_id)
         self.store.touch_workspace(workspace_id)
         # 对话历史落盘（重开聊天页可回放）；debug 轨迹与确认请求不入史
         self.store.log_chat(workspace_id, "user", msg.text)

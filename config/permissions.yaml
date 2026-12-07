@@ -13,8 +13,12 @@ categories:
   network:     { policy: confirm }
 
 rules:
+  # command 规则对命令文本做正则匹配。复合命令（ls; …、管道、&&）要求每一段都是只读或
+  # 各自被 allow 规则覆盖才整体放行；规则可带 expires: "2026-12-31"。
   - match: { type: command, pattern: "git status|git log|git diff" }
     policy: allow
+  # path 规则只对携带 path 字段的工具调用生效——内置的 shell 工具都不带，
+  # 所以它约束不到 run_command（保留作扩展示例，不要指望它给 shell 命令按路径放行）。
   - match: { type: path, pattern: "~/Downloads/**" }
     policy: allow
     action: move_organize
@@ -31,7 +35,9 @@ rules:
 contexts:
   entrances:
     # trust: full = 受信入口的 write 类操作免确认（network/MCP 与显式 rule 的
-    # confirm 不受影响；destructive always 与夜间窗口仍强制确认）
+    # confirm 不受影响；destructive always 与夜间窗口仍强制确认）。
+    # 注意：未识别的命令都算 write——python -c / node -e / osascript 这类解释器
+    # 因此也会被免确认放行；想逐条确认就去掉 trust: full。
     cli:   { trust: full }
     web:   { trust: full }
     wecom: { trust: partial }

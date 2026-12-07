@@ -70,9 +70,12 @@ token 无效时握手直接关闭（代码 `4401`）。发送入站消息：
 | 方法 | 路径 | 请求 | 结果 |
 |------|------|------|------|
 | GET | `/api/confirm` | — | 待确认列表 |
-| POST | `/api/confirm` | `{action_id, decision: "approve"\|"reject"}` | `{status}` |
+| POST | `/api/confirm` | `{action_id, decision}` | `{ok, status, grant?}` |
 
+`decision ∈ approve | approve_session | approve_run | approve_always | reject`（`approve_*` 即控制台的批准 / 本次会话允许 / 本次运行允许 / 始终允许）。
 `status ∈ pending | executing | done | rejected`。批准会唤醒挂起的工具调用；拒绝则让调用以明确信息失败。待确认项在 `confirm.default_timeout_min`（破坏性为 `destructive_timeout_min`）后过期。
+
+决定只对仍处于 `pending` 且未过期的动作生效。对已决/已过期的动作，接口返回 `{ok: false, status, error}`，不唤醒任何调用，也**不会**授予会话豁免或"始终允许"规则——被拒绝或超时的调用无法事后变成永久授权。
 
 ## 技能
 
@@ -114,11 +117,19 @@ token 无效时握手直接关闭（代码 `4401`）。发送入站消息：
 | DELETE | `/api/shortcuts/{id}` | 删除（仅用户目录） |
 | POST | `/api/shortcuts/{id}/status` | `{status: "active"\|"disabled"}` |
 | POST | `/api/shortcuts/{id}/run` | `{params, dry}` → `{ok, output, exit_code, duration_ms}` |
+| POST | `/api/shortcuts/{id}/fix` | 可选 `{failing, error}` → `{ok, original, fixed, explanation}` |
+
+`script.file` 传入时必须是快捷指令目录内的普通文件名——含路径分隔符、绝对路径或 `..` 一律 `400`。
 
 `run` 走完整权限路径：`write` 级指令会像在对话里一样挂进确认队列——请求会
 **阻塞**到批准 / 拒绝 / 确认超时。客户端的展示方式是轮询 `GET /api/confirm`
 （按 `session_id: "shortcut-<id>"` 匹配）并调 `POST /api/confirm`。
 `dry: true` 只执行 `readonly` 的指令，不会阻塞。
+
+`fix`（控制台的 *AI fix*）在未提供 `{failing, error}` 时会逐行试跑脚本以定位失败行。
+试跑是真实执行，与 `run` 走同一条权限路径——每行都判定、确认并审计
+（`session_id: "shortcut-<id>"`）。某一行被拒绝或未获批准时试跑终止，接口返回
+`{ok: false, error}` 而不是修复建议。
 
 ```bash
 curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/shortcuts/disk-usage/run \
@@ -306,9 +317,12 @@ agent 侧的 `save_memory`（upsert）与 `search_memory` 不是 REST 端点—�
 ### `GET /api/status`
 
 ```json
-{"ok": true, "version": "1.0.0", "uptime_s": 5123, "workspaces": 4,
- "pending": 0, "schedules": 3, "model": {"has_key": true, "key_source": "env:OPENAI_API_KEY"}}
+{"status": "online", "version": "1.0.0", "authenticated": true, "uptime_s": 5123,
+ "pending": 0, "schedules": 3, "scripts_active": 2, "shortcuts_active": 5,
+ "connectors_online": 1, "ws_clients": 1}
 ```
+
+不带 `X-Jarvis-Token` 时只返回 `status` / `version` / `authenticated: false`。带了请求头则 token 必须有效（否则 `401`，控制台登录框据此校验），并返回运行细节。接口不回显任何 token 片段。
 
 ## 企微回调
 
@@ -316,4 +330,4 @@ agent 侧的 `save_memory`（upsert）与 `search_memory` 不是 REST 端点—�
 
 ## 限流与大小限制
 
-没有限流——这是本地单用户服务。上传（zip 技能包与附件）有大小上限，审计分页每次最多 200 行。
+没有限流——这是本地单用户服务。上传（zip 技能包与附件）有大小上限，审计分页每次最多 500 行；每个 WebSocket 连接最多同时跑 8 个 agent 任务。

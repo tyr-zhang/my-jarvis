@@ -27,6 +27,8 @@ from typing import Any
 
 import yaml
 
+from my_jarvis.netpolicy import plain_http_problem
+
 TRANSPORTS = ("stdio", "sse", "http")
 STATUSES = ("active", "disabled")
 CRED_TARGETS = ("env", "header")
@@ -188,8 +190,11 @@ def validate_connector(data: dict) -> list[str]:
             errs.append("stdio.env 须为对象")
     else:
         url = str(data.get("url") or "")
-        if not url.startswith(("http://", "https://")):
-            errs.append("url 必填且须以 http:// 或 https:// 开头")
+        # SSE / Streamable HTTP 端点：连接器凭据会注入请求头——公网主机的明文 http 等于
+        # 明文外发凭据与工具参数，只放行本机/内网的 http 与任意 https
+        problem = plain_http_problem(url)
+        if problem:
+            errs.append(f"url 不合法：{problem}")
     if data.get("credential_target") and data["credential_target"] not in CRED_TARGETS:
         errs.append(f"credential_target 须为 {'/'.join(CRED_TARGETS)}")
     creds = data.get("credentials")

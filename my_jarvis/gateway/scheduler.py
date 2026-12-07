@@ -157,6 +157,7 @@ class JarvisScheduler:
                   for w in workflows.values()
                   if w.is_active() and (w.on or {}).get("schedule")}
         rows = conn.execute("SELECT id, cron FROM schedules WHERE id LIKE 'wf:%'").fetchall()
+        resync: list[str] = []
         for r in rows:
             wid = r["id"][3:]
             if wid not in wanted:
@@ -168,10 +169,11 @@ class JarvisScheduler:
             elif r["cron"] != wanted[wid][0]:
                 conn.execute("UPDATE schedules SET cron=? WHERE id=?",
                              (wanted[wid][0], r["id"]))
+                resync.append(r["id"])     # 库里的 cron 变了：进程内的 job 也必须换触发器
         for wid, (cron, entrance) in wanted.items():
             sid = f"wf:{wid}"
             row = conn.execute("SELECT cron FROM schedules WHERE id=?", (sid,)).fetchone()
-            if row and row["cron"] == cron and self._job_exists(sid):
+            if row and row["cron"] == cron and self._job_exists(sid) and sid not in resync:
                 continue
             conn.execute(
                 "INSERT OR REPLACE INTO schedules (id, cron, target, push_entrance,"
@@ -235,6 +237,8 @@ class JarvisScheduler:
     async def _execute(self, kind: str, payload: dict, entrance: str,
                        schedule_id: str) -> tuple[str, str]:
         from my_jarvis.gateway.protocol import Entrance
+        from my_jarvis.tools.base import run_spec
+        from my_jarvis.tools.context import guard
         try:
             ent = Entrance(entrance)
         except ValueError:
@@ -247,7 +251,8 @@ class JarvisScheduler:
                 return "failed", f"流程 {payload.get('workflow')} 不存在或未启用"
             runner = make_runner(store=self.router.store, send=self.router.send,
                                  entrance=entrance, on_failure=wf.on_failure,
-                                 engine=self.router.engine, confirm_timeout_min=1)
+                                 engine=self.router.engine, confirm_timeout_min=1,
+                                 destructive_timeout_min=1)
             rec = await runner.run(wf, payload.get("params") or {}, mode="full",
                                     trigger=f"schedule:{schedule_id}")
             if rec.get("error"):
@@ -265,17 +270,37 @@ class JarvisScheduler:
             return await self._run_agent(prompt, ent, schedule_id)
 
         if kind == "script":
-            from my_jarvis.tools.base import ExecSpec, run_spec
+            # 定时脚本与手工执行走同一条路径：权限引擎判定 + 审计行。无人值守时
+            # 确认窗口只有 1 分钟——destructive 类（always 强制确认）到点未批准即失败，
+            # 这正是「定时/无人值守运行没有批准者，此类调用失败而不是执行」的承诺。
+            from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, ToolContext
+            from my_jarvis.tools.base import ExecSpec
+            from my_jarvis.tools.embedded_shell import embedded_shell_text
             text = str(payload.get("text") or "")
             if not text:
                 return "failed", "脚本内容为空"
-            r = await run_spec(ExecSpec(kind=payload.get("kind", "shell"),
-                                        script_text=text,
-                                        timeout=int(payload.get("timeout", 300))))
-            self.router.store.audit(ent.value, f"cron-{schedule_id}", "run_script",
-                                    {"text": text, "kind": payload.get("kind", "shell")},
-                                    "allow", "schedule:script",
-                                    exit_code=r.exit_code, duration_ms=r.duration_ms)
+            kind_ = str(payload.get("kind") or "shell")
+            tool_call = {"tool": "run_script", "kind": "command", "command": text,
+                         "schedule_id": schedule_id, "trigger": "schedule:script",
+                         "_exact": True}
+            if payload.get("risk"):
+                tool_call["risk"] = str(payload["risk"])
+            tool_call["_classify"] = (text if kind_ == "shell"
+                                      else embedded_shell_text(kind_, text))
+            ctx = ToolContext(entrance=ent, session_id=f"cron-{schedule_id}",
+                              engine=self.router.engine, store=self.router.store,
+                              send=self.router.send, confirm_timeout_min=1,
+                              destructive_timeout_min=1)
+            token = CURRENT_CTX.set(ctx)
+            try:
+                row_id = await guard(tool_call, f"[定时任务] 执行脚本: {text[:120]}")
+                r = await run_spec(ExecSpec(kind=kind_, script_text=text,
+                                            timeout=int(payload.get("timeout", 300))))
+                ctx.store.audit_set_result(row_id, r.exit_code, r.duration_ms)
+            except PermissionDenied as e:
+                return "failed", f"定时脚本被权限系统拒绝（无人值守时不会挂起等待）：{e}"
+            finally:
+                CURRENT_CTX.reset(token)
             return ("ok" if r.ok else "failed"), r.brief(limit=1200)
 
         if kind == "shortcut":
@@ -288,7 +313,8 @@ class JarvisScheduler:
             # 定时执行无人盯着：确认超时取 1 分钟，到点未批准即失败，不挂死任务
             ctx = ToolContext(entrance=ent, session_id=f"cron-{schedule_id}",
                               engine=self.router.engine, store=self.router.store,
-                              send=self.router.send, confirm_timeout_min=1)
+                              send=self.router.send, confirm_timeout_min=1,
+                              destructive_timeout_min=1)
             token = CURRENT_CTX.set(ctx)
             try:
                 res = await run_shortcut_def(sc, payload.get("params") or {})
@@ -340,7 +366,12 @@ class JarvisScheduler:
         if expired:
             log.info("confirm sweep: %d action(s) expired", len(expired))
         try:
-            removed = self.router.store.sweep_ephemeral()
+            from my_jarvis.gateway.sysconfig import session_cfg
+            try:
+                days = max(1, int(session_cfg().get("retention_days") or 30))
+            except (TypeError, ValueError):
+                days = 30                      # 配置写坏了 → 用默认 30 天
+            removed = self.router.store.sweep_ephemeral(days)
             if removed:
                 log.info("ephemeral workspaces swept: %s", removed)
         except Exception:  # noqa: BLE001

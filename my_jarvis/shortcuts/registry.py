@@ -136,6 +136,23 @@ def _source_dirs() -> list[Path]:
     return [paths.SHORTCUTS_DIR, builtin]
 
 
+_FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def safe_script_file(name: object, kind: str | None = None) -> str:
+    """脚本文件名只允许是目录内的单个普通文件名。
+
+    `Path` 对绝对路径会丢掉前半段、对 `../` 会向上走：`script.file` 来自请求体
+    与可手工编辑的 manifest，不校验就能把文件写到快捷指令目录之外（包括
+    permissions.yaml）。不合法时回落到该语言的默认文件名。
+    """
+    text = str(name or "")
+    default = f"script{_EXT.get(kind or 'shell', '.sh')}"
+    if not text or not _FILE_RE.fullmatch(text) or text in (".", ".."):
+        return default
+    return text
+
+
 def _from_dir(root: Path) -> ShortcutDef | None:
     mf = root / "manifest.yaml"
     if not mf.exists():
@@ -206,6 +223,8 @@ def validate_shortcut(data: dict) -> list[str]:
             errs.append(f"script.kind 须为 {'/'.join(SCRIPT_KINDS)}")
         if script.get("risk") and script["risk"] not in RISK_LEVELS:
             errs.append(f"script.risk 须为 {'/'.join(RISK_LEVELS)}")
+        if script.get("file") and safe_script_file(script["file"]) != script["file"]:
+            errs.append("script.file 须为快捷指令目录内的普通文件名（不含路径分隔符）")
     if not (data.get("script_text") or "").strip():
         errs.append("脚本内容必填")
     if data.get("status") and data["status"] not in STATUSES:
@@ -219,12 +238,14 @@ def validate_shortcut(data: dict) -> list[str]:
 def write_shortcut(sc_id: str, data: dict) -> ShortcutDef:
     """落盘 manifest + 脚本本体。data 需含 script_text。"""
     import my_jarvis.gateway.paths as paths
+    if not _ID_RE.match(str(sc_id or "")):     # sc_id 直接拼进目录路径
+        raise ValueError("快捷指令 id 非法")
     root = paths.SHORTCUTS_DIR / sc_id
     root.mkdir(parents=True, exist_ok=True)
 
     script_in = dict(data.get("script") or {})
     kind = script_in.get("kind") or "shell"
-    fname = script_in.get("file") or f"script{_EXT.get(kind, '.sh')}"
+    fname = safe_script_file(script_in.get("file"), kind)   # 落盘路径钉在 root 内
     (root / fname).write_text(data.get("script_text") or "", encoding="utf-8")
 
     manifest = {
@@ -269,6 +290,8 @@ def update_shortcut(sc_id: str, data: dict) -> ShortcutDef | None:
                              if v is not None}}
     if (data.get("script") or {}).get("kind") and data["script"]["kind"] != s.script_kind:
         script.pop("file", None)   # 换语言 → 换扩展名，重算文件名
+    if script.get("file") and safe_script_file(script["file"], script.get("kind")) != script["file"]:
+        script.pop("file", None)   # 手工改坏的 manifest：回落到目录内默认名
     merged = {
         "id": sc_id,
         "version": int(s.manifest.get("version", 1)) + 1,

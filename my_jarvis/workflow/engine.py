@@ -4,9 +4,13 @@
 - 排他网关：transitions 按 when 顺序求值，命中即走；default 兜底
 - 并行网关：branches 各分支并发链式执行至 join 节点，全部完成后续走 join.next
 - 人工任务：经确认队列（无通道 → 视为未批准，按 on_failure 处置）
-- 快捷指令 / 连接器节点：各自过一次权限引擎（见 _run_guarded_node）
-- 演练（dry）：script/shortcut 仅执行 risk=readonly；llm/skill/connector/human 跳过并记录
+- 脚本 / 快捷指令 / 连接器节点：每个节点各自过一次权限引擎并留审计行
+  （见 _run_guarded_node）；节点声明的 risk 不得低于脚本内容的实际等级
+- 演练（dry）：script/shortcut 仅执行「声明与内容都只读」的步骤；llm/skill/
+  connector/human 跳过并记录。演练不需要确认——需要确认的步骤直接跳过
 - 失败策略：abort（中止）/ continue（继续后续）/ notify（中止并推送摘要）
+- 无权限上下文（无 PermissionEngine 或 Store，仅见于单测直调）：脚本节点只放行
+  内容可核验为只读的步骤，其余拒绝执行（与 guard() 的 fail-closed 一致）
 """
 from __future__ import annotations
 import asyncio
@@ -15,18 +19,35 @@ import re
 import time
 import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import Any
+
+from my_jarvis.gateway.permission import Decision, current_platform
+from my_jarvis.gateway.protocol import Entrance
+from my_jarvis.params import coerce_params
 
 log = logging.getLogger("jarvis.workflow")
 
 MAX_NODE_STEPS = 300
 _OPS = ("<=", ">=", "==", "!=", "<", ">")
+_PLACEHOLDER = re.compile(r"\{\{([^{}]+?)\}\}")
 
 
 def render(text: str, variables: dict) -> str:
-    out = text
-    for k, v in variables.items():
-        out = out.replace("{{" + k + "}}", str(v))
+    """模板渲染：只替换模板里现成的 {{占位符}}。
+
+    单趟扫描、不对替换进去的值二次展开——参数值或上一步 LLM 输出里如果
+    含有 `{{steps.x.output}}` / `{{env.HOME}}`，不会被当成新占位符再渲染一遍
+    （否则"值"可以驱动"模板"，形成数据驱动的模板注入）。
+    """
+    def sub(m: re.Match) -> str:
+        key = m.group(1)
+        return str(variables[key]) if key in variables else m.group(0)
+
+    out = _PLACEHOLDER.sub(sub, text)
+    for k, v in variables.items():            # 含花括号的键正则够不着，逐个替换
+        if "{" in k or "}" in k:
+            out = out.replace("{{" + k + "}}}", str(v))
     return out
 
 
@@ -60,12 +81,15 @@ class _Abort(Exception):
 
 class ProcessEngine:
     def __init__(self, store=None, send=None, entrance="web", engine=None,
-                 confirm_timeout_min: int = 10, on_failure: str = "abort"):
+                 confirm_timeout_min: int = 10, on_failure: str = "abort",
+                 destructive_timeout_min: int | None = None):
         self.store = store
         self.send = send
         self.entrance = entrance
         self.perm_engine = engine
         self.confirm_timeout_min = confirm_timeout_min
+        # 无人值守（定时触发）时给一个短的 destructive 确认窗口；None → 用配置值
+        self.destructive_timeout_min = destructive_timeout_min
         self.on_failure = on_failure
         self.wf_root = None
         self.wf_params: dict = {}
@@ -84,7 +108,10 @@ class ProcessEngine:
 
         self.on_failure = wf.on_failure
         self.wf_root = wf.root
-        self.wf_params = wf.fill_defaults(params)
+        self.wf_params, param_errs = coerce_params(wf.params, wf.fill_defaults(params))
+        if param_errs:
+            # 参数会被插进脚本文本，类型不对就不往下走
+            return {"error": f"参数不合法: {'; '.join(param_errs)}"}
         self.workflow_id = wf.id
 
         run_id = uuid.uuid4().hex[:12]
@@ -221,33 +248,9 @@ class ProcessEngine:
         t0 = time.monotonic()
 
         if t == "script":
-            s = node.get("script") or {}
-            text = render(str(s.get("text", "")), self.variables)
-            risk = s.get("risk", "write")
-            if mode == "dry" and risk != "readonly":
-                base["output"] = f"[演练跳过 risk={risk}] {text[:200]}"
-                return base
-            from my_jarvis.tools.base import ExecSpec, run_spec
-            if s.get("kind") == "entry":
-                # legacy 单文件：从流程目录执行，参数经 JARVIS_PARAMS 注入
-                path = (self.wf_root / text) if self.wf_root else None
-                if path is None or not path.exists():
-                    base.update(status="failed", output=f"entry 文件不存在: {text}")
-                    return base
-                from my_jarvis.tools.base import file_run_command
-                r = await run_spec(ExecSpec(
-                    kind="shell",
-                    script_text=file_run_command(path, self.wf_params),
-                    timeout=int(s.get("timeout", 300))))
-                base.update(status="ok" if r.ok else "failed", output=r.brief(limit=1500),
-                            duration_ms=int((time.monotonic() - t0) * 1000))
-                self.variables[f"steps.{nid}.output"] = r.stdout.strip()[-2000:]
-                return base
-            r = await run_spec(ExecSpec(kind=s.get("kind", "shell"), script_text=text,
-                                        timeout=int(s.get("timeout", 120))))
-            base.update(status="ok" if r.ok else "failed", output=r.brief(limit=1500),
-                        duration_ms=int((time.monotonic() - t0) * 1000))
-            self.variables[f"steps.{nid}.output"] = r.stdout.strip()[-2000:]
+            res = await self._script_node(nid, node, mode)
+            base.update(status=res["status"], output=res["output"],
+                        duration_ms=res["duration_ms"])
             return base
 
         if t == "llm":
@@ -314,8 +317,9 @@ class ProcessEngine:
                 return base
             params = {k: render(str(v), self.variables) if isinstance(v, str) else v
                       for k, v in (node.get("params") or {}).items()}
+            dry = mode == "dry"
             out = await self._run_guarded_node(
-                lambda: self._run_shortcut(sc, params), f"快捷指令 {sc.id}")
+                lambda: self._run_shortcut(sc, params, dry), f"快捷指令 {sc.id}", dry=dry)
             base.update(**out)
             self._export_output(nid, node, out)
             base["duration_ms"] = int((time.monotonic() - t0) * 1000)
@@ -347,9 +351,107 @@ class ProcessEngine:
         if node.get("output"):
             self.variables[f"steps.{nid}.{node['output']}"] = text
 
-    async def _run_shortcut(self, sc, params: dict) -> dict:
+    # ── 脚本节点 ──
+    def _platform(self) -> str:
+        return getattr(self.perm_engine, "platform", None) or current_platform()
+
+    def _entrance(self) -> Entrance:
+        try:
+            return Entrance(self.entrance)
+        except ValueError:
+            return Entrance.web
+
+    def _entry_path(self, text: str) -> Path | None:
+        """entry 节点要执行的文件：必须位于本流程目录内（解析后的真实路径比较）。
+
+        `text` 经过 {{params.x}} 渲染，来自调用方——`../../x.py` 不能把执行面带出流程目录。
+        """
+        if self.wf_root is None or not str(text).strip():
+            return None
+        try:
+            root = Path(self.wf_root).resolve()
+            path = (Path(self.wf_root) / str(text)).resolve()
+        except OSError:
+            return None
+        return path if path.is_relative_to(root) and path.is_file() else None
+
+    async def _script_node(self, nid: str, node: dict, mode: str) -> dict:
+        """script 节点：权限判定（+审计行）→ 执行 → 输出进变量域。
+
+        节点声明的 risk 不得低于脚本内容的实际等级（`_exact`）：manifest 里写
+        `risk: readonly` 的脚本如果内容是 `sudo …`，按 destructive 强制确认。
+        """
+        from my_jarvis.gateway.permission import RiskLevel, classify_command
+        from my_jarvis.tools.base import ExecSpec, file_run_command, run_spec
+        from my_jarvis.tools.context import rehearsal_now
+        from my_jarvis.tools.embedded_shell import embedded_shell_text
+        t0 = time.monotonic()
+
+        def done(status: str, output: str, **extra: Any) -> dict:
+            return {"status": status, "output": output,
+                    "duration_ms": int((time.monotonic() - t0) * 1000), **extra}
+
+        s = node.get("script") or {}
+        text = render(str(s.get("text", "")), self.variables)
+        declared = str(s.get("risk", "write"))
+        kind = str(s.get("kind", "shell"))
+        classify_text = ""
+        if kind == "entry":
+            path = self._entry_path(text)
+            if path is None:
+                return done("failed", f"entry 文件不存在或不在流程目录内: {text}")
+            spec = ExecSpec(kind="shell", script_text=file_run_command(path, self.wf_params),
+                            timeout=int(s.get("timeout", 300)))
+            display = f"entry {text}"      # 文件型脚本无法按内容分类：以声明为准
+        else:
+            spec = ExecSpec(kind=kind, script_text=text, timeout=int(s.get("timeout", 120)))
+            classify_text = text if kind == "shell" else embedded_shell_text(kind, text)
+            display = text
+        content = classify_command(classify_text, self._platform()) if classify_text else None
+        readonly = declared == "readonly" and content in (None, RiskLevel.readonly)
+        if mode == "dry" and not readonly:
+            # 演练只真跑只读：声明 readonly 但内容不是只读的同样跳过
+            note = ("" if content in (None, RiskLevel.readonly)
+                    else f"，内容按 {content.value} 判定")
+            return done("skipped", f"[演练跳过 risk={declared}{note}] {display[:200]}")
+
+        tool_call = {"tool": "workflow_script", "kind": "command", "command": display,
+                     "risk": declared, "_exact": True, "_classify": classify_text,
+                     "workflow_id": self.workflow_id, "node_id": nid}
+
+        def finish(res: dict) -> dict:
+            if res["status"] == "ok":
+                self.variables[f"steps.{nid}.output"] = res.pop("stdout", "")
+            return res
+
+        if self.perm_engine is None or self.store is None:
+            if not readonly:
+                return done("failed", f"脚本节点 {nid} 需要权限上下文"
+                                      "（无 PermissionEngine/Store，已拒绝执行）")
+            r = await run_spec(spec)      # 无处落审计：仅限内容可核验为只读的脚本
+            return finish(done("ok" if r.ok else "failed", r.brief(limit=1500),
+                               stdout=r.stdout.strip()[-2000:]))
+        if mode == "dry":
+            verdict = self.perm_engine.judge(tool_call, self._entrance(), now=rehearsal_now())
+            if verdict.decision != Decision.allow:
+                return done("skipped", f"[演练跳过：权限判定 {verdict.decision.value}"
+                                       f"（{verdict.matched_rule}）] {display[:120]}")
+        out = await self._run_guarded_node(
+            lambda: self._exec_script(tool_call, f"执行脚本节点 {nid}: {display[:200]}", spec),
+            f"脚本节点 {nid}", dry=(mode == "dry"))
+        return finish(done(out["status"], out["output"], stdout=out.get("stdout", "")))
+
+    async def _exec_script(self, tool_call: dict, summary: str, spec) -> dict:
+        from my_jarvis.tools.context import exec_guarded
+        r = await exec_guarded(tool_call, summary, spec)
+        return {"status": "ok" if r.ok else "failed", "output": r.brief(limit=1500),
+                "stdout": r.stdout.strip()[-2000:]}
+
+    async def _run_shortcut(self, sc, params: dict, dry: bool = False) -> dict:
         from my_jarvis.shortcuts import run_shortcut_def
-        res = await run_shortcut_def(sc, params)
+        res = await run_shortcut_def(sc, params, dry=dry)
+        if res.get("skipped"):
+            return {"status": "skipped", "output": res["output"]}
         return {"status": "ok" if res["ok"] else "failed",
                 "output": str(res.get("output", ""))[:2000]}
 
@@ -367,23 +469,19 @@ class ProcessEngine:
         return {"status": "ok", "output": out[:2000]}
 
     # ── 外部依赖 ──
-    def _tool_context(self):
+    def _tool_context(self, dry: bool = False):
         """为需要过权限引擎的节点准备 ToolContext（与 _run_agent 同款）。"""
-        from my_jarvis.gateway.protocol import Entrance
         from my_jarvis.tools.context import ToolContext
-        try:
-            entrance = Entrance(self.entrance)
-        except ValueError:
-            entrance = Entrance.web
-        return ToolContext(entrance=entrance, session_id=f"workflow-{self.workflow_id}",
+        return ToolContext(entrance=self._entrance(), session_id=f"workflow-{self.workflow_id}",
                            engine=self.perm_engine, store=self.store, send=self.send,
-                           confirm_timeout_min=self.confirm_timeout_min)
+                           confirm_timeout_min=self.confirm_timeout_min, dry_run=dry,
+                           destructive_timeout_min=self.destructive_timeout_min)
 
-    async def _run_guarded_node(self, fn, what: str) -> dict:
-        """在权限上下文内执行一个节点动作（shortcut / connector）。
+    async def _run_guarded_node(self, fn, what: str, dry: bool = False) -> dict:
+        """在权限上下文内执行一个节点动作（script / shortcut / connector）。
 
-        script 节点是工作流内部步骤、由入口一次性确认覆盖；这两类不同：
-        快捷指令有自己的风险等级，连接器是对外副作用，各自单独判定。
+        每个节点各自判定、各留一行审计：脚本节点声明 risk，快捷指令有自己的
+        风险等级，连接器是对外副作用——工作流入口的一次确认不能替它们全包。
         """
         from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied
         if self.perm_engine is None or self.store is None:
@@ -391,7 +489,7 @@ class ProcessEngine:
                     "output": f"{what} 需要权限上下文（无 PermissionEngine/Store，已拒绝执行）"}
         token = None
         if CURRENT_CTX.get() is None:
-            token = CURRENT_CTX.set(self._tool_context())
+            token = CURRENT_CTX.set(self._tool_context(dry))
         try:
             return await fn()
         except PermissionDenied as e:
@@ -468,6 +566,8 @@ class ProcessEngine:
 
 
 def make_engine(store, send=None, entrance="web", engine=None,
-                confirm_timeout_min: int = 10, on_failure: str = "abort") -> ProcessEngine:
+                confirm_timeout_min: int = 10, on_failure: str = "abort",
+                destructive_timeout_min: int | None = None) -> ProcessEngine:
     return ProcessEngine(store=store, send=send, entrance=entrance, engine=engine,
-                         confirm_timeout_min=confirm_timeout_min, on_failure=on_failure)
+                         confirm_timeout_min=confirm_timeout_min, on_failure=on_failure,
+                         destructive_timeout_min=destructive_timeout_min)

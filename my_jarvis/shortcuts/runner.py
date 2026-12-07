@@ -6,34 +6,37 @@
   PARAMS 字典读）；**同时**支持 {{params.x}} 占位——录制清洗（secrets.scrub）
   产出的就是这种占位符。有占位替换时把渲染结果写临时文件执行（含参数值的
   脚本不落指令目录，跑完即删），无替换则直接执行原文件。
+  参数值同时通过命令行上的环境变量前缀传入（平台方言见 file_run_command）。
 
-`run_spec` 不转发 ExecSpec.env，故文件类沿用工作流 entry 节点的做法：
-把环境变量前缀拼进 shell 命令（engine.py 同款，平台方言见 file_run_command）。
+风险等级：manifest 声明的 risk 不得低于脚本内容的实际等级（`_exact`）——
+声明 readonly 的脚本如果内容是 `sudo …` / `rm …`，按 destructive 强制确认。
 """
 from __future__ import annotations
 import os
 import tempfile
 from pathlib import Path
 
+from my_jarvis.params import coerce_params
 from my_jarvis.shortcuts.registry import ShortcutDef
 from my_jarvis.tools.base import ExecSpec, file_run_command
+from my_jarvis.tools.embedded_shell import embedded_shell_text
 from my_jarvis.workflow.engine import render
 
 _FILE_KINDS = ("python", "playwright")
 
 
-def prepared_spec(sc: ShortcutDef, params: dict) -> tuple[ExecSpec, str | None]:
-    """构造执行 spec。返回 (spec, 待清理临时文件路径或 None)。
+def prepared_spec(sc: ShortcutDef, params: dict) -> tuple[ExecSpec, str | None, str]:
+    """构造执行 spec。返回 (spec, 待清理临时文件路径或 None, 供权限复核的命令文本)。
 
     文件类脚本的 {{params.x}} 渲染与临时文件语义见模块 docstring。
     """
     kind = sc.script_kind
     variables = {f"params.{k}": v for k, v in params.items()}
-    if kind not in _FILE_KINDS:
-        return ExecSpec(kind=kind, script_text=render(sc.script_text(), variables),
-                        timeout=sc.timeout), None
     text = sc.script_text()
     rendered = render(text, variables)
+    if kind not in _FILE_KINDS:
+        return ExecSpec(kind=kind, script_text=rendered,
+                        timeout=sc.timeout), None, _classify_text(kind, rendered)
     path = sc.script_path
     tmp: str | None = None
     if rendered != text:
@@ -42,7 +45,14 @@ def prepared_spec(sc: ShortcutDef, params: dict) -> tuple[ExecSpec, str | None]:
             fh.write(rendered)
         path = Path(tmp)
     return ExecSpec(kind="shell", script_text=file_run_command(path, params),
-                    timeout=sc.timeout), tmp
+                    timeout=sc.timeout), tmp, None     # python 源码无法按内容分类：以声明为准
+
+
+def _classify_text(kind: str, rendered: str) -> str:
+    """shell 脚本按全文复核；AppleScript/JXA 只看内嵌的 shell 命令。"""
+    if kind == "shell":
+        return rendered
+    return embedded_shell_text(kind, rendered)
 
 
 def cleanup_prepared(tmp: str | None) -> None:
@@ -53,12 +63,14 @@ def cleanup_prepared(tmp: str | None) -> None:
             pass
 
 
-def tool_call_for(sc: ShortcutDef, params: dict) -> dict:
+def tool_call_for(sc: ShortcutDef, params: dict, classify_text: str = "") -> dict:
     """权限引擎入参。
 
     command 固定为调用式（可被 command 规则稳定命中），shortcut_id 供
     type=shortcut 规则精确匹配。**不带脚本正文**：风险等级由 manifest 显式给出，
     分类用不到正文，而审计表会长期保留——脚本里万一写了密钥不该跟着进库。
+    `_classify`（渲染后的命令文本）只参与判定，guard 落库前会剔除；`_exact`
+    表示声明等级不得低于内容等级。
     """
     return {
         "tool": "run_shortcut",
@@ -66,6 +78,8 @@ def tool_call_for(sc: ShortcutDef, params: dict) -> dict:
         "shortcut_id": sc.id,
         "command": f"run_shortcut {sc.id}",
         "risk": sc.risk,
+        "_exact": True,
+        "_classify": classify_text,
     }
 
 
@@ -75,7 +89,10 @@ async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
 
     dry=True 时只放行 readonly（与工作流演练语义一致）。
     """
-    given = sc.fill_defaults(params or {})
+    given, errs = coerce_params(sc.params, sc.fill_defaults(params or {}))
+    if errs:
+        return {"ok": False, "output": f"参数不合法，未执行: {'; '.join(errs)}",
+                "exit_code": -1, "duration_ms": 0}
     missing = sc.missing_required(params or {})
     if missing:
         return {"ok": False, "output": f"缺少必填参数: {', '.join(missing)}",
@@ -84,11 +101,30 @@ async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
         return {"ok": True, "output": f"[演练跳过 risk={sc.risk}] {sc.id}",
                 "exit_code": 0, "duration_ms": 0}
 
+    if dry:
+        # 演练只真跑「权限判定为 allow」的只读指令：需要确认的直接跳过，不挂起
+        from my_jarvis.gateway.permission import Decision
+        from my_jarvis.tools.context import CURRENT_CTX, rehearsal_now
+        ctx = CURRENT_CTX.get()
+        if ctx is None:
+            return {"ok": True, "skipped": True,
+                    "output": f"[演练跳过：无权限上下文] {sc.id}"}
+        spec, tmp, classify_text = prepared_spec(sc, given)
+        try:
+            verdict = ctx.engine.judge(tool_call_for(sc, given, classify_text),
+                                      ctx.entrance, now=rehearsal_now())
+        finally:
+            cleanup_prepared(tmp)
+        if verdict.decision != Decision.allow:
+            return {"ok": True, "skipped": True,
+                    "output": (f"[演练跳过：权限判定 {verdict.decision.value}"
+                               f"（{verdict.matched_rule}）] {sc.id}")}
+
     from my_jarvis.tools.context import exec_guarded
-    spec, tmp = prepared_spec(sc, given)
+    spec, tmp, classify_text = prepared_spec(sc, given)
     try:
         result = await exec_guarded(
-            tool_call_for(sc, given),
+            tool_call_for(sc, given, classify_text),
             f"执行快捷指令《{sc.name}》（{sc.description}）",
             spec)
     finally:

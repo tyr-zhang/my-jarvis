@@ -158,28 +158,47 @@ def build_script_tools(scripts: list) -> list:
         script_id: 工作流 id
         params_json: 参数 JSON 字符串
         """
-        from my_jarvis.tools.context import CURRENT_CTX, guard
+        from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, guard
         s = by_id.get(script_id)
         if not s:
             return f"工作流 {script_id} 不存在或未转正"
-        given = json.loads(params_json or "{}")
+        try:
+            given = json.loads(params_json or "{}")
+        except ValueError:
+            return "params_json 不是合法 JSON，工作流未执行。"
+        if not isinstance(given, dict):
+            return "params_json 须为 JSON 对象，工作流未执行。"
         miss = s.missing_required(given)
         if miss:
             return f"缺少必填参数: {miss}（请向用户询问后补充）"
-        row_id = await guard({"tool": "run_script", "kind": "script", "script_id": script_id,
-                              "command": f"run_script {script_id}"},
-                             f"执行工作流 {script_id}({s.description})")
+        try:
+            row_id = await guard({"tool": "run_script", "kind": "script", "script_id": script_id,
+                                  "command": f"run_script {script_id}"},
+                                 f"执行工作流 {script_id}({s.description})")
+        except PermissionDenied as e:
+            return (f"[权限系统拒绝，工作流未执行] {e}。请把原因如实告诉用户；"
+                    "不要改参数或换流程绕过。")
         ctx = CURRENT_CTX.get()
-        if ctx is not None and row_id:
-            ctx.store.audit_set_result(row_id, 0, 0)
 
+        import time as _time
         from my_jarvis.workflow.runner import make_runner
         runner = make_runner(
             store=ctx.store if ctx else None, send=ctx.send if ctx else None,
             entrance=ctx.entrance.value if ctx else "web", on_failure=s.on_failure,
             engine=ctx.engine if ctx else None,
             confirm_timeout_min=ctx.confirm_timeout_min if ctx else 10)
-        record = await runner.run(s, given, mode="full")
+        t0 = _time.monotonic()
+        record: dict = {"status": "failed"}
+        try:
+            # 流程内的每个脚本 / 快捷指令 / 连接器节点各自过权限引擎并留审计行
+            record = await runner.run(s, given, mode="full")
+        finally:
+            if ctx is not None and row_id:
+                # 执行结束后按真实结果回填（此前在运行前就写 exit=0，失败也记成功）
+                status = record.get("status")
+                ctx.store.audit_set_result(
+                    row_id, 0 if status in ("succeeded", "completed_with_errors") else 1,
+                    int((_time.monotonic() - t0) * 1000))
         if record.get("error"):
             return record["error"]
         lines = [f"工作流 {script_id} 运行 {record['status']}："]

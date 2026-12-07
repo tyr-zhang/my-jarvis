@@ -115,12 +115,14 @@ class AgentRunner:
                   "log_path": str(log_path), "entrance": ctx.entrance.value,
                   "workspace_id": ctx.workspace_id or "", "started_at": started}
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(log_path, "w") as fh:                 # 预创建；子进程直接写
+        # 日志一律 UTF-8：缺省会按系统代码页（Windows 是 GBK/cp1252），prompt 里的
+        # emoji 或目录名里的生僻字会直接 UnicodeEncodeError，且发生在 guard 已放行之后
+        with open(log_path, "w", encoding="utf-8") as fh:   # 预创建；子进程直接写
             fh.write(f"# my-jarvis 代理运行 {run_id}\n"
                      f"# agent: {' '.join(argv)}\n# workdir: {zone.workdir}\n\n")
         proc = await asyncio.create_subprocess_exec(
             *argv, cwd=str(Path(zone.workdir).expanduser()),
-            stdout=open(log_path, "a"), stderr=asyncio.subprocess.STDOUT,
+            stdout=open(log_path, "ab"), stderr=asyncio.subprocess.STDOUT,
             **_GROUP_KW)
         record["pid"] = proc.pid
         ctx.store.create_agent_run(record)

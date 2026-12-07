@@ -26,6 +26,19 @@ RISK_LEVELS = ("readonly", "write", "destructive", "network")
 _DOC_EXTS = {".md", ".txt", ".sh", ".py", ".json", ".yaml", ".csv"}
 
 
+def safe_skill_name(name: object) -> bool:
+    """技能名会直接拼进技能目录路径（SKILLS_DIR / name）。
+
+    市场安装的技能名来自仓库 SKILL.md 的 frontmatter——`../../evil` 之类的名字
+    不拦，就会把 SKILL.md 写到技能目录之外。这里只拦路径语义（分隔符、`..`、
+    前导点/横线、控制字符），不苛求命名风格，兼容社区技能包。
+    """
+    text = name if isinstance(name, str) else ""
+    return (bool(text) and Path(text).name == text and text not in (".", "..")
+            and not text.startswith((".", "-")) and len(text) <= 128
+            and not any(ch in "/\\:" or ord(ch) < 32 for ch in text))
+
+
 @dataclass
 class SkillDoc:
     root: Path
@@ -135,6 +148,8 @@ def validate_skill_doc(data: dict) -> list[str]:
 
 def write_skill_doc(name: str, data: dict) -> SkillDoc:
     import my_jarvis.gateway.paths as paths
+    if not safe_skill_name(name):
+        raise ValueError(f"技能名不合法: {name!r}")
     root = paths.SKILLS_DIR / name
     root.mkdir(parents=True, exist_ok=True)
     fm = {"name": name, "description": data.get("description", ""),
@@ -215,7 +230,14 @@ def read_skill_file(name: str, rel_path: str) -> str | None:
     s = get_skill(name)
     if s is None:
         return None
-    f = (s.root / rel_path).resolve()
-    if not str(f).startswith(str(s.root.resolve())) or f.suffix not in _DOC_EXTS:
+    try:
+        root = s.root.resolve()
+        f = (s.root / str(rel_path)).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    # 解析后的真实路径必须落在技能目录内——字符串前缀比较会被 `<技能名>-evil/…` 绕过
+    if not f.is_relative_to(root) or f.suffix.lower() not in _DOC_EXTS or not f.is_file():
         return None  # 越界或非文本类型拒绝
-    return f.read_text(encoding="utf-8") if f.exists() else None
+    if f.stat().st_size > 512 * 1024:
+        return "（附件超过 512KB，过大不直接返回；请用 run_command 分段读取）"
+    return f.read_text(encoding="utf-8", errors="replace")

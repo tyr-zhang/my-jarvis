@@ -12,7 +12,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from my_jarvis.skills.registry import SkillDoc, load_skills, write_skill_doc
+from my_jarvis.skills.gitops import validate_git_url
+from my_jarvis.skills.registry import (SkillDoc, load_skills, safe_skill_name, write_skill_doc)
 
 log = logging.getLogger("jarvis.market")
 
@@ -87,6 +88,11 @@ async def refresh_source(source_name: str) -> dict:
         return {"ok": False, "detail": "git 源缺少 url"}
     if not _valid_source_name(source_name):
         return {"ok": False, "detail": "源名非法（不能含路径分隔符）"}
+    try:
+        # 以 - 开头会被 git 当作选项（--upload-pack=<cmd> 即执行本地命令）；传输助手同理
+        url = validate_git_url(url)
+    except ValueError as e:
+        return {"ok": False, "detail": f"git 源地址不合法：{e}"}
     cache = _market_cache() / source_name
     cache.parent.mkdir(parents=True, exist_ok=True)
     is_repo = (cache / ".git").is_dir()
@@ -172,6 +178,9 @@ def install_from_market(name: str, source_name: str, force: bool = False) -> Ski
     src = next((s for s in market_sources() if s["name"] == source_name), None)
     if src is None:
         raise ValueError(f"源 {source_name} 不存在")
+    if not safe_skill_name(name):
+        # name 来自仓库 SKILL.md 的 frontmatter，会拼进技能目录路径
+        raise ValueError(f"技能名不合法: {name!r}")
     d = _source_dir(src)
     market_skill = next((s for s in scan_dir(d) if s.name == name), None)
     if market_skill is None:
@@ -186,12 +195,15 @@ def install_from_market(name: str, source_name: str, force: bool = False) -> Ski
             "triggers": market_skill.triggers, "status": "active",
             "body": market_skill.body}
     s = write_skill_doc(name, data)
-    # 拷贝 bundle 附件（保留完整技能包）
+    # 拷贝 bundle 附件（保留完整技能包）；不跟随符号链接——仓库里放
+    # `payload -> /etc/passwd`，跟随复制就会把目录外的文件带进技能包
     for f in market_skill.files:
         src_f = market_skill.root / f
+        if src_f.is_symlink() or not src_f.is_file():
+            continue
         dst = s.root / f
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src_f, dst)
+        shutil.copy2(src_f, dst, follow_symlinks=False)
     s = _refetch(s)
     # frontmatter 记市场来源
     from my_jarvis.skills.registry import render_skill_md
@@ -300,9 +312,7 @@ def add_bundle_file(name: str, rel_path: str, content: bytes) -> str:
         raise ValueError(f"技能 {name} 不存在")
     if s.root.parent != paths.SKILLS_DIR:
         raise ValueError("仅用户目录技能可添加附件（内置请先安装副本）")
-    p = Path(rel_path)
-    if p.is_absolute() or ".." in p.parts or not p.name:
-        raise ValueError("非法附件路径")
+    p = _safe_rel(rel_path, s.root)
     if len(content) > MAX_ZIP_SIZE:
         raise ValueError("附件过大")
     dst = s.root / p
@@ -317,8 +327,8 @@ def remove_bundle_file(name: str, rel_path: str) -> bool:
     s = get_skill(name)
     if s is None:
         raise ValueError(f"技能 {name} 不存在")
-    p = Path(rel_path)
-    if p.is_absolute() or ".." in p.parts or p.name == "SKILL.md" or len(p.parts) == 0:
+    p = _safe_rel(rel_path, s.root)
+    if p.name == "SKILL.md" or len(p.parts) == 0:
         raise ValueError("非法附件路径")
     f = s.root / p
     if f.exists() and f.is_file():
@@ -345,9 +355,13 @@ def _skill_root(name: str, allow_builtin: bool = False) -> Path:
     return s.root
 
 
-def _safe_rel(rel: str) -> Path:
+def _safe_rel(rel: str, root: Path | None = None) -> Path:
+    """技能包内的相对路径：不接受绝对路径与 `..`；给了 root 时还要求解析后的
+    真实路径仍在技能目录内（包内的符号链接不能把读写带到目录之外）。"""
     p = Path(rel)
     if p.is_absolute() or ".." in p.parts or not p.name:
+        raise ValueError("非法文件路径")
+    if root is not None and not (root / p).resolve().is_relative_to(root.resolve()):
         raise ValueError("非法文件路径")
     return p
 
@@ -356,7 +370,7 @@ def read_skill_file_content(name: str, rel: str) -> dict:
     """读取技能包内文件：文本返回 content；二进制返回 base64（前端提示不可编辑）。"""
     import base64
     root = _skill_root(name, allow_builtin=True)
-    f = root / _safe_rel(rel)
+    f = root / _safe_rel(rel, root)
     if not f.exists() or not f.is_file():
         raise ValueError(f"文件不存在: {rel}")
     raw = f.read_bytes()
@@ -379,7 +393,7 @@ def write_skill_file_content(name: str, rel: str, content: str) -> dict:
     from my_jarvis.skills.registry import (get_skill, parse_skill_md, render_skill_md,
                                            validate_skill_doc)
     root = _skill_root(name)
-    f = root / _safe_rel(rel)
+    f = root / _safe_rel(rel, root)
     if f.suffix.lower() not in EDIT_EXTS and f.name != "SKILL.md":
         raise ValueError(f"不支持编辑的类型: {f.suffix}（支持 {', '.join(sorted(EDIT_EXTS))}）")
     data = content.encode("utf-8")

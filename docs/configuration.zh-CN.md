@@ -207,7 +207,27 @@ contexts:
    destructive 的 `always` 保护都不会被降级。
 6. 分类上的 **`always: true`**（destructive）表示任何规则、时间窗或上下文都不能把它降为 `allow`；仍可被 deny。
 
-写入前会先用新内容构造一个权限引擎做校验；YAML 不合法会被拒绝并保留旧文件。
+#### 命令是怎么分类的
+
+命令从不只看第一个词。它先按 shell 操作符拆段（`;`、`|`、`&&`、`||`、换行、命令替换、
+子 shell），每一段按平台方言（macOS 是 zsh，Windows 是 PowerShell）分类，取最高风险：
+
+- `ls && sudo rm -rf /tmp/x` → `destructive`，不是 `readonly`。
+- `echo ok > ~/.ssh/authorized_keys` → `write`（输出重定向是写操作）。
+- `bash -c "… sudo tee …"`、`xargs …`、`powershell -Command "…"`、`cmd /c …`
+  与 AppleScript 的 `do shell script "…"` 会被剥开，按里面的命令分类。
+- 无法可靠拆分的命令（引号不闭合）按「未识别」= `write` 处理，绝不判成只读。
+- 未识别的命令都是 `write`。解释器（`python -c …`、`node -e …`、`osascript`）因此算
+  `write`——而 `trust: full` 的入口会自动放行 write。想对它们逐条确认，就去掉 `trust: full`。
+
+`allow` 规则只按原样覆盖**单段**命令。复合命令的每一段都必须是只读或各自被 `allow`
+规则覆盖，所以 `^ls` 放不过 `ls; python evil.py`。
+
+`deny` 是终态：夜间窗口与 `destructive.always` 都不能把 `deny` 规则降成可批准的 `confirm`。
+
+写入前会先用新内容构造一个权限引擎做校验；YAML 不合法、`policy` 拼写错误、`command`
+正则写坏、类别策略非法都会被拒绝并保留旧文件。启动时遇到坏规则只告警并丢弃，
+不让每次工具调用都抛异常。
 
 ### 确认的五种决定与 `permissions.auto.yaml`
 
@@ -219,19 +239,20 @@ contexts:
 | `approve` | 只放行这一次 |
 | `approve_session` | 本会话内同指纹调用（命令首词 / 快捷指令 id / MCP server+tool）不再确认 |
 | `approve_run` | 本次 agent 运行的后续调用全部放行 |
-| `approve_always` | 追加一条 `allow` 规则到 `permissions.auto.yaml`（持久） |
+| `approve_always` | 追加一条 `allow` 规则到 `permissions.auto.yaml`（持久）。命令规则锚定在首个词上；子命令型工具（`git`、`brew`、`pip`、`docker`…）收窄到「工具 + 子命令」（`^git\s+status\b`），不会连 `git push`、`git clean` 一起放行。`destructive` 命令学不到放行规则。 |
 | `reject` | 取消 |
 
-会话/运行级豁免在内存里，网关重启即失效；`approve_always` 写的是
-`permissions.yaml` 旁边的 `permissions.auto.yaml`——你手写的文件（和注释）
-永不被改写。主文件规则在前，所以主文件里的 `deny` 永远压过学到的规则。
+会话/运行级豁免在内存里，网关重启即失效；`approve_run` 在那次 agent 运行结束时即撤销；
+`approve_always` 写的是 `permissions.yaml` 旁边的 `permissions.auto.yaml`——你手写的
+文件（和注释）永不被改写。主文件规则在前，所以主文件里的 `deny` 永远压过学到的规则。
 撤销学习结果：直接删 auto 文件里对应行。以上豁免都不越过 destructive 的
-`always: true`。
+`always: true`，也无法施加到已决或已过期的动作上。
 
 ### 写出安全的规则
 
-- 用**具体**命令（`git status|git log`）而不是 `git .*`。
-- 放行**路径**，而不是动词：`~/Downloads/**` 而非 `rm`。
+- 用**具体且带锚点**的命令（`^git status`）而不是 `git .*`。
+- `path` 规则只对携带 `path` 字段的工具调用生效——内置的 shell 工具不带，所以它约束不到
+  `run_command`。shell 命令没有按路径放行的办法；让 destructive 保持 `confirm`。
 - 例外放在宽规则**之前**——先命中先赢。
 - 破坏性保持 `confirm` + `always: true`。工作流需要无人值守的破坏性操作时，用 `human` 节点把关，而不是放松策略。
 - 临时授权用 `expires`。

@@ -4,11 +4,15 @@
 当前提供结构化封装；若外部 CLI 不可用则返回明确错误。
 """
 from __future__ import annotations
+
 import shutil
+
 from agents import function_tool
 
+from my_jarvis.platform import ADAPTER
 from my_jarvis.tools.base import ExecSpec
-from my_jarvis.tools.context import CURRENT_CTX, exec_guarded, guard
+from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, exec_guarded
+from my_jarvis.tools.shell import denial_text
 
 
 def _has(cli: str) -> bool:
@@ -23,11 +27,19 @@ async def browser_explore(instruction: str) -> str:
     """
     if not _has("agent-browser"):
         return "agent-browser CLI 未安装，请先安装（brew/npm）后再使用网页探索能力。"
-    result = await exec_guarded(
-        {"tool": "browser_explore", "kind": "command",
-         "command": f"agent-browser {instruction}", "risk": "write"},
-        f"浏览器操作: {instruction}",
-        ExecSpec(kind="shell", script_text=f'agent-browser "{instruction}"', timeout=120))
+    instruction = str(instruction or "")
+    # 指令作为单个字面量参数传给 shell（按方言引用），`"; curl …|sh; #` 之类
+    # 的输入只是 agent-browser 的参数，不会被 shell 执行。
+    script = f"agent-browser {ADAPTER.quote_arg(instruction)}"
+    try:
+        result = await exec_guarded(
+            {"tool": "browser_explore", "kind": "command",
+             "command": f"agent-browser {instruction}", "risk": "write",
+             "_classify": script},
+            f"浏览器操作: {instruction}",
+            ExecSpec(kind="shell", script_text=script, timeout=120))
+    except PermissionDenied as e:
+        return denial_text(e)
     return result.brief()
 
 
@@ -38,10 +50,9 @@ async def solidify_browser(description: str, steps: str) -> str:
     description: 脚本用途描述
     steps: 依次成功的操作步骤描述（自然语言或命令序列，每行一步）
     """
-    from my_jarvis.tools.context import CURRENT_CTX
     ctx = CURRENT_CTX.get()
     if ctx is None:
         return "no gateway context"
-    script = f"# playwright-cli 固化脚本（候选）\n# steps:\n# " + "\n# ".join(steps.splitlines())
+    script = "# playwright-cli 固化脚本（候选）\n# steps:\n# " + "\n# ".join(steps.splitlines())
     ctx.store.add_candidate("browser", script, description, ctx.session_id)
     return "已生成 playwright 候选脚本模板，等待人工审核转正"

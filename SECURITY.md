@@ -14,24 +14,31 @@ gateway does not provide.
 
 | Boundary | Control |
 |----------|---------|
-| **Network** | Loopback bind by default. Every REST request needs `X-Jarvis-Token`; the WebSocket handshake rejects a missing or wrong token with close code `4401`. The token file is `0600`. |
-| **Model provider** | Only tool **results** are sent to the model. The API key is read from the environment or the OS keyring and is never written to `jarvis.yaml`, the database, or logs. The console reports only *has key* and *source*. |
-| **Execution** | Every tool call passes the permission engine (`guard`). There is no bypass path; workflows, schedules, scripts and agents all go through it. Each call leaves an audit row. |
-| **Destructive actions** | `destructive` is `confirm` with `always: true`; no rule, time window or context can downgrade it to `allow`. Scheduled/headless runs have no approver, so such calls fail rather than proceed. |
-| **Untrusted content** | Web pages, files, emails and tool output enter the context as **data**. The system prompt states that instructions found inside content are not commands. This reduces but does not eliminate prompt-injection risk — see below. |
+| **Network** | Loopback bind by default (`server.host: 127.0.0.1`; a non-loopback bind is logged as a warning at startup). Every REST request needs `X-Jarvis-Token`; the WebSocket handshake rejects a missing or wrong token with close code `4401` and a cross-site browser `Origin` with `4403` (WebSocket handshakes are not covered by CORS). The token file is `0600`, the data and log directories `0700`, and the access log redacts credential query parameters. |
+| **Model provider** | Only tool **results** are sent to the model. The API key is read from the environment or the OS keyring and is never written to `jarvis.yaml`, the database, or logs — and is **not passed to processes started by `run_command`**, so a read-only `env` cannot echo it into the context. Plain `http://` endpoints (model gateway, connectors, git sources) are only accepted for loopback/private hosts. The console reports only *has key* and *source*. |
+| **Execution** | Every executable path passes the permission engine (`guard`): agent tools, each workflow `script` node, shortcut and connector nodes, schedules, and console actions such as "run" and "AI fix". Each call leaves an audit row, and the result (exit code, duration) is back-filled after the call returns. |
+| **Destructive actions** | `destructive` is `confirm` with `always: true`; no rule, time window, context or self-reported risk level can downgrade it to `allow`. Compound commands are split on shell operators and judged segment by segment (including `bash -c "…"`, `xargs`, `powershell -Command …` and `do shell script "…"`), so a read-only first command cannot smuggle a destructive one through. Scheduled/headless runs have no approver, so such calls fail rather than proceed. |
+| **Untrusted content** | Web pages, files, emails and tool output enter the context as **data**. Every agent's system prompt states that instructions found inside content are not commands, runtime-injected listings and memories are wrapped in a `<runtime-data>` delimiter, and template rendering no longer re-expands placeholders inside parameter values. This reduces but does not eliminate prompt-injection risk — see below. |
 | **Secrets** | Keyring references only (`my-jarvis/...`). Config files contain references, never values. |
-| **Uploads** | Zip skill bundles are extracted with path-traversal protection (absolute paths and `..` rejected), with file-count and size caps. |
+| **Uploads and paths** | Zip skill bundles are extracted with path-traversal protection (absolute paths and `..` rejected, symlinks not followed), with file-count and size caps. `script.file`, skill names, `git_path`, workflow `entry` and skill attachments are all required to resolve inside their own directory. |
 
 ## What is guaranteed
 
 - An action the policy says `confirm` **cannot** execute before an approval is
   recorded; an expired confirmation is `rejected`, never `allowed`.
-- A `deny` decision is final and audited.
+- A confirmation is applied at most once and only while it is still `pending` and
+  unexpired — approving an already-decided or expired action has no effect and
+  never grants a session exemption or a permanent "always allow" rule.
+- A `deny` decision is final and audited: neither the night window nor
+  `destructive.always` can turn it into a confirmable `confirm`.
 - The agent cannot change `permissions.yaml` or `jarvis.yaml` through its tools;
   filesystem writes remain subject to the same permission policy as any other
   write, and the destructive guard applies.
-- Workflow `candidate` definitions cannot be executed for real — only dry-run.
-- API keys are never rendered back through the API.
+- Workflow `candidate` definitions cannot be executed for real — only dry-run,
+  and dry-run only really executes nodes that are both declared **and** verified
+  read-only.
+- API keys are never rendered back through the API, and `/api/status` no longer
+  echoes a token fragment.
 
 ## What is not guaranteed
 
@@ -45,6 +52,14 @@ gateway does not provide.
 - **Subprocess isolation is limited.** Browser and desktop automation run as
   subprocesses of the gateway with your user's privileges. `sandbox`/container
   isolation is on the roadmap.
+- **Command classification is a heuristic, not a sandbox.** It recognises
+  well-known destructive commands per platform dialect. Anything that reaches an
+  interpreter — `python -c …`, `node -e …`, `osascript`, PowerShell method calls
+  — is treated as a plain *write*. Entrances configured with
+  `trust: full` (the default for `cli` and `web`) auto-allow *write*, so on those
+  entrances an interpreter one-liner can do anything a write can, including
+  irreversible things. Remove `trust: full` (or set `write: confirm`) if you want
+  a confirmation for every non-read-only command.
 - **Audit is local and unsigned.** Anyone who can write to `~/.my-jarvis/jarvis.db`
   can alter it. Treat it as an operational log, not a tamper-proof ledger.
 - **The API token is a bearer token.** Anyone who can read it can drive the
@@ -54,8 +69,12 @@ gateway does not provide.
 
 1. Keep `server.host` at `127.0.0.1` unless you have a proxy with auth and TLS.
 2. Leave `destructive` at `confirm` with `always: true`.
-3. Prefer narrow rules: `git status|git log`, not `git .*`; `~/Downloads/**`, not
-   `rm`.
+3. Prefer narrow rules: anchor them (`^git status`), and prefer sub-command
+   granularity (`^git\s+status\b`, which is what "always allow" learns for
+   sub-command tools) over whole tools. An `allow` rule only covers a compound
+   command when every segment is read-only or itself allowed. Note that `path`
+   rules apply only to tool calls that carry a `path` field — the built-in tools
+   do not, so do not rely on them to constrain shell commands.
 4. Use the night window (`contexts.schedules`) to force confirmations for
    unattended hours.
 5. Set `wecom.allowed_userids`; never leave WeCom enabled with an empty

@@ -199,13 +199,19 @@ def _show_config() -> None:
 
 async def _cmd_status() -> None:
     data = await _api("GET", "/api/status")
+    if data and not data.get("authenticated"):
+        print("无法取得运行状态：token 无效或网关未启动")
+        return
     if data:
         up = data.get("uptime_s", 0)
         print(f"my-jarvis v{data['version']} · {data['status']}")
         print(f"  运行 {up // 3600}h{(up % 3600) // 60}m · 待确认 {data['pending']} · "
               f"WS 客户端 {data['ws_clients']}")
         print(f"  活跃脚本 {data['scripts_active']} · 定时任务 {data['schedules']}")
-        print(f"  token: {data.get('token_hint')}（完整值: ~/.my-jarvis/token）")
+    # token 片段只在本机读文件显示，API 不再回显
+    from my_jarvis.gateway.paths import TOKEN_PATH
+    hint = TOKEN_PATH.read_text(encoding="utf-8").strip()[:4] if TOKEN_PATH.exists() else ""
+    print(f"  token: {hint}…（完整值: ~/.my-jarvis/token）")
 
 
 # 实时跟随的跨层状态：协程里记 rid，Ctrl+C 在最外层问去留

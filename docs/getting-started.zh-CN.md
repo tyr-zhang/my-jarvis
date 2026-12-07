@@ -67,11 +67,11 @@ curl -s -X POST http://127.0.0.1:8080/jarvis/api/config/test-model \
 .venv/bin/python -m my_jarvis.gateway.app
 ```
 
-首次启动会创建 `~/.my-jarvis/`（配置模板、权限 `0600` 的 token 文件、空数据库）。网关只监听 `127.0.0.1:8080`。
+首次启动会创建 `~/.my-jarvis/`（配置模板、权限 `0600` 的 token 文件、空数据库）。网关默认只监听 `127.0.0.1:8080`；局域网访问需显式改 `server.host`，且应放在 TLS + 鉴权代理之后（API 是明文 HTTP + 单一 token）。
 
 ## 5. 打开控制台
 
-<http://127.0.0.1:8080/web>，粘贴 `jarvis token` 输出的 token。六个页面：
+<http://127.0.0.1:8080/jarvis>，粘贴 `jarvis token` 输出的 token。六个页面：
 **工作区 · 技能 · 工作流 · 定时任务 · 审计 · 配置**。
 
 更习惯终端：

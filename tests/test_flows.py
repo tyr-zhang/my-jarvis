@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+import permutil
+
 PERM_YAML = Path(__file__).parent.parent / "config" / "permissions.yaml"
 
 
@@ -294,10 +296,51 @@ class TestRunner:
         d.mkdir(parents=True, exist_ok=True)
         (d / "run.py").write_text(
             "import os,json\nprint(json.loads(os.environ.get('JARVIS_PARAMS','{}')).get('k','none'))")
-        r = asyncio.run(make_runner(store=None).run(
+        # entry 文件型脚本无法按内容分类，按声明的 write 级过权限引擎——需要权限上下文
+        from my_jarvis.gateway.permission import PermissionEngine
+        from my_jarvis.gateway.store import Store
+        store = Store(tmp_path / "entry.db")
+        r = asyncio.run(make_runner(store=store, engine=PermissionEngine(PERM_YAML)).run(
             get_workflow("wf-entry"), {"k": "v"}, "full"))
         st = {s["id"]: s for s in r["steps"]}
         assert st["main"]["status"] == "ok" and "v" in st["main"]["output"]
+        # entry 路径不得越出流程目录（text 经 {{params.x}} 渲染，来自调用方）
+        write_workflow("wf-escape", {"description": "x", "status": "active",
+            "steps": [{"id": "main", "entry": "{{params.k}}"}]})
+        r = asyncio.run(make_runner(store=store, engine=PermissionEngine(PERM_YAML)).run(
+            get_workflow("wf-escape"), {"k": "../../outside.py"}, "full"))
+        assert r["steps"][0]["status"] == "failed" and "不在流程目录" in r["steps"][0]["output"]
+
+    def test_script_nodes_are_guarded_and_audited(self, monkeypatch, tmp_path):
+        """script 节点各自过权限引擎并留审计行；声明不得低于内容等级。"""
+        from my_jarvis.gateway.permission import PermissionEngine
+        from my_jarvis.gateway.store import Store
+        from my_jarvis.workflow import make_runner
+        store = Store(tmp_path / "guard.db")
+        engine = PermissionEngine(permutil.no_trust(tmp_path))
+        w = self._wf(monkeypatch, tmp_path, [
+            {"id": "a", "inline": {"type": "shell", "script_text": "echo hi",
+                                   "risk": "readonly"}},
+            {"id": "b", "inline": {"type": "shell", "script_text": "sudo ls",
+                                   "risk": "readonly"}}],      # 自报 readonly，内容是 sudo
+            params={"x": {"type": "integer", "default": 1}})
+        r = asyncio.run(make_runner(store=store, engine=engine).run(w, {}, "full"))
+        st = {s["id"]: s for s in r["steps"]}
+        assert st["a"]["status"] == "ok"
+        assert st["b"]["status"] == "failed" and "权限系统拒绝" in st["b"]["output"]
+        rows = store.conn.execute("SELECT * FROM audit_log WHERE tool_name='workflow_script'").fetchall()
+        assert [r["decision"] for r in rows] == ["allow", "confirm"]
+        # 没有权限上下文时只放行内容可核验为只读的脚本
+        r = asyncio.run(make_runner(store=None).run(w, {}, "full"))
+        assert r["steps"][0]["status"] == "ok" and r["steps"][1]["status"] == "failed"
+        # 参数会被插进脚本文本：类型不合法就不执行
+        r = asyncio.run(make_runner(store=store, engine=engine).run(
+            w, {"x": "1; rm -rf /"}, "full"))
+        assert "参数不合法" in r["error"]
+        # 模板渲染不二次展开参数值
+        from my_jarvis.workflow.engine import render
+        out = render("echo {{params.v}}", {"params.v": "{{steps.x.output}}", "steps.x.output": "PWN"})
+        assert out == "echo {{steps.x.output}}"
 
     def test_runs_recorded(self, monkeypatch, tmp_path):
         import my_jarvis.gateway.paths as paths

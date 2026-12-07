@@ -38,6 +38,16 @@ def skill_market_cfg() -> dict:
     return _section("skill_market")
 
 
+def confirm_cfg() -> dict:
+    """confirm 段：确认超时（default_timeout_min / destructive_timeout_min）。"""
+    return _section("confirm")
+
+
+def session_cfg() -> dict:
+    """session 段：临时会话的保留天数。"""
+    return _section("session")
+
+
 def debug_enabled() -> bool:
     """调试模式：工作区对话输出工具调用轨迹（判定/结果），便于排查。"""
     return bool(system_cfg().get("debug"))
