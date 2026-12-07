@@ -1,0 +1,109 @@
+"""子 agent 定义的畸形取值：一个写坏的用户文件只能被报告，不能让对话跟着失败。
+
+load() 的约定是"记进 errors、跳过或回退内置"。但 parse_def 对某些畸形取值会抛
+DefError 以外的异常，只接 DefError 的调用方就会被带崩——每轮对话都失败、
+GET /api/subagents 返回 500；另一些取值通过了校验，却让每次装配都抛错。
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from my_jarvis.gateway import paths
+from my_jarvis.subagents.definition import DefError, parse_def
+from my_jarvis.subagents.registry import build, load
+
+EXECUTORS = ["skill_execute", "shortcuts_execute", "workflow_execute", "plan_execute"]
+HELPER = "name: helper\ndescription: {zh-CN: x}\ninstructions: {zh-CN: x}\n"
+VALID = {
+    "name": "helper",
+    "description": {"zh-CN": "x"},
+    "instructions": {"zh-CN": "x"},
+}
+
+# (文件内容, 报错里应出现的片段)。前几项让 load() 直接抛异常，带下划线 / null / true
+# 的入参名则通过校验、到装配时才炸——所以每个用例都走一遍真实的装配。
+CASES = [
+    pytest.param(HELPER + "tool_name: 123\n", "tool_name", id="tool_name-number"),
+    pytest.param(HELPER + "tool_name: 2026-12-07\n", "tool_name", id="tool_name-date"),
+    pytest.param(
+        HELPER + "tool_name: [execute_me]\n", "tool_name", id="tool_name-list"
+    ),
+    pytest.param(
+        HELPER + "inputs: [{name: task, type: [string]}]\n", "type", id="type-list"
+    ),
+    pytest.param(HELPER + "inputs: [{name: _task}]\n", "下划线", id="name-underscore"),
+    pytest.param(HELPER + "inputs: [{name: null}]\n", "inputs", id="name-null"),
+    pytest.param(HELPER + "inputs: [{name: true}]\n", "inputs", id="name-bool"),
+]
+
+
+@pytest.fixture()
+def user_dir():
+    paths.SUBAGENTS_DIR.mkdir(parents=True, exist_ok=True)  # conftest 已指到 tmp
+    return paths.SUBAGENTS_DIR
+
+
+@pytest.mark.parametrize("body, fragment", CASES)
+def test_malformed_user_values_are_reported_not_crashing(user_dir, body, fragment):
+    # 调度中心引用它：畸形定义因此会走到真实的装配里
+    (user_dir / "jarvis-core.yaml").write_text(
+        f"subagents: [{', '.join(EXECUTORS)}, helper]\n", encoding="utf-8"
+    )
+    (user_dir / "helper.yaml").write_text(body, encoding="utf-8")
+
+    agents = load("zh-CN")  # 改之前：tool_name / type 的几种取值在这里抛 TypeError
+    assert agents.get("helper") is None
+    assert any(
+        key == "user:helper.yaml" and fragment in why
+        for key, why in agents.errors.items()
+    ), agents.errors
+    assert {d.name for d in agents.executors()} == set(EXECUTORS)  # 内置不受影响
+
+    built = build(platform="darwin")  # 改之前：下划线 / null / true 的入参名在这里抛错
+    assert "helper" not in built.executor_tools
+    assert "execute_helper" not in {t.name for t in built.orchestrator.tools}
+    assert sorted(built.executor_tools) == [
+        "plan_execute",
+        "shortcuts_execute",
+        "skill_execute",
+    ]
+
+
+def test_malformed_override_of_a_builtin_falls_back(user_dir):
+    (user_dir / "skill_execute.yaml").write_text("tool_name: 123\n", encoding="utf-8")
+
+    agents = load("zh-CN")  # 改之前：回退分支同样只接 DefError，这里抛 TypeError
+    skill = agents.get("skill_execute")
+    assert skill.tool_name == "execute_skill" and "run_command" in skill.tools
+    assert any(
+        key == "user:skill_execute.yaml" and "回退内置" in why
+        for key, why in agents.errors.items()
+    ), agents.errors
+    assert (
+        build(platform="darwin").executor_tools["skill_execute"].name == "execute_skill"
+    )
+
+
+def test_input_and_tool_names_still_accept_normal_values():
+    d = parse_def(
+        {
+            **VALID,
+            "tool_name": "e" * 64,
+            "inputs": [{"name": "skill_name2", "type": "string", "required": False}],
+        },
+        source="user",
+    )
+    assert d.tool_name == "e" * 64 and [x["name"] for x in d.inputs] == ["skill_name2"]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"tool_name": "e" * 65},  # 超过模型提供方的函数名长度上限
+        {"name": "n" * 60},  # 缺省 tool_name 是 execute_<name>，跟着超长
+    ],
+)
+def test_tool_name_longer_than_the_provider_limit_is_rejected(extra):
+    with pytest.raises(DefError, match="64"):
+        parse_def({**VALID, **extra}, source="user")

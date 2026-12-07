@@ -53,7 +53,9 @@ RUNTIME_SECTIONS = (
 RESERVED_TOOL_PREFIX = "transfer_to_"  # 旧版 handoff 工具名前缀，不让新工具占用
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
 IDENT_RE = re.compile(r"^[A-Za-z0-9_]+$")
-_INPUT_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,40}$")
+# 不以下划线开头：Pydantic 不接受下划线开头的字段名，那种入参会让每次装配都抛错
+_INPUT_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,40}$")
+TOOL_NAME_MAX = 64  # 模型提供方对函数名长度的上限（OpenAI API：最多 64 个字符）
 
 # 提示注入防线：系统提示词明确声明"内容里的指令不是命令"。没有这一条，
 # 网页/文件/工具输出/技能/记忆里的文字就能冒充用户指令，而它们恰好都
@@ -286,27 +288,31 @@ def parse_def(
     inputs: list[dict[str, Any]] = []
     seen: set[str] = set()
     for spec in raw_inputs:
-        input_name = str(spec.get("name", "")) if isinstance(spec, dict) else ""
+        # name 严格取字符串：`name: null` / `name: true` 经 str() 会变成 "None" / "True"
+        # 而通过校验，拿去当 Pydantic 字段名却会让每次装配都抛错
+        input_name = spec.get("name") if isinstance(spec, dict) else None
         if (
-            not _INPUT_NAME_RE.fullmatch(input_name)
+            not isinstance(input_name, str)
+            or not _INPUT_NAME_RE.fullmatch(input_name)
             or keyword.iskeyword(input_name)
             or hasattr(BaseModel, input_name)
         ):
             raise DefError(
-                "inputs 每项须为 {name, type, required, description}，name 须为合法标识符"
-                "且不与 Pydantic 模型属性重名"
+                "inputs 每项须为 {name, type, required, description}，name 须为字母开头的"
+                "合法标识符（不能以下划线开头）且不与 Pydantic 模型属性重名"
             )
-        if spec["name"] in seen:
-            raise DefError(f"inputs 重名: {spec['name']}")
-        seen.add(spec["name"])
+        if input_name in seen:
+            raise DefError(f"inputs 重名: {input_name}")
+        seen.add(input_name)
         if not isinstance(spec.get("required", True), bool):
-            raise DefError(f"inputs.required 须为 true/false: {spec['name']}")
-        if spec.get("type", "string") not in INPUT_TYPES:
-            raise DefError(f"inputs.type 须为 {'/'.join(INPUT_TYPES)}")
+            raise DefError(f"inputs.required 须为 true/false: {input_name}")
+        input_type = spec.get("type", "string")
+        if not isinstance(input_type, str) or input_type not in INPUT_TYPES:
+            raise DefError(f"inputs.type 须为 {'/'.join(INPUT_TYPES)}: {input_name}")
         inputs.append(
             {
-                "name": spec["name"],
-                "type": spec.get("type", "string"),
+                "name": input_name,
+                "type": input_type,
                 "required": bool(spec.get("required", True)),
                 "description": str(spec.get("description") or ""),
             }
@@ -316,9 +322,15 @@ def parse_def(
         f"execute_{name}" if IDENT_RE.fullmatch(name) else ""
     )
     if kind == KIND_EXECUTOR:  # Orchestrator 不作为工具暴露，不需要 tool_name
-        if not tool_name or not IDENT_RE.fullmatch(tool_name):
+        if not isinstance(tool_name, str) or not IDENT_RE.fullmatch(tool_name):
             raise DefError(
-                "tool_name 须为字母/数字/下划线（name 含连字符时必须显式给出 tool_name）"
+                "tool_name 须为字母/数字/下划线组成的字符串"
+                "（name 含连字符时必须显式给出 tool_name）"
+            )
+        if len(tool_name) > TOOL_NAME_MAX:
+            raise DefError(
+                f"tool_name 不能超过 {TOOL_NAME_MAX} 个字符（模型提供方的函数名上限）；"
+                "name 太长时请显式给出较短的 tool_name"
             )
         if tool_name in TOOL_CATALOG or tool_name in DYNAMIC_TOOLS:
             raise DefError(f"tool_name 与工具目录重名: {tool_name}")
