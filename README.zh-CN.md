@@ -20,7 +20,7 @@
 聊天助手会告诉你"怎么清理下载目录"。我的贾维斯 **直接做**——然后告诉你它跑了什么命令、为什么被允许、以及如何把整个过程沉淀成一条可一键重放的工作流。
 
 - **本地优先**：全部运行在 `127.0.0.1`，没有云端后端，文件不出本机。
-- **真正能动手**：主 agent 通过 [OpenAI Agents SDK](https://github.com/openai/openai-agents-python) 的 handoff 分发给 shell / 浏览器 / 桌面 UI 三个子 agent。
+- **真正能动手**：Orchestrator 把执行工作以工具形式委派给执行 agent（结果回传后由它合成答复），基于 [OpenAI Agents SDK](https://github.com/openai-agents-python)。Orchestrator 与执行 agent 都由 `subagents/` 下的 YAML 定义——新增或覆盖无需改代码。
 - **有护栏**：三层权限引擎对**每一次**工具调用判定 `allow / confirm / deny`；破坏性操作永不可被降级。
 - **可审计**：每次调用（参数、判定、命中规则、退出码、耗时）落 SQLite，控制台可查。
 - **可组合**：技能教"怎么做"（方法论文档），工作流定"按什么顺序跑、在哪要人确认"（画布编排）。
@@ -105,9 +105,10 @@ CLI / Web 控制台 / 企微  ──►  Gateway（FastAPI · 127.0.0.1:8080 · 
                               │  调度器 · 审计日志
                               ▼
                          jarvis-core（OpenAI Agents SDK）
-                           ├─ shell_agent     命令与文件
-                           ├─ browser_agent   网页自动化
-                           └─ ui_agent        桌面 UI（AppleScript / 辅助功能）
+                           ├─ execute_skill    一个明确任务
+                           ├─ execute_shortcuts  执行快捷指令
+                           ├─ execute_workflow  执行工作流
+                           └─ execute_plan     规划、执行、调整
                               │
              ┌────────────────┼────────────────┐
              ▼                ▼                ▼
@@ -115,7 +116,7 @@ CLI / Web 控制台 / 企微  ──►  Gateway（FastAPI · 127.0.0.1:8080 · 
              └────────► 统一执行底座（ExecSpec → 子进程 → 审计）◄────────┘
 ```
 
-所有可执行动作都收敛到**同一个**执行原语、**同一个**权限判定点、**同一条**审计记录——这是系统可预期、可复核的根基。
+所有可执行动作都收敛到**同一个**执行原语、**同一个**权限判定点、**同一条**审计记录——这是系统可预期、可复核的根基。调度中心始终掌控流程：执行 agent 作为工具运行并把结果交回。
 
 ## 核心概念
 

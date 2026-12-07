@@ -27,7 +27,7 @@ procedure into a one-click SOP.
 It is:
 
 - **Local-first** — everything runs on `127.0.0.1`; no cloud backend, your files never leave the machine.
-- **Actually agentic** — a main agent hands off to shell / browser / desktop-UI sub-agents built on the [OpenAI Agents SDK](https://github.com/openai/openai-agents-python).
+- **Actually agentic** — an orchestrator delegates to executor agents as tools (results come back and are composed), built on the [OpenAI Agents SDK](https://github.com/openai/openai-agents-python). Orchestrator and executors are defined in YAML under `subagents/` — add or override one without touching code.
 - **Guarded** — a three-layer permission engine decides `allow / confirm / deny` for *every* tool call; destructive actions can never be downgraded.
 - **Auditable** — every tool call (params, decision, matched rule, exit code, duration) is recorded in SQLite and browsable in the console.
 - **Composable** — skills teach *how* to do things (methodology docs); shortcuts are single saved scripts; connectors reach external systems over MCP; workflows define *what* to run, in what order, with human gates — drawn on a canvas.
@@ -117,9 +117,10 @@ CLI / Web console / WeCom  ──►  Gateway  (FastAPI · 127.0.0.1:8080 · tok
                                  │  scheduler · audit log
                                  ▼
                             jarvis-core (OpenAI Agents SDK)
-                              ├─ shell_agent      commands & files
-                              ├─ browser_agent    web automation
-                              └─ ui_agent         desktop UI (AppleScript / a11y)
+                              ├─ execute_skill    one well-defined task
+                              ├─ execute_shortcuts  run a shortcut
+                              ├─ execute_workflow  run a workflow
+                              └─ execute_plan     plan, execute, adapt
                                  │
               ┌──────────────────┼──────────────────┐
               ▼                  ▼                  ▼
@@ -131,7 +132,8 @@ CLI / Web console / WeCom  ──►  Gateway  (FastAPI · 127.0.0.1:8080 · tok
 
 Everything executable funnels through **one** execution primitive with **one**
 permission decision point and **one** audit record — that is what makes the
-system predictable and reviewable.
+system predictable and reviewable. The orchestrator keeps control: executors
+run as tools and hand their results back.
 
 ## Core concepts
 
@@ -153,6 +155,7 @@ Read [docs/concepts.md](docs/concepts.md) for the full model.
 - [Skills](docs/skills.md) — SKILL.md format, bundles, git installs, marketplace
 - [Configuration](docs/configuration.md) — all config keys, permissions, env vars
 - [HTTP API](docs/api.md) — every endpoint
+- [Sub-agents](docs/subagents.md) — orchestrator, executors, YAML definitions
 - [中文文档](docs/index.zh-CN.md)
 
 ## Security

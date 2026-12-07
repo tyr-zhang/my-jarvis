@@ -188,7 +188,8 @@ nodes: [...]
 
 ## 运行与历史
 
-- 对话中：路由器用触发说法匹配启用的工作流，匹配时由 agent 调用 `run_script`。
+- 对话中：启用的工作流列在系统提示词里，匹配时调度中心把 `workflow_id` 与
+  `params_json` 交给工作流执行 agent，由它调用 `run_script`。
 - 控制台：**运行** → 演练或完整执行。
 - 定时：`on.schedule`，或 `kind: workflow` 的定时任务。
 

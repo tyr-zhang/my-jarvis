@@ -70,7 +70,7 @@ log:
 
 ### `models`
 
-One model for everything: the main agent, handoffs, workflow `llm` / `skill`
+One model for everything: the orchestrator, every executor, workflow `llm` / `skill`
 nodes and utility calls.
 
 ```yaml
@@ -101,10 +101,11 @@ system:
 
 `lang` drives two things at once: the console UI (a `t()`-wrapped dictionary
 over ~650 strings; the Appearance tab also stores it in the browser) and the
-agent **system prompts** (identity + shell/browser/ui sub-agent prompts ship in
-all three languages). The main agent's instructions are rebuilt every run, so a
-language change applies to the next message; sub-agent prompts apply after the
-agent cache is cleared (happens automatically when `system` is saved).
+agent **system prompts** (the orchestrator's and every executor's prompts ship
+in all three languages). Agents are assembled anew on every run, so a language
+change applies to the next message. Under a legacy dual-alias config an
+executor can opt into the `light` model with `model: light` in its definition
+(see [Sub-agents](subagents.md)).
 
 `debug: true` makes workspace chats verbose: every tool call emits its summary,
 permission verdict and result as a dim trace message — for troubleshooting.

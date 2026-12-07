@@ -34,3 +34,13 @@ def _freeze_permission_clock():
     PermissionEngine.judge = _judge_in_daytime
     yield
     PermissionEngine.judge = _REAL_JUDGE
+
+
+@pytest.fixture(autouse=True)
+def isolate_subagents_dir(tmp_path, monkeypatch):
+    """子 agent 的用户定义目录指到 tmp：任何测试都不会读到真实的
+    ~/.my-jarvis/subagents（用户在那儿放的覆盖会改变被测的编排结构）。"""
+    import my_jarvis.gateway.paths as paths
+
+    monkeypatch.setattr(paths, "SUBAGENTS_DIR", tmp_path / "subagents")
+    yield

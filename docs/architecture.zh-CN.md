@@ -24,8 +24,11 @@
  └───────────────┬──────────────────────────────────────────────┘
                  │ run_agent(text, workspace, session)
  ┌───────────────▼──────────────────────────────────────────────┐
- │ Agent         jarvis-core ──handoff──► shell / browser / ui  │
- │ (Agents SDK)  工具：run_command · use_skill · propose_sop …  │
+ │ Agent         jarvis-core（Orchestrator）                  │
+ │ (Agents SDK)   ── execute_skill / execute_shortcuts ──┐    │
+ │               ── execute_workflow / execute_plan ──────┤    │
+ │               执行 agent 调 run_command · use_skill …  │    │
+ │               结果回传 · Orchestrator 合成答复 ◄─────┘    │
  └───────────────┬──────────────────────────────────────────────┘
                  │ guard() → 判定 → 执行
  ┌───────────────▼──────────────────────────────────────────────┐
@@ -56,13 +59,38 @@
   → 解析工作区            显式 id，否则用入口默认会话
   → 绑定 ToolContext      （contextvar：入口、工作区、引擎、存储、发送器）
   → run_agent(text, session=SQLiteSession(workspace_id))
-      → 工具：guard() → allow|confirm|deny → 执行 → 审计
-      → 需要时 handoff 给 shell / browser / ui 子 agent
+      → Orchestrator 按路由调用执行工具（execute_skill / …）
+      → 执行 agent 内的 tools：guard() → allow|confirm|deny → 执行 → 审计
+      → 结果回传 Orchestrator，由它合成答复
   → 出站消息              WS 推送 / POST /api/chat 返回
   → 更新工作区            last_active_at、message_count
 ```
 
 agent 上下文**每轮重建**，因此技能、工作流、长期记忆的改动无需重启即刻生效。
+
+## 多 Agent 编排
+
+Agent 层是**"Orchestrator + 执行 agent 即工具"（Manager 模式）**，定义在 `my_jarvis/subagents/`：
+
+- `jarvis-core` 是唯一调度入口。它按复杂度与确定性选执行 agent、补齐参数、收回结果后
+  自己合成最终答复；记忆、流程沉淀与开发区派发这类协调性工具（`save_memory`、
+  `search_memory`、`propose_sop`、`run_code_agent`、`code_agent_status`）与
+  MCP 连接器工具留在它手上。
+- 四个执行 agent 以工具形式暴露：`execute_skill`（一个明确任务，可按技能方法论执行）、
+  `execute_shortcuts`（执行一条已注册快捷指令）、`execute_workflow`（执行一条已转正工作流）、
+  `execute_plan`（开放式多步任务：先规划再执行、按结果调整）。`plan_execute` 自己
+  还可以调用快捷指令与工作流执行 agent。
+- 执行 agent 看不到对话历史，调度方传来的入参就是它的全部输入；定义里可用
+  `runtime: [...]` 选择注入运行时清单（快捷指令/工作流/技能 id、工作区说明）。
+- 执行 agent 内部的工具调用照常经 `guard()`：需要确认时，执行 agent 连同调度方的
+  那次工具调用一起挂起，与之前完全一致；审计行带 `subagent` 标签。
+- 一轮里发出的多个相互独立的执行调用并行运行。
+- 定义是 YAML：内置在 `my_jarvis/subagents/builtin/`，用户覆盖与新增在
+  `~/.my-jarvis/subagents/<name>.yaml`（对同名内置定义深合并）。每轮加载，改完
+  下一条消息即生效；非法文件在 `GET /api/subagents` 里报错并被跳过（把内置
+  定义改坏的覆盖回退到内置）。见[子 agent](subagents.zh-CN.md)。
+- 旧会话历史里残留的 `transfer_to_*` handoff 调用在发给模型前剔除；模型若
+  调用已不存在的工具，会拿到错误并自我纠正，而不是整轮失败。
 
 ## 权限链路
 
@@ -123,7 +151,7 @@ CGEventTap + 辅助功能（事件 tap 需要 CFRunLoop），Windows 用 pynput 
 
 **连接器** = `connectors/<id>.yaml` 里的一个 MCP server；my-jarvis 是 MCP 客户端。
 server 在网关 lifespan 中经 SDK 的 `MCPServerManager` 连接（并行连接，失败者记错误
-并跳过而非阻塞启动），以 `mcp_servers` 提供给主 agent。凭据值存钥匙串的
+并跳过而非阻塞启动），以 `mcp_servers` 提供给调度中心（执行 agent 不带）。凭据值存钥匙串的
 `connector/<id>/<NAME>`；stdio 子进程拿到的是 MCP SDK 的安全默认环境 + 连接器自己的
 `env` + 它的凭据——**不是**网关的完整环境，所以模型 key 不会交给第三方 server。
 热重载会断开并重连全部连接器，stdio 子进程因此重启。

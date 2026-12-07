@@ -98,6 +98,26 @@ curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/confirm \
   -d '{"action_id":"a1b2c3","decision":"approve"}' -H 'content-type: application/json'
 ```
 
+## Sub-agents
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/api/subagents` | sub-agent definitions (orchestrator + executors, builtins with user overrides) and load errors |
+
+Returns `{items: [{name, kind, title, tool_name, status, enabled, cyclic, source, tools, subagents, inputs, max_turns, model, platforms, runtime}], errors: {key: message}}`.
+`enabled` is evaluated for the current platform (`status` and `platforms`); `cyclic`
+marks a definition whose `subagents` form a cycle; `source` is `builtin` or
+`user` (an overridden builtin reports `user`). `errors` keys identify the file
+(`builtin:<file>`, `user:<file>`) or the definition (`user:<name>`,
+`definition:<name>`). The list is reloaded from
+`~/.my-jarvis/subagents/` on every call and on every chat turn, so an edit to a
+`<name>.yaml` applies to the next message. Definitions and the override format are
+described in [Sub-agents](subagents.md).
+
+```bash
+curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/subagents
+```
+
 ## Skills
 
 | Method | Path | Purpose |

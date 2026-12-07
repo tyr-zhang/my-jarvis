@@ -193,7 +193,8 @@ place** while the run waits, then shows exit code, duration and output.
 ## Using shortcuts elsewhere
 
 **In conversation.** Active shortcuts are listed in the system prompt, grouped
-by category, and the agent calls `run_shortcut(id, params_json)` on a match.
+by category. On a match the orchestrator hands the id and parameters to the
+shortcuts executor, which calls `run_shortcut(id, params_json)`.
 Hit a shortcut and a workflow at once and the shortcut wins — one step is
 cheaper than a graph.
 

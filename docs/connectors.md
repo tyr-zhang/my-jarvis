@@ -130,8 +130,9 @@ with the reason, and the rest keep working.
 
 ## Using connectors elsewhere
 
-**In conversation.** Tools of online connectors are offered to the main agent
-automatically. The agent is instructed to say what it is about to fetch or change
+**In conversation.** Tools of online connectors are offered to the orchestrator
+automatically (the executor agents do not see them). The agent is instructed to
+say what it is about to fetch or change
 before calling, since these are side effects outside your machine.
 
 **As a workflow node.** Add a `connector` node, pick connector and tool, and

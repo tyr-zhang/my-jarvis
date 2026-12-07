@@ -2193,10 +2193,8 @@ async def config_put(body: ConfigIn, _: None = Depends(auth)) -> dict:
         yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
     CFG.update(updates)
     if "system" in updates:
-        # system.lang 切换：子 agent 提示词在 lru_cache 里，清缓存下次装配生效
-        # （主 agent 指令每轮重拼，本就即时生效）
-        from my_jarvis.agent.core import build_agents
-        build_agents.cache_clear()
+        # system.lang 切换：Orchestrator/执行 agent 每轮按当前语言重新装配，下一条消息即生效
+        pass
     if "models" in updates:
         # 模型路由变更：清缓存让下次对话按新 url/key 装配；中转端点运行时关闭 tracing
         from my_jarvis.agent.core import reset_model_cache
@@ -2227,6 +2225,16 @@ async def config_test_model(alias: str = "strong", _: None = Depends(auth)) -> d
     result["route"]["base_url"] = str(result["route"]["base_url"])[:80]
     log.info("model route test (%s): ok=%s", alias, result.get("ok"))
     return result
+
+
+@app.get("/api/subagents")
+async def subagents_list(_: None = Depends(auth)) -> dict:
+    """多 Agent 编排的定义清单：Orchestrator 与执行 agent（内置 + 用户覆盖）及加载错误。
+
+    定义每轮对话重新加载：改 ~/.my-jarvis/subagents/<name>.yaml 后下一条消息即生效。
+    """
+    from my_jarvis.subagents import listing
+    return listing()
 
 
 @app.get("/api/permissions")
@@ -2280,9 +2288,7 @@ async def reload_all(_: None = Depends(auth)) -> dict:
         CFG.clear()
         CFG.update(fresh)
     _reload_engine()
-    from my_jarvis.agent.core import build_agents
     import my_jarvis.agent.core as core_mod
-    build_agents.cache_clear()
     core_mod._CLIENTS.clear()
     router.reload_scripts()
     try:

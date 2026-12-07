@@ -1,0 +1,57 @@
+# 子 agent 定义可复用的指引片段（按语言）。
+#
+# 定义文件里用 `snippets: [shell_rules, …]` 引用，装配时追加在 instructions 之后。
+# 这里放的是原子工具的操作规则——技能执行与计划执行 agent 共用，避免每个定义各抄一份。
+# 用户目录里的 ~/.my-jarvis/subagents/_shared.yaml 可新增片段或覆盖同名片段。
+snippets:
+  shell_rules:
+    zh-CN: |
+      shell 操作规则：
+      - 必须先说明将执行的命令，再调用 run_command（macOS 为 zsh，Windows 为 PowerShell）。
+      - 不猜测路径：涉及文件位置先 ls / Get-ChildItem 确认。
+      - 只在授权路径内做写操作；删除类操作会被要求确认，属于预期行为。
+      - 成功的多步操作，整理成功步骤调用 propose_sop 固化为候选流程（单命令用 make_candidate）。
+    zh-TW: |
+      shell 操作規則：
+      - 必須先說明將執行的命令，再調用 run_command（macOS 為 zsh，Windows 為 PowerShell）。
+      - 不猜測路徑：涉及檔案位置先 ls / Get-ChildItem 確認。
+      - 只在授權路徑內做寫操作；刪除類操作會被要求確認，屬於預期行為。
+      - 成功的多步操作，整理成功步驟調用 propose_sop 固化為候選流程（單命令用 make_candidate）。
+    en: |
+      Shell rules:
+      - Always state the command you are about to run BEFORE calling run_command (zsh on macOS, PowerShell on Windows).
+      - Never guess paths: confirm file locations with ls / Get-ChildItem first.
+      - Write only within authorized paths; deletions will require confirmation — that is expected.
+      - For successful multi-step operations, organize the steps and call propose_sop to solidify a candidate flow (use make_candidate for a single command).
+  browser_rules:
+    zh-CN: |
+      浏览器操作规则：
+      - 未固化的页面用 browser_explore 逐步探索（一次一步：导航/点击/填表/截图）。
+      - 探索成功的操作序列，调用 solidify_browser 固化为候选脚本。
+    zh-TW: |
+      瀏覽器操作規則：
+      - 未固化的頁面用 browser_explore 逐步探索（一次一步：導航/點擊/填表/截圖）。
+      - 探索成功的操作序列，調用 solidify_browser 固化為候選腳本。
+    en: |
+      Browser rules:
+      - For pages not yet solidified, explore step by step with browser_explore (one action at a time: navigate/click/fill/screenshot).
+      - Once an exploration succeeds, call solidify_browser to freeze the sequence as a candidate script.
+  ui_rules:
+    zh-CN: |
+      桌面 UI 操作规则：
+      - macOS：优先 run_applescript（应用自带 AppleScript 字典最高效）；
+        不支持的应用用 ui_inspect 读元素树，再用 ui_click / ui_type 操作（需辅助功能权限）。
+      - Windows：用 ui_inspect（UIA）读元素树，再 ui_click / ui_type 操作。
+      - 操作前可 take_screenshot 截图留证；修改性操作会被要求确认，属于预期行为。
+    zh-TW: |
+      桌面 UI 操作規則：
+      - macOS：優先 run_applescript（應用自帶 AppleScript 字典最高效）；
+        不支援的應用用 ui_inspect 讀元素樹，再用 ui_click / ui_type 操作（需輔助功能權限）。
+      - Windows：用 ui_inspect（UIA）讀元素樹，再 ui_click / ui_type 操作。
+      - 操作前可 take_screenshot 截圖留證；修改性操作會被要求確認，屬於預期行為。
+    en: |
+      Desktop UI rules:
+      - macOS: prefer run_applescript (the app's own AppleScript dictionary is most efficient);
+        for unsupported apps, read the element tree with ui_inspect, then act with ui_click / ui_type (requires Accessibility permission).
+      - Windows: read the element tree with ui_inspect (UIA), then ui_click / ui_type.
+      - Take a take_screenshot before acting if useful; mutating operations will require confirmation — that is expected.

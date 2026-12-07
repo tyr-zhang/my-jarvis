@@ -34,9 +34,7 @@ class MessageRouter:
         self._script_tools = build_script_tools(load_scripts())
 
     def reload_scripts(self) -> None:
-        """转正/禁用后热加载：重建 function tools 与主 agent 提示词。"""
-        from my_jarvis.agent.core import build_agents
-        build_agents.cache_clear()
+        """转正/禁用后热加载：重建 run_script 工具（agent 每轮重新装配，无需清缓存）。"""
         self._script_tools = build_script_tools(load_scripts())
 
     # 对话内确认关键词（命中且队列里有本工作区的待确认项才拦截）

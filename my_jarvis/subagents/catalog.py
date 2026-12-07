@@ -1,0 +1,69 @@
+"""工具目录：子 agent 定义（YAML）里的 `tools:` 名字 → FunctionTool 对象。
+
+子 agent 定义只写工具名，不写代码；装配时按名从这里取。`run_script` 不在静态目录里——
+它由 scripts 注册器按当前 active 工作流动态生成（`build_script_tools`），装配时经
+`script_tools` 传入、按名并入。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Any
+
+from my_jarvis.tools.browser import browser_explore, solidify_browser
+from my_jarvis.tools.devagents import code_agent_status, run_code_agent
+from my_jarvis.tools.memory import save_memory, search_memory
+from my_jarvis.tools.shell import make_candidate, run_command
+from my_jarvis.tools.shortcuts import run_shortcut
+from my_jarvis.tools.skills import read_skill_file, use_skill
+from my_jarvis.tools.sop import propose_sop
+from my_jarvis.tools.ui import UI_TOOLS
+
+TOOL_CATALOG: dict[str, Any] = {}
+
+
+def _register(*tools: Any) -> None:
+    for tool in tools:
+        if tool.name in TOOL_CATALOG:
+            raise RuntimeError(f"duplicate tool name in catalog: {tool.name}")
+        TOOL_CATALOG[tool.name] = tool
+
+
+_register(
+    run_command,
+    make_candidate,
+    propose_sop,
+    use_skill,
+    read_skill_file,
+    run_shortcut,
+    browser_explore,
+    solidify_browser,
+    *UI_TOOLS,
+    run_code_agent,
+    code_agent_status,
+    save_memory,
+    search_memory,
+)
+
+# 运行期才存在的工具名：定义里可以引用，但只有在装配时传入了对应工具才可用
+DYNAMIC_TOOLS = frozenset({"run_script"})
+
+
+def resolve_tools(
+    names: Iterable[str], script_tools: Iterable[Any] = ()
+) -> tuple[list[Any], list[str]]:
+    """按名解析工具。返回 (工具对象列表, 解析不到的名字)。
+
+    `script_tools` 里的工具按名并入（同名优先于静态目录），所以 `run_script`
+    只有在调用方传入了当前工作流生成的工具时才解析得到。
+    """
+    dynamic = {t.name: t for t in script_tools}
+    tools: list[Any] = []
+    missing: list[str] = []
+    for name in names:
+        tool = dynamic.get(name) or TOOL_CATALOG.get(name)
+        if tool is None:
+            missing.append(name)
+        else:
+            tools.append(tool)
+    return tools, missing

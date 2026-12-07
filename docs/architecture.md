@@ -28,9 +28,11 @@ the execution pipeline, and where trust boundaries sit.
  └───────────────┬──────────────────────────────────────────────┘
                  │ run_agent(text, workspace, session)
  ┌───────────────▼──────────────────────────────────────────────┐
- │ Agent         jarvis-core  ──handoff──►  shell / browser /   │
- │ (Agents SDK)                             ui  sub-agents      │
- │               tools: run_command · use_skill · propose_sop … │
+ │ Agent         jarvis-core（Orchestrator）                  │
+ │ (Agents SDK)   ── execute_skill / execute_shortcuts ──┐    │
+ │               ── execute_workflow / execute_plan ──────┤    │
+ │               executor tools: run_command · use_skill … │    │
+ │               results back · orchestrator composes ◄───┘    │
  └───────────────┬──────────────────────────────────────────────┘
                  │ guard() → decide → execute
  ┌───────────────▼──────────────────────────────────────────────┐
@@ -69,14 +71,48 @@ inbound message
   → resolve workspace          explicit id, else the entrance's default session
   → bind ToolContext (contextvar)   entrance, workspace, engine, store, sender
   → run_agent(text, session=SQLiteSession(workspace_id))
-      → Tools: guard() → allow|confirm|deny → execute → audit
-      → handoff to a sub-agent when the task needs shell/browser/UI
+      → Orchestrator routes to an executor tool (execute_skill / …)
+      → executor tools: guard() → allow|confirm|deny → execute → audit
+      → result back to the Orchestrator, which composes the reply
   → outbound message           streamed over WS / returned by POST /api/chat
   → touch workspace            last_active_at, message_count
 ```
 
 The agent context is rebuilt on every turn, so skills, workflows and memory
 changes take effect immediately without a restart.
+
+## Multi-agent orchestration
+
+The agent layer is an **orchestrator with executors as tools** (manager
+pattern), defined in `my_jarvis/subagents/`:
+
+- `jarvis-core` is the only scheduling entry point. It routes by complexity
+  and determinism, hands parameters to the right executor, takes the results
+  back and composes the final answer itself. It keeps the coordination tools
+  (`save_memory`, `search_memory`, `propose_sop`, `run_code_agent`,
+  `code_agent_status`) and the MCP connector tools.
+- Four executors are exposed as tools: `execute_skill` (one well-defined
+  task, optionally following a skill's methodology), `execute_shortcuts`
+  (run a registered shortcut), `execute_workflow` (run a promoted workflow)
+  and `execute_plan` (open-ended multi-step work: plan, execute, adapt).
+  `plan_execute` can itself call the shortcut and workflow executors.
+- Executors do not see the conversation history; the orchestrator's call
+  input is all they get. A definition may opt into runtime listings with
+  `runtime: [...]` (shortcut/workflow/skill ids, workspace notes).
+- Executions inside an executor go through the same `guard()`; a
+  confirmation suspends the executor and the orchestrator's tool call with
+  it, exactly as before. Audit rows carry a `subagent` label.
+- Independent executor calls issued in one turn run in parallel.
+- Definitions are YAML: builtins in `my_jarvis/subagents/builtin/`, user
+  overrides and additions in `~/.my-jarvis/subagents/<name>.yaml` (deep
+  merged over the builtin of the same name). They are loaded on every turn,
+  so an edit applies to the next message without a restart; invalid files
+  are reported in `GET /api/subagents` and skipped (a broken override of
+  a builtin falls back to the builtin). See [Sub-agents](subagents.md).
+- Old sessions that still contain `transfer_to_*` handoff calls are
+  filtered before the model sees them; a model that calls a tool that no
+  longer exists gets an error back and self-corrects instead of failing
+  the run.
 
 ## Permission pipeline
 
@@ -157,7 +193,8 @@ are scrubbed of literals typed into password fields before they can be saved.
 A **connector** is one MCP server in `connectors/<id>.yaml`; my-jarvis is the MCP
 client. Servers are connected in the gateway lifespan via the SDK's
 `MCPServerManager` (parallel connect, failures recorded and skipped rather than
-blocking startup) and exposed to the main agent as `mcp_servers`. Credential
+blocking startup) and exposed to the orchestrator — not to the executor
+agents — as `mcp_servers`. Credential
 values live in the keychain under `connector/<id>/<NAME>`; stdio children get the
 MCP SDK's safe default environment plus the connector's own `env` plus its
 credentials — never the gateway's full environment, so the model key is not

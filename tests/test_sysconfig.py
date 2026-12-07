@@ -28,11 +28,17 @@ def test_debug_enabled_reads_system_section(monkeypatch, tmp_path):
     assert not sysconfig.debug_enabled()
 
 
+def _orchestrator_identity(lang: str) -> str:
+    """按语言装配一次 Orchestrator（不触网：model 给字符串名），取其提示词。"""
+    from my_jarvis.subagents import build
+
+    return build(model="gpt-test", lang=lang).identity
+
+
 def test_lang_and_prompts_switch(monkeypatch, tmp_path):
     sysconfig = _patch_dir(monkeypatch, tmp_path)
     assert sysconfig.lang() == "zh-CN"            # 无配置 → 默认简体
-    from my_jarvis.agent.core import prompts
-    assert "电脑上的私人 AI 助手" in prompts()["identity"]
+    assert "电脑上的私人 AI 助手" in _orchestrator_identity(sysconfig.lang())
 
     def set_lang(v):
         sysconfig._CACHE.update(mtime=None, data={})
@@ -41,10 +47,10 @@ def test_lang_and_prompts_switch(monkeypatch, tmp_path):
     set_lang("zh-TW")
     sysconfig._CACHE.update(mtime=None, data={})
     assert sysconfig.lang() == "zh-TW"
-    assert "電腦上的私人 AI 助手" in prompts()["identity"]
+    assert "電腦上的私人 AI 助手" in _orchestrator_identity(sysconfig.lang())
     set_lang("en")
     sysconfig._CACHE.update(mtime=None, data={})
-    assert "personal AI assistant" in prompts()["identity"]
+    assert "personal AI assistant" in _orchestrator_identity(sysconfig.lang())
     set_lang("fr")                                 # 非法值回落简体
     sysconfig._CACHE.update(mtime=None, data={})
     assert sysconfig.lang() == "zh-CN"

@@ -75,9 +75,29 @@ All notable changes to this project are documented here. The format follows
   without `encoding="utf-8"` were fixed and are now guarded by a test; the Linux
   platform adapter no longer pretends to be Windows; the `/api/audit` page size
   is clamped.
+- **Executors are attributed and cannot drop the untrusted-content statement.**
+  Agents are now defined in YAML, and the statement that instructions found in
+  content are not commands is appended at build time to every agent's prompt —
+  the orchestrator's and every executor's, including executors a user adds under
+  `~/.my-jarvis/subagents/`. Executors run as tools of the orchestrator and get
+  no path around the permission engine: their tool calls pass through the same
+  engine, and their audit rows and debug-trace rounds carry the executor's name.
 
 ### Changed
 
+- **Multi-agent orchestration is now Agents-as-Tools.** The orchestrator
+  (`jarvis-core`) delegates to four executor agents exposed as tools —
+  `execute_skill`, `execute_shortcuts`, `execute_workflow`, `execute_plan` —
+  which run to completion and return a result that the orchestrator composes.
+  Control is no longer handed off to a sub-agent that answers the user
+  directly. Executors never see the conversation history, independent executor
+  calls issued in one turn run in parallel, and the orchestrator no longer runs
+  shortcuts, workflows or skills itself. The shell / browser / UI handoff
+  sub-agents and their `transfer_to_*` tools are gone; their operating rules
+  live on as guidance snippets for the executors. Existing sessions that still
+  contain `transfer_to_*` calls are served with those items filtered out of the
+  model input, so nothing needs to be migrated (the session store is not
+  modified). Requires `openai-agents>=0.26.2`.
 - Scheduled `script` runs now go through the permission engine. A `destructive`
   script fails when nobody can approve it (unattended runs), as documented.
 - Workflow `script` nodes declared `readonly` are skipped in dry-run unless the
@@ -88,6 +108,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Sub-agent definitions as YAML.** The orchestrator and the four executors
+  are defined in `my_jarvis/subagents/builtin/` — name, role, per-language
+  prompt and tool description, tool list, inputs, `max_turns`, model alias,
+  platforms and status — and can be overridden or extended under
+  `~/.my-jarvis/subagents/<name>.yaml`. A user file named after a builtin is
+  deep-merged over it, so changing one line does not require copying the whole
+  definition. Definitions are loaded on every turn, so an edit applies to the
+  next message without a restart; invalid files are reported by
+  `GET /api/subagents` and skipped (a broken override falls back to the
+  builtin). See [docs/subagents.md](docs/subagents.md).
 - **Readable ReAct trace log** (`logs/ai-react.log`, alongside `ai-debug.log`):
   with debug on, every LLM round is expanded step by step — `[system]` context,
   `[user]` prompt, `[assistant]` 💭 Thought / 🔧 Action (tool + args), `[tool]`
@@ -98,9 +128,9 @@ All notable changes to this project are documented here. The format follows
   (~650 dictionary entries across all pages; missing keys fall back to
   Simplified Chinese). Switch in Settings → Appearance → Language — the UI
   re-renders instantly, and the choice is persisted as `system.lang`, which
-  also selects the agent **system-prompt language** (identity + shell /
-  browser / ui sub-agent prompts ship in all three languages; main-agent
-  instructions are rebuilt per run, sub-agents after the auto cache clear).
+  also selects the agent **system-prompt language** (the orchestrator's and
+  every executor's prompts ship in all three languages; agents are assembled
+  anew on every run).
 - **AI interaction debug log** (`logs/ai-debug.log`, JSONL, 20MB×3 rotation):
   when `system.debug` is on, every OpenAI request/response is written with
   the full payload, byte sizes, message/tool counts, latency and `usage`
@@ -194,10 +224,11 @@ All notable changes to this project are documented here. The format follows
   returned `None` and nothing was executed. It now sends one corrective prompt
   asking for a proper tool call or a final answer and, if the model is still
   blank, returns an explicit notice that nothing was executed.
-- Sub-agents are named `shell_agent` / `browser_agent` / `ui_agent`. The Agents
+- Sub-agents were renamed to `shell_agent` / `browser_agent` / `ui_agent`. The Agents
   SDK derives the `transfer_to_<name>` tool from the agent name and rewrote
   hyphenated names with a warning on every round, so the names in the prompts
-  did not match the tools the model saw.
+  did not match the tools the model saw. (Superseded: these handoff sub-agents
+  were replaced by the executor agents — see *Changed*.)
 - Workflow `script` / `shortcut` nodes whose effective risk is read-only are
   not subject to the night window, so a flow triggered at night still runs its
   read-only steps unattended. Write and destructive steps still confirm.

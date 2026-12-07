@@ -67,7 +67,7 @@ log:
 
 ### `models`
 
-所有用途共用一个模型：主 agent、handoff、工作流 `llm` / `skill` 节点与辅助调用。
+所有用途共用一个模型：调度中心、各执行 agent、工作流 `llm` / `skill` 节点与辅助调用。
 
 ```yaml
 models:
@@ -94,10 +94,10 @@ system:
 ```
 
 `lang` 同时驱动两处：控制台界面（约 650 条文案的 `t()` 字典；配置页「界面」
-Tab 切换并同步写回服务端）和 agent **系统提示词**（主提示词 +
-shell/browser/ui 子 agent 提示词均内置三种语言）。主 agent 指令每轮重拼，
-切换后下一条消息即生效；子 agent 提示词随 agent 缓存清空生效（保存
-`system` 段时自动清）。
+Tab 切换并同步写回服务端）和 agent **系统提示词**（调度中心与各执行
+agent 的提示词均内置三种语言）。agent 每轮重新装配，切换后下一条消息即生效；
+旧版双别名配置下，执行 agent 可在自己的定义里用 `model: light` 选用 `light` 模型
+（见[子 agent](subagents.zh-CN.md)）。
 
 `debug: true` 时，工作区对话里每次工具调用都会以弱化的样式输出轨迹（工具、
 摘要、权限判定、执行结果），便于排查问题。修改即时生效，无需重启；也可在

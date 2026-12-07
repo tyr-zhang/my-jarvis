@@ -130,7 +130,8 @@ class TestRegistry:
         assert tree["办公"]["subcategories"] == [{"name": "", "count": 1}]
         prompt = shortcut_prompt_section()
         assert "【系统 / 巡检】" in prompt and "disk-usage" in prompt
-        assert "run_shortcut" in prompt
+        # 标题面向调度方：把 id 与参数交给快捷指令执行 agent
+        assert "execute_shortcuts" in prompt
 
     def test_params_defaults_and_required(self, sc_dir):
         from my_jarvis.shortcuts import create_shortcut

@@ -21,7 +21,9 @@
 脚本文本在执行前按 {{params.x}} 插值（文本类）；python 类通过 JARVIS_PARAMS
 环境变量接收参数 JSON（避免把参数拼进源码）。
 """
+
 from __future__ import annotations
+
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,8 +38,13 @@ RISK_LEVELS = ("readonly", "write", "destructive", "network")
 STATUSES = ("active", "disabled")
 RECORDED_FROM = ("manual", "browser", "ui")
 
-_EXT = {"shell": ".sh", "applescript": ".applescript", "jxa": ".js",
-        "python": ".py", "playwright": ".sh"}
+_EXT = {
+    "shell": ".sh",
+    "applescript": ".applescript",
+    "jxa": ".js",
+    "python": ".py",
+    "playwright": ".sh",
+}
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
 
 
@@ -125,14 +132,20 @@ class ShortcutDef:
         return merged
 
     def missing_required(self, given: dict) -> list[str]:
-        return [n for n, s in self.params.items()
-                if isinstance(s, dict) and s.get("required")
-                and n not in given and "default" not in s]
+        return [
+            n
+            for n, s in self.params.items()
+            if isinstance(s, dict)
+            and s.get("required")
+            and n not in given
+            and "default" not in s
+        ]
 
 
 def _source_dirs() -> list[Path]:
     import my_jarvis.gateway.paths as paths
-    builtin = Path(__file__).parent.parent.parent / "shortcuts"   # 随包分发的示例
+
+    builtin = Path(__file__).parent.parent.parent / "shortcuts"  # 随包分发的示例
     return [paths.SHORTCUTS_DIR, builtin]
 
 
@@ -195,11 +208,15 @@ def category_tree() -> list[dict]:
             if s.category != cat:
                 continue
             subs[s.subcategory] = subs.get(s.subcategory, 0) + 1
-        tree.append({
-            "category": cat,
-            "count": sum(subs.values()),
-            "subcategories": [{"name": k, "count": v} for k, v in sorted(subs.items())],
-        })
+        tree.append(
+            {
+                "category": cat,
+                "count": sum(subs.values()),
+                "subcategories": [
+                    {"name": k, "count": v} for k, v in sorted(subs.items())
+                ],
+            }
+        )
     return tree
 
 
@@ -238,14 +255,15 @@ def validate_shortcut(data: dict) -> list[str]:
 def write_shortcut(sc_id: str, data: dict) -> ShortcutDef:
     """落盘 manifest + 脚本本体。data 需含 script_text。"""
     import my_jarvis.gateway.paths as paths
-    if not _ID_RE.match(str(sc_id or "")):     # sc_id 直接拼进目录路径
+
+    if not _ID_RE.match(str(sc_id or "")):  # sc_id 直接拼进目录路径
         raise ValueError("快捷指令 id 非法")
     root = paths.SHORTCUTS_DIR / sc_id
     root.mkdir(parents=True, exist_ok=True)
 
     script_in = dict(data.get("script") or {})
     kind = script_in.get("kind") or "shell"
-    fname = safe_script_file(script_in.get("file"), kind)   # 落盘路径钉在 root 内
+    fname = safe_script_file(script_in.get("file"), kind)  # 落盘路径钉在 root 内
     (root / fname).write_text(data.get("script_text") or "", encoding="utf-8")
 
     manifest = {
@@ -268,7 +286,8 @@ def write_shortcut(sc_id: str, data: dict) -> ShortcutDef:
         "recorded_from": data.get("recorded_from", "manual"),
     }
     (root / "manifest.yaml").write_text(
-        yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8"
+    )
     return get_shortcut(sc_id) or ShortcutDef(manifest, root)
 
 
@@ -286,12 +305,19 @@ def update_shortcut(sc_id: str, data: dict) -> ShortcutDef | None:
     s = get_shortcut(sc_id)
     if s is None:
         return None
-    script = {**s.script, **{k: v for k, v in (data.get("script") or {}).items()
-                             if v is not None}}
-    if (data.get("script") or {}).get("kind") and data["script"]["kind"] != s.script_kind:
-        script.pop("file", None)   # 换语言 → 换扩展名，重算文件名
-    if script.get("file") and safe_script_file(script["file"], script.get("kind")) != script["file"]:
-        script.pop("file", None)   # 手工改坏的 manifest：回落到目录内默认名
+    script = {
+        **s.script,
+        **{k: v for k, v in (data.get("script") or {}).items() if v is not None},
+    }
+    if (data.get("script") or {}).get("kind") and data["script"][
+        "kind"
+    ] != s.script_kind:
+        script.pop("file", None)  # 换语言 → 换扩展名，重算文件名
+    if (
+        script.get("file")
+        and safe_script_file(script["file"], script.get("kind")) != script["file"]
+    ):
+        script.pop("file", None)  # 手工改坏的 manifest：回落到目录内默认名
     merged = {
         "id": sc_id,
         "version": int(s.manifest.get("version", 1)) + 1,
@@ -301,11 +327,16 @@ def update_shortcut(sc_id: str, data: dict) -> ShortcutDef | None:
         "subcategory": data.get("subcategory", s.subcategory),
         "script": script,
         "params": data.get("params") if data.get("params") is not None else s.params,
-        "triggers": data.get("triggers") if data.get("triggers") is not None else s.triggers,
+        "triggers": data.get("triggers")
+        if data.get("triggers") is not None
+        else s.triggers,
         "status": data.get("status", s.status),
         "recorded_from": s.recorded_from,
-        "script_text": (data.get("script_text") if data.get("script_text") is not None
-                        else s.script_text()),
+        "script_text": (
+            data.get("script_text")
+            if data.get("script_text") is not None
+            else s.script_text()
+        ),
     }
     errs = validate_shortcut(merged)
     if errs:
@@ -313,7 +344,7 @@ def update_shortcut(sc_id: str, data: dict) -> ShortcutDef | None:
     old_file = s.script_path
     out = write_shortcut(sc_id, merged)
     if old_file.exists() and old_file != out.script_path:
-        old_file.unlink()          # 换语言后清掉旧扩展名文件
+        old_file.unlink()  # 换语言后清掉旧扩展名文件
         out = get_shortcut(sc_id) or out
     return out
 
@@ -326,7 +357,9 @@ def set_shortcut_status(sc_id: str, status: str) -> ShortcutDef | None:
     if s is None:
         return None
     import shutil
+
     import my_jarvis.gateway.paths as paths
+
     if s.root.parent != paths.SHORTCUTS_DIR:
         target = paths.SHORTCUTS_DIR / sc_id
         target.mkdir(parents=True, exist_ok=True)
@@ -336,14 +369,17 @@ def set_shortcut_status(sc_id: str, status: str) -> ShortcutDef | None:
         s = _from_dir(target) or s
     merged = {**s.manifest, "status": status}
     (s.root / "manifest.yaml").write_text(
-        yaml.safe_dump(merged, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        yaml.safe_dump(merged, allow_unicode=True, sort_keys=False), encoding="utf-8"
+    )
     return get_shortcut(sc_id)
 
 
 def delete_shortcut(sc_id: str) -> bool:
     """删除用户目录下的快捷指令（内置不可删，只能禁用）。"""
     import shutil
+
     import my_jarvis.gateway.paths as paths
+
     s = get_shortcut(sc_id)
     if s is None or s.root.parent != paths.SHORTCUTS_DIR:
         return False
@@ -366,5 +402,8 @@ def shortcut_prompt_section() -> str:
         for s in groups[key]:
             ps = ", ".join(s.params) or "无"
             lines.append(f"- {s.id}（{s.name}）: {s.description}（参数: {ps}）")
-    return ("\n[已注册快捷指令——命中即优先调用 run_shortcut(id, params_json)]\n"
-            + "\n".join(lines))
+    # 标题面向调度方：它们没有 run_shortcut，命中后把 id 与参数交给快捷指令执行 agent
+    return (
+        "\n[已注册快捷指令——命中即把 id 与参数（params_json）交给 execute_shortcuts]\n"
+        + "\n".join(lines)
+    )

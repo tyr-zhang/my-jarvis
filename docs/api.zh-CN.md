@@ -77,6 +77,23 @@ token 无效时握手直接关闭（代码 `4401`）。发送入站消息：
 
 决定只对仍处于 `pending` 且未过期的动作生效。对已决/已过期的动作，接口返回 `{ok: false, status, error}`，不唤醒任何调用，也**不会**授予会话豁免或"始终允许"规则——被拒绝或超时的调用无法事后变成永久授权。
 
+## 子 agent
+
+| 方法 | 路径 | 用途 |
+|------|------|------|
+| GET | `/api/subagents` | 子 agent 定义清单（调度中心 + 执行 agent，内置定义与用户覆盖）及加载错误 |
+
+返回 `{items: [{name, kind, title, tool_name, status, enabled, cyclic, source, tools, subagents, inputs, max_turns, model, platforms, runtime}], errors: {键: 错误信息}}`。
+`enabled` 按当前平台评估（`status` 与 `platforms`）；`cyclic` 标记 `subagents` 成环的定义；
+`source` 为 `builtin` 或 `user`（被覆盖的内置定义记为 `user`）。`errors` 的键指向文件
+（`builtin:<文件>`、`user:<文件>`）或定义（`user:<name>`、`definition:<name>`）。
+每次调用与每轮对话都会从 `~/.my-jarvis/subagents/` 重新加载，改完 `<name>.yaml` 对下一条消息即生效。
+定义格式与覆盖方式见 [子 agent](subagents.zh-CN.md)。
+
+```bash
+curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/subagents
+```
+
 ## 技能
 
 | 方法 | 路径 | 用途 |

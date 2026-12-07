@@ -167,8 +167,8 @@ jarvis shortcuts record ui                       # 回车停止
 
 ## 在别处用快捷指令
 
-**在对话里。** active 的快捷指令按分类分组注入系统提示词，命中时 agent 调用
-`run_shortcut(id, params_json)`。同时命中快捷指令与工作流时优先快捷指令——
+**在对话里。** active 的快捷指令按分类分组注入系统提示词，命中时调度中心把 id 与参数
+交给快捷指令执行 agent，由它调用 `run_shortcut(id, params_json)`。同时命中快捷指令与工作流时优先快捷指令——
 单步比一张图便宜。
 
 **作为工作流节点。** 加一个 `shortcut` 节点，选指令、传参数（值可引用

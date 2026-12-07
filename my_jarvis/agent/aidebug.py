@@ -11,7 +11,9 @@
 **每个请求上**实时判定——debug 开关热切换，已创建的 client 不用重建。
 记录失败静默跳过，绝不影响主流程。
 """
+
 from __future__ import annotations
+
 import json
 import logging
 import time
@@ -20,8 +22,8 @@ from my_jarvis.gateway.sysconfig import debug_enabled
 
 log = logging.getLogger("jarvis.ai")
 react_log = logging.getLogger("jarvis.react")
-_MAX_CHARS = 128_000        # JSONL 单条上限
-_STEP_MAX = 1500            # 可读轨迹单步上限（上下文可能很大，留要点）
+_MAX_CHARS = 128_000  # JSONL 单条上限
+_STEP_MAX = 1500  # 可读轨迹单步上限（上下文可能很大，留要点）
 _ROUND = {"n": 0}
 
 _handler: logging.Handler | None = None
@@ -33,12 +35,17 @@ def _ensure_handlers() -> None:
     if _handler is not None:
         return
     from logging.handlers import RotatingFileHandler
+
     from my_jarvis.gateway.paths import LOG_DIR
+
     LOG_DIR.mkdir(parents=True, exist_ok=True)
-    for logger, name, attr in ((log, "ai-debug.log", "h"),
-                               (react_log, "ai-react.log", "h2")):
-        h = RotatingFileHandler(LOG_DIR / name, maxBytes=20 * 1024 * 1024,
-                                backupCount=3, encoding="utf-8")
+    for logger, name, attr in (
+        (log, "ai-debug.log", "h"),
+        (react_log, "ai-react.log", "h2"),
+    ):
+        h = RotatingFileHandler(
+            LOG_DIR / name, maxBytes=20 * 1024 * 1024, backupCount=3, encoding="utf-8"
+        )
         h.setFormatter(logging.Formatter("%(message)s"))
         logger.addHandler(h)
         logger.propagate = False
@@ -53,28 +60,32 @@ def _dump(record: dict) -> None:
     try:
         line = json.dumps(record, ensure_ascii=False, default=str)
         if len(line) > _MAX_CHARS:
-            line = line[:_MAX_CHARS] + '…[截断]'
+            line = line[:_MAX_CHARS] + "…[截断]"
         log.info(line)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
 
 def _react(text: str) -> None:
     try:
         react_log.info(text)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
 
 def _parse(body: bytes):
     try:
         return json.loads(body)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return body.decode(errors="replace")
 
 
 def _clip(value, limit: int = _STEP_MAX) -> str:
-    s = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    s = (
+        value
+        if isinstance(value, str)
+        else json.dumps(value, ensure_ascii=False, default=str)
+    )
     return s if len(s) <= limit else s[:limit] + f"…[共{len(s)}字符]"
 
 
@@ -92,8 +103,10 @@ def _text_of(content) -> str:
                 if kind == "text":
                     parts.append(str(blk.get("text") or ""))
                 elif kind in ("thinking", "reasoning"):
-                    parts.append("[thinking] " + str(blk.get("thinking")
-                                                      or blk.get("reasoning") or ""))
+                    parts.append(
+                        "[thinking] "
+                        + str(blk.get("thinking") or blk.get("reasoning") or "")
+                    )
                 else:
                     parts.append(f"[{kind}] " + _clip(blk, 300))
         return "\n".join(parts)
@@ -117,18 +130,24 @@ def _steps_from_messages(messages: list) -> tuple[list[str], int]:
         elif role == "assistant":
             reasoning = m.get("reasoning_content") or m.get("reasoning")
             if reasoning:
-                steps.append(f"[assistant/{i}] 💭 Thought: {_clip(_text_of(reasoning))}")
-            for tc in (m.get("tool_calls") or []):
+                steps.append(
+                    f"[assistant/{i}] 💭 Thought: {_clip(_text_of(reasoning))}"
+                )
+            for tc in m.get("tool_calls") or []:
                 fn = tc.get("function") if isinstance(tc, dict) else None
-                steps.append(f"[assistant/{i}] 🔧 Action: "
-                             f"{fn.get('name') if isinstance(fn, dict) else '?'} "
-                             f"({_clip(fn.get('arguments') if isinstance(fn, dict) else '', 800)}) "
-                             f"[id={tc.get('id') if isinstance(tc, dict) else ''}]")
+                steps.append(
+                    f"[assistant/{i}] 🔧 Action: "
+                    f"{fn.get('name') if isinstance(fn, dict) else '?'} "
+                    f"({_clip(fn.get('arguments') if isinstance(fn, dict) else '', 800)}) "
+                    f"[id={tc.get('id') if isinstance(tc, dict) else ''}]"
+                )
             if text:
                 steps.append(f"[assistant/{i}] 💬 上轮回复: {_clip(text)}")
         elif role == "tool":
-            steps.append(f"[tool/{i}] 👁 Observation "
-                         f"(call_id={m.get('tool_call_id') or ''}): {_clip(text)}")
+            steps.append(
+                f"[tool/{i}] 👁 Observation "
+                f"(call_id={m.get('tool_call_id') or ''}): {_clip(text)}"
+            )
         else:
             steps.append(f"[{role}/{i}] {_clip(text)}")
     return steps, total
@@ -139,19 +158,22 @@ def _steps_from_response(payload: dict) -> list[str]:
     steps: list[str] = []
     try:
         msg = (payload.get("choices") or [{}])[0].get("message") or {}
-    except Exception:  # noqa: BLE001
+    except Exception:
         return steps
     reasoning = msg.get("reasoning_content") or msg.get("reasoning")
     if reasoning:
         steps.append("💭 Thought: " + _clip(_text_of(reasoning)))
-    for tc in (msg.get("tool_calls") or []):
+    for tc in msg.get("tool_calls") or []:
         fn = tc.get("function") or {}
-        steps.append(f"🔧 Action: {fn.get('name')} ({_clip(fn.get('arguments'), 800)}) "
-                     f"[id={tc.get('id')}]")
+        steps.append(
+            f"🔧 Action: {fn.get('name')} ({_clip(fn.get('arguments'), 800)}) "
+            f"[id={tc.get('id')}]"
+        )
     text = _text_of(msg.get("content"))
     if text:
-        steps.append(("💬 Final: " if not msg.get("tool_calls") else "💬 回复: ")
-                     + _clip(text))
+        steps.append(
+            ("💬 Final: " if not msg.get("tool_calls") else "💬 回复: ") + _clip(text)
+        )
     return steps
 
 
@@ -165,24 +187,50 @@ async def _on_request(request) -> None:
         meta: dict = {}
         if isinstance(payload, dict):
             msgs = payload.get("messages") or []
-            meta = {"model": payload.get("model"),
-                    "messages": len(msgs) if isinstance(msgs, list) else None,
-                    "tools": len(payload.get("tools") or []),
-                    "stream": bool(payload.get("stream"))}
+            # 发起这次模型调用的是哪个 agent：Orchestrator（无标签）或某个执行 agent
+            from my_jarvis.tools.context import CURRENT_SUBAGENT
+
+            meta = {
+                "model": payload.get("model"),
+                "messages": len(msgs) if isinstance(msgs, list) else None,
+                "tools": len(payload.get("tools") or []),
+                "stream": bool(payload.get("stream")),
+            }
+            agent = CURRENT_SUBAGENT.get()
+            if agent:
+                meta["subagent"] = agent
         ts = time.strftime("%Y-%m-%dT%H:%M:%S")
-        _dump({"ts": ts, "kind": "openai-req", "endpoint": str(request.url)[:200],
-               "req_bytes": len(body), **meta, "payload": payload})
+        _dump(
+            {
+                "ts": ts,
+                "kind": "openai-req",
+                "endpoint": str(request.url)[:200],
+                "req_bytes": len(body),
+                **meta,
+                "payload": payload,
+            }
+        )
         if isinstance(payload, dict) and isinstance(payload.get("messages"), list):
             steps, chars = _steps_from_messages(payload["messages"])
-            _dump({"ts": ts, "kind": "react-req", **meta,
-                   "context_chars": chars, "steps": steps})
+            _dump(
+                {
+                    "ts": ts,
+                    "kind": "react-req",
+                    **meta,
+                    "context_chars": chars,
+                    "steps": steps,
+                }
+            )
             _ROUND["n"] += 1
-            _react(f"\n{'─' * 72}\nROUND {_ROUND['n']} · {ts} · model={meta.get('model')} "
-                   f"· 请求 {len(body)}B · messages={meta.get('messages')} "
-                   f"· 上下文 {chars} 字符 · tools={meta.get('tools')}")
+            _react(
+                f"\n{'─' * 72}\nROUND {_ROUND['n']} · {ts} · model={meta.get('model')} "
+                f"· 请求 {len(body)}B · messages={meta.get('messages')} "
+                f"· 上下文 {chars} 字符 · tools={meta.get('tools')}"
+                + (f" · agent={meta['subagent']}" if meta.get("subagent") else "")
+            )
             for s in steps:
                 _react("  " + s)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
 
@@ -194,23 +242,49 @@ async def _on_response(response) -> None:
         body = await response.aread()
         payload = _parse(body)
         usage = payload.get("usage") if isinstance(payload, dict) else None
-        elapsed = int(response.elapsed.total_seconds() * 1000) if response.elapsed else None
-        _dump({"ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
-               "kind": "openai-res",
-               "endpoint": str(getattr(response, "request", None)
-                                 and response.request.url or "")[:200],
-               "status": response.status_code, "elapsed_ms": elapsed,
-               "res_bytes": len(body), "usage": usage, "payload": payload})
+        elapsed = (
+            int(response.elapsed.total_seconds() * 1000) if response.elapsed else None
+        )
+        # 发起这次模型调用的 agent（与请求记录同一标签）：Orchestrator 无标签
+        from my_jarvis.tools.context import CURRENT_SUBAGENT
+
+        agent = CURRENT_SUBAGENT.get()
+        attribution = {"subagent": agent} if agent else {}
+        _dump(
+            {
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "kind": "openai-res",
+                "endpoint": str(
+                    getattr(response, "request", None) and response.request.url or ""
+                )[:200],
+                "status": response.status_code,
+                "elapsed_ms": elapsed,
+                "res_bytes": len(body),
+                "usage": usage,
+                "payload": payload,
+                **attribution,
+            }
+        )
         if isinstance(payload, dict):
             steps = _steps_from_response(payload)
-            _dump({"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "kind": "react-res",
-                   "status": response.status_code, "elapsed_ms": elapsed,
-                   "usage": usage, "steps": steps})
-            _react(f"  ↳ RESPONSE status={response.status_code} · {elapsed}ms · "
-                   f"usage={json.dumps(usage, ensure_ascii=False) if usage else '-'}")
+            _dump(
+                {
+                    "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "kind": "react-res",
+                    "status": response.status_code,
+                    "elapsed_ms": elapsed,
+                    "usage": usage,
+                    "steps": steps,
+                    **attribution,
+                }
+            )
+            _react(
+                f"  ↳ RESPONSE status={response.status_code} · {elapsed}ms · "
+                f"usage={json.dumps(usage, ensure_ascii=False) if usage else '-'}"
+            )
             for s in steps:
                 _react("    " + s)
-    except Exception:  # noqa: BLE001
+    except Exception:
         pass
 
 

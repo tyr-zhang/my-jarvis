@@ -219,8 +219,9 @@ time out and the node fails.
 
 ## Running and history
 
-- From chat: the router matches trigger phrases against active workflows and the
-  agent calls `run_script` when one fits.
+- From chat: active workflows are listed in the system prompt; when one fits,
+  the orchestrator passes `workflow_id` and `params_json` to the workflow
+  executor, which calls `run_script`.
 - From the console: **Run** → dry-run or full.
 - From cron: `on.schedule`, or a schedule entry with `kind: workflow`.
 

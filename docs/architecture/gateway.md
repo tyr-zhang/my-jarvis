@@ -175,6 +175,7 @@ my_jarvis/
 | 14 | 子 Agent 分类 | 按执行底座三分：shell（命令+文件）/ browser / ui；放弃按能力域四分（cmd/file 撞车） |
 | 15 | 平台支持 | macOS / Windows 双平台同等优先设计，macOS 先行实现；平台差异收敛到 PlatformAdapter（UI 自动化/shell 方言/常驻服务/凭据） |
 | 13 | 脚本 manifest | schema 定稿（id/description/trigger_examples/params/permissions/timeout/status/created_from）；参数缺失按风险分级：只读或 dry_run 用默认值，实际生效参数缺失则反问，首次执行默认 dry_run |
+| 16 | 子 Agent 编排 | 2026-12-07 起改为 Agents-as-Tools（Manager 模式）：调度中心 `jarvis-core` 始终掌控流程，四类执行 agent（技能 / 快捷指令 / 工作流 / 计划）以工具形式被调用并回传结果，定义是 YAML、可覆盖可新增。取代决策 14 的 handoff 三分：shell / browser / ui 的操作规则并入执行 agent 的指引片段。见 [子 agent](../subagents.zh-CN.md) |
 
 ## 9. 开放问题
 

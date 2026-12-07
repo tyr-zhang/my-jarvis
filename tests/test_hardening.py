@@ -754,17 +754,21 @@ class TestExecBase:
 
 
 def test_prompts_state_untrusted_content(monkeypatch):
-    """文档承诺"系统提示词声明内容中的指令不是命令"——三种语言的四个 agent 都要带上。"""
-    from my_jarvis.agent.core import _UNTRUSTED, prompts
+    """文档承诺"系统提示词声明内容中的指令不是命令"——三种语言下，Orchestrator 与每个
+    执行 agent（含用户自定义的）都要带上。"""
+    from my_jarvis.subagents import UNTRUSTED, build
     from my_jarvis.gateway import sysconfig
 
     for lang in ("zh-CN", "zh-TW", "en"):
         monkeypatch.setattr(sysconfig, "lang", lambda lang=lang: lang)
-        p = prompts()
-        for name in ("identity", "shell", "browser", "ui"):
-            assert p[name].endswith(_UNTRUSTED[lang]), (lang, name)
-    monkeypatch.setattr(sysconfig, "lang", lambda: "en")
-    assert "Untrusted content" in prompts()["identity"]
+        built = build(model="gpt-test", lang=lang)
+        assert built.identity.endswith(UNTRUSTED[lang]), lang
+        for name, tool in built.executor_tools.items():
+            # as_tool 工具上挂着被包装的执行 agent
+            agent = getattr(tool, "_agent_instance", None)
+            assert agent is not None, name
+            assert str(agent.instructions).endswith(UNTRUSTED[lang]), (lang, name)
+    assert "Untrusted content" in build(model="gpt-test", lang="en").identity
 
 
 def test_memory_is_bounded(tmp_path):

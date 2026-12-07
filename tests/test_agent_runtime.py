@@ -1,14 +1,14 @@
-"""Agent 运行时回归：read_skill_file 工具、空回复兜底、子 agent 命名、夜间窗口豁免。
+"""Agent 运行时回归：read_skill_file 工具、空回复兜底、夜间窗口豁免。
 
 每一条都对应 2026-12-07 那次"任务没有执行"里的一个真实缺陷：
 read_skill_file 自创建起就调用到自身而必然报错；模型把工具调用写进思考文本时
-run_agent 返回 None、用户收到空回复；子 agent 名含连字符，SDK 每轮改写工具名。"""
+run_agent 返回 None、用户收到空回复。（编排结构与子 agent 定义见 test_subagents.py）
+"""
 
 from __future__ import annotations
 
 import asyncio
 import json
-import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,7 +19,6 @@ from my_jarvis.gateway.protocol import Entrance
 from my_jarvis.gateway.store import Store
 from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, ToolContext, guard
 
-VALID_TOOL_NAME = re.compile(r"^[A-Za-z0-9_]+$")
 PERM_YAML = Path(__file__).parent.parent / "config" / "permissions.yaml"
 
 
@@ -101,14 +100,19 @@ class _FakeAgent:
         return self
 
 
+captured: dict = {}
+
+
 def _fake_runner(monkeypatch, outputs: list) -> list:
     calls: list[str] = []
     queue = list(outputs)
 
     class FakeRunner:
         @staticmethod
-        async def run(agent, text, session=None, max_turns=10):
+        async def run(agent, text, session=None, max_turns=10, run_config=None):
             calls.append(text)
+            captured["max_turns"] = max_turns
+            captured["run_config"] = run_config
             return SimpleNamespace(final_output=queue.pop(0) if queue else None)
 
     from my_jarvis.agent import core
@@ -119,11 +123,20 @@ def _fake_runner(monkeypatch, outputs: list) -> list:
 
 @pytest.fixture()
 def isolated_agent(monkeypatch):
-    """run_agent 的拼装依赖（清单/记忆/MCP）全部打桩：不读真实用户目录。"""
+    """run_agent 的拼装依赖（装配/清单/记忆/MCP）全部打桩：不读真实用户目录、不走网络。"""
+    from types import SimpleNamespace
+
     from my_jarvis.agent import core
     from my_jarvis.gateway import sysconfig
 
-    monkeypatch.setattr(core, "build_agents", lambda: (_FakeAgent(), {}))
+    built = SimpleNamespace(
+        orchestrator=_FakeAgent(),
+        max_turns=10,
+        identity="",
+        executor_tools={"fake": SimpleNamespace(name="execute_fake_executor")},
+    )
+    captured.clear()
+    monkeypatch.setattr(core, "build_orchestrator", lambda *a, **k: built)
     for name in (
         "_workspace_section",
         "_shortcut_section",
@@ -144,7 +157,12 @@ class TestBlankReply:
         out = await isolated_agent.run_agent("使用opencli 登录cebtool")
         assert out == "这是最终答复"
         assert len(calls) == 2 and calls[1].startswith("[系统提示]")
-        assert "transfer_to_shell_agent" in calls[1] and "正式的工具调用" in calls[1]
+        assert "execute_fake_executor" in calls[1] and "正式的工具调用" in calls[1]
+        assert "transfer_to_" not in calls[1]
+        # 每次运行都带旧会话兼容过滤与"工具不存在回给模型"策略
+        run_config = captured["run_config"]
+        assert run_config.call_model_input_filter is not None
+        assert run_config.tool_not_found_behavior == "return_error_to_model"
 
     async def test_two_blank_rounds_give_a_notice_not_an_empty_string(
         self, isolated_agent, monkeypatch
@@ -167,40 +185,6 @@ class TestBlankReply:
         monkeypatch.setattr(sysconfig, "lang", lambda: "en")
         out = await isolated_agent.run_agent("use opencli")
         assert "nothing was executed" in out
-
-
-# ── 子 agent 命名 ──
-
-
-class TestSubAgentNames:
-    def test_names_are_valid_tool_identifiers(self, tmp_path, monkeypatch):
-        """SDK 用 agent 名生成 transfer_to_<name>：带连字符时会被改写并每轮告警，
-        提示词里的名字与模型实际看到的工具名不一致。"""
-        from my_jarvis.agent import core
-        from my_jarvis.gateway import paths
-
-        monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-        core.build_agents.cache_clear()
-        try:
-            main, subs = core.build_agents()
-        finally:
-            core.build_agents.cache_clear()
-        assert [a.name for a in main.handoffs] == [
-            "shell_agent",
-            "browser_agent",
-            "ui_agent",
-        ]
-        # 被转交的子 agent 名会进工具名，必须是合法标识符（主 agent 不被转交，名字无关）
-        for agent in subs.values():
-            assert VALID_TOOL_NAME.fullmatch(agent.name), agent.name
-        for tool in [*main.tools, *(t for a in subs.values() for t in a.tools)]:
-            assert VALID_TOOL_NAME.fullmatch(tool.name), tool.name
-        for lang in ("zh-CN", "zh-TW", "en"):
-            identity = core._PROMPTS[lang]["identity"]
-            for name in ("shell_agent", "browser_agent", "ui_agent"):
-                assert name in identity and f"transfer_to_{name}" not in identity
-            assert not re.search(r"(shell|browser|ui)-agent", identity)
 
 
 # ── 夜间窗口豁免 ──

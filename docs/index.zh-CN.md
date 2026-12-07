@@ -14,6 +14,7 @@
 | [开发区](devzones.zh-CN.md) | 代码目录、编码代理档案（CodeBuddy/Claude/Codex…）、带完成推送的受管运行 |
 | [通道](channels.zh-CN.md) | 消息平台绑定（首个企微——从微信跟 jarvis 说话），凭据入钥匙串、发送白名单 |
 | [配置](configuration.zh-CN.md) | `jarvis.yaml`、`permissions.yaml`、环境变量、钥匙串 |
+| [子 agent](subagents.zh-CN.md) | 调度中心 + 执行 agent 即工具；YAML 定义与用户覆盖 |
 | [HTTP API](api.zh-CN.md) | 全部 REST 端点与 WebSocket 协议 |
 | [安全模型](../SECURITY.md) | 威胁模型、安全保证、漏洞上报（英文） |
 | [参与贡献](../CONTRIBUTING.md) | 设计不变量、开发环境、PR 流程（英文） |
