@@ -5,28 +5,47 @@
 """
 from __future__ import annotations
 import asyncio
+import json
 import logging
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 from my_jarvis.skills.gitops import validate_git_url
-from my_jarvis.skills.registry import (SkillDoc, load_skills, safe_skill_name, write_skill_doc)
+from my_jarvis.skills.registry import (SkillDoc, load_skills, parse_skill_md,
+                                       render_skill_md, safe_skill_name, write_skill_doc)
 
 log = logging.getLogger("jarvis.market")
 
 SOURCE_TYPES = ("builtin", "git", "local")
 MARKET_CACHE = None  # 延迟初始化（JARVIS_HOME）
 
+# 内置精选源：恒在、无需配置；精选技能随网关启动自动预装到用户技能目录（见 seed_curated_skills）。
+CURATED_SOURCES = (
+    {"name": "anthropic-skills", "type": "git",
+     "url": "https://github.com/anthropics/skills"},
+    {"name": "agent-browser", "type": "git",
+     "url": "https://github.com/vercel-labs/agent-browser"},
+    {"name": "diagram-design", "type": "git",
+     "url": "https://github.com/cathrynlavery/diagram-design"},
+)
+CURATED_SKILLS = {
+    "anthropic-skills": ("pptx", "pdf", "xlsx", "docx", "frontend-design"),
+    "agent-browser": ("agent-browser",),
+    "diagram-design": ("diagram-design",),
+}
+
 
 def _market_cache() -> Path:
-    global MARKET_CACHE
-    if MARKET_CACHE is None:
-        import my_jarvis.gateway.paths as paths
-        MARKET_CACHE = paths.DATA_DIR / "market"
-    return MARKET_CACHE
+    """市场缓存目录。MARKET_CACHE 仅作测试覆盖点；缺省每次随 DATA_DIR 即时取值
+    （进程内 DATA_DIR 可能被测试 reload 改变，一次性缓存会指向旧目录）。"""
+    if MARKET_CACHE is not None:
+        return MARKET_CACHE
+    import my_jarvis.gateway.paths as paths
+    return paths.DATA_DIR / "market"
 
 
 def _cfg() -> dict:
@@ -44,10 +63,19 @@ def _valid_source_name(name: object) -> bool:
 
 
 def market_sources() -> list[dict]:
-    """配置源 + 恒定的 builtin 源（去重）。"""
-    out = [{"name": "builtin", "type": "builtin", "enabled": True,
-            "detail": "随包分发的示例技能"}]
-    seen = {"builtin"}
+    """builtin（包内仍有示例技能时）+ 内置精选源（恒在）+ 配置源，同名先到先得。
+
+    配置里与精选源同名的条目被跳过——旧版模板写错的 anthropic-skills URL 由此天然中和。
+    """
+    out, seen = [], set()
+    pkg = Path(__file__).parent.parent.parent / "skills"
+    if pkg.is_dir() and any(pkg.rglob("SKILL.md")):
+        out.append({"name": "builtin", "type": "builtin", "enabled": True,
+                    "detail": "随包分发的示例技能", "curated": True})
+        seen.add("builtin")
+    for s in CURATED_SOURCES:
+        seen.add(s["name"])
+        out.append({**s, "enabled": True, "curated": True, "detail": "内置精选源"})
     for s in _cfg().get("sources") or []:
         if (not isinstance(s, dict) or s.get("type") not in SOURCE_TYPES
                 or not _valid_source_name(s.get("name")) or s.get("name") in seen):
@@ -103,8 +131,9 @@ async def refresh_source(source_name: str) -> dict:
             cache.unlink()
         else:
             shutil.rmtree(cache)
-    cmd = (["git", "-C", str(cache), "pull", "--ff-only"] if is_repo else
-           ["git", "clone", "--depth", "1", url, str(cache)])
+    # core.autocrlf=false：缓存工作树保持上游字节原样，指纹比对不被 Windows 换行改写干扰
+    cmd = (["git", "-C", str(cache), "-c", "core.autocrlf=false", "pull", "--ff-only"] if is_repo else
+           ["git", "-c", "core.autocrlf=false", "clone", "--depth", "1", url, str(cache)])
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}  # 私有仓库不弹凭据提示
     try:
         r = await asyncio.to_thread(
@@ -157,24 +186,66 @@ class MarketEntry:
     updatable: bool = False
 
 
+# 指纹不参与安装器注入/溯源键：market_source/local_modified 为溯源，status 由安装器强制 active
+_FP_STRIP_KEYS = ("market_source", "local_modified", "status")
+
+
+def _bundle_fingerprint(root: Path) -> str:
+    """技能包指纹：SKILL.md（frontmatter 去溯源键 + 正文）+ 其余文件 relpath(POSIX)+内容。
+
+    文本文件统一 CRLF→LF 再哈希（Windows autocrlf/编辑器差异不误报）；二进制原样。
+    """
+    import hashlib
+
+    fm, body = parse_skill_md((root / "SKILL.md").read_text(encoding="utf-8"))
+    for k in _FP_STRIP_KEYS:
+        fm.pop(k, None)
+    h = hashlib.sha256()
+    h.update(render_skill_md(fm, body).encode("utf-8"))
+    for f in sorted(p for p in root.rglob("*")
+                    if p.is_file() and p.name != "SKILL.md" and ".git" not in p.parts):
+        h.update(f.relative_to(root).as_posix().encode("utf-8"))
+        data = f.read_bytes()
+        if b"\x00" not in data:  # 无 NUL 视为文本：换行归一
+            data = data.replace(b"\r\n", b"\n")
+        h.update(data)
+    return h.hexdigest()
+
+
 def scan_market() -> list[MarketEntry]:
-    """全源扫描（git 源仅读缓存，不主动联网）。"""
-    user = {s.name for s in load_skills()}
+    """全源扫描（git 源仅读缓存，不主动联网）；已安装技能比对指纹得出 updatable。"""
+    docs = {s.name: s for s in load_skills()}
     entries = []
     for src in market_sources():
         if not src.get("enabled", True):
             continue
         d = _source_dir(src)
         for s in scan_dir(d):
+            installed = s.name in docs
+            updatable = False
+            if installed:
+                try:
+                    updatable = (_bundle_fingerprint(docs[s.name].root)
+                                 != _bundle_fingerprint(s.root))
+                except OSError:  # 文件读取失败（权限/竞争）不误报
+                    updatable = False
             entries.append(MarketEntry(
                 skill=s, source={"name": src["name"], "type": src["type"]},
-                installed=s.name in user))
-    # 用户目录已装的优先展示 installed 标记
+                installed=installed, updatable=updatable))
     return entries
 
 
+def _rm_ro(func, path: str, _exc) -> None:
+    """rmtree onerror 回调：Windows 只读文件先去掉只读位再删（POSIX 上无害）。"""
+    os.chmod(path, 0o700)
+    func(path)
+
+
 def install_from_market(name: str, source_name: str, force: bool = False) -> SkillDoc:
-    """安装：市场源目录 → 用户技能目录（frontmatter 记录来源，更新溯源用）。"""
+    """安装：市场源目录 → 用户技能目录（frontmatter 追加 market_source 溯源，
+    上游 license/allowed-tools/metadata 等键原样保留）。"""
+    import my_jarvis.gateway.paths as paths
+
     src = next((s for s in market_sources() if s["name"] == source_name), None)
     if src is None:
         raise ValueError(f"源 {source_name} 不存在")
@@ -186,10 +257,13 @@ def install_from_market(name: str, source_name: str, force: bool = False) -> Ski
     if market_skill is None:
         raise ValueError(f"市场源 {source_name} 中没有技能 {name}")
     existing = next((s for s in load_skills() if s.name == name), None)
-    if existing and not force:
-        import my_jarvis.gateway.paths as paths
-        if existing.root.parent == paths.SKILLS_DIR:
-            raise ValueError(f"技能 {name} 已安装（用户目录），如需覆盖请用更新/force")
+    if existing and not force and existing.root.parent == paths.SKILLS_DIR:
+        raise ValueError(f"技能 {name} 已安装（用户目录），如需覆盖请用更新/force")
+
+    # 覆盖前清空旧 bundle：上游删掉的文件不残留；Windows 只读旧文件不再卡 copy2
+    target = paths.SKILLS_DIR / name
+    if target.exists():
+        shutil.rmtree(target, onerror=_rm_ro)
 
     data = {"name": name, "description": market_skill.description,
             "triggers": market_skill.triggers, "status": "active",
@@ -204,13 +278,17 @@ def install_from_market(name: str, source_name: str, force: bool = False) -> Ski
         dst = s.root / f
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src_f, dst, follow_symlinks=False)
+    # frontmatter：保留上游原始键，只追加市场溯源（重写会丢 license/metadata 等）
+    from my_jarvis.skills.registry import parse_skill_md, render_skill_md
+    raw = (market_skill.root / "SKILL.md").read_text(encoding="utf-8")
+    fm, body = parse_skill_md(raw)
+    fm.update({"name": name, "status": "active", "market_source": source_name})
+    if not str(fm.get("description") or ""):
+        fm["description"] = market_skill.description
+    if not fm.get("triggers"):
+        fm["triggers"] = list(market_skill.triggers)
+    (s.root / "SKILL.md").write_text(render_skill_md(fm, body), encoding="utf-8")
     s = _refetch(s)
-    # frontmatter 记市场来源
-    from my_jarvis.skills.registry import render_skill_md
-    (s.root / "SKILL.md").write_text(render_skill_md(
-        {"name": name, "description": market_skill.description,
-         "triggers": market_skill.triggers, "status": "active",
-         "market_source": source_name}, market_skill.body), encoding="utf-8")
     log.info("skill %s installed from market:%s", name, source_name)
     return s
 
@@ -233,6 +311,76 @@ def uninstall(name: str) -> bool:
     """卸载：删除用户目录技能包。"""
     from my_jarvis.skills.registry import delete_skill_doc
     return delete_skill_doc(name)
+
+
+# ── 精选技能启动预装（seed）──
+
+def _seed_marker() -> Path:
+    return _market_cache() / "seeded.json"
+
+
+def _seeded_set() -> set[str]:
+    try:
+        data = json.loads(_seed_marker().read_text(encoding="utf-8"))
+        return {str(x) for x in data.get("seeded", [])} if isinstance(data, dict) else set()
+    except (OSError, ValueError):
+        return set()
+
+
+def _mark_seeded(name: str) -> None:
+    p = _seed_marker()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(
+        json.dumps({"seeded": sorted(_seeded_set() | {name})}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
+def _seed_disabled() -> bool:
+    """播种开关：测试进程绝不联网；e2e 子进程显式关闭；用户可在配置关掉。"""
+    if "pytest" in sys.modules:  # TestClient lifespan 跑在 pytest 进程内
+        return True
+    if os.environ.get("JARVIS_NO_SEED"):
+        return True
+    return not bool(_cfg().get("seed_on_start", True))
+
+
+async def seed_curated_skills() -> None:
+    """网关启动时把精选技能安装到用户技能目录。
+
+    语义：marker 记录「已预装过」——用户卸载过的绝不装回；已存在同名技能
+    （哪怕手动装的）直接记完成；刷新/安装失败不标记，下次启动重试；
+    已有源缓存不主动 pull（启动快、离线可用缓存补装），更新走市场显式刷新。
+    """
+    if _seed_disabled():
+        return
+    done = _seeded_set()
+    try:
+        for source_name, skills in CURATED_SKILLS.items():
+            cache = _market_cache() / source_name
+            if not (cache / ".git").is_dir():
+                r = await refresh_source(source_name)
+                if not r.get("ok"):
+                    log.warning("seed: refresh %s failed: %s（下次启动重试）",
+                                source_name, r.get("detail"))
+                    continue
+            from my_jarvis.skills.registry import get_skill
+            for skill in skills:
+                if skill in done:
+                    continue
+                if get_skill(skill) is not None:
+                    _mark_seeded(skill)
+                    done.add(skill)
+                    continue
+                try:
+                    install_from_market(skill, source_name)
+                    _mark_seeded(skill)  # 逐个落盘：中断后不重装已成功项
+                    done.add(skill)
+                    log.info("seeded curated skill %s (from %s)", skill, source_name)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("seed: install %s failed: %s（下次启动重试）", skill, e)
+    except Exception:
+        log.warning("curated skill seed aborted", exc_info=True)
 
 
 # ── 自定义上传（zip 技能包）──

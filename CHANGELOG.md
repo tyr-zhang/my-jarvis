@@ -85,6 +85,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **The package no longer ships builtin example skills.** The repo `skills/`
+  directory is gone; the curated skill set is now imported from upstream
+  repositories and pre-installed into the user skills dir (see Added). The
+  builtin loading slot, its read-only rules and the `builtin` market source
+  type remain for compatibility (the source simply disappears while the slot
+  is empty). `python-docx` is no longer a dependency (the upstream `docx` skill
+  uses docx-js/pandoc); `python-pptx` (notebooks), `openpyxl` (xlsx) and
+  `pypdf` (pdf) stay.
+
 - **Multi-agent orchestration is now Agents-as-Tools.** The orchestrator
   (`jarvis-core`) delegates to four executor agents exposed as tools —
   `execute_skill`, `execute_shortcuts`, `execute_workflow`, `execute_task`
@@ -109,6 +118,27 @@ All notable changes to this project are documented here. The format follows
 - One-line installers no longer print a LAN URL and require Python 3.12+.
 
 ### Added
+
+- **Curated external skills are pre-installed at startup.** Three git sources
+  are built in and need no configuration — `anthropic-skills`
+  (anthropics/skills), `agent-browser` (vercel-labs/agent-browser) and
+  `diagram-design` (cathrynlavery/diagram-design). On gateway start (unless
+  `skill_market.seed_on_start: false`, or running under tests / with
+  `JARVIS_NO_SEED`), the seven curated skills — `pptx`, `pdf`, `xlsx`, `docx`,
+  `frontend-design`, `agent-browser`, `diagram-design` —
+  are cloned (shallow) and installed into `~/.my-jarvis/skills` as a background
+  task. Failures retry on the next start; a skill you deliberately uninstalled
+  is never reinstalled (`seeded.json` marker).
+- **Market skills now detect updates.** `scan_market` compares a content
+  fingerprint (SKILL.md frontmatter minus provenance keys + body + every
+  bundled file) of the installed copy against the source copy; `GET /api/market`
+  returns `updatable` and the UI badges 有更新 on both the market tab and the
+  skills list. `POST /api/market/update` refreshes the git source first and
+  refuses to reinstall from a stale cache. `GET /api/skills` now exposes the
+  provenance frontmatter (`market_source` / `git_url` / `local_modified`), so
+  the update badges and buttons on the skills list actually render. Market
+  installs preserve the upstream frontmatter (license, allowed-tools, metadata)
+  and only append `market_source`.
 
 - **Notebooks** (console, next to *Workspace*): a NotebookLM-style workbench.
   The page follows NotebookLM's shape — a **chat window** grounded strictly on
@@ -259,6 +289,24 @@ All notable changes to this project are documented here. The format follows
   removed (only WeCom and WhatsApp are implemented).
 
 ### Fixed
+
+- **`POST /api/market/update` reinstalled from a stale local clone** — it never
+  refreshed the git source first, so "update" could restore an older version.
+  The endpoint now fails closed when the source refresh fails.
+- **Market installs dropped upstream SKILL.md frontmatter keys** (license,
+  allowed-tools, metadata): the installer rewrote the file with only its own
+  key set. Upstream keys are now preserved verbatim.
+- **The skills list page's 有更新 badge and git buttons never rendered** — the
+  API never returned `git_url`, so the client-side check `s.git_url` was always
+  undefined.
+- **The shipped config template pointed at a non-existent repository**
+  (`github.com/anthropic/skills`; the real repo is `anthropics/skills`). Legacy
+  config entries with that URL are now neutralised by curated-source name
+  dedup, and the template's stale `cache_ttl_min` (never implemented) is gone.
+- **`_market_cache()` cached the data dir on first use**, so reloading
+  `my_jarvis.gateway.paths` under a different `JARVIS_HOME` (the test fixtures'
+  pattern) left the market looking at a stale directory. It now derives the
+  cache path from `DATA_DIR` on every call.
 
 - **`read_skill_file` never worked.** The tool body called the decorated tool
   object instead of the registry function (`TypeError: 'FunctionTool' object is

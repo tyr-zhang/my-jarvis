@@ -110,38 +110,41 @@ DELETE /api/skills/<name>/files  {"path": "..."}
 
 | 位置 | 内容 | 可写 |
 |------|------|------|
-| `~/.my-jarvis/skills/` | 用户技能（新建、安装、上传） | 是 |
-| `<包>/skills/` | 随我的贾维斯（my-jarvis）发布的内置技能 | 否（改为禁用） |
+| `~/.my-jarvis/skills/` | 用户技能（新建、安装、上传、**预装**） | 是 |
+| `<包>/skills/` | 为兼容保留的内置槽位——当前版本随包技能为空，精选技能改由市场提供 | 否（改为禁用） |
 
 同名用户技能覆盖内置技能，agent 每个名字只看到一个条目。
 
 ## 技能市场
 
-源在 `config/jarvis.yaml` 中配置：
+三个**内置精选源**无需配置即可用——`anthropic-skills`（github.com/anthropics/skills）、`agent-browser`（github.com/vercel-labs/agent-browser）、`diagram-design`（github.com/cathrynlavery/diagram-design）。网关启动时会把 7 个精选技能（`pptx`、`pdf`、`xlsx`、`docx`、`frontend-design`、`agent-browser`、`diagram-design`）自动安装到用户技能目录（`config/jarvis.yaml` 的 `seed_on_start: true`）：首次需联网，失败下次启动重试；你手动卸载过的技能不会被重新安装。
+
+更多源在 `config/jarvis.yaml` 中配置：
 
 ```yaml
 skill_market:
-  cache_ttl_min: 30
+  seed_on_start: true
   sources:
-    - {name: anthropic-skills, type: git, url: "https://github.com/anthropics/skills"}
     - {name: awesome-claude-skills, type: git, url: "https://github.com/ComposioHQ/awesome-claude-skills"}
     - {name: local-dir, type: local, path: "~/my-skills"}
 ```
 
+与精选源同名的配置条目会被忽略。
+
 | type | 行为 |
 |------|------|
-| `builtin` | 包内自带的 `skills/` |
-| `git` | 浅克隆（depth 1）到 `~/.my-jarvis/market/<source>/`，按需或过 TTL 后刷新 |
+| `builtin` | 包内自带的 `skills/`（当前版本为空） |
+| `git` | 浅克隆（depth 1）到 `~/.my-jarvis/market/<source>/`，按需刷新 |
 | `local` | 你指定的任意目录 |
 
 ```
-GET  /api/market                     # 源列表 + 扫描到的技能（含 installed 标记）
+GET  /api/market                     # 源列表 + 扫描到的技能（含 installed / updatable 标记）
 POST /api/market/refresh {"source": "anthropic-skills"}
 POST /api/market/install {"name": "pdf", "source": "anthropic-skills"}
-POST /api/market/update  {"name": "pdf"}
+POST /api/market/update  {"name": "pdf"}   # 先刷新 git 源再重装
 ```
 
-扫描是递归的，每层取最浅的 `SKILL.md`，因此 `skill/SKILL.md` 与 `skills/<name>/SKILL.md` 两种布局都可用。安装是**复制**整包（不是链接），后续刷新市场不会悄悄改变已安装技能——更新需显式执行。
+扫描是递归的，每层取最浅的 `SKILL.md`，因此 `skill/SKILL.md` 与 `skills/<name>/SKILL.md` 两种布局都可用。安装是**复制**整包（不是链接），后续刷新市场不会悄悄改变已安装技能——更新需显式执行。更新检测比对已安装副本与源副本的内容指纹（`market_source` 等溯源键不参与比对），有差异时 UI 显示「有更新」；源刷新失败会拒绝更新，绝不从过期缓存重装。
 
 ## 写好一个技能
 

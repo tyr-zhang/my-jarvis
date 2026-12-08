@@ -161,7 +161,7 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
      (type==="project"?
       "<label>"+t("工作目录（文件类操作优先在此目录）")+"</label><input type=text id=cw-dir placeholder='~/Documents/project-x'>"+
       "<label>"+t("项目笔记（注入上下文）")+"</label><textarea id=cw-notes rows=5 placeholder='"+t("背景、约定、常用命令…")+"'></textarea>"+
-      "<label>"+t("固定技能（逗号分隔技能名）")+"</label><input type=text id=cw-skills placeholder='organize-downloads'>":"")+
+      "<label>"+t("固定技能（逗号分隔技能名）")+"</label><input type=text id=cw-skills placeholder='pdf'>":"")+
      "</div>";
     document.body.appendChild(w);
     w.querySelector("#cw-close").onclick=function(){w.remove()};

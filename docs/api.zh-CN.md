@@ -117,10 +117,10 @@ curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/subagents
 
 | 方法 | 路径 | 请求 |
 |------|------|------|
-| GET | `/api/market` | — → `{sources, skills[]}`（含 `installed`） |
+| GET | `/api/market` | — → `{sources, skills[]}`（含 `installed` / `updatable`） |
 | POST | `/api/market/refresh` | `{source}` |
 | POST | `/api/market/install` | `{name, source, force?}` |
-| POST | `/api/market/update` | `{name}` |
+| POST | `/api/market/update` | `{name}` —— 先刷新 git 源再重装 |
 
 ## 快捷指令
 

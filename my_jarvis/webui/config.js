@@ -132,7 +132,7 @@ register("config",{title:t("配置"),render:async function(el){
        '<div><label>'+t("类型")+'</label><select id=cf-mk-type><option>git</option><option>local</option></select></div>'+
        '<div style="grid-column:span 2"><label>URL / '+t("本地路径")+'</label><input type=text id=cf-mk-url></div></div>'+
        '<button class="btn primary" id=cf-mk-add style="margin-top:12px">'+t("添加市场源")+'</button>'+
-       '<div class="meta" style="margin-top:8px">'+t("builtin 恒存在（随包示例）；git 源在「技能」页点刷新同步后浏览安装。")+'</div></div>';
+       '<div class="meta" style="margin-top:8px">'+t("内置精选源恒在（anthropic-skills / agent-browser / diagram-design），精选技能随网关启动自动预装；git 源在「技能」页点刷新同步后浏览安装。")+'</div></div>';
       el.querySelectorAll("[data-mkdel]").forEach(function(b){
         b.onclick=async function(){
           var cur=srcs.slice();cur.splice(parseInt(b.dataset.mkdel),1);

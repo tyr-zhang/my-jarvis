@@ -78,7 +78,7 @@ class TestSkillRegistry:
         monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")
         from my_jarvis.skills import (load_skills, set_skill_status, skill_prompt_section,
                                        write_skill_doc)
-        assert "t-skill" not in skill_prompt_section()  # 初始仅内置示例
+        assert "t-skill" not in skill_prompt_section()  # 初始无用户技能（随包技能已移除）
         write_skill_doc("t-skill", {"name": "t-skill", "description": "做某事", "body": "how"})
         assert "use_skill" in skill_prompt_section() and "t-skill" in skill_prompt_section()
         set_skill_status("t-skill", "disabled")
@@ -384,11 +384,15 @@ class TestSkillAPI:
         assert c.delete("/api/skills/echo-guide", headers=h).status_code == 200
         assert c.get("/api/skills/echo-guide", headers=h).status_code == 404
 
-    def test_builtin_skill_visible(self, client):
+    def test_created_skill_visible(self, client):
+        """随包内置技能已移除（精选技能走市场预装）：列表可见性以创建的技能验证。"""
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
+        body = {"name": "visible-skill", "description": "可见性验证", "body": "# v\n步骤"}
+        assert c.post("/api/skills", headers=h, json=body).status_code == 200
         skills = c.get("/api/skills", headers=h).json()
-        assert any(s["name"] == "organize-downloads" for s in skills)
+        hit = next(s for s in skills if s["name"] == "visible-skill")
+        assert hit["source"] == "user" and hit["market_source"] == ""
 
 
 class TestWorkflowAPI:

@@ -60,6 +60,10 @@ class SkillDoc:
     triggers: list[str] = field(default_factory=list)
     status: str = "active"
     files: list[str] = field(default_factory=list)  # bundle 内附件（相对路径）
+    # 溯源（frontmatter 透出给 API/UI）：市场来源 / git 来源 / 本地已手改
+    market_source: str = ""
+    git_url: str = ""
+    local_modified: bool = False
 
     def is_active(self) -> bool:
         return self.status == "active"
@@ -142,6 +146,9 @@ def _skill_from_dir(root: Path) -> SkillDoc | None:
         triggers=[str(t) for t in (fm.get("triggers") or [])],
         status=str(fm.get("status", "active")),
         files=files,
+        market_source=str(fm.get("market_source") or ""),
+        git_url=str(fm.get("git_url") or ""),
+        local_modified=fm.get("local_modified") in (True, "true", "True"),
     )
 
 

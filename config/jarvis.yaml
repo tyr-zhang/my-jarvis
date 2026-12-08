@@ -27,9 +27,12 @@ heartbeat:
   entrance: web
 
 skill_market:
-  sources:
-    - { name: builtin, type: builtin }
-    - { name: anthropic-skills, type: git, url: "https://github.com/anthropic/skills" }
+  # 内置精选源（anthropic-skills / agent-browser / diagram-design）恒在，无需配置；
+  # 启动时自动预装精选技能：pptx / pdf / xlsx / docx / frontend-design / agent-browser / diagram-design
+  seed_on_start: true
+  # 自定义源示例（与精选源同名的配置条目会被忽略）：
+  # sources:
+  #   - { name: my-skills, type: git, url: "https://github.com/me/my-skills" }
 
 session:
   idle_timeout_min: 30

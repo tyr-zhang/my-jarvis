@@ -34,6 +34,7 @@ def gateway(tmp_path_factory):
     home = tmp_path_factory.mktemp("jarvis-e2e")
     env["JARVIS_HOME"] = str(home)
     env["JARVIS_PORT"] = str(PORT)
+    env["JARVIS_NO_SEED"] = "1"  # e2e 不做市场预装（不联网克隆精选源）
     # 预写 base_url 到新配置（走"配置文件"而非环境变量路径，验证自定义网关支持）
     base_url = env.get("OPENAI_BASE_URL", "")
     if base_url:

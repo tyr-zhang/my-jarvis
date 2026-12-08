@@ -160,6 +160,14 @@ async def _lifespan(app: FastAPI):
         await MANAGER.start()
     except Exception:  # noqa: BLE001
         log.warning("connector startup failed", exc_info=True)
+    # 精选技能预装（播种）：后台任务，绝不阻塞启动；测试进程由开关短路
+    try:
+        from my_jarvis.skills.market import seed_curated_skills
+        _seed_task = asyncio.create_task(seed_curated_skills())
+        _seed_task.add_done_callback(
+            lambda t: None if t.cancelled() else t.exception())
+    except Exception:
+        log.warning("curated skill seed not scheduled", exc_info=True)
     yield
     try:   # 停机：整组终止在跑的脚本子进程，不留孤儿
         from my_jarvis.tools.base import kill_all
@@ -540,7 +548,9 @@ async def skills_list(_: None = Depends(auth)) -> list:
     return [{"name": s.name, "description": s.description, "status": s.status,
              "triggers": s.triggers, "files": s.files,
              "body_len": len(s.body),
-             "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin"}
+             "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin",
+             "market_source": s.market_source, "git_url": s.git_url,
+             "local_modified": s.local_modified}
             for s in load_skills()]
 
 
@@ -552,7 +562,9 @@ async def skill_get(name: str, _: None = Depends(auth)) -> dict:
         raise HTTPException(404, "skill not found")
     return {"name": s.name, "description": s.description, "status": s.status,
             "triggers": s.triggers, "body": s.body, "files": s.files,
-            "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin"}
+            "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin",
+            "market_source": s.market_source, "git_url": s.git_url,
+            "local_modified": s.local_modified}
 
 
 class SkillDocIn(BaseModel):
@@ -705,7 +717,8 @@ async def market_list(_: None = Depends(auth)) -> dict:
             "skills": [{"name": e.skill.name, "description": e.skill.description,
                         "source": e.source["name"], "source_type": e.source["type"],
                         "triggers": e.skill.triggers, "files": e.skill.files,
-                        "installed": e.installed} for e in entries]}
+                        "installed": e.installed, "updatable": e.updatable}
+                       for e in entries]}
 
 
 class MarketRefreshIn(BaseModel):
@@ -741,13 +754,28 @@ class MarketUpdateIn(BaseModel):
 
 @app.post("/api/market/update")
 async def market_update(body: MarketUpdateIn, _: None = Depends(auth)) -> dict:
-    from my_jarvis.skills.market import update_installed
+    """更新市场技能：git 源先刷新缓存，刷新失败拒绝更新（绝不从旧缓存装）。"""
+    from my_jarvis.skills import get_skill
+    from my_jarvis.skills.market import market_sources, refresh_source, update_installed
+    s = get_skill(body.name)
+    if s is None:
+        raise HTTPException(404, "skill not found")
+    origin = s.market_source
+    if not origin:
+        raise HTTPException(400, f"技能 {body.name} 非市场安装，无来源可更新")
+    src = next((x for x in market_sources() if x["name"] == origin), None)
+    if src is None:
+        raise HTTPException(400, f"来源 {origin} 已不存在，请在配置-技能市场恢复后重试")
+    if src["type"] == "git":
+        r = await refresh_source(origin)
+        if not r.get("ok"):
+            raise HTTPException(502, f"来源刷新失败，已拒绝从旧缓存更新：{r.get('detail')}")
     try:
-        s = update_installed(body.name)
+        s2 = update_installed(body.name)
     except ValueError as e:
         raise HTTPException(400, str(e))
     router.reload_scripts()
-    return {"ok": True, "name": s.name}
+    return {"ok": True, "name": s2.name}
 
 
 @app.post("/api/skills/upload")

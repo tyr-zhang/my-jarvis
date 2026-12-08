@@ -147,10 +147,10 @@ curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/skills/from-git \
 
 | Method | Path | Body |
 |--------|------|------|
-| GET | `/api/market` | — → `{sources, skills[]}` with `installed` flags |
+| GET | `/api/market` | — → `{sources, skills[]}` with `installed`/`updatable` flags |
 | POST | `/api/market/refresh` | `{source}` |
 | POST | `/api/market/install` | `{name, source, force?}` |
-| POST | `/api/market/update` | `{name}` |
+| POST | `/api/market/update` | `{name}` — refreshes the git source first, then reinstalls |
 
 ## Shortcuts
 

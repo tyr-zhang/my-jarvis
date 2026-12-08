@@ -14,7 +14,8 @@ def _mk_market_skill(base: Path, name: str, body: str = "how to x") -> Path:
     d = base / name
     d.mkdir(parents=True)
     (d / "SKILL.md").write_text(
-        f"---\nname: {name}\ndescription: {name} 方法论\n---\n\n# {name}\n{body}\n")
+        f"---\nname: {name}\ndescription: {name} 方法论\n---\n\n# {name}\n{body}\n",
+        encoding="utf-8")
     return d
 
 
@@ -27,16 +28,21 @@ class TestMarket:
         _mk_market_skill(market_dir, "m-skill-a")
         import my_jarvis.skills.market as market
         monkeypatch.setattr(market, "_cfg", lambda: {"sources": [
-            {"name": "local-mkt", "type": "local", "path": str(market_dir)}]})
+            {"name": "local-mkt", "type": "local", "path": str(market_dir)},
+            # 旧模板遗留的同名条目（错误 URL）：被同名精选源去重跳过
+            {"name": "anthropic-skills", "type": "git",
+             "url": "https://github.com/anthropic/skills"}]})
         srcs = market.market_sources()
-        assert [x["name"] for x in srcs] == ["builtin", "local-mkt"]
+        assert [x["name"] for x in srcs] == [
+            "anthropic-skills", "agent-browser", "diagram-design", "local-mkt"]
+        assert all(x["curated"] is True and x["type"] == "git" for x in srcs[:3])
+        assert srcs[0]["url"] == "https://github.com/anthropics/skills"  # 精选 URL 胜出
         entries = market.scan_market()
         names = {e.skill.name for e in entries}
-        assert "organize-downloads" in names        # builtin 源
         assert "m-skill-a" in names                  # local 源
-        # builtin 技能已在加载路径 → installed=True；本地市场技能未安装
+        assert not names & set(sum(market.CURATED_SKILLS.values(), ()))  # 缓存未克隆
         inst = {e.skill.name: e.installed for e in entries}
-        assert inst["organize-downloads"] is True and inst["m-skill-a"] is False
+        assert inst["m-skill-a"] is False
 
     def test_install_update_uninstall(self, tmp_path, monkeypatch):
         import my_jarvis.gateway.paths as paths
@@ -44,7 +50,13 @@ class TestMarket:
         monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
         market_dir = tmp_path / "market-src"
         _mk_market_skill(market_dir, "m-skill-b")
-        (market_dir / "m-skill-b" / "helper.sh").write_text("echo helper\n")
+        (market_dir / "m-skill-b" / "helper.sh").write_text("echo helper\n",
+                                                            encoding="utf-8")
+        # 上游 frontmatter 带非标准键：安装后必须原样保留
+        (market_dir / "m-skill-b" / "SKILL.md").write_text(
+            "---\nname: m-skill-b\ndescription: m-skill-b 方法论\n"
+            "license: Apache-2.0\nallowed-tools:\n  - Bash\nmetadata:\n"
+            "  version: '1.0'\n---\n\n# m-skill-b\nhow to x\n", encoding="utf-8")
         import my_jarvis.skills.market as market
         monkeypatch.setattr(market, "_cfg", lambda: {"sources": [
             {"name": "local-mkt", "type": "local", "path": str(market_dir)}]})
@@ -52,23 +64,191 @@ class TestMarket:
         s = market.install_from_market("m-skill-b", "local-mkt")
         assert s.description == "m-skill-b 方法论"
         assert (s.root / "helper.sh").exists()
-        # frontmatter 记录来源
-        fm = (s.root / "SKILL.md").read_text()
+        assert s.market_source == "local-mkt"
+        # frontmatter：溯源 + 上游键共存
+        fm = (s.root / "SKILL.md").read_text(encoding="utf-8")
         assert "market_source: local-mkt" in fm
+        assert "license: Apache-2.0" in fm and "allowed-tools" in fm
+        assert "version:" in fm
         # 已装 → 拒绝重复
         with pytest.raises(ValueError):
             market.install_from_market("m-skill-b", "local-mkt")
-        # 溯源更新（force）
+        # 溯源更新（force）：上游删掉的文件不残留
+        (market_dir / "m-skill-b" / "helper.sh").unlink()
         s2 = market.update_installed("m-skill-b")
         assert s2.name == "m-skill-b"
+        assert not (s2.root / "helper.sh").exists()
+        assert "license: Apache-2.0" in (s2.root / "SKILL.md").read_text(encoding="utf-8")
         # 卸载
         assert market.uninstall("m-skill-b") is True
 
-    def test_refresh_non_git(self):
-        import my_jarvis.skills.market as market
+    def test_refresh_non_git(self, tmp_path, monkeypatch):
         import asyncio
-        r = asyncio.run(market.refresh_source("builtin"))
+        import my_jarvis.gateway.paths as paths
+        monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
+        import my_jarvis.skills.market as market
+        monkeypatch.setattr(market, "MARKET_CACHE", None)
+        monkeypatch.setattr(market, "_cfg", lambda: {"sources": [
+            {"name": "local-mkt", "type": "local", "path": str(tmp_path)}]})
+        r = asyncio.run(market.refresh_source("local-mkt"))
         assert r["ok"] is False and "无需刷新" in r["detail"]
+
+
+def _seed_env(monkeypatch, tmp_path):
+    """种子测试公共桩：隔离 SKILLS_DIR/DATA_DIR，不碰真实 git。"""
+    import my_jarvis.gateway.paths as paths
+    import my_jarvis.skills.market as market
+    monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")
+    monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(market, "MARKET_CACHE", None)
+    monkeypatch.setattr(market, "_cfg", lambda: {"seed_on_start": True})
+    monkeypatch.setattr(market, "_seed_disabled", lambda: False)
+    return market
+
+
+def _curated_names() -> set:
+    import my_jarvis.skills.market as market
+    return {n for skills in market.CURATED_SKILLS.values() for n in skills}
+
+
+def _fake_refresh(monkeypatch, tmp_path, market, fail_sources=()):
+    """假 refresh_source：直接在缓存目录放置含全部精选技能的假仓库（绝无网络）。"""
+    async def fake(source_name):
+        if source_name in fail_sources:
+            return {"ok": False, "detail": "network down"}
+        cache = tmp_path / "market" / source_name
+        (cache / ".git").mkdir(parents=True, exist_ok=True)
+        for skill in market.CURATED_SKILLS[source_name]:
+            d = cache / "skills" / skill
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "SKILL.md").write_text(
+                f"---\nname: {skill}\ndescription: {skill} curated\n"
+                f"license: Apache-2.0\n---\n\n# {skill}\nhow to\n", encoding="utf-8")
+        return {"ok": True, "detail": "已同步"}
+    monkeypatch.setattr(market, "refresh_source", fake)
+
+
+class TestCuratedSeed:
+    ALL = _curated_names()
+
+    def test_seed_happy_path(self, tmp_path, monkeypatch):
+        import asyncio
+        market = _seed_env(monkeypatch, tmp_path)
+        _fake_refresh(monkeypatch, tmp_path, market)
+        asyncio.run(market.seed_curated_skills())
+        installed = {s.name for s in market.load_skills()}
+        assert self.ALL <= installed
+        marker = json.loads((tmp_path / "market" / "seeded.json").read_text(
+            encoding="utf-8"))
+        assert set(marker["seeded"]) == self.ALL
+        # 溯源 + 上游键保留
+        pdf_fm = (tmp_path / "skills" / "pdf" / "SKILL.md").read_text(encoding="utf-8")
+        assert "market_source: anthropic-skills" in pdf_fm
+        assert "license: Apache-2.0" in pdf_fm
+
+    def test_seed_respects_uninstall(self, tmp_path, monkeypatch):
+        import asyncio
+        market = _seed_env(monkeypatch, tmp_path)
+        _fake_refresh(monkeypatch, tmp_path, market)
+        asyncio.run(market.seed_curated_skills())
+        assert market.uninstall("pdf") is True
+        asyncio.run(market.seed_curated_skills())
+        from my_jarvis.skills.registry import get_skill
+        assert get_skill("pdf") is None  # 用户卸载优先：不装回
+        rest = {s.name for s in market.load_skills()}
+        assert self.ALL - {"pdf"} <= rest
+
+    def test_seed_refresh_failure_retries_next_start(self, tmp_path, monkeypatch):
+        import asyncio
+        market = _seed_env(monkeypatch, tmp_path)
+        _fake_refresh(monkeypatch, tmp_path, market, fail_sources={"anthropic-skills"})
+        asyncio.run(market.seed_curated_skills())
+        got = {s.name for s in market.load_skills()}
+        assert {"agent-browser", "diagram-design"} <= got
+        assert not ({"pptx", "pdf", "xlsx", "docx", "frontend-design"} & got)
+        marker = json.loads((tmp_path / "market" / "seeded.json").read_text(
+            encoding="utf-8"))
+        assert not ({"pptx", "pdf"} & set(marker["seeded"]))  # 未标记 → 下次重试
+        # 下次启动网络恢复 → 补装
+        _fake_refresh(monkeypatch, tmp_path, market)
+        asyncio.run(market.seed_curated_skills())
+        assert self.ALL <= {s.name for s in market.load_skills()}
+
+    def test_seed_partial_install_failure_continues(self, tmp_path, monkeypatch):
+        import asyncio
+        market = _seed_env(monkeypatch, tmp_path)
+        _fake_refresh(monkeypatch, tmp_path, market)
+        original = market.install_from_market
+
+        def flaky(name, source, force=False):
+            if name == "pdf":
+                raise ValueError("boom")
+            return original(name, source, force=force)
+        monkeypatch.setattr(market, "install_from_market", flaky)
+        asyncio.run(market.seed_curated_skills())
+        marker = json.loads((tmp_path / "market" / "seeded.json").read_text(
+            encoding="utf-8"))
+        assert "pptx" in marker["seeded"] and "pdf" not in marker["seeded"]
+
+    def test_seed_gate_inert_in_pytest(self, tmp_path, monkeypatch):
+        """真实 gate（pytest 进程内恒关）：零网络、零落盘。"""
+        import asyncio
+        import subprocess as _sp
+        import my_jarvis.gateway.paths as paths
+        import my_jarvis.skills.market as market
+        monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")
+        monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
+        monkeypatch.setattr(market, "MARKET_CACHE", None)
+        calls = []
+        monkeypatch.setattr(market.subprocess, "run",
+                            lambda *a, **k: calls.append(a) or _sp.CompletedProcess(a[0], 0))
+        asyncio.run(market.seed_curated_skills())
+        assert calls == []
+        assert not (tmp_path / "market" / "seeded.json").exists()
+
+
+class TestUpdatable:
+    def test_updatable_lifecycle(self, tmp_path, monkeypatch):
+        import my_jarvis.gateway.paths as paths
+        monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")
+        monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
+        market_dir = tmp_path / "market-src"
+        _mk_market_skill(market_dir, "u-skill")
+        (market_dir / "u-skill" / "ref.md").write_text("ref\n", encoding="utf-8")
+        import my_jarvis.skills.market as market
+        monkeypatch.setattr(market, "_cfg", lambda: {"sources": [
+            {"name": "local-mkt", "type": "local", "path": str(market_dir)}]})
+
+        def upd():
+            e = next(x for x in market.scan_market() if x.skill.name == "u-skill")
+            return e.updatable
+
+        market.install_from_market("u-skill", "local-mkt")
+        assert upd() is False
+        # 市场副本正文变化 → 有更新
+        (market_dir / "u-skill" / "SKILL.md").write_text(
+            "---\nname: u-skill\ndescription: u\n---\n\n# u\nchanged\n",
+            encoding="utf-8")
+        assert upd() is True
+        # 更新 → 恢复一致
+        market.update_installed("u-skill")
+        assert upd() is False
+        # 已装副本改动附件 → 有更新（远端与本地有差异）
+        market.add_bundle_file("u-skill", "extra.md", b"x")
+        assert upd() is True
+        market.update_installed("u-skill")
+        assert upd() is False
+        # 仅 market_source 值不同 → 仍一致（指纹剥离溯源键）
+        md = tmp_path / "skills" / "u-skill" / "SKILL.md"
+        md.write_text(md.read_text(encoding="utf-8").replace(
+            "market_source: local-mkt", "market_source: other"), encoding="utf-8")
+        assert upd() is False
+        md.write_text(md.read_text(encoding="utf-8").replace(
+            "market_source: other", "market_source: local-mkt"), encoding="utf-8")
+        # CRLF 化附件 → 仍一致（换行归一）
+        ref = tmp_path / "skills" / "u-skill" / "ref.md"
+        ref.write_bytes(ref.read_bytes().replace(b"\n", b"\r\n"))
+        assert upd() is False
 
 
 class TestZipUpload:
@@ -152,6 +332,8 @@ class TestMarketAPI:
         c.put("/api/config", headers=h, json={"skill_market": {"sources": [
             {"name": "local-mkt", "type": "local", "path": str(market_dir)}]}})
         d = c.get("/api/market", headers=h).json()
+        assert d["skills"], "market entries present"
+        assert all("updatable" in s for s in d["skills"])
         assert any(s["name"] == "api-skill" and s["source"] == "local-mkt"
                    and s["installed"] is False for s in d["skills"])
         # 安装
@@ -160,6 +342,7 @@ class TestMarketAPI:
         assert r.status_code == 200, r.text
         got = c.get("/api/skills/api-skill", headers=h).json()
         assert got["name"] == "api-skill"
+        assert got["market_source"] == "local-mkt"  # 溯源透出
         # 再装 → 400
         assert c.post("/api/market/install", headers=h,
                       json={"name": "api-skill", "source": "local-mkt"}).status_code == 400
@@ -169,6 +352,38 @@ class TestMarketAPI:
         # 非 git 源刷新 → detail 提示
         r = c.post("/api/market/refresh", headers=h, json={"source": "local-mkt"})
         assert r.status_code == 200 and r.json()["ok"] is False
+
+    def test_git_update_refresh_fail_blocks(self, client, tmp_path, monkeypatch):
+        """git 源更新：先刷新源；刷新失败 → 502，绝不从旧缓存重装。"""
+        import my_jarvis.gateway.paths as paths
+        import my_jarvis.skills.market as market
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        # 不联网：直接在缓存目录放置假 git 仓库（含技能包）
+        cache = paths.DATA_DIR / "market" / "fake-git"
+        d = cache / "skills" / "g-skill"
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(
+            "---\nname: g-skill\ndescription: g\n---\n\n# g\nv1\n", encoding="utf-8")
+        c.put("/api/config", headers=h, json={"skill_market": {"sources": [
+            {"name": "fake-git", "type": "git", "url": "https://example.com/x"}]}})
+        r = c.post("/api/market/install", headers=h,
+                   json={"name": "g-skill", "source": "fake-git"})
+        assert r.status_code == 200, r.text
+        # 刷新失败 → 更新被拒
+        async def fail_refresh(_name):
+            return {"ok": False, "detail": "network down"}
+        monkeypatch.setattr(market, "refresh_source", fail_refresh)
+        r = c.post("/api/market/update", headers=h, json={"name": "g-skill"})
+        assert r.status_code == 502 and "刷新失败" in r.text
+        assert "v1" in (paths.SKILLS_DIR / "g-skill" / "SKILL.md").read_text(
+            encoding="utf-8")  # 未被旧缓存/新内容覆盖
+        # 刷新恢复 → 更新成功
+        async def ok_refresh(_name):
+            return {"ok": True, "detail": "已同步"}
+        monkeypatch.setattr(market, "refresh_source", ok_refresh)
+        assert c.post("/api/market/update", headers=h,
+                      json={"name": "g-skill"}).status_code == 200
 
     def test_upload_zip_endpoint(self, client):
         c, app_mod = client
@@ -290,8 +505,8 @@ class TestMarketRefresh:
         assert r["ok"] is True and "未发现 SKILL.md" in r["detail"]
         assert len(calls) == 1
         cmd, kw, thread = calls[0]
-        assert cmd == ["git", "clone", "--depth", "1", self.URL,
-                       str(tmp_path / "market" / "git-mkt")]
+        assert cmd == ["git", "-c", "core.autocrlf=false", "clone", "--depth", "1",
+                       self.URL, str(tmp_path / "market" / "git-mkt")]
         assert kw["encoding"] == "utf-8" and kw["errors"] == "replace"
         assert kw["capture_output"] is True and kw["timeout"] == 300
         assert kw["env"]["GIT_TERMINAL_PROMPT"] == "0"
@@ -304,7 +519,7 @@ class TestMarketRefresh:
         calls = self._fake_run(monkeypatch)
         assert asyncio.run(market.refresh_source("git-mkt"))["ok"] is True
         assert calls[0][0] == ["git", "-C", str(tmp_path / "market" / "git-mkt"),
-                               "pull", "--ff-only"]
+                               "-c", "core.autocrlf=false", "pull", "--ff-only"]
 
     def test_stale_cache_dir_is_cleaned_before_clone(self, monkeypatch, tmp_path):
         import asyncio
@@ -315,7 +530,7 @@ class TestMarketRefresh:
         calls = self._fake_run(monkeypatch)
         assert asyncio.run(market.refresh_source("git-mkt"))["ok"] is True
         assert not cache.exists()
-        assert calls[0][0][1] == "clone"
+        assert calls[0][0][3] == "clone"  # argv: git -c autocrlf clone …
 
     def test_failure_detail_has_url_and_permission_hint(self, monkeypatch, tmp_path):
         import asyncio
@@ -334,5 +549,6 @@ class TestMarketRefresh:
         calls = self._fake_run(monkeypatch)
         r = asyncio.run(market.refresh_source("../evil"))
         assert r["ok"] is False and calls == []
-        assert [s["name"] for s in market.market_sources()] == ["builtin"]
+        names = [s["name"] for s in market.market_sources()]
+        assert "evil" not in names and "../evil" not in names  # 精选源恒在，穿越名被拒
         assert not (tmp_path / "market" / "evil").exists()

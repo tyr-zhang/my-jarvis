@@ -312,10 +312,20 @@ class TestSkillFiles:
         d = c.get(f"/api/skills/{name}", headers=h).json()
         assert d["description"] == "改过的" and "新正文" in d["body"]
 
-    def test_builtin_skill_readonly(self, client):
+    def test_builtin_skill_readonly(self, client, tmp_path, monkeypatch):
+        """内置（非用户目录）技能只读：包内技能目录已清空，用临时内置目录验证守卫。"""
+        import my_jarvis.gateway.paths as paths
+        import my_jarvis.skills.registry as registry
+        builtin_dir = tmp_path / "builtin-skills" / "fake-builtin"
+        builtin_dir.mkdir(parents=True)
+        (builtin_dir / "SKILL.md").write_text(
+            "---\nname: fake-builtin\ndescription: 内置示例\n---\n\n# 内置\n只读\n",
+            encoding="utf-8")
+        monkeypatch.setattr(registry, "_source_dirs",
+                            lambda: [paths.SKILLS_DIR, tmp_path / "builtin-skills"])
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
-        r = c.put("/api/skills/organize-downloads/file", headers=h,
+        r = c.put("/api/skills/fake-builtin/file", headers=h,
                   json={"path": "x.md", "content": "x"})
         assert r.status_code == 400 and "内置" in r.text
 

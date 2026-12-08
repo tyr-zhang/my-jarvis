@@ -59,12 +59,23 @@ register("skills",{title:t("技能"),render:async function(el){
         }
       }catch(e){}
     });
+    // 市场来源技能：拉一次全市场，按指纹比对显示「有更新」
+    if(skills.some(function(s){return s.market_source})){
+      api("GET","/api/market").then(function(m){
+        (m.skills||[]).forEach(function(k){
+          if(!k.updatable)return;
+          var b=el.querySelector("[data-name='"+k.name+"'] .upd");
+          if(b)b.classList.remove("hidden");
+        });
+      }).catch(function(){});
+    }
   }
 
   function card(s){
     return "<div class=item data-name='"+esc(s.name)+"'>"+
      "<b>"+esc(s.name)+"</b> <span class='badge "+esc(s.status)+"'>"+esc(s.status)+"</span>"+
      (s.git_url?" <span class='badge info'>"+t("git 来源")+"</span>":"")+
+     (s.market_source?" <span class='badge info'>"+t("市场 · ")+esc(s.market_source)+"</span>":"")+
      " <span class='badge disabled upd hidden' style='color:var(--warn);border-color:var(--warn)'>"+t("有更新")+"</span>"+
      " <span class=meta>"+esc(s.source)+t(" · 正文 ")+s.body_len+t(" 字")+(s.files.length?t(" · 附件 ")+s.files.length:"")+"</span><br>"+
      esc(s.description)+
@@ -74,6 +85,7 @@ register("skills",{title:t("技能"),render:async function(el){
      "<button class='btn sm' data-act=edit>"+t("编辑")+"</button>"+
      (s.git_url?"<button class='btn sm' data-act=gitupdate>"+t("检查更新")+"</button>"+
        "<button class='btn sm' data-act=gitreinstall>"+t("从仓库重装")+"</button>":"")+
+     (s.market_source?"<button class='btn sm' data-act=mktupdate>"+t("更新")+"</button>":"")+
      (s.status!=="active"?"<button class='btn sm primary' data-act=enable>"+t("启用")+"</button>":
        "<button class='btn sm danger' data-act=disable>"+t("禁用")+"</button>")+
      (s.source==="user"?"<button class='btn sm danger' data-act=del>"+t("删除")+"</button>":"")+
@@ -91,6 +103,10 @@ register("skills",{title:t("技能"),render:async function(el){
             toast(t("已")+(act==="enable"?t("启用"):t("禁用")));load()}
           else if(act==="del"){if(!confirm(t("删除技能 ")+name+t("？")))return;
             await api("DELETE","/api/skills/"+name);toast(t("已删除"));load()}
+          else if(act==="mktupdate"){
+            if(!confirm(t("从市场来源刷新并重装，覆盖本地所有修改？")))return;
+            await api("POST","/api/market/update",{name:name});
+            toast(t("已更新 ")+name);load()}
           else if(act==="gitreinstall"){
             if(!confirm(t("从仓库重新拉取，覆盖本地所有修改？")))return;
             var r2=await api("POST","/api/skills/"+name+"/update");
@@ -282,6 +298,7 @@ register("skills",{title:t("技能"),render:async function(el){
       var d=await api("GET","/api/market");
       el.querySelector("#sk-market-sources").innerHTML=d.sources.map(function(x){
         return "<span class='badge "+(x.enabled?"active":"disabled")+"'>"+esc(x.name)+"</span> "+
+          (x.curated?"<span class='badge info'>"+t("内置源")+"</span> ":"")+
           "<span class=meta>"+esc(x.type)+(x.url?" · "+esc(x.url.slice(0,50)):"")+"</span> "+
           (x.type==="git"?"<button class='btn sm' data-refresh='"+esc(x.name)+"'>"+t("刷新")+"</button>":"")+"<br>";
       }).join("");
@@ -297,6 +314,7 @@ register("skills",{title:t("技能"),render:async function(el){
       el.querySelector("#sk-market-list").innerHTML=d.skills.length?d.skills.map(function(k){
         return "<div class=item><b>"+esc(k.name)+"</b>"+
           (k.installed?" <span class='badge active'>"+t("已安装")+"</span>":"")+
+          (k.updatable?" <span class='badge disabled' style='color:var(--warn);border-color:var(--warn)'>"+t("有更新")+"</span>":"")+
           " <span class=meta>"+esc(k.source)+(k.files.length?" · "+k.files.length+t(" 附件"):"")+"</span><br>"+
           esc(k.description)+
           "<div class=actions>"+

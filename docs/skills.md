@@ -131,42 +131,57 @@ extensions are editable in the browser; binaries are upload-only.
 
 | Location | Contents | Writable |
 |----------|----------|----------|
-| `~/.my-jarvis/skills/` | user skills (created, installed, uploaded) | yes |
-| `<package>/skills/` | builtin skills shipped with my-jarvis | no (disable instead) |
+| `~/.my-jarvis/skills/` | user skills (created, installed, uploaded, **seeded**) | yes |
+| `<package>/skills/` | builtin slot kept for compatibility — current releases ship it empty; curated skills come from the market instead | no (disable instead) |
 
 A user skill with the same `name` shadows the builtin. The agent sees one entry
 per name.
 
 ## Marketplace
 
-Sources are configured in `config/jarvis.yaml`:
+Three **curated sources** are built in and need no configuration —
+`anthropic-skills` (github.com/anthropics/skills), `agent-browser`
+(github.com/vercel-labs/agent-browser) and `diagram-design`
+(github.com/cathrynlavery/diagram-design). On
+gateway startup the seven curated skills (`pptx`, `pdf`, `xlsx`, `docx`,
+`frontend-design`, `agent-browser`, `diagram-design`) are installed
+automatically into the user skills dir (`seed_on_start: true` in
+`config/jarvis.yaml`); first run needs network, failures are retried on the
+next start, and a skill you deliberately uninstalled is never reinstalled.
+
+Additional sources are configured in `config/jarvis.yaml`:
 
 ```yaml
 skill_market:
-  cache_ttl_min: 30
+  seed_on_start: true
   sources:
-    - {name: anthropic-skills, type: git, url: "https://github.com/anthropics/skills"}
     - {name: awesome-claude-skills, type: git, url: "https://github.com/ComposioHQ/awesome-claude-skills"}
     - {name: local-dir, type: local, path: "~/my-skills"}
 ```
 
+Config entries whose `name` collides with a curated source are ignored.
+
 | type | behaviour |
 |------|-----------|
-| `builtin` | the package's own `skills/` directory |
-| `git` | shallow clone (depth 1) into `~/.my-jarvis/market/<source>/`; refreshed on demand or after the TTL |
+| `builtin` | the package's own `skills/` directory (empty in current releases) |
+| `git` | shallow clone (depth 1) into `~/.my-jarvis/market/<source>/`; refreshed on demand |
 | `local` | any directory you point at |
 
 ```
-GET  /api/market                     # sources + scanned skills (+ installed flag)
+GET  /api/market                     # sources + scanned skills (+ installed/updatable flags)
 POST /api/market/refresh {"source": "anthropic-skills"}
 POST /api/market/install {"name": "pdf", "source": "anthropic-skills"}
-POST /api/market/update  {"name": "pdf"}
+POST /api/market/update  {"name": "pdf"}   # refreshes the git source first, then reinstalls
 ```
 
 Scanning is recursive and prefers the shallowest `SKILL.md` per directory, so
 both `skill/SKILL.md` and `skills/<name>/SKILL.md` layouts work. Install copies
 the bundle (not a link), so later market refreshes don't silently change an
-installed skill — update explicitly.
+installed skill — update explicitly. Update detection compares a content
+fingerprint of the installed bundle against the source copy (provenance keys
+like `market_source` are ignored); the UI shows **有更新 / has update** when
+they differ. A failed source refresh refuses the update rather than
+reinstalling from a stale cache.
 
 ## Writing a good skill
 

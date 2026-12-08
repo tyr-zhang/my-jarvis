@@ -49,9 +49,10 @@ wecom:
   allowed_userids: []
 
 skill_market:
-  sources:
-    - {name: builtin, type: builtin}
-    - {name: anthropic-skills, type: git, url: "https://github.com/anthropics/skills"}
+  # 3 curated git sources (anthropic-skills / agent-browser / diagram-design) are
+  # built in; 7 curated skills are seeded into the user skills dir at startup.
+  seed_on_start: true
+  sources: []          # optional extra sources; same-name curated entries are ignored
 
 session:
   idle_timeout_min: 30
