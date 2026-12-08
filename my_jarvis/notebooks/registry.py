@@ -173,6 +173,19 @@ class Notebook:
             (a for a in self.manifest.get("artifacts") or [] if a["id"] == aid), None
         )
 
+    def update_artifact(self, aid: str, **fields) -> dict | None:
+        """更新登记项白名单字段（title/pages/job）——后台任务完成/失败时回写。"""
+        entry = self.artifact_entry(aid)
+        if entry is None:
+            return None
+        for k, v in fields.items():
+            if k == "title":
+                entry["title"] = (str(v or "").strip()[:120] or entry["title"])
+            elif k in ("pages", "job"):
+                entry[k] = v
+        self._save()
+        return entry
+
     # ── 产物会话（生成即会话：每个产物一个可延续的修改对话）──
 
     def artifact_chat_path(self, key: str) -> Path | None:

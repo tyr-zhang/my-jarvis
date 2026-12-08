@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 import re
@@ -252,7 +253,7 @@ async def test_chat_with_sources_grounds_on_notebook(nb_with_source, monkeypatch
     assert nb_with_source.chat_history()[-1]["text"] == "上一答"
 
 
-# ── generate（假 agent：按提示词写产物文件，不走网络）──
+# ── generate（假 agent：后台任务模式，按提示词写产物文件，不走网络）──
 
 MINDMAP_JSON = {
     "title": "资料总览",
@@ -284,13 +285,16 @@ def _fake_skill(name, body="方法论正文标记甲乙丙"):
 
 
 def _writer_agent(capture=None, content: bytes = b"PK\x03\x04dummy", meta=None,
-                  write: bool = True, out: str = "完成：产物已写入"):
+                  write: bool = True, out: str = "完成：产物已写入",
+                  delay: float = 0.0):
     """假 run_agent：从提示词解析产物/元数据绝对路径并写文件（模拟 agent 产出）。"""
 
     async def fake(text, script_tools=None, session=None, workspace=None):
         if capture is not None:
             capture["prompt"] = text
             capture["session"] = session
+        if delay:
+            await asyncio.sleep(delay)
         if write:
             from pathlib import Path as _P
 
@@ -304,25 +308,38 @@ def _writer_agent(capture=None, content: bytes = b"PK\x03\x04dummy", meta=None,
     return fake
 
 
+async def _await_job(art):
+    """等后台任务结束并返回刷新后的登记项。"""
+    import my_jarvis.notebooks.generate as gen_mod
+
+    task = gen_mod._JOBS[art["job"]["id"]]
+    await asyncio.wait_for(task, timeout=10)
+    return task
+
+
 @pytest.mark.asyncio
 async def test_generate_ppt_via_agent(nb_with_source, monkeypatch):
     import my_jarvis.agent.core as core_mod
-    from my_jarvis.notebooks.generate import generate_artifact
+    from my_jarvis.notebooks.generate import start_generation
 
     _fake_skill("pptx", "PPTX 方法论标记甲乙丙")
     cap: dict = {}
     monkeypatch.setattr(
         core_mod, "run_agent",
         _writer_agent(capture=cap, meta={"title": "季度汇报", "pages": 5}))
-    art = await generate_artifact(nb_with_source, "ppt", "面向管理层")
-    assert art["kind"] == "ppt" and art["title"] == "季度汇报" and art["pages"] == 5
-    assert art["session"].startswith("nbart-")
+    art = await start_generation(nb_with_source, "ppt", "面向管理层")
+    # 立即返回：产物与会话立刻登记可见（不等待执行）
+    assert art["job"]["status"] == "running" and art["session"].startswith("nbart-")
+    assert nb_with_source.artifact_entry(art["id"]) is not None
+    assert nb_with_source.artifact_chat(art["session"])[0]["role"] == "user"
+    await _await_job(art)
+    fresh = nb_with_source.artifact_entry(art["id"])
+    assert fresh["job"]["status"] == "ok" and fresh["title"] == "季度汇报" and fresh["pages"] == 5
     assert nb_with_source.artifact_path(art["id"]).suffix == ".pptx"
     prompt = cap["prompt"]
     assert "execute_skill" in prompt and "【技能：pptx】" in prompt
     assert "PPTX 方法论标记甲乙丙" in prompt  # 技能正文全文内联
     assert str(nb_with_source.artifacts_dir) in prompt and "任务开始" in prompt
-    # 会话初始历史：一问一答
     msgs = nb_with_source.artifact_chat(art["session"])
     assert [m["role"] for m in msgs] == ["user", "assistant"]
 
@@ -330,7 +347,7 @@ async def test_generate_ppt_via_agent(nb_with_source, monkeypatch):
 @pytest.mark.asyncio
 async def test_generate_html_ppt_via_agent(nb_with_source, monkeypatch):
     import my_jarvis.agent.core as core_mod
-    from my_jarvis.notebooks.generate import generate_artifact
+    from my_jarvis.notebooks.generate import start_generation
 
     _fake_skill("frontend-design", "设计方法论标记甲乙丙")
     cap: dict = {}
@@ -338,8 +355,10 @@ async def test_generate_html_ppt_via_agent(nb_with_source, monkeypatch):
         core_mod, "run_agent",
         _writer_agent(capture=cap, content=b"<html><body>deck</body></html>",
                       meta={"title": "设计汇报", "pages": 9}))
-    art = await generate_artifact(nb_with_source, "html_ppt", "")
-    assert art["kind"] == "html_ppt" and art["pages"] == 9 and art["session"]
+    art = await start_generation(nb_with_source, "html_ppt", "")
+    await _await_job(art)
+    fresh = nb_with_source.artifact_entry(art["id"])
+    assert fresh["kind"] == "html_ppt" and fresh["pages"] == 9 and fresh["session"]
     prompt = cap["prompt"]
     assert "frontend-design" in prompt and "设计方法论标记甲乙丙" in prompt
     assert "自包含" in prompt and "方向键" in prompt  # HTML 硬性要求进了提示词
@@ -348,16 +367,16 @@ async def test_generate_html_ppt_via_agent(nb_with_source, monkeypatch):
 @pytest.mark.asyncio
 async def test_generate_skill_missing_or_disabled(nb_with_source):
     from my_jarvis.notebooks import NotebookError
-    from my_jarvis.notebooks.generate import generate_artifact
+    from my_jarvis.notebooks.generate import start_generation
 
     with pytest.raises(NotebookError, match="未安装或已禁用"):
-        await generate_artifact(nb_with_source, "ppt", "")
+        await start_generation(nb_with_source, "ppt", "")
     from my_jarvis.skills import write_skill_doc
 
     write_skill_doc("pptx", {"name": "pptx", "description": "x", "body": "b",
                              "status": "disabled"})
     with pytest.raises(NotebookError, match="未安装或已禁用"):
-        await generate_artifact(nb_with_source, "ppt", "")
+        await start_generation(nb_with_source, "ppt", "")
 
 
 @pytest.mark.asyncio
@@ -365,12 +384,12 @@ async def test_generate_mindmap_rejected_keeps_builders(nb_with_source):
     from my_jarvis.notebooks import NotebookError
     from my_jarvis.notebooks.generate import (
         build_mindmap_html,
-        generate_artifact,
+        start_generation,
         validate_mindmap,
     )
 
     with pytest.raises(NotebookError, match="停用"):
-        await generate_artifact(nb_with_source, "mindmap", "")
+        await start_generation(nb_with_source, "mindmap", "")
     assert nb_with_source.manifest.get("artifacts") in (None, [])
     # 保留的渲染/校验器仍可用（恢复生成时直接复用）
     tree = validate_mindmap(MINDMAP_JSON)
@@ -381,55 +400,106 @@ async def test_generate_mindmap_rejected_keeps_builders(nb_with_source):
 
 
 @pytest.mark.asyncio
-async def test_generate_no_file_fails_with_output_tail(nb_with_source, monkeypatch):
+async def test_generate_no_file_fails_into_history(nb_with_source, monkeypatch):
     import my_jarvis.agent.core as core_mod
-    from my_jarvis.notebooks import NotebookError
-    from my_jarvis.notebooks.generate import generate_artifact
+    from my_jarvis.notebooks.generate import start_generation
 
     _fake_skill("pptx")
     monkeypatch.setattr(core_mod, "run_agent",
                         _writer_agent(write=False, out="失败了XYZTAIL"))
-    with pytest.raises(NotebookError, match="未产出文件") as ei:
-        await generate_artifact(nb_with_source, "ppt", "")
-    assert "XYZTAIL" in str(ei.value)  # agent 输出尾部进错误信息便于诊断
+    art = await start_generation(nb_with_source, "ppt", "")
+    await _await_job(art)
+    fresh = nb_with_source.artifact_entry(art["id"])
+    assert fresh["job"]["status"] == "failed"
+    assert "XYZTAIL" in fresh["job"]["error"]  # agent 输出尾部进 job.error
+    msgs = nb_with_source.artifact_chat(art["session"])
+    assert [m["role"] for m in msgs] == ["user", "assistant"]  # 失败原因在会话可见
+
+
+@pytest.mark.asyncio
+async def test_generate_timeout_marks_failed(nb_with_source, monkeypatch):
+    import my_jarvis.agent.core as core_mod
+    import my_jarvis.notebooks.generate as gen_mod
+    from my_jarvis.notebooks.generate import start_generation
+
+    _fake_skill("pptx")
+    monkeypatch.setattr(core_mod, "run_agent", _writer_agent(delay=0.3, write=False))
+    monkeypatch.setattr(gen_mod, "_JOB_TIMEOUT_SEC", 0.05)
+    art = await start_generation(nb_with_source, "ppt", "")
+    await _await_job(art)
+    fresh = nb_with_source.artifact_entry(art["id"])
+    assert fresh["job"]["status"] == "failed" and "超时" in fresh["job"]["error"]
 
 
 @pytest.mark.asyncio
 async def test_generate_meta_missing_falls_back(nb_with_source, monkeypatch):
     import my_jarvis.agent.core as core_mod
-    from my_jarvis.notebooks.generate import generate_artifact
+    from my_jarvis.notebooks.generate import start_generation
 
     _fake_skill("pptx")
     monkeypatch.setattr(core_mod, "run_agent", _writer_agent(meta=None))
-    art = await generate_artifact(nb_with_source, "ppt", "面向管理层")
-    assert art["title"] == "PPT（.pptx）"  # 兜底标题（meta 缺失容忍）
-    assert "pages" not in art
+    art = await start_generation(nb_with_source, "ppt", "面向管理层")
+    await _await_job(art)
+    fresh = nb_with_source.artifact_entry(art["id"])
+    assert fresh["title"] == "面向管理层"  # 指令兜底标题（meta 缺失容忍）
+    assert "pages" not in fresh
 
 
 @pytest.mark.asyncio
-async def test_generate_rejects_bad_kind_and_empty_sources(nb_with_source, monkeypatch):
+async def test_generate_rejects_bad_kind_empty_sources_and_busy(nb_with_source, monkeypatch):
     import my_jarvis.agent.core as core_mod
     from my_jarvis.notebooks import NotebookError, create_notebook
-    from my_jarvis.notebooks.generate import generate_artifact
+    from my_jarvis.notebooks.generate import start_generation
 
     _fake_skill("pptx")
     monkeypatch.setattr(core_mod, "run_agent", _writer_agent())
     with pytest.raises(NotebookError, match="不支持的生成类型"):
-        await generate_artifact(nb_with_source, "video", "")
+        await start_generation(nb_with_source, "video", "")
     empty = create_notebook("empty")
     with pytest.raises(NotebookError, match="来源"):
-        await generate_artifact(empty, "ppt", "")
+        await start_generation(empty, "ppt", "")
+    # 笔记本内任一任务在跑 → 拒绝（产物文件操作必须串行）
+    nb_with_source.add_artifact("ppt", "占用", "deck-x.pptx",
+                                extra={"session": "nbart-busy1234",
+                                       "job": {"id": "job-x", "kind": "generate-ppt",
+                                               "status": "running", "started_at": "",
+                                               "audit_base": 0}})
+    with pytest.raises(NotebookError, match="已有任务在执行"):
+        await start_generation(nb_with_source, "ppt", "")
+
+
+@pytest.mark.asyncio
+async def test_job_status_marks_stale_after_restart(nb_with_source, monkeypatch):
+    import my_jarvis.agent.core as core_mod
+    import my_jarvis.notebooks.generate as gen_mod
+    from my_jarvis.notebooks.generate import artifact_job_status, start_generation
+
+    _fake_skill("pptx")
+    monkeypatch.setattr(core_mod, "run_agent", _writer_agent(meta={"title": "季度汇报", "pages": 5}))
+    art = await start_generation(nb_with_source, "ppt", "")
+    await _await_job(art)
+    assert artifact_job_status(nb_with_source, art["id"])["job"]["status"] == "ok"
+    # 网关重启场景：manifest 里 job 还是 running，但任务已不在进程内 → 标记失败
+    gen_mod._JOBS.pop(art["job"]["id"], None)
+    stuck = nb_with_source.add_artifact(
+        "ppt", "僵尸", "deck-stuck.pptx",
+        extra={"session": "nbart-stuck1234",
+               "job": {"id": "job-zombie", "kind": "generate-ppt", "status": "running",
+                       "started_at": "", "audit_base": 0}})
+    got = artifact_job_status(nb_with_source, stuck["id"])
+    assert got["job"]["status"] == "failed" and "重启" in got["job"]["error"]
 
 
 @pytest.mark.asyncio
 async def test_modify_artifact_updates_file_meta_and_history(nb_with_source, monkeypatch):
     import my_jarvis.agent.core as core_mod
-    from my_jarvis.notebooks.generate import artifact_chat_turn, generate_artifact
+    from my_jarvis.notebooks.generate import start_artifact_chat, start_generation
 
     _fake_skill("pptx")
     monkeypatch.setattr(core_mod, "run_agent",
                         _writer_agent(meta={"title": "季度汇报", "pages": 5}))
-    art = await generate_artifact(nb_with_source, "ppt", "")
+    art = await start_generation(nb_with_source, "ppt", "")
+    await _await_job(art)
     path = nb_with_source.artifact_path(art["id"])
     old = path.read_bytes()
 
@@ -444,9 +514,11 @@ async def test_modify_artifact_updates_file_meta_and_history(nb_with_source, mon
         return "已把第 2 页改成结论先行"
 
     monkeypatch.setattr(core_mod, "run_agent", modifier)
-    reply = await artifact_chat_turn(nb_with_source, art, "把第 2 页改成结论先行")
-    assert "结论先行" in reply
+    art2 = await start_artifact_chat(nb_with_source, art["id"], "把第 2 页改成结论先行")
+    assert art2["job"]["status"] == "running"
+    await _await_job(art2)
     fresh = nb_with_source.artifact_entry(art["id"])
+    assert fresh["job"]["status"] == "ok"
     assert fresh["title"] == "新标题" and fresh["pages"] == 6  # meta 变化回写登记项
     assert path.read_bytes() == old + b"-edited"
     msgs = nb_with_source.artifact_chat(art["session"])
@@ -457,28 +529,30 @@ async def test_modify_artifact_updates_file_meta_and_history(nb_with_source, mon
 async def test_modify_rejections_and_lost_file(nb_with_source, monkeypatch):
     import my_jarvis.agent.core as core_mod
     from my_jarvis.notebooks import NotebookError
-    from my_jarvis.notebooks.generate import artifact_chat_turn
+    from my_jarvis.notebooks.generate import start_artifact_chat
 
     # 旧产物（无 session 键）不支持续聊
     legacy = nb_with_source.add_artifact("mindmap", "旧产物", "mindmap-x.html")
     with pytest.raises(NotebookError, match="没有可续聊的会话"):
-        await artifact_chat_turn(nb_with_source, legacy, "改一下")
+        await start_artifact_chat(nb_with_source, legacy["id"], "改一下")
     # 有会话键但消息为空
     art = nb_with_source.add_artifact("ppt", "t", "deck-x.pptx",
                                       extra={"session": "nbart-test12345"})
     with pytest.raises(NotebookError, match="消息不能为空"):
-        await artifact_chat_turn(nb_with_source, art, "  ")
-    # agent 跑完但产物文件丢了 → 报错且历史不落盘
+        await start_artifact_chat(nb_with_source, art["id"], "  ")
+    # agent 跑完但产物文件丢了 → 任务失败，原因落会话历史
     _fake_skill("pptx")
 
     async def ghost(text, script_tools=None, session=None, workspace=None):
         return "跑完了LOSTTAIL"
 
     monkeypatch.setattr(core_mod, "run_agent", ghost)
-    with pytest.raises(NotebookError, match="产物文件丢失") as ei:
-        await artifact_chat_turn(nb_with_source, art, "改一下")
-    assert "LOSTTAIL" in str(ei.value)
-    assert nb_with_source.artifact_chat("nbart-test12345") == []
+    art2 = await start_artifact_chat(nb_with_source, art["id"], "改一下")
+    await _await_job(art2)
+    fresh = nb_with_source.artifact_entry(art["id"])
+    assert fresh["job"]["status"] == "failed" and "LOSTTAIL" in fresh["job"]["error"]
+    assert [m["role"] for m in nb_with_source.artifact_chat("nbart-test12345")] == [
+        "user", "assistant"]
 
 
 # ── API ──
@@ -544,7 +618,17 @@ class TestNotebooksAPI:
         )
         assert r.status_code == 400
 
-        # 建技能 + 写产物的假 agent → 200，产物带会话键
+        def wait_job(aid):
+            """轮询 status 直到后台任务结束（假 agent 立即写文件，几十毫秒内完成）。"""
+            import time
+            for _ in range(200):
+                s = c.get(f"/api/notebooks/{nid}/artifacts/{aid}/status", headers=h).json()
+                if (s["artifact"].get("job") or {}).get("status") != "running":
+                    return s
+                time.sleep(0.05)
+            raise AssertionError("job did not finish")
+
+        # 建技能 + 写产物的假 agent → 立即 200（job running，产物/会话已登记）
         _fake_skill("pptx")
         cap: dict = {}
         monkeypatch.setattr(
@@ -557,9 +641,13 @@ class TestNotebooksAPI:
         )
         assert r.status_code == 200, r.text
         art = r.json()["artifact"]
-        assert art["kind"] == "ppt" and art["pages"] == 2
-        assert art["session"].startswith("nbart-")
+        assert art["job"]["status"] == "running" and art["session"].startswith("nbart-")
         assert cap["session"] is not None  # 持久会话（SQLiteSession）已挂上
+        # 轮询 status：job 完成，title/pages 回写，进度含审计行字段
+        s = wait_job(art["id"])
+        assert s["artifact"]["job"]["status"] == "ok"
+        assert s["artifact"]["title"] == "季度汇报" and s["artifact"]["pages"] == 2
+        assert all("tool_name" in p for p in s["progress"]) or s["progress"] == []
 
         # 生成物内容接口：pptx 无 content，走下载
         got = c.get(f"/api/notebooks/{nid}/artifacts/{art['id']}", headers=h).json()
@@ -568,7 +656,7 @@ class TestNotebooksAPI:
         assert dl.status_code == 200
         assert dl.content[:2] == b"PK"  # pptx = zip
 
-        # 产物会话：初始一问一答 → 续聊修改
+        # 产物会话：初始一问一答 → 续聊修改（同样后台执行 + 轮询）
         hist = c.get(f"/api/notebooks/{nid}/artifacts/{art['id']}/chat",
                      headers=h).json()
         assert [m["role"] for m in hist["messages"]] == ["user", "assistant"]
@@ -584,11 +672,14 @@ class TestNotebooksAPI:
         r = c.post(f"/api/notebooks/{nid}/artifacts/{art['id']}/chat",
                    headers=h, json={"message": "改第 2 页"})
         assert r.status_code == 200, r.text
+        assert r.json()["artifact"]["job"]["status"] == "running"
+        s = wait_job(art["id"])
+        assert s["artifact"]["job"]["status"] == "ok"
         hist = c.get(f"/api/notebooks/{nid}/artifacts/{art['id']}/chat",
                      headers=h).json()
         assert len(hist["messages"]) == 4
 
-        # mindmap 生成 → 400 停用；agent 未产出文件 → 400 带输出尾部
+        # mindmap 生成 → 400 停用；agent 未产出文件 → 任务失败（错误在 job 里）
         r = c.post(f"/api/notebooks/{nid}/generate", headers=h,
                    json={"kind": "mindmap", "instruction": ""})
         assert r.status_code == 400 and "停用" in r.text
@@ -599,11 +690,18 @@ class TestNotebooksAPI:
         monkeypatch.setattr(core_mod, "run_agent", nowrite)
         r = c.post(f"/api/notebooks/{nid}/generate", headers=h,
                    json={"kind": "ppt", "instruction": ""})
-        assert r.status_code == 400 and "NOFILE" in r.text
+        assert r.status_code == 200, r.text
+        s = wait_job(r.json()["artifact"]["id"])
+        assert s["artifact"]["job"]["status"] == "failed"
+        assert "NOFILE" in s["artifact"]["job"]["error"] and "未产出" in s["artifact"]["job"]["error"]
 
-        # 未知产物 id 的会话接口 → 404
+        # 未知产物 id 的会话/状态接口 → 404
         assert (
             c.get(f"/api/notebooks/{nid}/artifacts/nope/chat", headers=h).status_code
+            == 404
+        )
+        assert (
+            c.get(f"/api/notebooks/{nid}/artifacts/nope/status", headers=h).status_code
             == 404
         )
 

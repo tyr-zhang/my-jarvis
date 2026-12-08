@@ -387,6 +387,12 @@ class Store:
             (exit_code, duration_ms, row_id))
         self.conn.commit()
 
+    def audit_max_id(self) -> int:
+        """当前审计行最大 id（后台任务用它作进度基线：只看基线之后的新行）。"""
+        row = self.conn.execute(
+            "SELECT COALESCE(MAX(id), 0) AS m FROM audit_log").fetchone()
+        return int(row["m"])
+
     # ── candidates ──
     def add_candidate(self, origin_tool: str, script_text: str, description: str,
                       created_from_session: str = "", steps: list | None = None,

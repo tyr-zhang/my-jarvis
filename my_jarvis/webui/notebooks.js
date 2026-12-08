@@ -95,9 +95,11 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
       var open = NB_STATE.expanded[n.id];
       var arts = ((NB_STATE.details[n.id] || {}).artifacts || []).filter(function (a) { return a.session; });
       var kids = open ? arts.map(function (a) {
+        var glyph = (a.job || {}).status === "running" ? "⏳ "
+          : (a.job || {}).status === "failed" ? "✘ " : "";
         return "<div class='dz-item nb-sub" + (a.id === NB_STATE.session ? " on" : "") +
           "' data-art='" + esc(a.id) + "' data-nid='" + esc(n.id) + "' style='padding-left:26px'>" +
-          "<div class=nm>" + (a.kind === "ppt" ? "PPT · " : "HTML · ") + esc(a.title) + "</div>" +
+          "<div class=nm>" + glyph + (a.kind === "ppt" ? "PPT · " : "HTML · ") + esc(a.title) + "</div>" +
           "<div class=mt>" + esc(fmtTime(a.created_at)) + "</div></div>";
       }).join("") : "";
       return "<div>" +
@@ -230,12 +232,13 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     load();
   }
 
-  /* ── 产物会话视图：左 = 修改对话（续聊同一 agent 会话），右 = 产物预览/下载 ── */
+  /* ── 产物会话视图：左 = 修改对话 + 实时任务进度，右 = 产物预览/下载 ── */
   function renderSession(n, art) {
     var main = el.querySelector("#nb-main");
     main.innerHTML =
      '<div class="dz-head"><h2>' + esc(art.title) + '</h2>' +
      '<span class="badge info">' + esc(kindLabel(art.kind)) + '</span>' +
+     jobBadge(art.job) +
      '<span class=meta>' + t("产物会话——对话修改，agent 按技能方法论执行") + '</span>' +
      '<span class=spacer></span>' +
      '<button class="btn sm" id=ns-back>' + t("返回笔记本") + '</button></div>' +
@@ -245,8 +248,15 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
       NB_STATE.session = null; renderSide(); renderMain();
     };
     var prevBox = main.querySelector("#ns-prev");
-    var loadPreview = renderSessionPreview(prevBox, n, art);
-    renderSessionChat(main.querySelector("#ns-chat"), n, art, loadPreview);
+    renderSessionPreview(prevBox, n, art);
+    renderSessionChat(main.querySelector("#ns-chat"), n, art);
+  }
+
+  function jobBadge(job) {
+    if (!job) return "";
+    if (job.status === "running") return " <span class='badge info'>⏳ " + t("执行中") + "</span>";
+    if (job.status === "failed") return " <span class='badge destructive'>✘ " + t("失败") + "</span>";
+    return "";
   }
 
   function renderSessionPreview(box, n, art) {
@@ -259,7 +269,12 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     async function load() {
       var d = await api("GET", "/api/notebooks/" + n.id + "/artifacts/" + art.id)
         .catch(function () { return null; });
-      if (!d) { body.innerHTML = "<div class=empty>" + t("(产物不存在)") + "</div>"; return; }
+      if (!d) {
+        body.innerHTML = (art.job && art.job.status === "running")
+          ? "<div class=empty>" + t("产物文件生成中…完成后自动出现。") + "</div>"
+          : "<div class=empty>" + t("(产物不存在)") + "</div>";
+        return;
+      }
       if (d.content) {
         body.innerHTML = "";
         var f = document.createElement("iframe");
@@ -275,15 +290,17 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     return load;
   }
 
-  function renderSessionChat(box, n, art, onTurnDone) {
+  function renderSessionChat(box, n, art) {
     box.innerHTML =
      '<div class="nb-msgs" id="ns-msgs">' + t("加载中…") + '</div>' +
+     '<div id="ns-progress" class="hidden"></div>' +
      '<div id="ns-confirm"></div>' +
      '<form class="nb-chat-form" id="ns-form">' +
      '<input id="ns-inp" placeholder="' + t("要求修改产物，如：第 2 页换成对比表") + '" autocomplete="off">' +
      '<button class="btn primary">' + t("发送") + '</button></form>';
     var log = box.querySelector("#ns-msgs");
-    var confirmBox = box.querySelector("#ns-confirm");
+    var pollTimer = null, confirmHandle = null;
+
     function add(role, text) {
       var d = document.createElement("div");
       d.className = "nb-msg " + (role === "user" ? "user" : "assistant");
@@ -303,6 +320,69 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
       }
       msgs.forEach(function (m) { add(m.role === "user" ? "user" : "assistant", m.text); });
     }
+
+    /* 后台任务进度：轮询 status（job 状态 + 审计行增量 = 实时工具调用流水） */
+    function stopJobWatch() {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      if (confirmHandle) { confirmHandle.stop(); confirmHandle = null; }
+      var pbox = box.querySelector("#ns-progress"), cbox = box.querySelector("#ns-confirm");
+      if (pbox) { pbox.classList.add("hidden"); pbox.innerHTML = ""; }
+      if (cbox) cbox.innerHTML = "";
+      var inp = box.querySelector("#ns-inp"), btn = box.querySelector("#ns-form button");
+      if (inp) { inp.disabled = false; inp.placeholder = t("要求修改产物，如：第 2 页换成对比表"); }
+      if (btn) btn.disabled = false;
+    }
+    function renderProgress(s) {
+      var pbox = box.querySelector("#ns-progress");
+      if (!pbox) return;
+      var lines = (s.progress || []).map(function (r) {
+        var p = {};
+        try { p = JSON.parse(r.params_json || "{}"); } catch (e) {}
+        var detail = p.command || p.script_text || p.summary || p.path || "";
+        if (detail.length > 90) detail = detail.slice(0, 90) + "…";
+        return "<div class=meta>⏵ " + esc(r.tool_name) +
+          (detail ? " · " + esc(detail) : "") +
+          (r.decision ? " · " + esc(r.decision) : "") + "</div>";
+      }).join("");
+      pbox.innerHTML = "<div class=meta><b>" + t("任务执行中…") + "</b>" +
+        t("（实时进度；需要确认时按钮会出现在下方）") + "</div>" +
+        (lines || "<div class=meta>" + t("（等待 agent 开始工具调用…）") + "</div>");
+    }
+    function onJobDone(s) {
+      stopJobWatch();
+      var job = s.artifact.job || {};
+      delete NB_STATE.details[n.id];   // 侧栏/列表刷新标题与状态
+      reload().then(function () {
+        if (NB_STATE.session !== art.id) return;  // 期间已离开
+        if (job.status === "ok") toast(t("任务完成") + "： " + (s.artifact.title || art.title));
+        else toast(job.error || t("任务失败"), true);
+        var d = NB_STATE.details[n.id];
+        var fresh = d && (d.artifacts || []).find(function (x) { return x.id === art.id; });
+        if (fresh) renderSession(n, fresh);       // 整体重渲染：标题/徽标/预览/历史
+        else { NB_STATE.session = null; renderMain(); }
+        renderSide();
+      });
+    }
+    function startJobWatch() {
+      if (pollTimer) return;
+      box.querySelector("#ns-progress").classList.remove("hidden");
+      confirmHandle = confirmWatch(box.querySelector("#ns-confirm"), "notebook-" + n.id);
+      var inp = box.querySelector("#ns-inp"), btn = box.querySelector("#ns-form button");
+      if (inp) { inp.disabled = true; inp.placeholder = t("任务执行中…完成后再发下一条"); }
+      if (btn) btn.disabled = true;
+      var tick = async function () {
+        if (NB_STATE.session !== art.id) { stopJobWatch(); return; }  // 已离开会话
+        var s = await api("GET", "/api/notebooks/" + n.id + "/artifacts/" + art.id + "/status")
+          .catch(function () { return null; });
+        if (!s || NB_STATE.session !== art.id) return;
+        renderProgress(s);
+        var st = (s.artifact.job || {}).status;
+        if (st && st !== "running") onJobDone(s);
+      };
+      tick();
+      pollTimer = setInterval(tick, 2500);
+    }
+
     box.querySelector("#ns-form").onsubmit = async function (e) {
       e.preventDefault();
       var inp = box.querySelector("#ns-inp");
@@ -310,21 +390,19 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
       if (!text) return;
       inp.value = "";
       add("user", text);
-      var pending = add("assistant", t("技能执行中…（可能数分钟；需要确认时按钮会出现在下方）"));
-      var watch = confirmWatch(confirmBox, "notebook-" + n.id);
+      add("assistant", t("已提交后台任务…（实时进度见下方）"));
       try {
-        var r = await api("POST", "/api/notebooks/" + n.id + "/artifacts/" + art.id + "/chat",
-                          {message: text});
-        pending.textContent = r.reply;
-        log.scrollTop = 1e9;
-        if (onTurnDone) onTurnDone();   // 产物文件已被就地修改，刷新预览/侧栏标题
+        await api("POST", "/api/notebooks/" + n.id + "/artifacts/" + art.id + "/chat",
+                  {message: text});
+        startJobWatch();
       } catch (err) {
-        pending.textContent = t("失败：") + err.message;
-      } finally {
-        watch.stop();
+        load();   // 回放权威历史（去掉刚加的占位气泡）
+        toast(err.message, true);
       }
     };
+
     load();
+    if (art.job && art.job.status === "running") startJobWatch();
   }
 
   /* ── 右侧工具条：资料来源 / 生成物 ── */
@@ -389,7 +467,7 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
        '<div class=meta style="margin:6px 2px">' + t("生成走内置技能（PPT→pptx，HTML 幻灯片→frontend-design），需数分钟；每个产物是一条可续聊的会话") + '</div>' +
        '<div class="nb-src-list">' + (arts.length ? arts.map(function (a) {
          return "<div class='nb-src-item' data-preview='" + esc(a.id) + "'>" +
-          "<span class='badge info'>" + esc(kindLabel(a.kind)) + "</span>" +
+          "<span class='badge info'>" + esc(kindLabel(a.kind)) + "</span>" + jobBadge(a.job) +
           "<div class=nb-src-txt><div class=nm>" + esc(a.title) + "</div>" +
           "<div class=mt>" + esc(fmtTime(a.created_at)) +
           (a.pages ? " · " + a.pages + t(" 页") : "") + "</div></div>" +
@@ -501,7 +579,7 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     render();
   }
 
-  /* ── 生成弹窗（走内置技能；同步等待 + confirmWatch 就地确认）── */
+  /* ── 生成弹窗（走内置技能；立刻提交后台任务并跳转产物会话）── */
   function openGenerate(nid, name) {
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body style='max-width:560px'>" +
@@ -513,35 +591,29 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
      '<button class="btn primary" data-gen="ppt">' + t("PPT") + '</button>' +
      '<button class="btn primary" data-gen="html_ppt">' + t("HTML 幻灯片") + '</button></div>' +
      '<div class=meta id=gn-hint style="margin-top:10px">' +
-     t("走内置技能执行（PPT→pptx、HTML 幻灯片→frontend-design），通常需数分钟；涉及命令执行时确认按钮会出现在下方。") +
-     '</div><div id="gn-confirm"></div></div>';
+     t("走内置技能执行（PPT→pptx、HTML 幻灯片→frontend-design），需数分钟；提交后立刻打开产物会话，实时进度、确认按钮都在会话视图里。") +
+     '</div></div>';
     document.body.appendChild(w);
-    var watch = null;
     var busy = false;
-    function stopWatch() { if (watch) { watch.stop(); watch = null; } }
-    w.querySelector("#gn-close").onclick = function () { stopWatch(); w.remove(); };
+    w.querySelector("#gn-close").onclick = function () { w.remove(); };
     w.querySelectorAll("[data-gen]").forEach(function (b) {
       b.onclick = async function () {
         if (busy) return;
         busy = true;
         w.querySelectorAll("[data-gen]").forEach(function (x) { x.disabled = true; });
         var hint = w.querySelector("#gn-hint");
-        hint.textContent = t("技能执行中…（需数分钟；可关闭抽屉，完成后产物列表可见）");
-        // 命中权限确认时 HTTP 请求挂起等批准：就地轮询确认队列（session= notebook-<id>）
-        watch = confirmWatch(w.querySelector("#gn-confirm"), "notebook-" + nid);
+        hint.textContent = t("提交中…");
         try {
           var r = await api("POST", "/api/notebooks/" + nid + "/generate", {
             kind: b.dataset.gen,
             instruction: w.querySelector("#gn-instruction").value.trim()
           });
-          stopWatch();
-          toast(t("已生成") + ": " + r.artifact.title);
-          // 生成即会话：切换主区到新产物的会话视图
+          toast(t("已开始生成，产物会话已创建"));
+          // 产物会话已登记（后台执行）：立刻切换到会话视图看进度
           NB_STATE.current = nid; NB_STATE.session = r.artifact.id;
           NB_STATE.expanded[nid] = true; delete NB_STATE.details[nid];
           w.remove(); await reload(); renderMain();
         } catch (e) {
-          stopWatch();
           hint.textContent = ""; toast(e.message, true);
         } finally {
           busy = false;

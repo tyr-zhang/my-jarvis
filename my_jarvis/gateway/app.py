@@ -2535,16 +2535,16 @@ async def notebook_source_link(nid: str, body: SourceLinkIn,
 @app.post("/api/notebooks/{nid}/generate")
 async def notebook_generate(nid: str, body: NotebookGenerateIn,
                             _: None = Depends(auth)) -> dict:
-    """基于资料生成一种产物：ppt | html_ppt。走内置技能（编排器派发执行，
-    产物即会话——extra.session 记会话键，可续聊修改）；同步等待，确认经
-    ToolContext(session_id=notebook-<id>) 广播，由前端 confirmWatch 就地渲染。"""
+    """基于资料生成一种产物：ppt | html_ppt。走内置技能（编排器派发执行）。
+    立刻登记产物与会话并启动后台任务（不挂起请求）；进度经
+    GET /artifacts/{aid}/status 轮询，确认经 session=notebook-<id> 广播。"""
     from my_jarvis.notebooks import NotebookError, get_notebook
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
-    from my_jarvis.notebooks.generate import generate_artifact
+    from my_jarvis.notebooks.generate import start_generation
     try:
-        art = await generate_artifact(
+        art = await start_generation(
             nb, body.kind, body.instruction,
             engine=engine, store=store, send=broadcast,
             confirm_timeout_min=int(CFG.get("confirm", {}).get(
@@ -2554,7 +2554,7 @@ async def notebook_generate(nid: str, body: NotebookGenerateIn,
         raise HTTPException(400, str(e))
     store.audit("web", f"notebook-{nid}", "notebook_generate",
                 {"kind": body.kind, "artifact_id": art["id"]}, "allow", "notebook")
-    log.info("notebook %s generated %s: %s", nid, body.kind, art["id"])
+    log.info("notebook %s started %s generation: %s", nid, body.kind, art["id"])
     return {"ok": True, "artifact": art}
 
 
@@ -2576,18 +2576,16 @@ async def notebook_artifact_chat_get(nid: str, aid: str,
 @app.post("/api/notebooks/{nid}/artifacts/{aid}/chat")
 async def notebook_artifact_chat(nid: str, aid: str, body: NotebookChatIn,
                                  _: None = Depends(auth)) -> dict:
-    """产物会话续聊：按技能方法论修改产物文件（同一持久会话，走权限引擎）。"""
+    """产物会话续聊：立刻启动后台修改任务（同一持久会话，agent 就地改产物）。
+    进度经 GET /artifacts/{aid}/status 轮询。"""
     from my_jarvis.notebooks import NotebookError, get_notebook
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
-    entry = nb.artifact_entry(aid)
-    if entry is None:
-        raise HTTPException(404, "artifact not found")
-    from my_jarvis.notebooks.generate import artifact_chat_turn
+    from my_jarvis.notebooks.generate import start_artifact_chat
     try:
-        reply = await artifact_chat_turn(
-            nb, entry, body.message,
+        art = await start_artifact_chat(
+            nb, aid, body.message,
             engine=engine, store=store, send=broadcast,
             confirm_timeout_min=int(CFG.get("confirm", {}).get(
                 "default_timeout_min", 10)),
@@ -2596,7 +2594,33 @@ async def notebook_artifact_chat(nid: str, aid: str, body: NotebookChatIn,
         raise HTTPException(400, str(e))
     store.audit("web", f"notebook-{nid}", "notebook_artifact_chat",
                 {"artifact_id": aid}, "allow", "notebook")
-    return {"ok": True, "reply": reply}
+    return {"ok": True, "artifact": art}
+
+
+@app.get("/api/notebooks/{nid}/artifacts/{aid}/status")
+async def notebook_artifact_status(nid: str, aid: str,
+                                   _: None = Depends(auth)) -> dict:
+    """产物后台任务的状态与进度：job 字段 + 审计行增量
+    （session=notebook-<id>、job.audit_base 之后的工具调用流水，倒序）。"""
+    from my_jarvis.notebooks import NotebookError, get_notebook
+    nb = get_notebook(nid)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    from my_jarvis.notebooks.generate import artifact_job_status
+    try:
+        art = artifact_job_status(nb, aid)
+    except NotebookError as e:
+        raise HTTPException(404, str(e))
+    job = art.get("job") or {}
+    progress: list = []
+    if job.get("status") == "running":
+        base = int(job.get("audit_base") or 0)
+        rows = store.conn.execute(
+            "SELECT id, ts, tool_name, params_json, decision, exit_code"
+            " FROM audit_log WHERE session_id=? AND id>? ORDER BY id DESC LIMIT 12",
+            (f"notebook-{nid}", base)).fetchall()
+        progress = [dict(r) for r in rows]
+    return {"artifact": art, "progress": progress}
 
 
 class NotebookChatIn(BaseModel):

@@ -91,10 +91,12 @@ All notable changes to this project are documented here. The format follows
   `frontend-design` skill (a self-contained single-file HTML deck). The old
   direct-model JSON pipeline and its python-pptx / HTML-template renderers
   are removed; a missing/disabled skill fails with an explicit hint instead
-  of falling back. Generation is a synchronous multi-minute agent run like a
-  workflow run; commands go through the permission engine and the five
-  decision buttons render inside the generate drawer (confirm surface
-  `notebook-<id>`). **Mind map generation is suspended** (button removed,
+  of falling back. Submission returns immediately: the artifact entry (with a job status)
+  and its session are created at once and the run continues as a background
+  task (hard timeout 30 min, one job per notebook at a time). The session
+  view polls live progress — job status plus the audit-log tail of every
+  tool call — and the permission-engine approval buttons render in the same
+  view (confirm surface `notebook-<id>`). **Mind map generation is suspended** (button removed,
   generation code disabled; existing mind map artifacts stay previewable and
   downloadable).
 
@@ -138,9 +140,12 @@ All notable changes to this project are documented here. The format follows
   expands into second-level artifact-session entries; a session view pairs
   the modification chat with the artifact preview, and `GET/POST
   /api/notebooks/{id}/artifacts/{aid}/chat` continue the conversation — each
-  turn edits the artifact in place under the same skill playbook, refreshing
-  the manifest's title/page metadata from the sidecar meta file. Failed turns
-  are not recorded in the UI history.
+  turn starts a background job (same serialization as generation) that edits
+  the artifact in place under the same skill playbook, refreshing the
+  manifest's title/page metadata from the sidecar meta file; `GET
+  /api/notebooks/{id}/artifacts/{aid}/status` exposes the job state and the
+  per-tool-call progress. Failures (timeout / no file / errors) are recorded
+  in the session history as well.
 
 - **Curated external skills are pre-installed at startup.** Three git sources
   are built in and need no configuration — `anthropic-skills`

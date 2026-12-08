@@ -53,16 +53,20 @@ the product's native agent dispatch: the orchestrator hands the task to
 
 The full skill playbook is inlined into the task prompt, and the sources are
 included (per-source truncation at 12k chars, total cap 60k) — the model is
-instructed to use only the sources and leave gaps honest. The request is
-**synchronous** like a workflow run (minutes, not seconds) and every command
-the agent executes goes through the permission engine: when a command needs
-approval (first-run `npm install`, for example), the five decision buttons
-render **inside the generate drawer** (the confirm surface is
-`notebook-<id>`, same polling pattern as workflow runs). If the skill is
-missing or disabled the request fails with an explicit hint; there is no
-fallback renderer. After the run the server verifies the artifact file
-exists, reads the sidecar `deck-<notebook>.meta.json` (title / page count)
-and registers the artifact in the manifest.
+instructed to use only the sources and leave gaps honest. Submission returns
+**immediately**: the artifact entry (with a job status) and its session are
+created at once — visible in the sidebar right away — while the agent run
+continues as a background task (hard timeout 30 min). Open the session view
+to watch **live progress**: it polls the job status plus the audit-log tail
+of every tool call the agent makes, and the permission-engine approval
+buttons (first-run `npm install`, for example) render in the same view
+(confirm surface `notebook-<id>`). If the skill is missing or disabled the
+submission fails with an explicit hint; there is no fallback renderer. When
+the run finishes the server verifies the artifact file exists, reads the
+sidecar `deck-<id>.meta.json` (title / page count) and updates the entry;
+failures land in the session as well. Only one job runs per notebook at a
+time (artifact filenames are per-artifact, so repeated generations never
+overwrite each other).
 
 **Mind map generation is suspended** — the button is gone and mind map
 specific generation code is disabled; existing mind map artifacts remain
@@ -72,14 +76,15 @@ previewable and downloadable.
 
 Every generated artifact is a **resumable agent conversation** (session key
 `nbart-*`, stored per artifact). In the left sidebar each notebook expands
-into its artifact sessions; opening one switches the main area to a session
-view — the modification chat on the left, the artifact preview / download on
-the right. Each message runs one more agent turn on the same session
-(the first turn's skill playbook and sources stay in context) and the agent
-edits the artifact **in place**; the UI history persists at
-`<data>/notebooks/<id>/sessions/<key>.json`. A turn whose edit failed is not
-recorded. Artifacts generated before this change have no session and show a
-hint instead.
+into its artifact sessions (with a running/failed badge); opening one
+switches the main area to a session view — the modification chat on the
+left, the artifact preview / download on the right. Each message starts one
+more background agent turn on the same session (the first turn's skill
+playbook and sources stay in context); the agent edits the artifact **in
+place**, the view polls live progress until it settles, and the UI history
+persists at `<data>/notebooks/<id>/sessions/<key>.json` — including a
+failure line when a turn fails. Artifacts generated before this change have
+no session and show a hint instead.
 
 ## Management
 
@@ -91,4 +96,5 @@ REST: `GET/POST/DELETE /api/notebooks`, `GET/PUT /api/notebooks/{id}`,
 /api/notebooks/{id}/sources/{sid}`, `GET/POST/DELETE /api/notebooks/{id}/chat`,
 `POST /api/notebooks/{id}/generate`,
 `GET /api/notebooks/{id}/artifacts/{aid}[/download]`,
-`GET/POST /api/notebooks/{id}/artifacts/{aid}/chat`.
+`GET/POST /api/notebooks/{id}/artifacts/{aid}/chat`,
+`GET /api/notebooks/{id}/artifacts/{aid}/status`.
