@@ -188,7 +188,7 @@ async def _on_request(request) -> None:
         if isinstance(payload, dict):
             msgs = payload.get("messages") or []
             # 发起这次模型调用的是哪个 agent：Orchestrator（无标签）或某个执行 agent
-            from my_jarvis.tools.context import CURRENT_SUBAGENT
+            from my_jarvis.tools.context import CURRENT_CTX, CURRENT_SUBAGENT
 
             meta = {
                 "model": payload.get("model"),
@@ -199,6 +199,10 @@ async def _on_request(request) -> None:
             agent = CURRENT_SUBAGENT.get()
             if agent:
                 meta["subagent"] = agent
+            ctx = CURRENT_CTX.get()
+            session_id = getattr(ctx, "session_id", None) if ctx is not None else None
+            if session_id:
+                meta["session"] = session_id
         ts = time.strftime("%Y-%m-%dT%H:%M:%S")
         _dump(
             {
@@ -245,11 +249,16 @@ async def _on_response(response) -> None:
         elapsed = (
             int(response.elapsed.total_seconds() * 1000) if response.elapsed else None
         )
-        # 发起这次模型调用的 agent（与请求记录同一标签）：Orchestrator 无标签
-        from my_jarvis.tools.context import CURRENT_SUBAGENT
+        # 发起这次模型调用的 agent（与请求记录同一标签）：Orchestrator 无标签；
+        # 会话归属取当前 ToolContext（web 工作区对话 = workspace id，其余为入口会话 id）
+        from my_jarvis.tools.context import CURRENT_CTX, CURRENT_SUBAGENT
 
         agent = CURRENT_SUBAGENT.get()
         attribution = {"subagent": agent} if agent else {}
+        ctx = CURRENT_CTX.get()
+        session_id = getattr(ctx, "session_id", None) if ctx is not None else None
+        if session_id:
+            attribution["session"] = session_id
         _dump(
             {
                 "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -300,12 +309,12 @@ _REACT_KINDS = ("react-req", "react-res")
 _TAIL_BYTES = 2 * 1024 * 1024  # 只读文件尾部 2MB（单条上限 128KB，足够最近几百条）
 
 
-def _tail_records(path, kinds: set[str], limit: int) -> list[dict]:
-    """读 JSONL 尾部最近的 limit 条指定 kind 记录（时间正序；坏行跳过）。"""
+def _tail_records(path, kinds: set[str]) -> list[dict]:
+    """读 JSONL 尾部窗口（2MB）内全部指定 kind 记录（时间正序；坏行跳过）。"""
     from my_jarvis.gateway.paths import LOG_DIR
 
     p = LOG_DIR / path
-    if not p.is_file() or limit <= 0:
+    if not p.is_file():
         return []
     size = p.stat().st_size
     out: list[dict] = []
@@ -320,17 +329,26 @@ def _tail_records(path, kinds: set[str], limit: int) -> list[dict]:
                 continue
             if isinstance(rec, dict) and rec.get("kind") in kinds:
                 out.append(rec)
-    return out[-limit:]
-
-
-def recent_calls(limit: int = 150) -> list[dict]:
-    """模型调用记录（请求/响应各一条；不含完整 payload——那条太大，进 UI 前剥掉）。"""
-    out = _tail_records("ai-debug.log", set(_CALL_KINDS), limit)
-    for rec in out:
-        rec.pop("payload", None)
     return out
 
 
-def recent_react(limit: int = 60) -> list[dict]:
-    """ReAct 轨迹记录：每轮请求的步骤展开 + 响应摘要（调试页「推理过程」）。"""
-    return _tail_records("ai-debug.log", set(_REACT_KINDS), limit)
+def recent_calls(limit: int = 150, session: str | None = None) -> list[dict]:
+    """模型调用记录（请求/响应各一条；不含完整 payload——那条太大，进 UI 前剥掉）。
+
+    session 给定则只取该会话（web 工作区对话 = workspace id）的记录，
+    过滤在 limit 截取之前做，避免截掉后滤空。
+    """
+    out = _tail_records("ai-debug.log", set(_CALL_KINDS))
+    if session:
+        out = [rec for rec in out if rec.get("session") == session]
+    for rec in out:
+        rec.pop("payload", None)
+    return out[-limit:] if limit > 0 else out
+
+
+def recent_react(limit: int = 60, session: str | None = None) -> list[dict]:
+    """ReAct 轨迹记录：每轮请求的步骤展开 + 响应摘要（「推理过程」视图）。"""
+    out = _tail_records("ai-debug.log", set(_REACT_KINDS))
+    if session:
+        out = [rec for rec in out if rec.get("session") == session]
+    return out[-limit:] if limit > 0 else out

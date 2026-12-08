@@ -126,11 +126,14 @@ Debug mode writes **two logs** in `~/.my-jarvis/logs/` (rotating 20MB×3):
 Turn debug off and both stop logging; existing clients pick the change up
 per-request.
 
-**The Debug page.** With `debug: true` the console top bar gains a *Debug*
-menu (hidden otherwise, hot-applied): **model calls** — every request/response
-line with model, attributed agent, status, latency and token usage — and the
-**reasoning trace**, i.e. the ReAct rounds above rendered per round. The data
-comes from `ai-debug.log`; the full payloads never leave the gateway.
+**Debug views.** With `debug: true` two menus appear in the nav right before
+*Config* (hidden otherwise, hot-applied): **Model calls** — every
+request/response line with model, attributed agent, session, status, latency
+and token usage — and the **reasoning trace**, i.e. the ReAct rounds above
+rendered per round. The workspace header gains a *Debug* button that shows
+the same data for the current session only (each workspace conversation is
+one session; every record carries its session id). The data comes from
+`ai-debug.log`; the full payloads never leave the gateway.
 
 `devzones: false` hides the console's *Dev Zones* menu and the dev-zone API
 answers `404`; the dev-zone listing is no longer injected into agent prompts

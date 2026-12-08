@@ -2307,25 +2307,29 @@ async def subagent_status(name: str, body: SubAgentStatusIn,
 
 
 @app.get("/api/debug/calls")
-async def debug_calls(limit: int = 150, _: None = Depends(auth)) -> list:
-    """模型调用记录（ai-debug.log 尾部，不含完整 payload）。仅调试模式可用。"""
+async def debug_calls(limit: int = 150, session: str = "",
+                      _: None = Depends(auth)) -> list:
+    """模型调用记录（ai-debug.log 尾部，不含完整 payload）；session 可按会话过滤。
+    仅调试模式可用。"""
     from my_jarvis.gateway.sysconfig import debug_enabled
 
     if not debug_enabled():
         raise HTTPException(404, "调试模式未开启（配置 → 系统）")
     from my_jarvis.agent.aidebug import recent_calls
-    return recent_calls(min(max(limit, 1), 400))
+    return recent_calls(min(max(limit, 1), 400), session=session or None)
 
 
 @app.get("/api/debug/react")
-async def debug_react(limit: int = 60, _: None = Depends(auth)) -> list:
-    """ReAct 推理轨迹（每轮步骤展开 + 响应摘要）。仅调试模式可用。"""
+async def debug_react(limit: int = 60, session: str = "",
+                      _: None = Depends(auth)) -> list:
+    """ReAct 推理轨迹（每轮步骤展开 + 响应摘要）；session 可按会话过滤。
+    仅调试模式可用。"""
     from my_jarvis.gateway.sysconfig import debug_enabled
 
     if not debug_enabled():
         raise HTTPException(404, "调试模式未开启（配置 → 系统）")
     from my_jarvis.agent.aidebug import recent_react
-    return recent_react(min(max(limit, 1), 200))
+    return recent_react(min(max(limit, 1), 200), session=session or None)
 
 
 @app.get("/api/permissions")

@@ -1462,6 +1462,7 @@ class TestSubagentsAPI:
                 "messages": 3,
                 "tools": 5,
                 "stream": False,
+                "session": "ws-a",
                 "payload": {"secret": "should-not-leak"},
             },
             {
@@ -1469,20 +1470,30 @@ class TestSubagentsAPI:
                 "kind": "openai-res",
                 "status": 200,
                 "elapsed_ms": 120,
+                "session": "ws-a",
                 "usage": {"prompt_tokens": 10, "completion_tokens": 5},
                 "payload": {"x": 1},
             },
             {
-                "ts": "2026-12-07T10:00:00",
+                "ts": "2026-12-07T10:00:02",
+                "kind": "openai-res",
+                "status": 200,
+                "session": "ws-b",
+                "payload": {"x": 2},
+            },
+            {
+                "ts": "2026-12-07T10:00:03",
                 "kind": "react-req",
                 "model": "m1",
                 "context_chars": 99,
+                "session": "ws-a",
                 "steps": ["[user/1] 用户: hi"],
             },
             {
-                "ts": "2026-12-07T10:00:01",
+                "ts": "2026-12-07T10:00:04",
                 "kind": "react-res",
                 "status": 200,
+                "session": "ws-b",
                 "usage": {"prompt_tokens": 10},
                 "steps": ["💬 Final: done"],
             },
@@ -1495,7 +1506,11 @@ class TestSubagentsAPI:
         calls = c.get("/api/debug/calls", headers=h)
         assert calls.status_code == 200
         calls = calls.json()
-        assert [x["kind"] for x in calls] == ["openai-req", "openai-res"]
+        assert [x["kind"] for x in calls] == [
+            "openai-req",
+            "openai-res",
+            "openai-res",
+        ]
         assert all("payload" not in x for x in calls)  # 完整 payload 不出网关
         react = c.get("/api/debug/react", headers=h).json()
         assert [x["kind"] for x in react] == ["react-req", "react-res"]
@@ -1504,6 +1519,14 @@ class TestSubagentsAPI:
         assert [
             x["kind"] for x in c.get("/api/debug/calls?limit=1", headers=h).json()
         ] == ["openai-res"]
+        # 按会话过滤（工作区对话的 session = workspace id）
+        assert [
+            x["ts"] for x in c.get("/api/debug/calls?session=ws-a", headers=h).json()
+        ] == ["2026-12-07T10:00:00", "2026-12-07T10:00:01"]
+        assert [
+            x["ts"] for x in c.get("/api/debug/react?session=ws-b", headers=h).json()
+        ] == ["2026-12-07T10:00:04"]
+        assert c.get("/api/debug/calls?session=ws-none", headers=h).json() == []
 
 
 def test_aidebug_records_the_calling_agent(monkeypatch):
@@ -1524,11 +1547,39 @@ def test_aidebug_records_the_calling_agent(monkeypatch):
     _Request.aread = _aread
     monkeypatch.setattr(aidebug, "debug_enabled", lambda: True)
     token = CURRENT_SUBAGENT.set("plan_execute>shortcuts_execute")
+    ctx_token = CURRENT_CTX.set(SimpleNamespace(session_id="ws-1"))
     try:
         asyncio.run(aidebug._on_request(_Request()))
     finally:
         CURRENT_SUBAGENT.reset(token)
+        CURRENT_CTX.reset(ctx_token)
     assert seen[0]["subagent"] == "plan_execute>shortcuts_execute"
+    assert seen[0]["session"] == "ws-1"  # 会话归属：工作区对话 = workspace id
+
+
+def test_aidebug_recent_calls_filter_by_session(monkeypatch, tmp_path):
+    """recent_calls/recent_react 按 session 过滤（过滤在 limit 截取之前）。"""
+    from my_jarvis.agent import aidebug
+    from my_jarvis.gateway import paths
+
+    monkeypatch.setattr(paths, "LOG_DIR", tmp_path)
+    records = [
+        {"ts": "t1", "kind": "openai-req", "session": "ws-1", "payload": {"p": 1}},
+        {"ts": "t2", "kind": "openai-res", "session": "ws-2"},
+        {"ts": "t3", "kind": "openai-res", "session": "ws-1"},
+        {"ts": "t4", "kind": "react-req", "session": "ws-1", "steps": ["s"]},
+        {"ts": "t5", "kind": "react-req", "session": "ws-2", "steps": ["s"]},
+    ]
+    (tmp_path / "ai-debug.log").write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n",
+        encoding="utf-8",
+    )
+    calls = aidebug.recent_calls(session="ws-1")
+    assert [r["ts"] for r in calls] == ["t1", "t3"]  # 时间正序、只留该会话
+    assert all("payload" not in r for r in calls)
+    assert [r["ts"] for r in aidebug.recent_calls(limit=1, session="ws-1")] == ["t3"]
+    assert [r["ts"] for r in aidebug.recent_react(session="ws-2")] == ["t5"]
+    assert len(aidebug.recent_calls()) == 3  # 不过滤 = 全部
 
 
 def test_paths_ensure_subagents_dir(tmp_path, monkeypatch):

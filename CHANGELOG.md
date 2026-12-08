@@ -116,11 +116,15 @@ All notable changes to this project are documented here. The format follows
   enable/disable any definition — all hot-applied to the next chat message.
   Backed by `GET/PUT/DELETE /api/subagents[/{name}]` and
   `POST /api/subagents/{name}/status`. See [docs/subagents.md](docs/subagents.md).
-- **Debug page** (console): when `system.debug` is on, the top bar gains a
-  *Debug* menu with **model calls** — every request/response line with model,
-  attributed agent, status, latency and token usage, read from the tail of
-  `ai-debug.log` (full payloads never leave the gateway) — and the **reasoning
-  trace**, the ReAct rounds rendered step by step. Hidden again when debug is
+- **Debug views** (console): when `system.debug` is on, two menus appear in
+  the nav right before *Config* (hidden otherwise, hot-applied) — **model
+  calls**: every request/response line with model, attributed agent, session,
+  status, latency and token usage, read from the tail of `ai-debug.log` (full
+  payloads never leave the gateway) — and the **reasoning trace**, the ReAct
+  rounds rendered step by step. The workspace header gains a *Debug* button
+  that renders the same views filtered to the current session (each workspace
+  conversation is one session; every debug record now carries its session id,
+  and `/api/debug/calls|react` accept `?session=`). Hidden again when debug is
   off.
 - **Dev-zones switch** (`system.devzones`, default on): off hides the console's
   *Dev Zones* menu, makes the dev-zone API answer `404`, and stops injecting

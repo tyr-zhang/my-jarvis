@@ -95,8 +95,10 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
       (w.type==="project"?"<span class='badge info'>"+t("项目")+"</span>":"<span class='badge disabled'>"+t("临时会话")+"</span>")+
       (w.workdir?"<span class='meta'><code>"+esc(w.workdir)+"</code></span>":"")+
       "<div class='spacer'></div>"+
+      (FEATURES.debug?"<button class='btn sm' id='ws-debug'>"+t("调试")+"</button>":"")+
       "<button class='btn sm' id='ws-edit'>"+t("设置")+"</button>"+
       "<button class='btn sm danger' id='ws-del'>"+t("删除")+"</button>";
+    if(FEATURES.debug)head.querySelector("#ws-debug").onclick=function(){openSessionDebug(w)};
     head.querySelector("#ws-edit").onclick=function(){openEdit(w)};
     head.querySelector("#ws-del").onclick=async function(){
       if(!confirm(t("删除工作区 ")+w.name+t("？（对话记忆一并清除）")))return;
@@ -117,6 +119,36 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
         (w.type==="project"&&w.workdir?"\n"+t("工作目录: ")+w.workdir:"")+
       "\n"+t("（对话上下文按工作区隔离）"));
     }
+  }
+
+  /* ── 会话调试抽屉（仅 debug 开启时页头出现入口）：本工作区会话的
+     模型调用记录与推理过程；渲染复用 debug.js 的共享函数，按会话过滤 ── */
+  function openSessionDebug(w){
+    var drw=document.createElement("div");drw.className="drawer";
+    drw.innerHTML="<div class=drawer-body style='max-width:960px'>"+
+     "<div class=drawer-head><h2>"+t("会话调试")+" · "+esc(w.name)+"</h2>"+
+     "<button class='btn' id=sd-close>"+t("关闭")+"</button>"+
+     "<button class='btn' id=sd-refresh>"+t("刷新")+"</button></div>"+
+     '<div class="tabs" id="sd-tabs">'+
+     '<button data-t="calls" class="on">'+t("模型调用记录")+'</button>'+
+     '<button data-t="react">'+t("推理过程")+'</button></div>'+
+     '<div class=meta>'+t("仅显示本会话（工作区）开启调试之后的记录；导航「模型调用记录/推理过程」看全部会话。")+'</div>'+
+     '<div id="sd-body">'+t("加载中…")+'</div></div>';
+    document.body.appendChild(drw);
+    var tab="calls";
+    drw.querySelectorAll("#sd-tabs button").forEach(function(b){
+      b.onclick=function(){tab=b.dataset.t;
+        drw.querySelectorAll("#sd-tabs button").forEach(function(x){x.classList.toggle("on",x===b)});
+        render()};
+    });
+    function render(){
+      var body=drw.querySelector("#sd-body");
+      if(tab==="calls")debugRenderCalls(body,WS_STATE.current);
+      else debugRenderReact(body,WS_STATE.current);
+    }
+    drw.querySelector("#sd-close").onclick=function(){drw.remove()};
+    drw.querySelector("#sd-refresh").onclick=render;
+    render();
   }
 
   function openCreate(type){

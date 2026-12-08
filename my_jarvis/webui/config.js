@@ -153,7 +153,7 @@ register("config",{title:t("配置"),render:async function(el){
        '<div class="panel"><h3>'+t("系统")+'</h3>'+
        '<label style="display:flex;gap:6px;align-items:center"><input type=checkbox id=cf-debug '+
        (sysc.debug?"checked":"")+' style=width:auto>'+t("开启调试")+'</label>'+
-       '<div class=meta style="margin-top:6px">'+t("开启后，工作区对话会输出每次工具调用的轨迹（工具、摘要、权限判定、执行结果），顶栏出现「调试」页（模型调用记录、推理过程）。即时生效，无需重启。")+'</div>'+
+       '<div class=meta style="margin-top:6px">'+t("开启后，工作区对话会输出每次工具调用的轨迹（工具、摘要、权限判定、执行结果）；导航「配置」前出现「模型调用记录」「推理过程」两个菜单，工作区页头出现「调试」按钮（按会话查看）。即时生效，无需重启。")+'</div>'+
        '<label style="display:flex;gap:6px;align-items:center;margin-top:14px"><input type=checkbox id=cf-dz '+
        (sysc.devzones!==false?"checked":"")+' style=width:auto>'+t("显示开发区")+'</label>'+
        '<div class=meta style="margin-top:6px">'+t("关闭后控制台隐藏「开发区」菜单，开发区接口一并停用（agent 提示词里也不再注入开发区清单）。")+'</div>'+
