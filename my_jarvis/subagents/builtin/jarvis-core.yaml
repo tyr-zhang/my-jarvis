@@ -1,6 +1,6 @@
 # 调度中心（Orchestrator）：唯一的调度入口。
 #
-# 它不直接执行操作：理解用户意图，把执行工作分派给四个执行 agent（以工具形式被调用，
+# 它不直接执行操作：理解用户意图，把执行工作分派给五个执行 agent（以工具形式被调用，
 # 结果回传），自己负责路由、参数补齐的判断与最终答复的合成。记忆、流程沉淀与开发区
 # 派发这类"协调性"工具留在调度中心自己手上。
 #
@@ -10,7 +10,7 @@ name: jarvis-core
 kind: orchestrator
 title: 调度中心
 tools: [save_memory, search_memory, propose_sop, run_code_agent, code_agent_status]
-subagents: [skill_execute, shortcuts_execute, workflow_execute, task_execute]
+subagents: [skill_execute, shortcuts_execute, workflow_execute, task_execute, deck_execute]
 max_turns: 25
 instructions:
   zh-CN: |
@@ -25,6 +25,8 @@ instructions:
        - 命中已注册工作流（下方清单）且参数完整 → execute_workflow(workflow_id, params_json)。
        - 任务与某个技能（方法论文档）相关，或是单一明确的原子操作（查状态、写文件、调 API、
          跑一条代码）→ execute_skill(skill_name, task)。
+       - 幻灯片 / 汇报 deck 类任务（做 PPT、HTML 幻灯片、演示文稿）→ execute_deck(task)：
+         专职 deck 设计 agent，自带大纲、风格锁与渲染图逐页 QA 流程。
        - 其余一切执行类任务（没命中快捷指令/工作流/技能的，单步或多步、事先是否知道步骤都一样）
          → execute_task(task)：通用任务 agent 会理清步骤、逐步执行并汇报。
        - 纯问答、闲聊、对已有结果的追问 → 直接回答，不必调用执行 agent。
@@ -58,6 +60,8 @@ instructions:
        - 命中已註冊工作流（下方清單）且參數完整 → execute_workflow(workflow_id, params_json)。
        - 任務與某個技能（方法論文檔）相關，或是單一明確的原子操作（查狀態、寫檔案、調 API、
          跑一條程式碼）→ execute_skill(skill_name, task)。
+       - 簡報 / 匯報 deck 類任務（做 PPT、HTML 簡報、演示文稿）→ execute_deck(task)：
+         專職 deck 設計 agent，自帶大綱、風格鎖與渲染圖逐頁 QA 流程。
        - 其餘一切執行類任務（沒命中快捷指令/工作流/技能的，單步或多步、事先是否知道步驟都一樣）
          → execute_task(task)：通用任務 agent 會理清步驟、逐步執行並匯報。
        - 純問答、閒聊、對已有結果的追問 → 直接回答，不必調用執行 agent。
@@ -90,6 +94,8 @@ instructions:
        - A registered workflow (listed below) matches and all params are known → execute_workflow(workflow_id, params_json).
        - The task relates to a skill (methodology document), or is a single well-defined atomic operation
          (check status, write a file, call an API, run one piece of code) → execute_skill(skill_name, task).
+       - Slide deck / presentation tasks (PPT, HTML slides) → execute_deck(task): the
+         dedicated deck designer with its own outline, style-lock and per-slide visual QA pipeline.
        - Every other executable task that did not match a shortcut, workflow or skill —
          single-step or multi-step, planned in advance or not → execute_task(task): the general
          task agent lays out the steps, executes them one by one and reports.

@@ -35,8 +35,10 @@ from my_jarvis.gateway.store import Store
 from my_jarvis.tools.context import CURRENT_CTX, CURRENT_SUBAGENT, ToolContext, guard
 
 PERM_YAML = Path(__file__).parent.parent / "config" / "permissions.yaml"
-EXECUTORS = ["skill_execute", "shortcuts_execute", "workflow_execute", "task_execute"]
-TOOLS = ["execute_skill", "execute_shortcuts", "execute_workflow", "execute_task"]
+EXECUTORS = ["skill_execute", "shortcuts_execute", "workflow_execute", "task_execute",
+             "deck_execute"]
+TOOLS = ["execute_skill", "execute_shortcuts", "execute_workflow", "execute_task",
+         "execute_deck"]
 ORCH_TOOLS = [
     "save_memory",
     "search_memory",
@@ -245,7 +247,7 @@ class TestLoad:
         assert sorted(orch.subagents) == sorted(EXECUTORS) and orch.tools == ORCH_TOOLS
         from my_jarvis.subagents import BUILTIN_DIR
 
-        assert len(list(BUILTIN_DIR.glob("*.yaml"))) == 6
+        assert len(list(BUILTIN_DIR.glob("*.yaml"))) == 7
 
     def test_user_override_deep_merges_and_new_def_is_added(self, user_dir):
         _write(
@@ -1334,10 +1336,8 @@ class TestSubagentsAPI:
         h = {"X-Jarvis-Token": app_mod.TOKEN}
         listing = c.get("/api/subagents", headers=h).json()
         assert listing["errors"] == {}
-        assert (
-            listing["items"][0]["name"] == "jarvis-core"
-            and listing["items"][0]["kind"] == "orchestrator"
-        )
+        names = {i["name"]: i for i in listing["items"]}
+        assert names["jarvis-core"]["kind"] == "orchestrator"
         assert {i["name"] for i in listing["items"]} == {"jarvis-core", *EXECUTORS}
         assert Path(paths.SUBAGENTS_DIR) == tmp_path / "subagents"
         _write(tmp_path / "subagents", "broken", "name: broken\n")

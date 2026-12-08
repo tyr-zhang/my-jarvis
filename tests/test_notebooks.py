@@ -337,7 +337,7 @@ async def test_generate_ppt_via_agent(nb_with_source, monkeypatch):
     assert fresh["job"]["status"] == "ok" and fresh["title"] == "季度汇报" and fresh["pages"] == 5
     assert nb_with_source.artifact_path(art["id"]).suffix == ".pptx"
     prompt = cap["prompt"]
-    assert "execute_skill" in prompt and "【技能：pptx】" in prompt
+    assert "execute_deck" in prompt and "【技能：pptx】" in prompt
     assert "PPTX 方法论标记甲乙丙" in prompt  # 技能正文全文内联
     assert str(nb_with_source.artifacts_dir) in prompt and "任务开始" in prompt
     msgs = nb_with_source.artifact_chat(art["session"])

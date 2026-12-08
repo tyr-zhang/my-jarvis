@@ -134,6 +134,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Dedicated deck-design executor (`execute_deck`).** The orchestrator gains a
+  fifth executor for slide/presentation tasks — outline, style-lock and a
+  per-slide visual QA pipeline (renders slides and *looks* at them). Notebook
+  artifact generation now dispatches `execute_deck` instead of the generic
+  skill executor (the skill playbook stays inlined in the task; QA render
+  intermediates go to a temp dir, never into the artifact folder).
+- **`read_image` tool.** Agents can pass a local image file to the model as
+  image content (ToolOutputImage data URL; suffix/size guards, readonly risk,
+  audited) — the visual-QA capability the pptx/frontend-design workflows
+  assume. Requires `defusedxml` (record extra).
+
 - **Notebook artifact sessions（生成即会话）.** Every generated artifact starts
   a persistent agent conversation (`nbart-*`, SQLiteSession + a per-artifact
   UI history at `notebooks/<id>/sessions/<key>.json`). The notebook sidebar

@@ -12,6 +12,7 @@ from typing import Any
 
 from my_jarvis.tools.browser import browser_explore, solidify_browser
 from my_jarvis.tools.devagents import code_agent_status, run_code_agent
+from my_jarvis.tools.images import read_image
 from my_jarvis.tools.memory import save_memory, search_memory
 from my_jarvis.tools.shell import make_candidate, run_command
 from my_jarvis.tools.shortcuts import run_shortcut
@@ -43,6 +44,7 @@ _register(
     code_agent_status,
     save_memory,
     search_memory,
+    read_image,
 )
 
 # 运行期才存在的工具名：定义里可以引用，但只有在装配时传入了对应工具才可用

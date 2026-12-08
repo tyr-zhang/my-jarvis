@@ -302,82 +302,6 @@ async def chat_with_sources(nb: Notebook, message: str) -> str:
     return reply
 
 
-# ── 入口：走内置技能（agent 派发执行，生成即会话）──
-
-_GEN_SKILLS = {"ppt": "pptx", "html_ppt": "frontend-design"}
-_KIND_LABELS = {"ppt": "PPT（.pptx）", "html_ppt": "HTML 幻灯片（单文件 .html）"}
-
-
-def _artifact_fname(nb: Notebook, kind: str) -> str:
-    return f"deck-{nb.manifest['id']}.{'pptx' if kind == 'ppt' else 'html'}"
-
-
-def _gen_task(nb: Notebook, kind: str, skill, instruction: str, sources: str) -> str:
-    """execute_skill 的 task 文本：完整技能方法论（全文内联）+ 输出契约 + 用户指令 + 资料。"""
-    target = nb.artifacts_dir / _artifact_fname(nb, kind)
-    meta = target.with_suffix(".meta.json")
-    spec = [
-        (f"【技能：{skill.name}】完整方法论正文如下"
-         "（已全文给出，无需调用 use_skill 重复读取——那里的正文会被截断）："),
-        skill.body,
-        "",
-        f"【任务】基于下方资料生成{_KIND_LABELS[kind]}。",
-        f"- 产物文件（绝对路径，直接写到此路径）：{target}",
-        f"- 完成后另写元数据文件（绝对路径）：{meta}",
-        '  内容为 JSON：{"title": "演示文稿标题", "pages": <总页数>}',
-    ]
-    if kind == "html_ppt":
-        spec += [
-            ("- HTML 幻灯片硬性要求：单文件自包含（CSS/JS 全部内联，不引用任何 http(s):// 外部资源，"
-             "可离线打开）；UTF-8 编码；结构含封面（标题+副标题）与每个内容页（标题+要点列表+可选备注）；"),
-            "  ←/→ 方向键与点击左/右半屏翻页；底部进度条与右下角页码；所有动态文本做 HTML 转义。",
-        ]
-    else:
-        spec.append("- 产物必须是合法可打开的 .pptx。")
-    spec += [
-        "- 约束：只写上述两个文件，不改其它文件、不删除已有产物；命令里路径含空格时加引号。",
-        (f"- 技能附件目录：{skill.root}（附件可优先用 read_skill_file 读取；"
-         ".js 等不在白名单内的附件用 run_command 的 cat/类型命令查看）。"),
-        f"【用户指令】{_clip(instruction, 2000) or '（无特别要求）'}",
-        "【资料】",
-        sources,
-    ]
-    return "\n".join(spec)
-
-
-def _gen_prompt(skill_name: str, task: str) -> str:
-    """编排器提示词：显式要求派发 execute_skill，并防止它改写/自己动手做任务。"""
-    return (
-        "把下面的任务交给 execute_skill 工具执行：skill_name 传任务里【技能：】标注的名字，"
-        "task 参数原样传递任务全文（不要改写、删减或总结）。\n"
-        "不要自己动手做任务本身，也不要跳过 execute_skill；执行完成后汇报结果。\n\n"
-        "―― 任务开始 ――\n" + task + "\n―― 任务结束 ――"
-    )
-
-
-async def _skill_agent_run(prompt: str, agent_session, *, nid: str, engine,
-                           store, send, confirm_timeout_min) -> str:
-    """带权限上下文运行 agent（先例：workflow/engine.py 的 _run_agent）。
-
-    确认/审计面 = notebook-<id>：确认请求经 broadcast 进 pending_actions，
-    由前端 confirmWatch(el, "notebook-<id>") 就地渲染五决策按钮。
-    """
-    from my_jarvis.agent.core import run_agent
-    if engine is None or store is None:  # 测试/无权限引擎：与工作流引擎同款降级
-        return await run_agent(prompt, session=agent_session)
-    from my_jarvis.gateway.protocol import Entrance
-    from my_jarvis.tools.context import CURRENT_CTX, ToolContext
-
-    ctx = ToolContext(entrance=Entrance.web, session_id=f"notebook-{nid}",
-                      engine=engine, store=store, send=send,
-                      confirm_timeout_min=confirm_timeout_min)
-    token = CURRENT_CTX.set(ctx)
-    try:
-        return await run_agent(prompt, session=agent_session)
-    finally:
-        CURRENT_CTX.reset(token)
-
-
 def _read_meta(path) -> tuple[str, int | None]:
     """读 agent 写的 meta.json（缺失/损坏容忍），返回 (title, pages|None)。"""
     try:
@@ -406,14 +330,17 @@ def _artifact_fname(kind: str) -> str:
     return f"deck-{uuid.uuid4().hex[:8]}.{ext}"
 
 
-def _gen_task(nb: Notebook, kind: str, skill, instruction: str, sources: str,
-              fname: str) -> str:
-    """execute_skill 的 task 文本：完整技能方法论（全文内联）+ 输出契约 + 用户指令 + 资料。"""
+def _gen_task(
+    nb: Notebook, kind: str, skill, instruction: str, sources: str, fname: str
+) -> str:
+    """execute_deck 的 task 文本：完整技能方法论（全文内联）+ 输出契约 + 用户指令 + 资料。"""
     target = nb.artifacts_dir / fname
     meta = target.with_suffix(".meta.json")
     spec = [
-        (f"【技能：{skill.name}】完整方法论正文如下"
-         "（已全文给出，无需调用 use_skill 重复读取——那里的正文会被截断）："),
+        (
+            f"【技能：{skill.name}】完整方法论正文如下"
+            "（已全文给出，无需调用 use_skill 重复读取——那里的正文会被截断）："
+        ),
         skill.body,
         "",
         f"【任务】基于下方资料生成{_KIND_LABELS[kind]}。",
@@ -423,16 +350,23 @@ def _gen_task(nb: Notebook, kind: str, skill, instruction: str, sources: str,
     ]
     if kind == "html_ppt":
         spec += [
-            ("- HTML 幻灯片硬性要求：单文件自包含（CSS/JS 全部内联，不引用任何 http(s):// 外部资源，"
-             "可离线打开）；UTF-8 编码；结构含封面（标题+副标题）与每个内容页（标题+要点列表+可选备注）；"),
+            (
+                "- HTML 幻灯片硬性要求：单文件自包含（CSS/JS 全部内联，不引用任何 http(s):// 外部资源，"
+                "可离线打开）；UTF-8 编码；结构含封面（标题+副标题）与每个内容页（标题+要点列表+可选备注）；"
+            ),
             "  ←/→ 方向键与点击左/右半屏翻页；底部进度条与右下角页码；所有动态文本做 HTML 转义。",
         ]
     else:
         spec.append("- 产物必须是合法可打开的 .pptx。")
     spec += [
-        "- 约束：只写上述两个文件，不改其它文件、不删除已有产物；命令里路径含空格时加引号。",
-        (f"- 技能附件目录：{skill.root}（附件可优先用 read_skill_file 读取；"
-         ".js 等不在白名单内的附件用 run_command 的 cat/类型命令查看）。"),
+        (
+            "- 约束：产物只写上述两个文件；QA 校验用的渲染中间文件（pdf/图片）放系统临时"
+            "目录，不要写进本目录；不改其它文件、不删除已有产物；命令里路径含空格时加引号。"
+        ),
+        (
+            f"- 技能附件目录：{skill.root}（附件可优先用 read_skill_file 读取；"
+            ".js 等不在白名单内的附件用 run_command 的 cat/类型命令查看）。"
+        ),
         f"【用户指令】{_clip(instruction, 2000) or '（无特别要求）'}",
         "【资料】",
         sources,
@@ -440,32 +374,39 @@ def _gen_task(nb: Notebook, kind: str, skill, instruction: str, sources: str,
     return "\n".join(spec)
 
 
-def _gen_prompt(skill_name: str, task: str) -> str:
-    """编排器提示词：显式要求派发 execute_skill，并防止它改写/自己动手做任务。"""
+def _gen_prompt(task: str) -> str:
+    """编排器提示词：显式要求派发 execute_deck，并防止它改写/自己动手做任务。"""
     return (
-        "把下面的任务交给 execute_skill 工具执行：skill_name 传任务里【技能：】标注的名字，"
-        "task 参数原样传递任务全文（不要改写、删减或总结）。\n"
-        "不要自己动手做任务本身，也不要跳过 execute_skill；执行完成后汇报结果。\n\n"
+        "把下面的任务交给 execute_deck 工具执行：task 参数原样传递任务全文"
+        "（不要改写、删减或总结）。\n"
+        "不要自己动手做任务本身，也不要跳过 execute_deck；执行完成后汇报结果。\n\n"
         "―― 任务开始 ――\n" + task + "\n―― 任务结束 ――"
     )
 
 
-async def _skill_agent_run(prompt: str, agent_session, *, nid: str, engine,
-                           store, send, confirm_timeout_min) -> str:
+async def _skill_agent_run(
+    prompt: str, agent_session, *, nid: str, engine, store, send, confirm_timeout_min
+) -> str:
     """带权限上下文运行 agent（先例：workflow/engine.py 的 _run_agent）。
 
     确认/审计面 = notebook-<id>：确认请求经 broadcast 进 pending_actions，
     由前端 confirmWatch(el, "notebook-<id>") 就地渲染五决策按钮。
     """
     from my_jarvis.agent.core import run_agent
+
     if engine is None or store is None:  # 测试/无权限引擎：与工作流引擎同款降级
         return await run_agent(prompt, session=agent_session)
     from my_jarvis.gateway.protocol import Entrance
     from my_jarvis.tools.context import CURRENT_CTX, ToolContext
 
-    ctx = ToolContext(entrance=Entrance.web, session_id=f"notebook-{nid}",
-                      engine=engine, store=store, send=send,
-                      confirm_timeout_min=confirm_timeout_min)
+    ctx = ToolContext(
+        entrance=Entrance.web,
+        session_id=f"notebook-{nid}",
+        engine=engine,
+        store=store,
+        send=send,
+        confirm_timeout_min=confirm_timeout_min,
+    )
     token = CURRENT_CTX.set(ctx)
     try:
         return await run_agent(prompt, session=agent_session)
@@ -495,7 +436,7 @@ def _read_meta(path) -> tuple[str, int | None]:
 # 前端会话视图轮询 /artifacts/{aid}/status 渲染，确认按钮也在同一视图。
 
 _JOBS: dict[str, asyncio.Task] = {}  # job id → 运行中任务（持引用防 GC；重启即清空）
-_JOB_TIMEOUT_SEC = 30 * 60           # 单任务硬超时
+_JOB_TIMEOUT_SEC = 30 * 60  # 单任务硬超时
 
 
 def _job_now() -> str:
@@ -518,14 +459,22 @@ def _stale_job_check(nb: Notebook, entry: dict) -> dict:
     """job 显示 running 但任务不在进程内（网关重启）→ 标记失败。"""
     job = entry.get("job") or {}
     if job.get("status") == "running" and job.get("id") not in _JOBS:
-        job = dict(job, status="failed", error="网关重启，任务中断",
-                   finished_at=_job_now())
+        job = dict(
+            job, status="failed", error="网关重启，任务中断", finished_at=_job_now()
+        )
         entry = nb.update_artifact(entry["id"], job=job) or entry
     return entry
 
 
-def _finish_job(nb: Notebook, entry: dict, job: dict, *, ok: bool,
-                error: str | None = None, summary: str = "") -> None:
+def _finish_job(
+    nb: Notebook,
+    entry: dict,
+    job: dict,
+    *,
+    ok: bool,
+    error: str | None = None,
+    summary: str = "",
+) -> None:
     done = dict(job, status="ok" if ok else "failed", finished_at=_job_now())
     if error:
         done["error"] = _clip(error, 500)
@@ -535,10 +484,20 @@ def _finish_job(nb: Notebook, entry: dict, job: dict, *, ok: bool,
         nb.append_artifact_chat(key, "assistant", summary)
 
 
-async def _execute_job(nb: Notebook, entry: dict, job: dict, prompt: str,
-                       agent_session, *, engine, store, send,
-                       confirm_timeout_min: int, expect_file: str,
-                       history_done: str) -> None:
+async def _execute_job(
+    nb: Notebook,
+    entry: dict,
+    job: dict,
+    prompt: str,
+    agent_session,
+    *,
+    engine,
+    store,
+    send,
+    confirm_timeout_min: int,
+    expect_file: str,
+    history_done: str,
+) -> None:
     """任务体：跑一轮 agent（硬超时）→ 校验产物 → 回写登记项与会话历史。
 
     失败（超时/未产出文件/异常）也落一条 assistant 历史——会话视图是唯一的
@@ -546,61 +505,119 @@ async def _execute_job(nb: Notebook, entry: dict, job: dict, prompt: str,
     """
     try:
         out = await asyncio.wait_for(
-            _skill_agent_run(prompt, agent_session, nid=nb.manifest["id"],
-                             engine=engine, store=store, send=send,
-                             confirm_timeout_min=confirm_timeout_min),
-            timeout=_JOB_TIMEOUT_SEC)
+            _skill_agent_run(
+                prompt,
+                agent_session,
+                nid=nb.manifest["id"],
+                engine=engine,
+                store=store,
+                send=send,
+                confirm_timeout_min=confirm_timeout_min,
+            ),
+            timeout=_JOB_TIMEOUT_SEC,
+        )
     # 3.10 上 asyncio.TimeoutError ≠ 内置 TimeoutError（3.11 才统一），不能按 UP041 替换
     except asyncio.TimeoutError:  # noqa: UP041
-        _finish_job(nb, entry, job, ok=False,
-                    error=f"执行超时（{_JOB_TIMEOUT_SEC // 60} 分钟）",
-                    summary=f"任务超时未完成（{expect_file}）。")
+        _finish_job(
+            nb,
+            entry,
+            job,
+            ok=False,
+            error=f"执行超时（{_JOB_TIMEOUT_SEC // 60} 分钟）",
+            summary=f"任务超时未完成（{expect_file}）。",
+        )
         return
     except asyncio.CancelledError:
-        _finish_job(nb, entry, job, ok=False, error="任务被取消", summary="任务已取消。")
+        _finish_job(
+            nb, entry, job, ok=False, error="任务被取消", summary="任务已取消。"
+        )
         raise
     except Exception as e:  # noqa: BLE001
-        _finish_job(nb, entry, job, ok=False, error=f"执行失败：{str(e)[:300]}",
-                    summary=f"任务失败：{str(e)[:200]}")
+        _finish_job(
+            nb,
+            entry,
+            job,
+            ok=False,
+            error=f"执行失败：{str(e)[:300]}",
+            summary=f"任务失败：{str(e)[:200]}",
+        )
         return
 
     path = nb.artifacts_dir / expect_file
     if not path.is_file() or path.stat().st_size == 0:
-        _finish_job(nb, entry, job, ok=False,
-                    error=(f"未产出产物文件（{expect_file}）。"
-                           f"agent 输出尾部：{_clip(out, 400)}"),
-                    summary=f"任务结束但没有产出产物文件（{expect_file}）。")
+        _finish_job(
+            nb,
+            entry,
+            job,
+            ok=False,
+            error=(
+                f"未产出产物文件（{expect_file}）。agent 输出尾部：{_clip(out, 400)}"
+            ),
+            summary=f"任务结束但没有产出产物文件（{expect_file}）。",
+        )
         return
 
     mtitle, mpages = _read_meta(
-        (nb.artifacts_dir / expect_file).with_suffix(".meta.json"))
+        (nb.artifacts_dir / expect_file).with_suffix(".meta.json")
+    )
     fields: dict = {"job": dict(job, status="ok", finished_at=_job_now())}
     if mtitle:
         fields["title"] = mtitle
     if mpages:
         fields["pages"] = mpages
     nb.update_artifact(entry["id"], **fields)
-    nb.append_artifact_chat(str(entry.get("session") or ""), "assistant",
-                            _clip(out, 4000) or history_done)
-    log.info("notebook %s job %s done: %s", nb.manifest["id"], job.get("id"),
-             entry["id"])
+    nb.append_artifact_chat(
+        str(entry.get("session") or ""), "assistant", _clip(out, 4000) or history_done
+    )
+    log.info(
+        "notebook %s job %s done: %s", nb.manifest["id"], job.get("id"), entry["id"]
+    )
 
 
-def _spawn_job(nb: Notebook, entry: dict, job: dict, prompt: str, agent_session,
-               *, engine, store, send, confirm_timeout_min: int,
-               expect_file: str, history_done: str) -> None:
+def _spawn_job(
+    nb: Notebook,
+    entry: dict,
+    job: dict,
+    prompt: str,
+    agent_session,
+    *,
+    engine,
+    store,
+    send,
+    confirm_timeout_min: int,
+    expect_file: str,
+    history_done: str,
+) -> None:
     task = asyncio.create_task(
-        _execute_job(nb, entry, job, prompt, agent_session, engine=engine,
-                     store=store, send=send,
-                     confirm_timeout_min=confirm_timeout_min,
-                     expect_file=expect_file, history_done=history_done))
+        _execute_job(
+            nb,
+            entry,
+            job,
+            prompt,
+            agent_session,
+            engine=engine,
+            store=store,
+            send=send,
+            confirm_timeout_min=confirm_timeout_min,
+            expect_file=expect_file,
+            history_done=history_done,
+        )
+    )
     _JOBS[job["id"]] = task
     task.add_done_callback(lambda _t: _JOBS.pop(job["id"], None))
 
 
-async def start_generation(nb: Notebook, kind: str, instruction: str, *, engine=None,
-                           store=None, send=None, confirm_timeout_min: int = 10,
-                           sessions=None) -> dict:
+async def start_generation(
+    nb: Notebook,
+    kind: str,
+    instruction: str,
+    *,
+    engine=None,
+    store=None,
+    send=None,
+    confirm_timeout_min: int = 10,
+    sessions=None,
+) -> dict:
     """生成一种产物：立刻登记产物与会话并启动后台任务（本函数不等待执行）。
 
     返回带 job 的登记项；进度经 /artifacts/{aid}/status 暴露
@@ -613,12 +630,16 @@ async def start_generation(nb: Notebook, kind: str, instruction: str, *, engine=
         raise NotebookError(f"不支持的生成类型: {kind}")
     busy = _busy_entry(nb)
     if busy:
-        raise NotebookError(f"已有任务在执行（产物「{busy.get('title')}」），请等它完成")
+        raise NotebookError(
+            f"已有任务在执行（产物「{busy.get('title')}」），请等它完成"
+        )
     from my_jarvis.skills.registry import get_skill
 
     skill = get_skill(skill_name)
     if skill is None or not skill.is_active():
-        raise NotebookError(f"技能 {skill_name} 未安装或已禁用：请到「技能」页安装/启用后重试")
+        raise NotebookError(
+            f"技能 {skill_name} 未安装或已禁用：请到「技能」页安装/启用后重试"
+        )
     sources = nb.all_source_text()
     if not sources.strip():
         raise NotebookError("笔记本还没有资料来源，先添加来源再生成")
@@ -627,31 +648,60 @@ async def start_generation(nb: Notebook, kind: str, instruction: str, *, engine=
     session_key = f"nbart-{uuid.uuid4().hex[:10]}"
     nb.artifacts_dir.mkdir(parents=True, exist_ok=True)
     fname = _artifact_fname(kind)
-    job = {"id": f"job-{uuid.uuid4().hex[:10]}", "kind": f"generate-{kind}",
-           "status": "running", "started_at": _job_now(),
-           "audit_base": store.audit_max_id() if store is not None else 0}
+    job = {
+        "id": f"job-{uuid.uuid4().hex[:10]}",
+        "kind": f"generate-{kind}",
+        "status": "running",
+        "started_at": _job_now(),
+        "audit_base": store.audit_max_id() if store is not None else 0,
+    }
     title = _clip(instruction.strip(), 60) or _KIND_LABELS[kind]
-    entry = nb.add_artifact(kind, title, fname,
-                            extra={"session": session_key, "job": job})
+    entry = nb.add_artifact(
+        kind, title, fname, extra={"session": session_key, "job": job}
+    )
     nb.append_artifact_chat(
-        session_key, "user",
+        session_key,
+        "user",
         f"生成{_KIND_LABELS[kind]}"
-        + (f"：{instruction.strip()}" if instruction.strip() else ""))
+        + (f"：{instruction.strip()}" if instruction.strip() else ""),
+    )
 
     agent_session = sessions.get(session_key) if sessions is not None else None
-    prompt = _gen_prompt(skill_name, _gen_task(nb, kind, skill, instruction, sources,
-                                               fname))
-    _spawn_job(nb, entry, job, prompt, agent_session, engine=engine, store=store,
-               send=send, confirm_timeout_min=confirm_timeout_min,
-               expect_file=fname, history_done="生成完成。")
-    log.info("notebook %s started %s job %s (artifact %s)",
-             nb.manifest["id"], kind, job["id"], entry["id"])
+    prompt = _gen_prompt(_gen_task(nb, kind, skill, instruction, sources, fname))
+    _spawn_job(
+        nb,
+        entry,
+        job,
+        prompt,
+        agent_session,
+        engine=engine,
+        store=store,
+        send=send,
+        confirm_timeout_min=confirm_timeout_min,
+        expect_file=fname,
+        history_done="生成完成。",
+    )
+    log.info(
+        "notebook %s started %s job %s (artifact %s)",
+        nb.manifest["id"],
+        kind,
+        job["id"],
+        entry["id"],
+    )
     return entry
 
 
-async def start_artifact_chat(nb: Notebook, aid: str, message: str, *, engine=None,
-                              store=None, send=None, confirm_timeout_min: int = 10,
-                              sessions=None) -> dict:
+async def start_artifact_chat(
+    nb: Notebook,
+    aid: str,
+    message: str,
+    *,
+    engine=None,
+    store=None,
+    send=None,
+    confirm_timeout_min: int = 10,
+    sessions=None,
+) -> dict:
     """产物会话续聊：立刻启动后台修改任务（同一持久会话，agent 就地改产物）。"""
     entry = nb.artifact_entry(aid)
     if entry is None:
@@ -664,11 +714,17 @@ async def start_artifact_chat(nb: Notebook, aid: str, message: str, *, engine=No
         raise NotebookError("消息不能为空")
     busy = _busy_entry(nb)
     if busy:
-        raise NotebookError(f"已有任务在执行（产物「{busy.get('title')}」），请等它完成")
+        raise NotebookError(
+            f"已有任务在执行（产物「{busy.get('title')}」），请等它完成"
+        )
 
-    job = {"id": f"job-{uuid.uuid4().hex[:10]}", "kind": "modify",
-           "status": "running", "started_at": _job_now(),
-           "audit_base": store.audit_max_id() if store is not None else 0}
+    job = {
+        "id": f"job-{uuid.uuid4().hex[:10]}",
+        "kind": "modify",
+        "status": "running",
+        "started_at": _job_now(),
+        "audit_base": store.audit_max_id() if store is not None else 0,
+    }
     entry = nb.update_artifact(aid, job=job) or entry
     nb.append_artifact_chat(key, "user", message)
 
@@ -684,8 +740,10 @@ async def start_artifact_chat(nb: Notebook, aid: str, message: str, *, engine=No
             parts += [f"【技能：{skill.name}】方法论：", skill.body, ""]
         parts += [
             f"【产物修改】当前产物文件（绝对路径）：{target}",
-            ("请按用户要求修改这份产物：直接更新该文件（保持路径与格式不变），"
-             "若存在配套 .meta.json 一并更新，完成后简述改动。"),
+            (
+                "请按用户要求修改这份产物：直接更新该文件（保持路径与格式不变），"
+                "若存在配套 .meta.json 一并更新，完成后简述改动。"
+            ),
             f"【用户要求】{message}",
         ]
         src = nb.all_source_text()[:_SOURCE_TOTAL_MAX]
@@ -701,11 +759,25 @@ async def start_artifact_chat(nb: Notebook, aid: str, message: str, *, engine=No
             "完成后简述改动。\n\n"
             f"【用户要求】{message}"
         )
-    _spawn_job(nb, entry, job, prompt, agent_session, engine=engine, store=store,
-               send=send, confirm_timeout_min=confirm_timeout_min,
-               expect_file=entry["file"], history_done="修改完成。")
-    log.info("notebook %s started modify job %s (artifact %s)",
-             nb.manifest["id"], job["id"], aid)
+    _spawn_job(
+        nb,
+        entry,
+        job,
+        prompt,
+        agent_session,
+        engine=engine,
+        store=store,
+        send=send,
+        confirm_timeout_min=confirm_timeout_min,
+        expect_file=entry["file"],
+        history_done="修改完成。",
+    )
+    log.info(
+        "notebook %s started modify job %s (artifact %s)",
+        nb.manifest["id"],
+        job["id"],
+        aid,
+    )
     return entry
 
 

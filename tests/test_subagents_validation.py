@@ -13,7 +13,13 @@ from my_jarvis.gateway import paths
 from my_jarvis.subagents.definition import DefError, parse_def
 from my_jarvis.subagents.registry import build, load
 
-EXECUTORS = ["skill_execute", "shortcuts_execute", "workflow_execute", "task_execute"]
+EXECUTORS = [
+    "skill_execute",
+    "shortcuts_execute",
+    "workflow_execute",
+    "task_execute",
+    "deck_execute",
+]
 HELPER = "name: helper\ndescription: {zh-CN: x}\ninstructions: {zh-CN: x}\n"
 VALID = {
     "name": "helper",
@@ -63,7 +69,9 @@ def test_malformed_user_values_are_reported_not_crashing(user_dir, body, fragmen
     built = build(platform="darwin")  # 改之前：下划线 / null / true 的入参名在这里抛错
     assert "helper" not in built.executor_tools
     assert "execute_helper" not in {t.name for t in built.orchestrator.tools}
+    # workflow_execute 需要 run_script（此处未传）→ 装配缺位；deck_execute 随内置清单在场
     assert sorted(built.executor_tools) == [
+        "deck_execute",
         "shortcuts_execute",
         "skill_execute",
         "task_execute",
