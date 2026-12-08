@@ -108,7 +108,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- **Agents management page** in the console: every orchestration definition —
+- **Agents management tab** in the console (Config → *Agent*, right after the
+  *Model* tab): every orchestration definition —
   builtin and custom — with kind, status, tools, sub-agents, inputs and load
   errors in one view. Create a custom agent from a YAML template, edit any
   definition in place (validation runs before anything is written), override a

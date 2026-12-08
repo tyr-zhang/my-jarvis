@@ -22,13 +22,15 @@ var _AG_TEMPLATE =
   "    required: true\n" +
   "    description: 任务描述（含约束与参数）\n";
 
-register("agents", {title: t("Agent"), render: async function (el) {
-  el.innerHTML =
-   '<div class="page-head"><h1>' + t("Agent") + '</h1>' +
+/* Agent 管理：配置页里「模型」TAB 后的 Agent TAB（renderAgentsTab 由 config.js 调用；
+   不再是独立导航页）。同文件下方是卡片渲染与 YAML 编辑抽屉。 */
+async function renderAgentsTab(container) {
+  container.innerHTML =
+   '<div class="page-head" style="margin-bottom:10px">' +
    '<button class="btn primary" id="ag-new">' + t("新建 Agent") + '</button>' +
    '<div class="sub">' + t("多 Agent 编排的调度中心与执行 agent：内置定义随包提供，自定义定义存 ~/.my-jarvis/subagents/。") +
    t("内置定义可用同名 YAML 深合并覆盖；保存后下一条对话消息即生效。") + '</div></div>' +
-   '<div class="page-body"><div id="ag-errors"></div><div id="ag-list">' + t("加载中…") + '</div></div>';
+   '<div id="ag-errors"></div><div id="ag-list">' + t("加载中…") + '</div>';
 
   var listing = null;
 
@@ -41,7 +43,7 @@ register("agents", {title: t("Agent"), render: async function (el) {
 
   function renderErrors() {
     var keys = Object.keys((listing && listing.errors) || {});
-    el.querySelector("#ag-errors").innerHTML = keys.length ?
+    container.querySelector("#ag-errors").innerHTML = keys.length ?
      '<div class="warn-box" style="margin-bottom:12px"><b>' + t("以下定义未生效") + '</b>' +
      '<ul style="margin:6px 0 0 18px">' + keys.map(function (k) {
        return "<li><code>" + esc(k) + "</code> — " + esc(listing.errors[k]) + "</li>";
@@ -105,7 +107,7 @@ register("agents", {title: t("Agent"), render: async function (el) {
     var items = listing.items || [];
     var orch = items.filter(function (d) { return d.kind === "orchestrator"; });
     var exec = items.filter(function (d) { return d.kind !== "orchestrator"; });
-    el.querySelector("#ag-list").innerHTML =
+    container.querySelector("#ag-list").innerHTML =
      (orch.map(card).join("") || "<div class=empty>" + t("(无)") + "</div>") +
      "<h3 style='margin:18px 0 8px'>" + t("执行 agent") + "</h3>" +
      (exec.map(card).join("") || "<div class=empty>" + t("(无)") + "</div>");
@@ -113,7 +115,7 @@ register("agents", {title: t("Agent"), render: async function (el) {
   }
 
   function bindCards() {
-    el.querySelectorAll(".item[data-name]").forEach(function (node) {
+    container.querySelectorAll(".item[data-name]").forEach(function (node) {
       var name = node.dataset.name;
       var d = (listing.items || []).find(function (x) { return x.name === name; });
       if (!d) return;
@@ -183,6 +185,6 @@ register("agents", {title: t("Agent"), render: async function (el) {
     };
   }
 
-  el.querySelector("#ag-new").onclick = function () { openEditor(null); };
+  container.querySelector("#ag-new").onclick = function () { openEditor(null); };
   await reload();
-}});
+}

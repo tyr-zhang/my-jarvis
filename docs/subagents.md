@@ -164,10 +164,11 @@ The orchestrator keeps the coordination tools (`save_memory`, `search_memory`,
 
 ## Managing agents in the console
 
-The **Agents** page in the console lists every definition — builtin and
-custom — with its kind (orchestrator / executor), status, tools, sub-agents,
-inputs and any load errors (a definition with an error is skipped at
-assembly, so it shows here instead of failing a chat silently).
+The **Agent** tab in *Config* (right after the *Model* tab) lists every
+definition — builtin and custom — with its kind (orchestrator / executor),
+status, tools, sub-agents, inputs and any load errors (a definition with an
+error is skipped at assembly, so it shows here instead of failing a chat
+silently).
 
 - **Create** a custom agent from a YAML template; **Edit** opens the YAML in
   place. Saving validates before anything is written; a save applies to the

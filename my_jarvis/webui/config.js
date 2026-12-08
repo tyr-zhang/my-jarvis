@@ -9,6 +9,7 @@ register("config",{title:t("配置"),render:async function(el){
    '<div class=page-body>' +
    '<div class="tabs" id="cf-tabs">'+
    '<button data-t="model" class="on">'+t("模型")+'</button>'+
+   '<button data-t="agent">'+t("Agent")+'</button>'+
    '<button data-t="policy">'+t("调度与确认")+'</button>'+
    '<button data-t="perm">'+t("权限")+'</button>'+
    '<button data-t="market">'+t("技能市场")+'</button>'+
@@ -67,6 +68,11 @@ register("config",{title:t("配置"),render:async function(el){
           toast(t("已保存并热重载"));cfg=await api("GET","/api/config");render();}
         catch(e){toast(e.message,true)}
       };
+    }
+
+    else if(tab==="agent"){
+      // Agent 管理（renderAgentsTab 定义在 agents.js）：模型定义与编排的增删改启停
+      renderAgentsTab(el.querySelector("#cf-body"));
     }
 
     else if(tab==="policy"){
