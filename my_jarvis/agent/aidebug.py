@@ -309,8 +309,15 @@ _REACT_KINDS = ("react-req", "react-res")
 _TAIL_BYTES = 2 * 1024 * 1024  # 只读文件尾部 2MB（单条上限 128KB，足够最近几百条）
 
 
-def _tail_records(path, kinds: set[str]) -> list[dict]:
-    """读 JSONL 尾部窗口（2MB）内全部指定 kind 记录（时间正序；坏行跳过）。"""
+def _tail_records(path, kinds: set[str], with_payload: bool = False) -> list[dict]:
+    """读 JSONL 尾部窗口（2MB）内全部指定 kind 记录（时间正序；坏行跳过）。
+
+    每条记录带 `id`（原始行的 SHA1 前 12 位——同一行重读必然同值，详情接口
+    据此定位单条完整报文，不依赖 ts 唯一性）。with_payload=False 时剥掉
+    payload（单条上限 128KB，进列表前必须剥）。
+    """
+    import hashlib
+
     from my_jarvis.gateway.paths import LOG_DIR
 
     p = LOG_DIR / path
@@ -327,13 +334,17 @@ def _tail_records(path, kinds: set[str]) -> list[dict]:
                 rec = json.loads(raw)
             except Exception:  # noqa: BLE001, S112  # 坏行（截断/半行）静默跳过
                 continue
-            if isinstance(rec, dict) and rec.get("kind") in kinds:
-                out.append(rec)
+            if not (isinstance(rec, dict) and rec.get("kind") in kinds):
+                continue
+            rec["id"] = hashlib.sha1(raw).hexdigest()[:12]
+            if not with_payload:
+                rec.pop("payload", None)
+            out.append(rec)
     return out
 
 
 def recent_calls(limit: int = 150, session: str | None = None) -> list[dict]:
-    """模型调用记录（请求/响应各一条；不含完整 payload——那条太大，进 UI 前剥掉）。
+    """模型调用记录（请求/响应各一条；payload 剥掉，详情走 call_detail 按 id 取）。
 
     session 给定则只取该会话（web 工作区对话 = workspace id）的记录，
     过滤在 limit 截取之前做，避免截掉后滤空。
@@ -341,8 +352,6 @@ def recent_calls(limit: int = 150, session: str | None = None) -> list[dict]:
     out = _tail_records("ai-debug.log", set(_CALL_KINDS))
     if session:
         out = [rec for rec in out if rec.get("session") == session]
-    for rec in out:
-        rec.pop("payload", None)
     return out[-limit:] if limit > 0 else out
 
 
@@ -352,3 +361,16 @@ def recent_react(limit: int = 60, session: str | None = None) -> list[dict]:
     if session:
         out = [rec for rec in out if rec.get("session") == session]
     return out[-limit:] if limit > 0 else out
+
+
+def call_detail(record_id: str) -> dict | None:
+    """按 id 取单条完整记录（含 payload——「详情」渲染真实的 messages/tools）。
+
+    记录必须仍在尾部窗口内（日志轮转后旧记录取不到 → None）。
+    """
+    for rec in _tail_records(
+        "ai-debug.log", set(_CALL_KINDS) | set(_REACT_KINDS), with_payload=True
+    ):
+        if rec.get("id") == record_id:
+            return rec
+    return None

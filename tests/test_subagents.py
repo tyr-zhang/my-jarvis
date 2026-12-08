@@ -35,8 +35,8 @@ from my_jarvis.gateway.store import Store
 from my_jarvis.tools.context import CURRENT_CTX, CURRENT_SUBAGENT, ToolContext, guard
 
 PERM_YAML = Path(__file__).parent.parent / "config" / "permissions.yaml"
-EXECUTORS = ["skill_execute", "shortcuts_execute", "workflow_execute", "plan_execute"]
-TOOLS = ["execute_skill", "execute_shortcuts", "execute_workflow", "execute_plan"]
+EXECUTORS = ["skill_execute", "shortcuts_execute", "workflow_execute", "task_execute"]
+TOOLS = ["execute_skill", "execute_shortcuts", "execute_workflow", "execute_task"]
 ORCH_TOOLS = [
     "save_memory",
     "search_memory",
@@ -197,7 +197,7 @@ def test_documented_examples_load_as_written(monkeypatch):
         flags=re.DOTALL,
     )
     assert [h.rsplit("/", 1)[1] for h, _ in examples] == [
-        "plan_execute.yaml",
+        "task_execute.yaml",
         "researcher.yaml",
         "jarvis-core.yaml",
     ]
@@ -208,9 +208,9 @@ def test_documented_examples_load_as_written(monkeypatch):
     agents = _load()
     assert agents.errors == {}, agents.errors
     # 覆盖只改了轮数与英文提示词：其余字段与其它语言沿用内置定义
-    plan = agents.get("plan_execute")
+    plan = agents.get("task_execute")
     assert plan.source == "user" and plan.max_turns == 20
-    assert plan.tool_name == "execute_plan" and plan.inputs[0]["name"] == "goal"
+    assert plan.tool_name == "execute_task" and plan.inputs[0]["name"] == "task"
     assert plan.instructions["en"].startswith("Report in English")
     assert "zh-TW" in plan.instructions
     researcher = agents.get("researcher")
@@ -360,7 +360,7 @@ class TestLoad:
         _write(
             user_dir,
             "jarvis-core",
-            "subagents: [skill_execute, typo_execute, plan_execute]\n",
+            "subagents: [skill_execute, typo_execute, task_execute]\n",
         )
         _write(
             user_dir,
@@ -542,12 +542,12 @@ class TestManage:
     def test_get_yaml_text_prefers_user_then_builtin(self, user_dir):
         from my_jarvis.subagents import get_yaml_text, save_from_text
 
-        assert get_yaml_text("plan_execute")["source"] == "builtin"
-        assert "name: plan_execute" in get_yaml_text("plan_execute")["yaml"]
-        save_from_text("plan_execute", "name: plan_execute\nmax_turns: 20\n")
-        got = get_yaml_text("plan_execute")
+        assert get_yaml_text("task_execute")["source"] == "builtin"
+        assert "name: task_execute" in get_yaml_text("task_execute")["yaml"]
+        save_from_text("task_execute", "name: task_execute\nmax_turns: 20\n")
+        got = get_yaml_text("task_execute")
         assert got["source"] == "user" and got["overridden"] is True
-        assert got["yaml"] == "name: plan_execute\nmax_turns: 20\n"
+        assert got["yaml"] == "name: task_execute\nmax_turns: 20\n"
         assert get_yaml_text("no-such-agent") is None
 
     def test_set_status_writes_minimal_override_for_builtin(self, user_dir):
@@ -586,9 +586,32 @@ class TestManage:
 
         save_from_text("research_helper", CUSTOM_AGENT)
         assert delete_user_def("research_helper") is True
-        assert delete_user_def("researcher-helper") is False  # 已删
-        assert delete_user_def("jarvis-core") is False  # 内置且无覆盖：没有文件可删
+        assert delete_user_def("research_helper") is False  # 已删
+        with pytest.raises(ValueError, match="调度中心"):
+            delete_user_def("jarvis-core")  # 主 Agent：不允许删除（含覆盖文件）
         assert delete_user_def("../escape") is False  # 非法 name：直接拒绝
+
+    def test_main_agent_locks(self, user_dir):
+        """调度中心（主 Agent）锁定：禁用/删除被拒、kind 不可改、不可新增第二个。"""
+        from my_jarvis.subagents import save_from_text, set_status
+
+        with pytest.raises(ValueError, match="调度中心"):
+            set_status("jarvis-core", "disabled")
+        # 覆盖里把 kind 改坏（合并后不是 orchestrator）→ 拒绝
+        with pytest.raises(ValueError, match="kind"):
+            save_from_text("jarvis-core", "name: jarvis-core\nkind: executor\n")
+        # 正常覆盖（只改 max_turns）仍然允许
+        save_from_text("jarvis-core", "name: jarvis-core\nmax_turns: 9\n")
+        agents = _load()
+        assert agents.orchestrator().max_turns == 9
+        assert agents.orchestrator().source == "user"
+        # 其它名字声明 orchestrator → 拒绝（调度中心只有一个，不可新增）
+        with pytest.raises(ValueError, match="只允许一个调度中心"):
+            save_from_text(
+                "usurper",
+                "name: usurper\nkind: orchestrator\ntitle: x\n"
+                "instructions:\n  zh-CN: |\n    x\n",
+            )
 
 
 # ── 装配 ──
@@ -622,9 +645,9 @@ class TestBuild:
             {"type": "string"},
             {"type": "null"},
         ]
-        # plan_execute 里带着快捷指令/工作流执行工具，但没有它们的内部工具
+        # task_execute 里带着快捷指令/工作流执行工具，但没有它们的内部工具
         plan_tools = {
-            t.name for t in _agent_of(built.executor_tools["plan_execute"]).tools
+            t.name for t in _agent_of(built.executor_tools["task_execute"]).tools
         }
         # 没传 script tools：workflow_execute 未装配，plan 里也就没有 execute_workflow
         assert {"execute_shortcuts", "run_command", "use_skill"} <= plan_tools
@@ -653,7 +676,7 @@ class TestBuild:
         assert "execute_workflow" not in {t.name for t in built.orchestrator.tools}
         assert built.skipped["workflow_execute"].startswith("声明的工具当前都不可用")
         assert "execute_shortcuts" in {
-            t.name for t in _agent_of(built.executor_tools["plan_execute"]).tools
+            t.name for t in _agent_of(built.executor_tools["task_execute"]).tools
         }
         built = _build(script_tools=[SimpleTool("run_script")])
         assert "workflow_execute" in built.executor_tools and built.skipped == {}
@@ -684,18 +707,18 @@ class TestBuild:
             "mac_only" in w for w in built.warnings
         )  # Orchestrator 被提醒工具未暴露
         # 引用的执行 agent 被禁用 → 从引用方的工具里摘掉
-        _write(user_dir, "jarvis-core", "subagents: [plan_execute]\n")
+        _write(user_dir, "jarvis-core", "subagents: [task_execute]\n")
         built = _build(script_tools=[SimpleTool("run_script")])
         plan_tools = {
-            t.name for t in _agent_of(built.executor_tools["plan_execute"]).tools
+            t.name for t in _agent_of(built.executor_tools["task_execute"]).tools
         }
         assert (
             "execute_workflow" in plan_tools and "execute_shortcuts" not in plan_tools
         )
-        # 引用方（这里是 plan_execute，不是 Orchestrator）的装配日志记下原因
+        # 引用方（这里是 task_execute，不是 Orchestrator）的装配日志记下原因
         assert any(
             w
-            == "plan_execute: 执行 agent shortcuts_execute 未装配（已禁用），不暴露对应工具"
+            == "task_execute: 执行 agent shortcuts_execute 未装配（已禁用），不暴露对应工具"
             for w in built.warnings
         ), built.warnings
         # 不被 Orchestrator 引用的执行 agent 不装配
@@ -714,7 +737,7 @@ class TestBuild:
     def test_runtime_sections_are_injected_only_where_declared(self):
         built = _build(runtime_for=lambda section: f"\n[{section}-listing]")
         skill = str(_agent_of(built.executor_tools["skill_execute"]).instructions)
-        plan = str(_agent_of(built.executor_tools["plan_execute"]).instructions)
+        plan = str(_agent_of(built.executor_tools["task_execute"]).instructions)
         short = str(_agent_of(built.executor_tools["shortcuts_execute"]).instructions)
         assert "[workspace-listing]" in skill and "listing]" not in skill.replace(
             "[workspace-listing]", ""
@@ -840,7 +863,7 @@ class TestExecutorInternals:
         "current, restored",
         [
             ("skill_execute", None),
-            ("plan_execute>shortcuts_execute", "plan_execute"),
+            ("task_execute>shortcuts_execute", "task_execute"),
             ("other", "other"),
         ],
     )
@@ -859,18 +882,18 @@ class TestExecutorInternals:
     def test_output_extractor_clips_and_resets(self):
         from my_jarvis.subagents.registry import OUTPUT_LIMIT, _output_extractor
 
-        d = _load().get("plan_execute")
+        d = _load().get("task_execute")
         token = CURRENT_SUBAGENT.set(None)
 
         async def scenario() -> tuple[str, str | None, str, str | None]:
             # 复位发生在嵌套 run 的任务上下文里，断言也在同一个协程里做
-            CURRENT_SUBAGENT.set("plan_execute")
+            CURRENT_SUBAGENT.set("task_execute")
             long = SimpleNamespace(
                 final_output="x" * (OUTPUT_LIMIT + 500), new_items=[]
             )
             out = await _output_extractor(d)(long)
             after_long = CURRENT_SUBAGENT.get()
-            CURRENT_SUBAGENT.set("plan_execute")
+            CURRENT_SUBAGENT.set("task_execute")
             # 最终输出为空 → 退到最后一条非空消息（真 SDK 项的文本在 raw_item.content 里）
             blank = SimpleNamespace(
                 final_output=None,
@@ -1104,19 +1127,19 @@ class TestEndToEnd:
         )
         model = install(
             {
-                "计划执行 agent": [
+                "你是通用任务 agent": [
                     (
                         "execute_shortcuts",
                         {"shortcut_id": "say-hi", "params_json": "{}"},
                     ),
-                    "计划执行完成",
+                    "任务完成",
                 ],
                 "快捷指令执行 agent": [
                     ("run_shortcut", {"shortcut_id": "say-hi", "params_json": "{}"}),
                     "快捷指令执行完成",
                 ],
                 "调度中心": [
-                    ("execute_plan", {"goal": "打个招呼"}),
+                    ("execute_task", {"task": "打个招呼"}),
                     "最终答复",
                 ],
             }
@@ -1128,10 +1151,10 @@ class TestEndToEnd:
             CURRENT_CTX.reset(token)
         nested = [c for c in model.calls if c[0] != "调度中心"]
         assert [c[2] for c in nested] == [  # 外层标签在嵌套调用结束后恢复
-            "plan_execute",
-            "plan_execute>shortcuts_execute",
-            "plan_execute>shortcuts_execute",
-            "plan_execute",
+            "task_execute",
+            "task_execute>shortcuts_execute",
+            "task_execute>shortcuts_execute",
+            "task_execute",
         ]
         assert [c[2] for c in model.calls if c[0] == "调度中心"] == [
             None,
@@ -1139,7 +1162,7 @@ class TestEndToEnd:
         ]  # Orchestrator 始终无标签
         rows = _audit(store)
         assert [(t, p["subagent"]) for t, _d, _x, p in rows] == [
-            ("run_shortcut", "plan_execute>shortcuts_execute")
+            ("run_shortcut", "task_execute>shortcuts_execute")
         ]
 
     async def test_parallel_executors_each_keep_their_own_label(
@@ -1328,10 +1351,10 @@ class TestSubagentsAPI:
         base = paths.SUBAGENTS_DIR
 
         # 详情：内置定义给内置原文
-        d = c.get("/api/subagents/plan_execute", headers=h)
+        d = c.get("/api/subagents/task_execute", headers=h)
         assert d.status_code == 200
         assert d.json()["source"] == "builtin"
-        assert "name: plan_execute" in d.json()["yaml"]
+        assert "name: task_execute" in d.json()["yaml"]
         assert c.get("/api/subagents/no-such", headers=h).status_code == 404
 
         # 新建自定义定义
@@ -1375,6 +1398,50 @@ class TestSubagentsAPI:
         assert not (base / "skill_execute.yaml").exists()
         assert c.delete("/api/subagents/research_helper", headers=h).status_code == 200
         assert c.delete("/api/subagents/research_helper", headers=h).status_code == 404
+
+    def test_main_agent_guards_api(self, client):
+        """主 Agent 的锁定在 API 层同样生效：禁用/删除 400、kind 改坏 400、
+        新增第二个调度中心 400。"""
+        c, app_mod, paths = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert (
+            c.post(
+                "/api/subagents/jarvis-core/status",
+                headers=h,
+                json={"status": "disabled"},
+            ).status_code
+            == 400
+        )
+        assert c.delete("/api/subagents/jarvis-core", headers=h).status_code == 400
+        assert (
+            c.put(
+                "/api/subagents/jarvis-core",
+                headers=h,
+                json={"yaml_text": "name: jarvis-core\nkind: executor\n"},
+            ).status_code
+            == 400
+        )
+        assert (
+            c.put(
+                "/api/subagents/usurper",
+                headers=h,
+                json={
+                    "yaml_text": "name: usurper\nkind: orchestrator\ntitle: x\n"
+                    "instructions:\n  zh-CN: |\n    x\n"
+                },
+            ).status_code
+            == 400
+        )
+        # 正常覆盖（只改字段）仍然可用
+        assert (
+            c.put(
+                "/api/subagents/jarvis-core",
+                headers=h,
+                json={"yaml_text": "name: jarvis-core\nmax_turns: 9\n"},
+            ).status_code
+            == 200
+        )
+        assert not (paths.SUBAGENTS_DIR / "usurper.yaml").exists()
 
     def test_status_toggle_endpoint(self, client):
         c, app_mod, paths = client
@@ -1448,6 +1515,7 @@ class TestSubagentsAPI:
         h = {"X-Jarvis-Token": app_mod.TOKEN}
         assert c.get("/api/debug/calls", headers=h).status_code == 404  # 调试关
         assert c.get("/api/debug/react", headers=h).status_code == 404
+        assert c.get("/api/debug/detail?id=x", headers=h).status_code == 404
 
         paths.CONFIG_DIR.mkdir(exist_ok=True)
         (paths.CONFIG_DIR / "jarvis.yaml").write_text(
@@ -1527,6 +1595,12 @@ class TestSubagentsAPI:
             x["ts"] for x in c.get("/api/debug/react?session=ws-b", headers=h).json()
         ] == ["2026-12-07T10:00:04"]
         assert c.get("/api/debug/calls?session=ws-none", headers=h).json() == []
+        # 详情按 id 取完整报文：真实的 payload 回得来，未知 id 404
+        detail = c.get("/api/debug/detail?id=" + calls[0]["id"], headers=h)
+        assert detail.status_code == 200
+        assert detail.json()["payload"] == {"secret": "should-not-leak"}
+        assert detail.json()["session"] == "ws-a"
+        assert c.get("/api/debug/detail?id=nope", headers=h).status_code == 404
 
 
 def test_aidebug_records_the_calling_agent(monkeypatch):
@@ -1546,14 +1620,14 @@ def test_aidebug_records_the_calling_agent(monkeypatch):
 
     _Request.aread = _aread
     monkeypatch.setattr(aidebug, "debug_enabled", lambda: True)
-    token = CURRENT_SUBAGENT.set("plan_execute>shortcuts_execute")
+    token = CURRENT_SUBAGENT.set("task_execute>shortcuts_execute")
     ctx_token = CURRENT_CTX.set(SimpleNamespace(session_id="ws-1"))
     try:
         asyncio.run(aidebug._on_request(_Request()))
     finally:
         CURRENT_SUBAGENT.reset(token)
         CURRENT_CTX.reset(ctx_token)
-    assert seen[0]["subagent"] == "plan_execute>shortcuts_execute"
+    assert seen[0]["subagent"] == "task_execute>shortcuts_execute"
     assert seen[0]["session"] == "ws-1"  # 会话归属：工作区对话 = workspace id
 
 
@@ -1577,6 +1651,10 @@ def test_aidebug_recent_calls_filter_by_session(monkeypatch, tmp_path):
     calls = aidebug.recent_calls(session="ws-1")
     assert [r["ts"] for r in calls] == ["t1", "t3"]  # 时间正序、只留该会话
     assert all("payload" not in r for r in calls)
+    assert all(r.get("id") for r in calls)  # 每条带 id（详情接口按 id 定位）
+    detail = aidebug.call_detail(calls[0]["id"])
+    assert detail is not None and detail["payload"] == {"p": 1}  # 完整报文取回
+    assert aidebug.call_detail("no-such-id") is None
     assert [r["ts"] for r in aidebug.recent_calls(limit=1, session="ws-1")] == ["t3"]
     assert [r["ts"] for r in aidebug.recent_react(session="ws-2")] == ["t5"]
     assert len(aidebug.recent_calls()) == 3  # 不过滤 = 全部

@@ -315,7 +315,7 @@ def _model_settings_kw(settings: dict[str, Any]) -> dict[str, Any]:
 
 
 def _restore_subagent(name: str) -> None:
-    """嵌套 run 结束：把标签恢复成外层（多层嵌套时，如 plan_execute › shortcuts_execute）。"""
+    """嵌套 run 结束：把标签恢复成外层（多层嵌套时，如 task_execute › shortcuts_execute）。"""
     current = CURRENT_SUBAGENT.get() or ""
     if current == name:
         CURRENT_SUBAGENT.set(None)
@@ -335,7 +335,7 @@ def _input_builder(defn: SubAgentDef):
         parent = CURRENT_SUBAGENT.get()
         CURRENT_SUBAGENT.set(f"{parent}>{defn.name}" if parent else defn.name)
         params = options.get("params") or {}
-        # 派发方是调度中心，也可能是另一个执行 agent（如 plan_execute › shortcuts_execute）
+        # 派发方是调度中心，也可能是另一个执行 agent（如 task_execute › shortcuts_execute）
         lines = [
             f"【{defn.title}】任务（由上级 agent 派发；完成后把结果返回给调用方）："
         ]
@@ -625,11 +625,20 @@ def _builtin_raw(name: str) -> dict:
     return _read_yaml(path)
 
 
-def _validate_data(data: dict, name: str, path: Path) -> None:
+def _builtin_orchestrator_name() -> str:
+    """内置调度中心的名字（主 Agent 的锁定规则按它判定；没有则空串）。"""
+    for name in builtin_names():
+        if _builtin_raw(name).get("kind") == KIND_ORCHESTRATOR:
+            return name
+    return ""
+
+
+def _validate_data(data: dict, name: str, path: Path) -> dict:
     """校验一份将写入用户目录的定义；覆盖内置时先按装载语义深合并再校验。
 
     parse_def 之外的异常同样拦成 ValueError（畸形类型等）：管理接口要把原因
-    回给用户，而不是 500。
+    回给用户，而不是 500。返回合并后的数据——主 Agent 的 kind 锁定要按合并
+    结果判定（覆盖文件里写 kind: executor 也会被合并成 orchestrator → 拒绝）。
     """
     from my_jarvis.subagents.definition import deep_merge, parse_def
 
@@ -643,6 +652,7 @@ def _validate_data(data: dict, name: str, path: Path) -> None:
         raise ValueError(
             str(e) if isinstance(e, DefError) else f"{type(e).__name__}: {str(e)[:200]}"
         ) from e
+    return data
 
 
 def _write_def(name: str, data: dict) -> None:
@@ -679,7 +689,11 @@ def get_yaml_text(name: str) -> dict | None:
 
 
 def save_from_text(name: str, text: str) -> None:
-    """校验并写入用户目录（新建自定义定义或覆盖内置定义）。不合法抛 ValueError。"""
+    """校验并写入用户目录（新建自定义定义或覆盖内置定义）。不合法抛 ValueError。
+
+    主 Agent（内置调度中心）锁定：kind 不可改（合并后必须是 orchestrator），
+    其它名字也不能声明 kind: orchestrator——调度中心只有一个，不可新增。
+    """
     path = _user_def_path(name)  # name 不合法 → ValueError
     try:
         data = yaml.safe_load(text)
@@ -693,12 +707,30 @@ def save_from_text(name: str, text: str) -> None:
         raise ValueError(
             f"yaml 里的 name 须与路径一致（{data.get('name')!r} ≠ {name!r}）"
         )
+    # 主 Agent 的 kind 锁定要在 parse 校验之前判（用合并结果），否则用户会把
+    # "kind 不可修改" 听成一条无关的 description 报错。
+    from my_jarvis.subagents.definition import deep_merge
+
+    orch = _builtin_orchestrator_name()
+    merged_kind = data.get("kind")
+    if name in builtin_names():
+        merged_kind = deep_merge(_builtin_raw(name), data).get("kind")
+    if orch and merged_kind == KIND_ORCHESTRATOR and name != orch:
+        raise ValueError(f"只允许一个调度中心（{orch}）；其它定义不能用 kind: orchestrator")
+    if name == orch and merged_kind != KIND_ORCHESTRATOR:
+        raise ValueError(f"调度中心（{orch}）的 kind 不可修改")
     _validate_data(data, name, path)
     _write_def(name, data)
 
 
 def delete_user_def(name: str) -> bool:
-    """删除用户目录里的定义文件（自定义定义删除 / 内置覆盖还原）。"""
+    """删除用户目录里的定义文件（自定义定义删除 / 内置覆盖还原）。
+
+    主 Agent 不允许删除（覆盖文件也不行——还原只能逐字段改回，避免误触把
+    调度中心的定制全部抹掉）。
+    """
+    if name == _builtin_orchestrator_name():
+        raise ValueError("调度中心（主 Agent）不允许删除")
     try:
         path = _user_def_path(name)
     except ValueError:
@@ -710,11 +742,16 @@ def delete_user_def(name: str) -> bool:
 
 
 def set_status(name: str, status: str) -> None:
-    """启停一个定义：有用户文件就地改；没有（内置且未被覆盖）写一份最小覆盖文件。"""
+    """启停一个定义：有用户文件就地改；没有（内置且未被覆盖）写一份最小覆盖文件。
+
+    主 Agent（调度中心）不允许禁用——整条编排链的入口，禁了就没有 agent 了。
+    """
     from my_jarvis.subagents.definition import STATUSES
 
     if status not in STATUSES:
         raise ValueError(f"status 须为 {'/'.join(STATUSES)}")
+    if name == _builtin_orchestrator_name():
+        raise ValueError("调度中心（主 Agent）不允许禁用")
     path = _user_def_path(name)
     if path.is_file():
         data = _read_yaml(path)

@@ -87,7 +87,9 @@ All notable changes to this project are documented here. The format follows
 
 - **Multi-agent orchestration is now Agents-as-Tools.** The orchestrator
   (`jarvis-core`) delegates to four executor agents exposed as tools —
-  `execute_skill`, `execute_shortcuts`, `execute_workflow`, `execute_plan` —
+  `execute_skill`, `execute_shortcuts`, `execute_workflow`, `execute_task`
+  (the general task agent, the fallback for executable tasks that matched no
+  shortcut, workflow or skill) —
   which run to completion and return a result that the orchestrator composes.
   Control is no longer handed off to a sub-agent that answers the user
   directly. Executors never see the conversation history, independent executor
@@ -108,25 +110,30 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- **Agents management tab** in the console (Config → *Agent*, right after the
-  *Model* tab): every orchestration definition —
+- **Agents management tabs** in the console (Config → **Main agent** and
+  **Sub-agents**, right after the *Model* tab): every orchestration definition —
   builtin and custom — with kind, status, tools, sub-agents, inputs and load
-  errors in one view. Create a custom agent from a YAML template, edit any
-  definition in place (validation runs before anything is written), override a
-  builtin via deep merge, restore a builtin by deleting your override, and
-  enable/disable any definition — all hot-applied to the next chat message.
-  Backed by `GET/PUT/DELETE /api/subagents[/{name}]` and
+  errors in one view. **Sub-agents** have full management: create a custom
+  agent from a YAML template, edit any definition in place (validation runs
+  before anything is written), override a builtin via deep merge, restore a
+  builtin by deleting your override, and enable/disable. **The main agent**
+  (the orchestrator) is edit-only: `name` and `kind` are locked, and disable /
+  delete / adding a second orchestrator are rejected by the API. All changes
+  hot-apply to the next chat message. Backed by
+  `GET/PUT/DELETE /api/subagents[/{name}]` and
   `POST /api/subagents/{name}/status`. See [docs/subagents.md](docs/subagents.md).
-- **Debug views** (console): when `system.debug` is on, two menus appear in
-  the nav right before *Config* (hidden otherwise, hot-applied) — **model
-  calls**: every request/response line with model, attributed agent, session,
-  status, latency and token usage, read from the tail of `ai-debug.log` (full
-  payloads never leave the gateway) — and the **reasoning trace**, the ReAct
-  rounds rendered step by step. The workspace header gains a *Debug* button
-  that renders the same views filtered to the current session (each workspace
-  conversation is one session; every debug record now carries its session id,
-  and `/api/debug/calls|react` accept `?session=`). Hidden again when debug is
-  off.
+- **Session debug views** (console): when `system.debug` is on, the workspace
+  header gains a *Debug* button (hidden otherwise, hot-applied) that opens a
+  drawer with **model calls** — every request/response line of the current
+  session with model, attributed agent, status, latency and token usage, read
+  from the tail of `ai-debug.log`
+  (the list is light — no payloads; a record's *Detail* view fetches the full
+  payload on demand via `GET /api/debug/detail?id=` and renders the real
+  messages and tool definitions) — and the **reasoning
+  trace**, the ReAct rounds rendered step by step, both filtered to the
+  current conversation (each workspace conversation is one session; every
+  debug record now carries its session id, and `/api/debug/calls|react`
+  accept `?session=`). Hidden again when debug is off.
 - **Dev-zones switch** (`system.devzones`, default on): off hides the console's
   *Dev Zones* menu, makes the dev-zone API answer `404`, and stops injecting
   the dev-zone listing into agent prompts. `/api/status` now reports

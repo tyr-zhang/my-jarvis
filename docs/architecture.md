@@ -30,7 +30,7 @@ the execution pipeline, and where trust boundaries sit.
  ┌───────────────▼──────────────────────────────────────────────┐
  │ Agent         jarvis-core（Orchestrator）                  │
  │ (Agents SDK)   ── execute_skill / execute_shortcuts ──┐    │
- │               ── execute_workflow / execute_plan ──────┤    │
+ │               ── execute_workflow / execute_task ──────┤    │
  │               executor tools: run_command · use_skill … │    │
  │               results back · orchestrator composes ◄───┘    │
  └───────────────┬──────────────────────────────────────────────┘
@@ -94,8 +94,9 @@ pattern), defined in `my_jarvis/subagents/`:
 - Four executors are exposed as tools: `execute_skill` (one well-defined
   task, optionally following a skill's methodology), `execute_shortcuts`
   (run a registered shortcut), `execute_workflow` (run a promoted workflow)
-  and `execute_plan` (open-ended multi-step work: plan, execute, adapt).
-  `plan_execute` can itself call the shortcut and workflow executors.
+  and `execute_task` (the general task agent: lay out the steps, execute,
+  adapt, report — single-step or multi-step). `task_execute` can itself call
+  the shortcut and workflow executors.
 - Executors do not see the conversation history; the orchestrator's call
   input is all they get. A definition may opt into runtime listings with
   `runtime: [...]` (shortcut/workflow/skill ids, workspace notes).

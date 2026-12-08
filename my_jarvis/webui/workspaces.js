@@ -132,7 +132,7 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
      '<div class="tabs" id="sd-tabs">'+
      '<button data-t="calls" class="on">'+t("模型调用记录")+'</button>'+
      '<button data-t="react">'+t("推理过程")+'</button></div>'+
-     '<div class=meta>'+t("仅显示本会话（工作区）开启调试之后的记录；导航「模型调用记录/推理过程」看全部会话。")+'</div>'+
+     '<div class=meta>'+t("仅显示本会话（工作区）开启调试之后的记录；旧记录随日志轮转消失。")+'</div>'+
      '<div id="sd-body">'+t("加载中…")+'</div></div>';
     document.body.appendChild(drw);
     var tab="calls";

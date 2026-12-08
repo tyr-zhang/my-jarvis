@@ -175,7 +175,7 @@ async def test_model_route(alias: str = "strong") -> dict:
 def _script_section() -> str:
     """已注册 active 工作流 清单。每次运行时重取，转正后立即生效。
 
-    标题面向调度方（Orchestrator / plan_execute）：它们没有 run_script，命中后把 id 与
+    标题面向调度方（Orchestrator / task_execute）：它们没有 run_script，命中后把 id 与
     参数交给工作流执行 agent。
     """
     from my_jarvis.scripts import load_scripts

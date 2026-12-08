@@ -1,4 +1,8 @@
-/* agents.js — Agent 管理：多 Agent 编排的调度中心与执行 agent（内置 + 自定义）。
+/* agents.js — Agent 管理：配置页「主 Agent」/「子 Agent」两个 TAB
+   （renderMainAgentTab / renderSubAgentTab 由 config.js 调用）。
+   - 主 Agent = 调度中心（jarvis-core）：只允许修改——name 与 kind 锁死，
+     禁用 / 删除 / 新增第二个都被后端拒绝，UI 也不出这些按钮。
+   - 子 Agent = 执行 agent：修改 / 禁用 / 新增 / 删除全功能。
    定义是 YAML：内置随包（my_jarvis/subagents/builtin/），自定义/覆盖存
    ~/.my-jarvis/subagents/<name>.yaml（同名深合并覆盖内置）。保存即热生效：
    每轮对话重新装配，下一条消息生效。 */
@@ -22,14 +26,15 @@ var _AG_TEMPLATE =
   "    required: true\n" +
   "    description: 任务描述（含约束与参数）\n";
 
-/* Agent 管理：配置页里「模型」TAB 后的 Agent TAB（renderAgentsTab 由 config.js 调用；
-   不再是独立导航页）。同文件下方是卡片渲染与 YAML 编辑抽屉。 */
-async function renderAgentsTab(container) {
+async function renderAgentPanel(container, mode) {
   container.innerHTML =
    '<div class="page-head" style="margin-bottom:10px">' +
-   '<button class="btn primary" id="ag-new">' + t("新建 Agent") + '</button>' +
-   '<div class="sub">' + t("多 Agent 编排的调度中心与执行 agent：内置定义随包提供，自定义定义存 ~/.my-jarvis/subagents/。") +
-   t("内置定义可用同名 YAML 深合并覆盖；保存后下一条对话消息即生效。") + '</div></div>' +
+   (mode === "sub" ? '<button class="btn primary" id="ag-new">' + t("新建 Agent") + '</button>' : "") +
+   '<div class="sub">' +
+   (mode === "main"
+     ? t("主 Agent 是调度中心：理解意图、把任务分派给子 Agent 并合成答复。只允许修改（name 与 kind 不可改），不支持禁用、删除或新增第二个。")
+     : t("子 Agent 是被调度中心派发的执行 agent：内置定义随包提供，自定义定义存 ~/.my-jarvis/subagents/。内置定义可用同名 YAML 深合并覆盖；保存后下一条对话消息即生效。")) +
+   '</div></div>' +
    '<div id="ag-errors"></div><div id="ag-list">' + t("加载中…") + '</div>';
 
   var listing = null;
@@ -77,13 +82,15 @@ async function renderAgentsTab(container) {
       return "<span class='badge info'>" + esc(x) + "</span>";
     }).join(" ");
     var btns = "<div class=actions>" +
-     "<button class='btn sm' data-act=edit>" + t("编辑 YAML") + "</button>" +
-     "<button class='btn sm' data-act=toggle>" +
-       (d.status === "disabled" ? t("启用") : t("停用")) + "</button>";
-    if (d.overridden)
-      btns += "<button class='btn sm danger' data-act=restore>" + t("恢复内置") + "</button>";
-    else if (d.source === "user")
-      btns += "<button class='btn sm danger' data-act=del>" + t("删除") + "</button>";
+     "<button class='btn sm' data-act=edit>" + t("编辑 YAML") + "</button>";
+    if (mode === "sub") {           // 主 Agent 只有「编辑」：禁用/删除/恢复都不给
+      btns += "<button class='btn sm' data-act=toggle>" +
+        (d.status === "disabled" ? t("启用") : t("停用")) + "</button>";
+      if (d.overridden)
+        btns += "<button class='btn sm danger' data-act=restore>" + t("恢复内置") + "</button>";
+      else if (d.source === "user")
+        btns += "<button class='btn sm danger' data-act=del>" + t("删除") + "</button>";
+    }
     btns += "</div>";
     return "<div class=item data-name='" + esc(d.name) + "'>" +
      "<b>" + esc(d.title) + "</b> <span class='mono meta'>" + esc(d.name) + "</span> " +
@@ -105,12 +112,11 @@ async function renderAgentsTab(container) {
     if (!listing) return;
     renderErrors();
     var items = listing.items || [];
-    var orch = items.filter(function (d) { return d.kind === "orchestrator"; });
-    var exec = items.filter(function (d) { return d.kind !== "orchestrator"; });
+    var shown = mode === "main" ?
+      items.filter(function (d) { return d.kind === "orchestrator"; }) :
+      items.filter(function (d) { return d.kind !== "orchestrator"; });
     container.querySelector("#ag-list").innerHTML =
-     (orch.map(card).join("") || "<div class=empty>" + t("(无)") + "</div>") +
-     "<h3 style='margin:18px 0 8px'>" + t("执行 agent") + "</h3>" +
-     (exec.map(card).join("") || "<div class=empty>" + t("(无)") + "</div>");
+      shown.map(card).join("") || "<div class=empty>" + t("(无)") + "</div>";
     bindCards();
   }
 
@@ -120,7 +126,7 @@ async function renderAgentsTab(container) {
       var d = (listing.items || []).find(function (x) { return x.name === name; });
       if (!d) return;
       node.querySelectorAll("[data-act=edit]").forEach(function (b) {
-        b.onclick = function () { openEditor(d.name); };
+        b.onclick = function () { openEditor(d.name, mode === "main"); };
       });
       node.querySelectorAll("[data-act=toggle]").forEach(function (b) {
         b.onclick = async function () {
@@ -149,7 +155,7 @@ async function renderAgentsTab(container) {
   }
 
   /* ── YAML 编辑抽屉（新建 / 编辑两用）── */
-  async function openEditor(name) {
+  async function openEditor(name, isMain) {
     var isNew = !name;
     var doc = isNew ? null : await api("GET", "/api/subagents/" + name).catch(function () { return null; });
     if (!isNew && !doc) { toast(t("定义不存在"), true); return; }
@@ -158,6 +164,8 @@ async function renderAgentsTab(container) {
     var hint = isNew ? "" :
      (doc.source === "builtin" ? t("内置定义（只读参考，保存即成为你的覆盖文件，深合并生效）")
                                : t("用户定义（自定义或对内置的覆盖）"));
+    if (isMain)
+      hint += " " + t("调度中心（主 Agent）：name 与 kind 不可修改，也不支持禁用/删除；其余字段可改。");
     w.innerHTML = "<div class=drawer-body style='max-width:860px'>" +
      "<div class=drawer-head><h2>" + esc(title) + "</h2>" +
      "<button class='btn' id=ae-close>" + t("关闭") + "</button>" +
@@ -185,6 +193,10 @@ async function renderAgentsTab(container) {
     };
   }
 
-  container.querySelector("#ag-new").onclick = function () { openEditor(null); };
+  var newBtn = container.querySelector("#ag-new");
+  if (newBtn) newBtn.onclick = function () { openEditor(null, false); };
   await reload();
 }
+
+function renderMainAgentTab(container) { return renderAgentPanel(container, "main"); }
+function renderSubAgentTab(container) { return renderAgentPanel(container, "sub"); }

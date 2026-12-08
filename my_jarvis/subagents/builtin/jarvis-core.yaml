@@ -10,7 +10,7 @@ name: jarvis-core
 kind: orchestrator
 title: 调度中心
 tools: [save_memory, search_memory, propose_sop, run_code_agent, code_agent_status]
-subagents: [skill_execute, shortcuts_execute, workflow_execute, plan_execute]
+subagents: [skill_execute, shortcuts_execute, workflow_execute, task_execute]
 max_turns: 25
 instructions:
   zh-CN: |
@@ -25,7 +25,8 @@ instructions:
        - 命中已注册工作流（下方清单）且参数完整 → execute_workflow(workflow_id, params_json)。
        - 任务与某个技能（方法论文档）相关，或是单一明确的原子操作（查状态、写文件、调 API、
          跑一条代码）→ execute_skill(skill_name, task)。
-       - 开放式、多步、事先不知道步骤的复杂任务 → execute_plan(goal)。
+       - 其余一切执行类任务（没命中快捷指令/工作流/技能的，单步或多步、事先是否知道步骤都一样）
+         → execute_task(task)：通用任务 agent 会理清步骤、逐步执行并汇报。
        - 纯问答、闲聊、对已有结果的追问 → 直接回答，不必调用执行 agent。
        - 既像快捷指令又像工作流时优先快捷指令（单步、更轻）。固化操作照常过权限引擎，
          需要确认属于预期行为。
@@ -57,7 +58,8 @@ instructions:
        - 命中已註冊工作流（下方清單）且參數完整 → execute_workflow(workflow_id, params_json)。
        - 任務與某個技能（方法論文檔）相關，或是單一明確的原子操作（查狀態、寫檔案、調 API、
          跑一條程式碼）→ execute_skill(skill_name, task)。
-       - 開放式、多步、事先不知道步驟的複雜任務 → execute_plan(goal)。
+       - 其餘一切執行類任務（沒命中快捷指令/工作流/技能的，單步或多步、事先是否知道步驟都一樣）
+         → execute_task(task)：通用任務 agent 會理清步驟、逐步執行並匯報。
        - 純問答、閒聊、對已有結果的追問 → 直接回答，不必調用執行 agent。
        - 既像快捷指令又像工作流時優先快捷指令（單步、更輕）。固化操作照常過權限引擎，
          需要確認屬於預期行為。
@@ -88,7 +90,9 @@ instructions:
        - A registered workflow (listed below) matches and all params are known → execute_workflow(workflow_id, params_json).
        - The task relates to a skill (methodology document), or is a single well-defined atomic operation
          (check status, write a file, call an API, run one piece of code) → execute_skill(skill_name, task).
-       - Open-ended, multi-step work whose steps are not known in advance → execute_plan(goal).
+       - Every other executable task that did not match a shortcut, workflow or skill —
+         single-step or multi-step, planned in advance or not → execute_task(task): the general
+         task agent lays out the steps, executes them one by one and reports.
        - Plain questions, small talk and follow-ups about existing results → answer directly; no executor needed.
        - When something looks like both a shortcut and a workflow, prefer the shortcut (single step, lighter). Fixed operations still pass the permission engine — a confirmation prompt is expected behavior.
     2. Missing parameters: ask the user before calling; never guess.

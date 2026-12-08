@@ -9,7 +9,8 @@ register("config",{title:t("配置"),render:async function(el){
    '<div class=page-body>' +
    '<div class="tabs" id="cf-tabs">'+
    '<button data-t="model" class="on">'+t("模型")+'</button>'+
-   '<button data-t="agent">'+t("Agent")+'</button>'+
+   '<button data-t="main-agent">'+t("主 Agent")+'</button>'+
+   '<button data-t="sub-agents">'+t("子 Agent")+'</button>'+
    '<button data-t="policy">'+t("调度与确认")+'</button>'+
    '<button data-t="perm">'+t("权限")+'</button>'+
    '<button data-t="market">'+t("技能市场")+'</button>'+
@@ -70,9 +71,14 @@ register("config",{title:t("配置"),render:async function(el){
       };
     }
 
-    else if(tab==="agent"){
-      // Agent 管理（renderAgentsTab 定义在 agents.js）：模型定义与编排的增删改启停
-      renderAgentsTab(el.querySelector("#cf-body"));
+    else if(tab==="main-agent"){
+      // 主 Agent（调度中心）：只允许修改——name/kind 锁死，禁用/删除/新增都没有
+      renderMainAgentTab(el.querySelector("#cf-body"));
+    }
+
+    else if(tab==="sub-agents"){
+      // 子 Agent（执行 agent）：修改 / 禁用 / 新增 / 删除全功能
+      renderSubAgentTab(el.querySelector("#cf-body"));
     }
 
     else if(tab==="policy"){
@@ -159,7 +165,7 @@ register("config",{title:t("配置"),render:async function(el){
        '<div class="panel"><h3>'+t("系统")+'</h3>'+
        '<label style="display:flex;gap:6px;align-items:center"><input type=checkbox id=cf-debug '+
        (sysc.debug?"checked":"")+' style=width:auto>'+t("开启调试")+'</label>'+
-       '<div class=meta style="margin-top:6px">'+t("开启后，工作区对话会输出每次工具调用的轨迹（工具、摘要、权限判定、执行结果）；导航「配置」前出现「模型调用记录」「推理过程」两个菜单，工作区页头出现「调试」按钮（按会话查看）。即时生效，无需重启。")+'</div>'+
+       '<div class=meta style="margin-top:6px">'+t("开启后，工作区对话会输出每次工具调用的轨迹（工具、摘要、权限判定、执行结果）；工作区页头出现「调试」按钮，按当前会话查看模型调用记录与推理过程。即时生效，无需重启。")+'</div>'+
        '<label style="display:flex;gap:6px;align-items:center;margin-top:14px"><input type=checkbox id=cf-dz '+
        (sysc.devzones!==false?"checked":"")+' style=width:auto>'+t("显示开发区")+'</label>'+
        '<div class=meta style="margin-top:6px">'+t("关闭后控制台隐藏「开发区」菜单，开发区接口一并停用（agent 提示词里也不再注入开发区清单）。")+'</div>'+

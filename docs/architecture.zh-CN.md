@@ -26,7 +26,7 @@
  ┌───────────────▼──────────────────────────────────────────────┐
  │ Agent         jarvis-core（Orchestrator）                  │
  │ (Agents SDK)   ── execute_skill / execute_shortcuts ──┐    │
- │               ── execute_workflow / execute_plan ──────┤    │
+ │               ── execute_workflow / execute_task ──────┤    │
  │               执行 agent 调 run_command · use_skill …  │    │
  │               结果回传 · Orchestrator 合成答复 ◄─────┘    │
  └───────────────┬──────────────────────────────────────────────┘
@@ -78,7 +78,8 @@ Agent 层是**"Orchestrator + 执行 agent 即工具"（Manager 模式）**，�
   MCP 连接器工具留在它手上。
 - 四个执行 agent 以工具形式暴露：`execute_skill`（一个明确任务，可按技能方法论执行）、
   `execute_shortcuts`（执行一条已注册快捷指令）、`execute_workflow`（执行一条已转正工作流）、
-  `execute_plan`（开放式多步任务：先规划再执行、按结果调整）。`plan_execute` 自己
+  `execute_task`（通用任务 agent：没命中结构化入口的执行类任务，理清步骤后执行、
+  按结果调整并汇报，单步多步都行）。`task_execute` 自己
   还可以调用快捷指令与工作流执行 agent。
 - 执行 agent 看不到对话历史，调度方传来的入参就是它的全部输入；定义里可用
   `runtime: [...]` 选择注入运行时清单（快捷指令/工作流/技能 id、工作区说明）。

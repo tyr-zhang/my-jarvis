@@ -2285,10 +2285,16 @@ async def subagent_put(name: str, body: SubAgentDocIn,
 
 @app.delete("/api/subagents/{name}")
 async def subagent_delete(name: str, _: None = Depends(auth)) -> dict:
-    """删除用户目录里的定义文件：自定义定义删除；内置的覆盖还原为内置。"""
+    """删除用户目录里的定义文件：自定义定义删除；内置的覆盖还原为内置。
+
+    主 Agent（调度中心）不允许删除 → 400。
+    """
     from my_jarvis.subagents import delete_user_def
-    if not delete_user_def(name):
-        raise HTTPException(404, "subagent not found")
+    try:
+        if not delete_user_def(name):
+            raise HTTPException(404, "subagent not found")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     log.info("subagent user file deleted: %s", name)
     return {"ok": True}
 
@@ -2330,6 +2336,22 @@ async def debug_react(limit: int = 60, session: str = "",
         raise HTTPException(404, "调试模式未开启（配置 → 系统）")
     from my_jarvis.agent.aidebug import recent_react
     return recent_react(min(max(limit, 1), 200), session=session or None)
+
+
+@app.get("/api/debug/detail")
+async def debug_detail(id: str = "", _: None = Depends(auth)) -> dict:
+    """单条调用记录的完整报文（含真实 messages/tools 的 payload）。
+    列表接口给的是剥掉 payload 的轻量行，详情按记录 id 在尾部窗口定位。
+    仅调试模式可用；记录已被轮转/不存在 → 404。"""
+    from my_jarvis.gateway.sysconfig import debug_enabled
+
+    if not debug_enabled():
+        raise HTTPException(404, "调试模式未开启（配置 → 系统）")
+    from my_jarvis.agent.aidebug import call_detail
+    rec = call_detail(id)
+    if rec is None:
+        raise HTTPException(404, "记录不存在或已被日志轮转")
+    return rec
 
 
 @app.get("/api/permissions")

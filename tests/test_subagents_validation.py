@@ -13,7 +13,7 @@ from my_jarvis.gateway import paths
 from my_jarvis.subagents.definition import DefError, parse_def
 from my_jarvis.subagents.registry import build, load
 
-EXECUTORS = ["skill_execute", "shortcuts_execute", "workflow_execute", "plan_execute"]
+EXECUTORS = ["skill_execute", "shortcuts_execute", "workflow_execute", "task_execute"]
 HELPER = "name: helper\ndescription: {zh-CN: x}\ninstructions: {zh-CN: x}\n"
 VALID = {
     "name": "helper",
@@ -64,9 +64,9 @@ def test_malformed_user_values_are_reported_not_crashing(user_dir, body, fragmen
     assert "helper" not in built.executor_tools
     assert "execute_helper" not in {t.name for t in built.orchestrator.tools}
     assert sorted(built.executor_tools) == [
-        "plan_execute",
         "shortcuts_execute",
         "skill_execute",
+        "task_execute",
     ]
 
 

@@ -1,7 +1,7 @@
 # 子 agent 定义可复用的指引片段（按语言）。
 #
 # 定义文件里用 `snippets: [shell_rules, …]` 引用，装配时追加在 instructions 之后。
-# 这里放的是原子工具的操作规则——技能执行与计划执行 agent 共用，避免每个定义各抄一份。
+# 这里放的是原子工具的操作规则——技能执行与通用任务 agent 共用，避免每个定义各抄一份。
 # 用户目录里的 ~/.my-jarvis/subagents/_shared.yaml 可新增片段或覆盖同名片段。
 snippets:
   shell_rules:

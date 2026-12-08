@@ -13,7 +13,7 @@ orchestrator.
             ┌──────────── execute_skill ─────►  skill_execute    (one well-defined task, optional skill)
             ├──────────── execute_shortcuts ─►  shortcuts_execute (run a registered shortcut)
 jarvis-core ┼──────────── execute_workflow ──►  workflow_execute  (run a promoted workflow)
-            └──────────── execute_plan ─────►  plan_execute     (plan → execute → adapt)
+            └──────────── execute_task ───────►  task_execute      (general tasks: plan → execute → adapt)
                                                    │
                                                    └── execute_shortcuts / execute_workflow
 ```
@@ -31,7 +31,7 @@ Builtins live in `my_jarvis/subagents/builtin/`:
 | File | Role |
 |-------|------|
 | `jarvis-core.yaml` | The orchestrator |
-| `skill_execute.yaml`, `shortcuts_execute.yaml`, `workflow_execute.yaml`, `plan_execute.yaml` | The four executors |
+| `skill_execute.yaml`, `shortcuts_execute.yaml`, `workflow_execute.yaml`, `task_execute.yaml` | The four executors |
 | `_shared.yaml` | Reusable guidance snippets (`shell_rules`, `browser_rules`, `ui_rules`) |
 
 Put your own definitions and overrides in `~/.my-jarvis/subagents/<name>.yaml`.
@@ -47,7 +47,7 @@ is **deep-merged** over the builtin, so you only write what changes. Lists
 shorten the plan executor and add a rule in English only:
 
 ```yaml
-# ~/.my-jarvis/subagents/plan_execute.yaml
+# ~/.my-jarvis/subagents/task_execute.yaml
 max_turns: 20
 instructions:
   en: |
@@ -80,7 +80,7 @@ max_turns: 15
 
 ```yaml
 # ~/.my-jarvis/subagents/jarvis-core.yaml
-subagents: [skill_execute, shortcuts_execute, workflow_execute, plan_execute, researcher]
+subagents: [skill_execute, shortcuts_execute, workflow_execute, task_execute, researcher]
 ```
 
 Only executors reachable from the orchestrator are built. An executor whose
@@ -94,9 +94,9 @@ workflow `llm` node).
 ## Reference
 
 ```yaml
-name: plan_execute            # required; must equal the file name
+name: task_execute            # required; must equal the file name
 kind: executor               # executor | orchestrator (only one orchestrator)
-title: 计划执行 agent         # label used in logs and in the task text
+title: 通用任务 agent         # label used in logs and in the task text
 description:                # tool description for the orchestrator, per language
   zh-CN: …
   zh-TW: …
@@ -108,9 +108,9 @@ snippets: [shell_rules, browser_rules, ui_rules]   # appended after instructions
 tools: [use_skill, run_command, …]               # names from the tool catalog, or run_script
 subagents: [shortcuts_execute, workflow_execute]   # other executors as tools (no cycles)
 inputs:                     # the tool's parameters
-  - {name: goal, type: string, required: true, description: …}
+  - {name: task, type: string, required: true, description: …}
 runtime: [workspace, shortcuts, workflows, skills, devzones, memory]   # runtime listings to inject
-tool_name: execute_plan     # default execute_<name>; letters, digits, underscore; max 64 chars —
+tool_name: execute_task     # default execute_<name>; letters, digits, underscore; max 64 chars —
                             # if the name is long, give an explicit shorter tool_name
 max_turns: 30             # 1–60, default 25
 model: strong             # strong | light; default strong (the main model)
@@ -148,7 +148,7 @@ model_settings: {parallel_tool_calls: true}   # optional, off by default
 | `execute_skill` | `skill_execute` | atomic tools (`run_command`, browser, desktop UI, `use_skill`, …) | `task` (required), `skill_name` (optional: follow that skill's methodology) |
 | `execute_shortcuts` | `shortcuts_execute` | `run_shortcut` | `shortcut_id` (required), `params_json` |
 | `execute_workflow` | `workflow_execute` | `run_script` | `workflow_id` (required), `params_json` |
-| `execute_plan` | `plan_execute` | atomic tools + the two executors above, runtime listings | `goal` (required) |
+| `execute_task` | `task_execute` | atomic tools + the two executors above, runtime listings | `task` (required) |
 
 The orchestrator keeps the coordination tools (`save_memory`, `search_memory`,
 `propose_sop`, `run_code_agent`, `code_agent_status`) and the MCP connector tools.
@@ -164,11 +164,17 @@ The orchestrator keeps the coordination tools (`save_memory`, `search_memory`,
 
 ## Managing agents in the console
 
-The **Agent** tab in *Config* (right after the *Model* tab) lists every
-definition — builtin and custom — with its kind (orchestrator / executor),
-status, tools, sub-agents, inputs and any load errors (a definition with an
-error is skipped at assembly, so it shows here instead of failing a chat
-silently).
+*Config* carries two tabs right after the *Model* tab: **Main agent** and
+**Sub-agents**. Both list definitions with their kind, status, tools,
+sub-agents, inputs and any load errors (a definition with an error is skipped
+at assembly, so it shows here instead of failing a chat silently).
+
+**Main agent** (the orchestrator, `jarvis-core`) is locked down: you can
+**edit** its YAML (every field except `name` and `kind`, which cannot change),
+but you cannot disable, delete or add a second orchestrator — the API rejects
+all of those, and the tab only offers the edit button.
+
+**Sub-agents** (the executors) have full management:
 
 - **Create** a custom agent from a YAML template; **Edit** opens the YAML in
   place. Saving validates before anything is written; a save applies to the
@@ -177,11 +183,12 @@ silently).
   a reference, and saving creates your override file (deep-merged on load).
   A builtin that is overridden gets a *Restore builtin* button, which deletes
   your override file.
-- **Enable / disable** any definition — the toggle writes a minimal
+- **Enable / disable** any sub-agent — the toggle writes a minimal
   `{name, status}` override for builtins and edits user files in place.
 
 The same operations exist as REST endpoints: `GET/PUT/DELETE
-/api/subagents[/{name}]` and `POST /api/subagents/{name}/status`.
+/api/subagents[/{name}]` and `POST /api/subagents/{name}/status` (disable and
+delete answer `400` for the orchestrator).
 
 ## Notes
 

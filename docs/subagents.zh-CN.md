@@ -10,7 +10,7 @@ my-jarvis 只有一个**调度中心**（`jarvis-core`），它把工作委派�
             ┌──────────── execute_skill ─────►  skill_execute    （一个明确任务，可按技能方法论执行）
             ├──────────── execute_shortcuts ─►  shortcuts_execute（执行一条已注册快捷指令）
 jarvis-core ┼──────────── execute_workflow ──►  workflow_execute  （执行一条已转正工作流）
-            └──────────── execute_plan ─────►  plan_execute     （规划 → 执行 → 调整）
+            └──────────── execute_task ───────►  task_execute      （通用任务：规划 → 执行 → 调整）
                                                    │
                                                    └── execute_shortcuts / execute_workflow
 ```
@@ -18,7 +18,7 @@ jarvis-core ┼──────────── execute_workflow ──►  
 - 执行 agent 看不到对话历史；调用入参就是它的全部输入。
 - 执行 agent 的每次工具调用照常过权限引擎并留审计行，带执行 agent 标签（`params_json` 里的 `subagent`）。
 - 一轮里发出的相互独立的执行调用并行运行。
-- 没有另行声明时，执行 agent 的轮数上限是 25（`skill_execute`、`plan_execute`）或 4（`shortcuts_execute`、`workflow_execute`）。
+- 没有另行声明时，执行 agent 的轮数上限是 25（`skill_execute`、`task_execute`）或 4（`shortcuts_execute`、`workflow_execute`）。
 
 ## 定义是 YAML
 
@@ -27,7 +27,7 @@ jarvis-core ┼──────────── execute_workflow ──►  
 | 文件 | 角色 |
 |-------|------|
 | `jarvis-core.yaml` | 调度中心 |
-| `skill_execute.yaml`、`shortcuts_execute.yaml`、`workflow_execute.yaml`、`plan_execute.yaml` | 四个执行 agent |
+| `skill_execute.yaml`、`shortcuts_execute.yaml`、`workflow_execute.yaml`、`task_execute.yaml` | 四个执行 agent |
 | `_shared.yaml` | 可复用的指引片段（`shell_rules`、`browser_rules`、`ui_rules`） |
 
 自己的定义与覆盖放在 `~/.my-jarvis/subagents/<name>.yaml`。定义**每轮加载**，改完下一条消息即生效，
@@ -36,10 +36,10 @@ jarvis-core ┼──────────── execute_workflow ──►  
 ### 覆盖内置定义
 
 与内置定义同名的用户文件（`<name>.yaml`，可以不写 `name`）对内置定义做**深合并**，只写要改的部分。
-列表类字段（`tools`、`subagents`、`snippets`）整体替换。例如，缩短计划执行 agent 的轮数、只给英文加一条规则：
+列表类字段（`tools`、`subagents`、`snippets`）整体替换。例如，缩短通用任务 agent 的轮数、只给英文加一条规则：
 
 ```yaml
-# ~/.my-jarvis/subagents/plan_execute.yaml
+# ~/.my-jarvis/subagents/task_execute.yaml
 max_turns: 20
 instructions:
   en: |
@@ -70,7 +70,7 @@ max_turns: 15
 
 ```yaml
 # ~/.my-jarvis/subagents/jarvis-core.yaml
-subagents: [skill_execute, shortcuts_execute, workflow_execute, plan_execute, researcher]
+subagents: [skill_execute, shortcuts_execute, workflow_execute, task_execute, researcher]
 ```
 
 只有从调度中心可达的执行 agent 才装配。声明了工具却一个都不可用的执行 agent 被跳过，
@@ -81,9 +81,9 @@ subagents: [skill_execute, shortcuts_execute, workflow_execute, plan_execute, re
 ## 参考
 
 ```yaml
-name: plan_execute            # 必填；须等于文件名
+name: task_execute            # 必填；须等于文件名
 kind: executor               # executor | orchestrator（orchestrator 只允许一个）
-title: 计划执行 agent         # 日志与任务文本里的标签
+title: 通用任务 agent         # 日志与任务文本里的标签
 description:                # 给调度中心的工具描述，按语言
   zh-CN: …
   zh-TW: …
@@ -95,9 +95,9 @@ snippets: [shell_rules, browser_rules, ui_rules]   # 追加在 instructions 之�
 tools: [use_skill, run_command, …]               # 工具目录里的名字，或 run_script
 subagents: [shortcuts_execute, workflow_execute]   # 把别的执行 agent 作为工具（不能成环）
 inputs:                     # 执行工具的入参
-  - {name: goal, type: string, required: true, description: …}
+  - {name: task, type: string, required: true, description: …}
 runtime: [workspace, shortcuts, workflows, skills, devzones, memory]   # 注入的运行时清单
-tool_name: execute_plan     # 缺省 execute_<name>；字母、数字、下划线；最多 64 字符——
+tool_name: execute_task     # 缺省 execute_<name>；字母、数字、下划线；最多 64 字符——
                             # name 太长时须显式给出较短的 tool_name
 max_turns: 30             # 1–60，缺省 25
 model: strong             # strong | light；缺省 strong（主模型）
@@ -127,7 +127,7 @@ model_settings: {parallel_tool_calls: true}   # 可选，缺省不设
 | `execute_skill` | `skill_execute` | 原子工具（`run_command`、浏览器、桌面 UI、`use_skill` …） | `task`（必填）、`skill_name`（可选：按该技能的方法论执行） |
 | `execute_shortcuts` | `shortcuts_execute` | `run_shortcut` | `shortcut_id`（必填）、`params_json` |
 | `execute_workflow` | `workflow_execute` | `run_script` | `workflow_id`（必填）、`params_json` |
-| `execute_plan` | `plan_execute` | 原子工具 + 上面两个执行 agent，带运行时清单 | `goal`（必填） |
+| `execute_task` | `task_execute` | 原子工具 + 上面两个执行 agent，带运行时清单 | `task`（必填） |
 
 协调性工具（`save_memory`、`search_memory`、`propose_sop`、`run_code_agent`、`code_agent_status`）
 与 MCP 连接器工具留在调度中心手上。
@@ -143,20 +143,26 @@ model_settings: {parallel_tool_calls: true}   # 可选，缺省不设
 
 ## 控制台里管理 Agent
 
-控制台 **配置** 页的 **Agent** TAB（紧跟「模型」TAB）列出全部定义（内置 +
-自定义）：类型（调度中心 / 执行 agent）、状态、工具、子 Agent、入参，以及
-加载错误（有错误的定义装配时被跳过——在这里看见，而不是在对话里静默失效）。
+*配置* 页在「模型」TAB 后有两个 TAB：**主 Agent** 与 **子 Agent**。两者都
+列出定义的类型、状态、工具、子 Agent、入参与加载错误（有错误的定义装配时
+被跳过——在这里看见，而不是在对话里静默失效）。
+
+**主 Agent**（调度中心 `jarvis-core`）是锁定的：只能**编辑** YAML（`name`
+与 `kind` 之外的任意字段），不能禁用、删除，也不能新增第二个调度中心——
+这些操作后端一律拒绝，TAB 里也只给编辑按钮。
+
+**子 Agent**（执行 agent）是全功能管理：
 
 - **新建**：从 YAML 模板开始；**编辑**就地改 YAML。保存先校验再落盘，保存后
   下一条对话消息生效。
 - **覆盖内置**：点内置定义的编辑，会显示内置原文作参考；保存即生成你的覆盖
   文件（装载时深合并）。被覆盖的内置定义会出现**恢复内置**按钮，一键删除
   你的覆盖文件。
-- **启停**：任何定义都可停用/启用——内置定义写一份最小 `{name, status}` 覆盖，
-  用户文件就地修改。
+- **启停**：任何子 Agent 都可停用/启用——内置定义写一份最小 `{name, status}`
+  覆盖，用户文件就地修改。
 
 同样的操作也有 REST 接口：`GET/PUT/DELETE /api/subagents[/{name}]` 与
-`POST /api/subagents/{name}/status`。
+`POST /api/subagents/{name}/status`（对调度中心，禁用与删除返回 `400`）。
 
 ## 说明
 
