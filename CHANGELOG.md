@@ -318,6 +318,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Console pages left open across a gateway update kept running the old
+  frontend** (no new UI elements — e.g. the notebook artifact session view
+  never appeared, so modifications were impossible until a manual refresh).
+  `/api/status` now carries a `ui_version` fingerprint of the webui assets;
+  an open page that sees it change reloads itself once.
+- **The skill executor's turn cap truncated complex skills**: `skill_execute`
+  stopped at 25 turns — in the field a 22-page HTML deck was written but the
+  skill's QA loop never ran. Raised to 40.
+
 - **`POST /api/market/update` reinstalled from a stale local clone** — it never
   refreshed the git source first, so "update" could restore an older version.
   The endpoint now fails closed when the source refresh fails.

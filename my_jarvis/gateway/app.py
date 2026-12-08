@@ -64,6 +64,26 @@ from my_jarvis.tools.confirmbus import notify
 
 _STARTED_AT = time.time()
 
+
+def _webui_version() -> str:
+    """webui 静态资源指纹（相对路径 + mtime 的哈希）：网关更新后，已打开的
+    控制台页面轮询 /api/status 发现指纹变化即自动刷新一次（旧 JS 不再残留）。"""
+    import hashlib
+
+    root = Path(__file__).parent.parent / "webui"
+    h = hashlib.sha256()
+    try:
+        for f in sorted(root.rglob("*")):
+            if f.is_file():
+                h.update(f.relative_to(root).as_posix().encode("utf-8"))
+                h.update(str(f.stat().st_mtime_ns).encode("utf-8"))
+    except OSError:
+        pass
+    return h.hexdigest()[:12]
+
+
+_WEBUI_VERSION = _webui_version()
+
 log = logging.getLogger("jarvis.gateway")
 
 
@@ -2832,6 +2852,7 @@ async def status(x_jarvis_token: str | None = Header(default=None)) -> dict:
     from my_jarvis.gateway.sysconfig import debug_enabled, devzones_enabled
 
     return {"status": "online", "version": __version__, "authenticated": True,
+            "ui_version": _WEBUI_VERSION,
             "uptime_s": int(time.time() - _STARTED_AT),
             "pending": len(store.pending_list()),
             "scripts_active": sum(1 for s in scripts if s.is_active()),

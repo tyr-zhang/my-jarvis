@@ -57,4 +57,6 @@ inputs:
     type: string
     required: true
     description: 要完成的具体任务与参数
-max_turns: 25
+# 复杂技能（如 pptx/frontend-design 的大件产出 + QA 循环）轮数消耗大：25 轮会在
+# 产物写完但校验未跑完时被截停（真实案例：22 页 HTML deck 写完、自检没跑）。
+max_turns: 40

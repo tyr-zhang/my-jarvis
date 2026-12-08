@@ -92,6 +92,15 @@ function applyNavFeatures(){
 async function pollStatus(){
   try{
     var s=await api("GET","/api/status");
+    // 网关更新后自动刷新一次：静态资源指纹变化 = 部署了新前端，旧页面不再残留
+    if(s.ui_version){
+      var seen=sessionStorage.getItem("jarvis-ui-ver");
+      if(seen&&seen!==s.ui_version){
+        sessionStorage.setItem("jarvis-ui-ver",s.ui_version);
+        location.reload();return;
+      }
+      if(!seen)sessionStorage.setItem("jarvis-ui-ver",s.ui_version);
+    }
     if(s.features){FEATURES=s.features;applyNavFeatures();}
     var pill=document.getElementById("pill");
     if(!s.authenticated){pill.textContent="v"+s.version+t(" · 未登录")}

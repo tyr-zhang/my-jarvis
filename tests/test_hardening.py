@@ -827,12 +827,14 @@ class TestHTTP:
         c, app_mod = client
         public = c.get("/api/status").json()
         assert public["authenticated"] is False and "pending" not in public
+        assert "ui_version" not in public  # 资源指纹只给已登录页面
         assert (
             c.get("/api/status", headers={"X-Jarvis-Token": "wrong"}).status_code == 401
         )
         good = c.get("/api/status", headers={"X-Jarvis-Token": app_mod.TOKEN}).json()
         assert good["authenticated"] is True and "token_hint" not in good
         assert app_mod.TOKEN not in str(good)
+        assert good["ui_version"] == app_mod._WEBUI_VERSION  # 前端自动刷新依据
 
     def test_confirm_ignores_decided_action(self, client):
         c, app_mod = client
