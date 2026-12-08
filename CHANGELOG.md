@@ -110,6 +110,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Notebooks** (console, next to *Workspace*): a NotebookLM-style workbench.
+  Collect text sources (paste ≤200k chars, or upload .md/.txt ≤2MB) into a
+  notebook and generate grounded deliverables with one click: **PPT** (real
+  `.pptx` via python-pptx, with speaker notes), **HTML slides** (single-file
+  deck, keyboard/click navigation, works offline) and a **mind map**
+  (collapsible tree, rendered live in the console and embedded in the
+  downloadable file). Generation is a direct model call — not a chat turn —
+  grounded strictly on the notebook's sources, parsed and validated
+  server-side before anything is written. Artifacts live under
+  `<data>/notebooks/<id>/` and can be previewed and downloaded from the
+  console. See [docs/notebooks.md](docs/notebooks.md).
 - **Agents management tabs** in the console (Config → **Main agent** and
   **Sub-agents**, right after the *Model* tab): every orchestration definition —
   builtin and custom — with kind, status, tools, sub-agents, inputs and load

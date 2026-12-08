@@ -1,0 +1,262 @@
+"""笔记本注册器：资料来源（NotebookLM 式）与生成物（PPT / HTML PPT / 思维导图）的落盘。
+
+- 一个笔记本 = `notebooks/<id>/`：manifest.yaml + sources/*.md + artifacts/*
+- 资料来源是纯文本（粘贴或上传 .md/.txt），生成时整包喂给模型
+- 生成物在 manifest.artifacts 登记：{id, kind, title, file, created_at}
+- id 全部服务端生成（uuid 截断），文件名不含用户输入——没有路径拼接面
+
+与 devzones 注册器同款做法：yaml 读写 utf-8、pathlib、每次读盘不缓存
+（文件小，量级是个位数笔记本 × 十几条来源）。
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+SOURCE_MAX_CHARS = 200_000  # 单个来源上限（约 10 万汉字）
+NOTEBOOK_MAX_SOURCES = 50
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
+GENERATE_KINDS = ("ppt", "html_ppt", "mindmap")
+
+
+class NotebookError(ValueError):
+    """笔记本操作不合法（API 转 400）。"""
+
+
+def _now() -> str:
+    import time
+
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}-{uuid.uuid4().hex[:10]}"
+
+
+@dataclass
+class Notebook:
+    manifest: dict[str, Any]
+    root: Path
+
+    @property
+    def id(self) -> str:
+        return self.manifest["id"]
+
+    @property
+    def name(self) -> str:
+        return self.manifest.get("name") or self.id
+
+    @property
+    def sources_dir(self) -> Path:
+        return self.root / "sources"
+
+    @property
+    def artifacts_dir(self) -> Path:
+        return self.root / "artifacts"
+
+    def brief(self) -> dict:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "description": self.manifest.get("description", ""),
+            "sources": len(self.manifest.get("sources") or []),
+            "artifacts": len(self.manifest.get("artifacts") or []),
+            "created_at": self.manifest.get("created_at", ""),
+        }
+
+    def detail(self) -> dict:
+        out = self.brief()
+        out["sources"] = [
+            {k: s.get(k) for k in ("id", "title", "chars", "created_at")}
+            for s in self.manifest.get("sources") or []
+        ]
+        out["artifacts"] = list(self.manifest.get("artifacts") or [])
+        return out
+
+    def _save(self) -> None:
+        (self.root / "manifest.yaml").write_text(
+            yaml.safe_dump(self.manifest, allow_unicode=True, sort_keys=False),
+            encoding="utf-8",
+        )
+
+    # ── 来源 ──
+
+    def add_source(self, title: str, text: str) -> dict:
+        title = (title or "").strip() or "未命名来源"
+        text = (text or "").rstrip()
+        if not text.strip():
+            raise NotebookError("来源内容不能为空")
+        sources = self.manifest.setdefault("sources", [])
+        if len(sources) >= NOTEBOOK_MAX_SOURCES:
+            raise NotebookError(f"来源最多 {NOTEBOOK_MAX_SOURCES} 条")
+        text = text[:SOURCE_MAX_CHARS]
+        sid = _new_id("src")
+        self.sources_dir.mkdir(parents=True, exist_ok=True)
+        (self.sources_dir / f"{sid}.md").write_text(text, encoding="utf-8")
+        entry = {
+            "id": sid,
+            "title": title[:120],
+            "file": f"sources/{sid}.md",
+            "chars": len(text),
+            "created_at": _now(),
+        }
+        sources.append(entry)
+        self._save()
+        return entry
+
+    def source_text(self, sid: str) -> tuple[dict, str] | None:
+        for s in self.manifest.get("sources") or []:
+            if s["id"] == sid:
+                p = self.sources_dir / f"{sid}.md"
+                if not p.is_file():
+                    return None
+                return s, p.read_text(encoding="utf-8")
+        return None
+
+    def remove_source(self, sid: str) -> bool:
+        sources = self.manifest.get("sources") or []
+        remaining = [s for s in sources if s["id"] != sid]
+        if len(remaining) == len(sources):
+            return False
+        (self.sources_dir / f"{sid}.md").unlink(missing_ok=True)
+        self.manifest["sources"] = remaining
+        self._save()
+        return True
+
+    def all_source_text(self) -> str:
+        """生成用：全部来源拼成一段带标题的文本（单篇截断，控制总长）。"""
+        parts: list[str] = []
+        for s in self.manifest.get("sources") or []:
+            p = self.sources_dir / f"{s['id']}.md"
+            if not p.is_file():
+                continue
+            body = p.read_text(encoding="utf-8")[:12000]
+            parts.append(f"【来源：{s['title']}】\n{body}")
+        return "\n\n".join(parts)
+
+    # ── 生成物 ──
+
+    def add_artifact(
+        self, kind: str, title: str, filename: str, extra: dict | None = None
+    ) -> dict:
+        entry = {
+            "id": _new_id("art"),
+            "kind": kind,
+            "title": (title or "").strip()[:120] or kind,
+            "file": filename,
+            "created_at": _now(),
+        }
+        if extra:
+            entry.update(extra)
+        self.manifest.setdefault("artifacts", []).append(entry)
+        self._save()
+        return entry
+
+    def artifact_path(self, aid: str) -> Path | None:
+        for a in self.manifest.get("artifacts") or []:
+            if a["id"] == aid:
+                p = self.artifacts_dir / a["file"]
+                return p if p.is_file() else None
+        return None
+
+    def artifact_entry(self, aid: str) -> dict | None:
+        return next(
+            (a for a in self.manifest.get("artifacts") or [] if a["id"] == aid), None
+        )
+
+
+# ── 笔记本 CRUD ──
+
+
+def _nb_dirs() -> list[Path]:
+    from my_jarvis.gateway import paths
+
+    return [paths.NOTEBOOKS_DIR]
+
+
+def _load(root: Path) -> Notebook | None:
+    mf = root / "manifest.yaml"
+    if not mf.is_file():
+        return None
+    try:
+        m = yaml.safe_load(mf.read_text(encoding="utf-8")) or {}
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(m, dict) or not m.get("id"):
+        return None
+    return Notebook(manifest=m, root=root)
+
+
+def load_notebooks() -> list[Notebook]:
+    out = []
+    for base in _nb_dirs():
+        if not base.is_dir():
+            continue
+        for root in sorted(base.iterdir()):
+            if root.is_dir():
+                nb = _load(root)
+                if nb:
+                    out.append(nb)
+    return out
+
+
+def get_notebook(nid: str) -> Notebook | None:
+    nid = str(nid or "").strip()
+    if not ID_RE.match(nid):
+        return None
+    from my_jarvis.gateway import paths
+
+    return _load(paths.NOTEBOOKS_DIR / nid)
+
+
+def create_notebook(name: str, description: str = "") -> Notebook:
+    name = (name or "").strip()
+    if not name:
+        raise NotebookError("笔记本名称必填")
+    from my_jarvis.gateway import paths
+
+    nid = _new_id("nb")
+    root = paths.NOTEBOOKS_DIR / nid
+    root.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "id": nid,
+        "kind": "notebook",
+        "name": name[:120],
+        "description": (description or "").strip()[:500],
+        "created_at": _now(),
+        "sources": [],
+        "artifacts": [],
+    }
+    nb = Notebook(manifest=manifest, root=root)
+    nb._save()
+    return nb
+
+
+def update_notebook(nid: str, name: str, description: str) -> Notebook | None:
+    nb = get_notebook(nid)
+    if nb is None:
+        return None
+    if name is not None and name.strip():
+        nb.manifest["name"] = name.strip()[:120]
+    if description is not None:
+        nb.manifest["description"] = (description or "").strip()[:500]
+    nb._save()
+    return nb
+
+
+def delete_notebook(nid: str) -> bool:
+    import shutil as _sh
+
+    from my_jarvis.gateway import paths
+
+    nb = get_notebook(nid)
+    if nb is None or nb.root.parent != paths.NOTEBOOKS_DIR:
+        return False
+    _sh.rmtree(nb.root)
+    return True

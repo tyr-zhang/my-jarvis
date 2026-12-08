@@ -47,7 +47,8 @@ from contextlib import asynccontextmanager
 
 import yaml
 from fastapi import (Depends, FastAPI, File, Form, Header, HTTPException, Request,
-                      UploadFile, WebSocket, WebSocketDisconnect)
+                     UploadFile, WebSocket, WebSocketDisconnect)
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from my_jarvis.gateway.logsetup import setup_logging
@@ -2352,6 +2353,186 @@ async def debug_detail(id: str = "", _: None = Depends(auth)) -> dict:
     if rec is None:
         raise HTTPException(404, "记录不存在或已被日志轮转")
     return rec
+
+
+# ── 笔记本（NotebookLM 式：资料来源 → PPT / HTML PPT / 思维导图）──
+
+class NotebookIn(BaseModel):
+    name: str = ""
+    description: str = ""
+
+
+class SourceIn(BaseModel):
+    title: str = ""
+    text: str
+
+
+class NotebookGenerateIn(BaseModel):
+    kind: str            # ppt | html_ppt | mindmap
+    instruction: str = ""
+
+
+@app.get("/api/notebooks")
+async def notebooks_list(_: None = Depends(auth)) -> list:
+    from my_jarvis.notebooks import load_notebooks
+    return [nb.brief() for nb in load_notebooks()]
+
+
+@app.post("/api/notebooks")
+async def notebook_create(body: NotebookIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.notebooks import NotebookError, create_notebook
+    try:
+        nb = create_notebook(body.name, body.description)
+    except NotebookError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "id": nb.id}
+
+
+@app.get("/api/notebooks/{nid}")
+async def notebook_get(nid: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.notebooks import get_notebook
+    nb = get_notebook(nid)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    return nb.detail()
+
+
+@app.put("/api/notebooks/{nid}")
+async def notebook_update(nid: str, body: NotebookIn,
+                          _: None = Depends(auth)) -> dict:
+    from my_jarvis.notebooks import update_notebook
+    nb = update_notebook(nid, body.name, body.description)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    return {"ok": True}
+
+
+@app.delete("/api/notebooks/{nid}")
+async def notebook_delete(nid: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.notebooks import delete_notebook
+    if not delete_notebook(nid):
+        raise HTTPException(404, "notebook not found")
+    return {"ok": True}
+
+
+@app.post("/api/notebooks/{nid}/sources")
+async def notebook_source_add(nid: str, body: SourceIn,
+                              _: None = Depends(auth)) -> dict:
+    """添加文本来源（粘贴）。"""
+    from my_jarvis.notebooks import NotebookError, get_notebook
+    nb = get_notebook(nid)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    try:
+        entry = nb.add_source(body.title, body.text)
+    except NotebookError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "source": entry}
+
+
+@app.post("/api/notebooks/{nid}/sources/upload")
+async def notebook_source_upload(nid: str, file: UploadFile = File(...),  # noqa: B008  # FastAPI 依赖注入写法
+                                 title: str = Form(""),
+                                 _: None = Depends(auth)) -> dict:
+    """上传文本来源（.md / .txt / 其它文本文件，≤2MB，utf-8 解码）。"""
+    from my_jarvis.notebooks import NotebookError, get_notebook
+    nb = get_notebook(nid)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "空文件")
+    if len(data) > 2_000_000:
+        raise HTTPException(400, "文件过大（上限 2MB）")
+    text = data.decode("utf-8", errors="replace")
+    default_title = Path(file.filename or "").stem or "上传来源"
+    try:
+        entry = nb.add_source(title or default_title, text)
+    except NotebookError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "source": entry}
+
+
+@app.get("/api/notebooks/{nid}/sources/{sid}")
+async def notebook_source_get(nid: str, sid: str,
+                              _: None = Depends(auth)) -> dict:
+    from my_jarvis.notebooks import get_notebook
+    nb = get_notebook(nid)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    found = nb.source_text(sid)
+    if found is None:
+        raise HTTPException(404, "source not found")
+    entry, text = found
+    return {"source": entry, "text": text}
+
+
+@app.delete("/api/notebooks/{nid}/sources/{sid}")
+async def notebook_source_delete(nid: str, sid: str,
+                                 _: None = Depends(auth)) -> dict:
+    from my_jarvis.notebooks import get_notebook
+    nb = get_notebook(nid)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    if not nb.remove_source(sid):
+        raise HTTPException(404, "source not found")
+    return {"ok": True}
+
+
+@app.post("/api/notebooks/{nid}/generate")
+async def notebook_generate(nid: str, body: NotebookGenerateIn,
+                            _: None = Depends(auth)) -> dict:
+    """基于资料生成一种产物：ppt | html_ppt | mindmap。直连模型（不走 Orchestrator）。"""
+    from my_jarvis.notebooks import NotebookError, get_notebook
+    nb = get_notebook(nid)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    from my_jarvis.notebooks.generate import generate_artifact
+    try:
+        art = await generate_artifact(nb, body.kind, body.instruction)
+    except NotebookError as e:
+        raise HTTPException(400, str(e))
+    log.info("notebook %s generated %s: %s", nid, body.kind, art["id"])
+    return {"ok": True, "artifact": art}
+
+
+@app.get("/api/notebooks/{nid}/artifacts/{aid}")
+async def notebook_artifact_get(nid: str, aid: str,
+                                _: None = Depends(auth)) -> dict:
+    """生成物内容（预览用）：html 文本原样返回；pptx 只给元信息（走下载）。"""
+    from my_jarvis.notebooks import get_notebook
+    nb = get_notebook(nid)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    entry = nb.artifact_entry(aid)
+    path = nb.artifact_path(aid)
+    if entry is None or path is None:
+        raise HTTPException(404, "artifact not found")
+    out = {"id": aid, "kind": entry["kind"], "title": entry["title"],
+           "file": entry["file"], "created_at": entry.get("created_at", ""),
+           "content": None}
+    if entry["file"].endswith((".html", ".json")):
+        out["content"] = path.read_text(encoding="utf-8")
+    return out
+
+
+@app.get("/api/notebooks/{nid}/artifacts/{aid}/download")
+async def notebook_artifact_download(nid: str, aid: str,
+                                     _: None = Depends(auth)) -> FileResponse:
+    from my_jarvis.notebooks import get_notebook
+    nb = get_notebook(nid)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    entry = nb.artifact_entry(aid)
+    path = nb.artifact_path(aid)
+    if entry is None or path is None:
+        raise HTTPException(404, "artifact not found")
+    media = {
+        ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ".html": "text/html",
+        ".json": "application/json",
+    }.get(path.suffix, "application/octet-stream")
+    return FileResponse(path, media_type=media, filename=path.name)
 
 
 @app.get("/api/permissions")

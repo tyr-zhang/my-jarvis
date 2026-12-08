@@ -146,6 +146,17 @@ label{display:block;font-size:11.5px;color:var(--dim);margin:12px 0 4px;letter-s
 .badge.destructive{color:var(--bad);border-color:color-mix(in srgb, var(--bad) 45%, transparent)}
 .badge.info{color:var(--accent);border-color:var(--accent-dim)}
 .badge.warn{color:var(--warn);border-color:color-mix(in srgb, var(--warn) 45%, transparent)}
+.nbtree,.nbtree ul{list-style:none;padding-left:1.6em;margin:.2em 0}
+.nbtree li{position:relative;padding:.25em 0 .25em 1.2em;border-left:2px solid var(--line)}
+.nbtree li::before{content:"";position:absolute;left:0;top:1.05em;width:1.2em;height:2px;background:var(--line)}
+.nbtree>li{border-left:none;padding-left:0}
+.nbtree>li::before{display:none}
+.nbtree .node{cursor:pointer;user-select:none}
+.nbtree .node:hover{color:var(--accent)}
+.nbtree .branch{cursor:default;font-weight:600}
+.nbtree .leaf{color:var(--dim);font-weight:400}
+.nbtree .collapsed>ul{display:none}
+.nbtree .tog{display:inline-block;width:1em;color:var(--dim)}
 
 .item{border:1px solid var(--line);background:var(--panel);padding:11px 14px;
   border-radius:5px;margin:7px 0}

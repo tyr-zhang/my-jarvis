@@ -15,6 +15,7 @@
 | [Channels](channels.md) | Messaging-platform bindings (WeCom first — talk to jarvis from WeChat), credentials in the keychain, sender whitelist |
 | [Configuration](configuration.md) | `jarvis.yaml`, `permissions.yaml`, environment variables, keyring |
 | [Sub-agents](subagents.md) | Orchestrator + executors as tools; YAML definitions, user overrides |
+| [Notebooks](notebooks.md) | NotebookLM-style sources → PPT / HTML slides / mind map generation |
 | [HTTP API](api.md) | Every REST endpoint and the WebSocket protocol |
 | [Security model](../SECURITY.md) | Threat model, guarantees, reporting |
 | [Contributing](../CONTRIBUTING.md) | Invariants, dev setup, PR process |

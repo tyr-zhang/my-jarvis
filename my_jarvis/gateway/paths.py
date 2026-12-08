@@ -19,6 +19,7 @@ AGENTS_DIR = DATA_DIR / "agents"  # v4 编码代理档案（用户覆盖版）
 SUBAGENTS_DIR = (
     DATA_DIR / "subagents"
 )  # 多 Agent 编排：子 agent 定义（用户新增/覆盖版）
+NOTEBOOKS_DIR = DATA_DIR / "notebooks"  # 笔记本：资料来源 + 生成的 PPT/HTML/思维导图
 CHANNELS_DIR = DATA_DIR / "channels"  # v4 通道（IM 平台绑定）
 TOKEN_PATH = DATA_DIR / "token"
 
@@ -38,6 +39,7 @@ def ensure_dirs() -> None:
         DEVZONES_DIR,
         AGENTS_DIR,
         SUBAGENTS_DIR,
+        NOTEBOOKS_DIR,
         CHANNELS_DIR,
     ):
         p.mkdir(parents=True, exist_ok=True)
