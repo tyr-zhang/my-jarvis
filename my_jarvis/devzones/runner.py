@@ -81,6 +81,7 @@ class AgentRunner:
         self._procs: dict[str, "asyncio.subprocess.Process | None"] = {}
         self._tasks: dict[str, asyncio.Task] = {}
         self._pids: dict[str, int] = {}
+        self._stopping: set[str] = set()  # stop() 发起过终止的 run：非零退出记 stopped
 
     # ── 启动 ──
     async def launch(self, zone, profile, prompt: str, ctx,
@@ -143,6 +144,10 @@ class AgentRunner:
             await asyncio.wait_for(proc.wait(), timeout=timeout_min * 60)
             status = "done" if proc.returncode == 0 else "failed"
             exit_code = proc.returncode
+            if run_id in self._stopping and proc.returncode != 0:
+                # stop() 整组终止的收尾竞态：监控任务的 proc.wait() 先于
+                # cancel 落地时，SIGTERM 的非零退出会盖掉 stopped 语义
+                status, exit_code = "stopped", None
         except asyncio.TimeoutError:
             _killpg(proc.pid, 15)
             try:
@@ -184,6 +189,7 @@ class AgentRunner:
         run = store.get_agent_run(run_id)
         if run is None or run["status"] != "running":
             return run
+        self._stopping.add(run_id)
         pid = run.get("pid")
         if pid:
             _killpg(pid, 15)

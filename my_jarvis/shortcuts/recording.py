@@ -93,9 +93,22 @@ def list_sessions() -> list[Recording]:
 #    命令行含会话目录（防 pid 被系统复用后张冠李戴）──
 
 def _proc_cmdline(pid: int) -> str:
+    """进程命令行。Linux 走 /proc（无宽度截断、零子进程）；其余平台用 ps。
+
+    procps/BSD 的 ps 会按 COLUMNS/终端宽度截断 command 列——路径在长命令行
+    尾部时（会话目录参数）被切掉，判活就永远 False（Linux CI 实测 120 列截断），
+    因此 ps 路径必须显式放大宽度。
+    """
+    if sys.platform == "linux":
+        try:
+            raw = (Path("/proc") / str(pid) / "cmdline").read_bytes()
+        except OSError:  # 进程已不存在 / 无该 pid
+            return ""
+        return raw.replace(b"\x00", b" ").decode("utf-8", "replace").strip()
     try:
         r = subprocess.run(["ps", "-p", str(pid), "-o", "command="],
-                           capture_output=True, text=True, timeout=5)
+                           capture_output=True, text=True, timeout=5,
+                           env={**os.environ, "COLUMNS": "10000"})
         return (r.stdout or "").strip()
     except Exception:  # noqa: BLE001  # 无 ps（Windows）/ 进程已不存在
         return ""
@@ -398,7 +411,8 @@ def _find_orphan_pid(d: Path) -> "int | None":
     """
     try:
         r = subprocess.run(["ps", "-eo", "pid=,ppid=,command="],
-                           capture_output=True, text=True, timeout=10)
+                           capture_output=True, text=True, timeout=10,
+                           env={**os.environ, "COLUMNS": "10000"})
         lines = r.stdout.splitlines()
     except Exception:  # noqa: BLE001
         return None
