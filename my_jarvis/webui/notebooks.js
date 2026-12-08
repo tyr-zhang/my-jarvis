@@ -1,10 +1,11 @@
-/* notebooks.js — 笔记本（NotebookLM 式）：左笔记本列表；主区 = 来源对话窗口，
-   右侧工具条面板 = 资料来源 / 生成物（NotebookLM 的 Sources/Studio 布局）。
+/* notebooks.js — 笔记本（NotebookLM 式）：左笔记本列表（可展开产物会话二级菜单）；
+   主区 = 总览（来源对话 + 资料/产物面板）或产物会话视图（对话修改产物 + 预览）。
    添加来源弹窗支持：链接（抓取正文）/ 上传文件 / 粘贴文本。
-   生成与对话都直连模型（不走 Orchestrator）。 */
+   生成走内置技能（ppt→pptx、html_ppt→frontend-design）：编排器派发执行，
+   同步等待 + confirmWatch 就地确认；生成即会话（每个产物一个可续聊的修改对话）。 */
 "use strict";
 
-var NB_STATE = {current: null, list: []};
+var NB_STATE = {current: null, session: null, list: [], expanded: {}, details: {}};
 
 /* 表单上传（FormData；api() 只支持 JSON，这里单独走 fetch） */
 async function nbApiForm(path, formData) {
@@ -59,7 +60,7 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
   el.innerHTML =
    '<div class="page-head"><h1>' + t("笔记本") + '</h1>' +
    '<button class="btn primary" id="nb-new">' + t("新建笔记本") + '</button>' +
-   '<div class="sub">' + t("NotebookLM 式的资料工作台：收来源、对话问答、生成 PPT / HTML 幻灯片 / 思维导图。") + '</div></div>' +
+   '<div class="sub">' + t("NotebookLM 式的资料工作台：收来源、对话问答、生成 PPT / HTML 幻灯片（走内置技能，产物即会话）。") + '</div></div>' +
    '<div class="page-body fill"><div class="dz-layout">' +
    '<div class="dz-side" id="nb-side"></div>' +
    '<div class="dz-main" id="nb-main">' + t("选择或新建一个笔记本") + '</div></div></div>';
@@ -68,19 +69,65 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
 
   async function reload() {
     NB_STATE.list = await api("GET", "/api/notebooks").catch(function () { return []; });
+    // 已展开的笔记本刷新产物明细（二级会话菜单数据源）
+    for (var nid in NB_STATE.expanded) {
+      if (!NB_STATE.expanded[nid]) continue;
+      var d = await api("GET", "/api/notebooks/" + nid).catch(function () { return null; });
+      if (d) NB_STATE.details[nid] = d;
+    }
     renderSide();
+  }
+
+  async function ensureDetail(nid) {
+    if (NB_STATE.details[nid]) return NB_STATE.details[nid];
+    var d = await api("GET", "/api/notebooks/" + nid).catch(function () { return null; });
+    if (d) NB_STATE.details[nid] = d;
+    return d;
+  }
+
+  function kindLabel(k) {
+    return k === "ppt" ? "PPT" : k === "html_ppt" ? "HTML" : t("思维导图");
   }
 
   function renderSide() {
     var side = el.querySelector("#nb-side");
     side.innerHTML = NB_STATE.list.map(function (n) {
-      return "<div class=dz-item" + (n.id === NB_STATE.current ? " on" : "") + " data-id='" + esc(n.id) + "'>" +
-        "<div class=nm>" + esc(n.name) + "</div>" +
-        "<div class=mt>" + n.sources + t(" 条来源 · ") + n.artifacts + t(" 个产物") + "</div></div>";
+      var open = NB_STATE.expanded[n.id];
+      var arts = ((NB_STATE.details[n.id] || {}).artifacts || []).filter(function (a) { return a.session; });
+      var kids = open ? arts.map(function (a) {
+        return "<div class='dz-item nb-sub" + (a.id === NB_STATE.session ? " on" : "") +
+          "' data-art='" + esc(a.id) + "' data-nid='" + esc(n.id) + "' style='padding-left:26px'>" +
+          "<div class=nm>" + (a.kind === "ppt" ? "PPT · " : "HTML · ") + esc(a.title) + "</div>" +
+          "<div class=mt>" + esc(fmtTime(a.created_at)) + "</div></div>";
+      }).join("") : "";
+      return "<div>" +
+        "<div class=dz-item" + (n.id === NB_STATE.current && !NB_STATE.session ? " on" : "") +
+        " data-id='" + esc(n.id) + "'>" +
+        "<button class='btn sm' data-caret='" + esc(n.id) + "' style='padding:0 6px;margin-right:6px'>" +
+        (open ? "▾" : "▸") + "</button>" +
+        "<div style='display:inline-block'><div class=nm>" + esc(n.name) + "</div>" +
+        "<div class=mt>" + n.sources + t(" 条来源 · ") + n.artifacts + t(" 个产物") + "</div></div></div>" +
+        kids + "</div>";
     }).join("") || "<div class=empty style='padding:14px'>" + t("(无笔记本)") + "</div>";
+    side.querySelectorAll("[data-caret]").forEach(function (b) {
+      b.onclick = async function (e) {
+        e.stopPropagation();
+        var nid = b.dataset.caret;
+        NB_STATE.expanded[nid] = !NB_STATE.expanded[nid];
+        if (NB_STATE.expanded[nid]) await ensureDetail(nid);
+        renderSide();
+      };
+    });
     side.querySelectorAll("[data-id]").forEach(function (n) {
       n.onclick = function () {
-        NB_STATE.current = n.dataset.id; renderSide(); renderMain();
+        NB_STATE.current = n.dataset.id; NB_STATE.session = null;
+        renderSide(); renderMain();
+      };
+    });
+    side.querySelectorAll("[data-art]").forEach(function (row) {
+      row.onclick = function () {
+        NB_STATE.current = row.dataset.nid; NB_STATE.session = row.dataset.art;
+        renderSide(); renderMain();
       };
     });
   }
@@ -93,6 +140,19 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     var main = el.querySelector("#nb-main");
     var n = cur();
     if (!n) { main.innerHTML = "<div class=empty>" + t("选择或新建一个笔记本") + "</div>"; return; }
+    if (NB_STATE.session) {
+      var sid = NB_STATE.session;
+      var d = NB_STATE.details[n.id];
+      var art = d && (d.artifacts || []).find(function (x) { return x.id === sid; });
+      if (art) { renderSession(n, art); return; }
+      ensureDetail(n.id).then(function (dd) {
+        if (NB_STATE.session !== sid) return;  // 期间用户已切换
+        var a2 = dd && (dd.artifacts || []).find(function (x) { return x.id === sid; });
+        if (a2) renderSession(n, a2);
+        else { NB_STATE.session = null; renderSide(); renderMain(); }
+      });
+      return;
+    }
     main.innerHTML =
      '<div class="dz-head"><h2>' + esc(n.name) + '</h2>' +
      (n.description ? "<span class=meta>" + esc(n.description) + "</span>" : "") +
@@ -108,7 +168,9 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
       if (!confirm(t("删除笔记本 ") + n.name + t("？（来源与生成物一并删除）"))) return;
       try {
         await api("DELETE", "/api/notebooks/" + n.id);
-        NB_STATE.current = null; await reload(); renderMain();
+        NB_STATE.current = null; NB_STATE.session = null;
+        delete NB_STATE.details[n.id]; delete NB_STATE.expanded[n.id];
+        await reload(); renderMain();
       } catch (e) { toast(e.message, true); }
     };
     renderChat(main.querySelector("#nb-chat"), n);
@@ -163,6 +225,103 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
       } catch (err) {
         pending.remove();
         toast(err.message, true);
+      }
+    };
+    load();
+  }
+
+  /* ── 产物会话视图：左 = 修改对话（续聊同一 agent 会话），右 = 产物预览/下载 ── */
+  function renderSession(n, art) {
+    var main = el.querySelector("#nb-main");
+    main.innerHTML =
+     '<div class="dz-head"><h2>' + esc(art.title) + '</h2>' +
+     '<span class="badge info">' + esc(kindLabel(art.kind)) + '</span>' +
+     '<span class=meta>' + t("产物会话——对话修改，agent 按技能方法论执行") + '</span>' +
+     '<span class=spacer></span>' +
+     '<button class="btn sm" id=ns-back>' + t("返回笔记本") + '</button></div>' +
+     '<div class="nb-work"><div class="nb-chat" id="ns-chat"></div>' +
+     '<div class="nb-side-panel" id="ns-prev"></div></div>';
+    main.querySelector("#ns-back").onclick = function () {
+      NB_STATE.session = null; renderSide(); renderMain();
+    };
+    var prevBox = main.querySelector("#ns-prev");
+    var loadPreview = renderSessionPreview(prevBox, n, art);
+    renderSessionChat(main.querySelector("#ns-chat"), n, art, loadPreview);
+  }
+
+  function renderSessionPreview(box, n, art) {
+    box.innerHTML = '<div id="ns-prev-body">' + t("加载中…") + '</div>' +
+      '<button class="btn sm nb-wide" id="ns-dl" style="margin-top:8px">⬇ ' + t("下载产物") + '</button>';
+    box.querySelector("#ns-dl").onclick = function () {
+      nbDownload("/api/notebooks/" + n.id + "/artifacts/" + art.id + "/download", art.file);
+    };
+    var body = box.querySelector("#ns-prev-body");
+    async function load() {
+      var d = await api("GET", "/api/notebooks/" + n.id + "/artifacts/" + art.id)
+        .catch(function () { return null; });
+      if (!d) { body.innerHTML = "<div class=empty>" + t("(产物不存在)") + "</div>"; return; }
+      if (d.content) {
+        body.innerHTML = "";
+        var f = document.createElement("iframe");
+        f.style.cssText = "width:100%;height:70vh;border:1px solid var(--line);background:#fff";
+        f.srcdoc = d.content;
+        body.appendChild(f);
+      } else {
+        body.innerHTML = "<div class=empty>" +
+          t("PPTX 无法在线预览——点下方「下载产物」获取最新版本。") + "</div>";
+      }
+    }
+    load();
+    return load;
+  }
+
+  function renderSessionChat(box, n, art, onTurnDone) {
+    box.innerHTML =
+     '<div class="nb-msgs" id="ns-msgs">' + t("加载中…") + '</div>' +
+     '<div id="ns-confirm"></div>' +
+     '<form class="nb-chat-form" id="ns-form">' +
+     '<input id="ns-inp" placeholder="' + t("要求修改产物，如：第 2 页换成对比表") + '" autocomplete="off">' +
+     '<button class="btn primary">' + t("发送") + '</button></form>';
+    var log = box.querySelector("#ns-msgs");
+    var confirmBox = box.querySelector("#ns-confirm");
+    function add(role, text) {
+      var d = document.createElement("div");
+      d.className = "nb-msg " + (role === "user" ? "user" : "assistant");
+      d.textContent = text;
+      log.appendChild(d);
+      log.scrollTop = 1e9;
+      return d;
+    }
+    async function load() {
+      var h = await api("GET", "/api/notebooks/" + n.id + "/artifacts/" + art.id + "/chat")
+        .catch(function () { return {messages: []}; });
+      log.innerHTML = "";
+      var msgs = h.messages || [];
+      if (!msgs.length) {
+        log.innerHTML = '<div class="nb-chat-empty">' + t("继续对话即可修改这份产物。") + '</div>';
+        return;
+      }
+      msgs.forEach(function (m) { add(m.role === "user" ? "user" : "assistant", m.text); });
+    }
+    box.querySelector("#ns-form").onsubmit = async function (e) {
+      e.preventDefault();
+      var inp = box.querySelector("#ns-inp");
+      var text = inp.value.trim();
+      if (!text) return;
+      inp.value = "";
+      add("user", text);
+      var pending = add("assistant", t("技能执行中…（可能数分钟；需要确认时按钮会出现在下方）"));
+      var watch = confirmWatch(confirmBox, "notebook-" + n.id);
+      try {
+        var r = await api("POST", "/api/notebooks/" + n.id + "/artifacts/" + art.id + "/chat",
+                          {message: text});
+        pending.textContent = r.reply;
+        log.scrollTop = 1e9;
+        if (onTurnDone) onTurnDone();   // 产物文件已被就地修改，刷新预览/侧栏标题
+      } catch (err) {
+        pending.textContent = t("失败：") + err.message;
+      } finally {
+        watch.stop();
       }
     };
     load();
@@ -227,22 +386,29 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
       var arts = detail.artifacts || [];
       body.innerHTML =
        '<button class="btn primary nb-wide" id="np-gen">' + t("✨ 生成产物") + '</button>' +
-       '<div class=meta style="margin:6px 2px">' + t("三种产物：PPT / HTML 幻灯片 / 思维导图") + '</div>' +
+       '<div class=meta style="margin:6px 2px">' + t("生成走内置技能（PPT→pptx，HTML 幻灯片→frontend-design），需数分钟；每个产物是一条可续聊的会话") + '</div>' +
        '<div class="nb-src-list">' + (arts.length ? arts.map(function (a) {
-         var kindLabel = a.kind === "ppt" ? "PPT"
-           : a.kind === "html_ppt" ? "HTML" : t("思维导图");
          return "<div class='nb-src-item' data-preview='" + esc(a.id) + "'>" +
-          "<span class='badge info'>" + esc(kindLabel) + "</span>" +
+          "<span class='badge info'>" + esc(kindLabel(a.kind)) + "</span>" +
           "<div class=nb-src-txt><div class=nm>" + esc(a.title) + "</div>" +
           "<div class=mt>" + esc(fmtTime(a.created_at)) +
           (a.pages ? " · " + a.pages + t(" 页") : "") + "</div></div>" +
+          (a.session ? "<button class='btn sm' data-sess='" + esc(a.id) + "' title='" + t("打开修改会话") + "'>💬</button>" : "") +
           "<button class='btn sm' data-dl='" + esc(a.id) + "' data-fn='" + esc(a.file) + "'>⬇</button></div>";
        }).join("") : "<div class=empty>" + t("(还没有生成物)") + "</div>") + '</div>';
       body.querySelector("#np-gen").onclick = function () { openGenerate(n.id, n.name); };
       body.querySelectorAll("[data-preview]").forEach(function (row) {
         row.onclick = function (e) {
-          if (e.target.closest("[data-dl]")) return;
+          if (e.target.closest("[data-dl]") || e.target.closest("[data-sess]")) return;
           openPreview(n.id, arts.find(function (x) { return x.id === row.dataset.preview; }));
+        };
+      });
+      body.querySelectorAll("[data-sess]").forEach(function (b) {
+        b.onclick = function (e) {
+          e.stopPropagation();
+          NB_STATE.current = n.id; NB_STATE.session = b.dataset.sess;
+          NB_STATE.expanded[n.id] = true;
+          renderSide(); renderMain();
         };
       });
       body.querySelectorAll("[data-dl]").forEach(function (b) {
@@ -335,7 +501,7 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     render();
   }
 
-  /* ── 生成弹窗 ── */
+  /* ── 生成弹窗（走内置技能；同步等待 + confirmWatch 就地确认）── */
   function openGenerate(nid, name) {
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body style='max-width:560px'>" +
@@ -345,23 +511,44 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
      '<input type=text id=gn-instruction placeholder="' + t("如：面向管理层，10 页以内，突出结论") + '">' +
      '<div class=form-row style="margin-top:12px">' +
      '<button class="btn primary" data-gen="ppt">' + t("PPT") + '</button>' +
-     '<button class="btn primary" data-gen="html_ppt">' + t("HTML 幻灯片") + '</button>' +
-     '<button class="btn primary" data-gen="mindmap">' + t("思维导图") + '</button></div>' +
-     '<div class=meta id=gn-hint style="margin-top:10px">' + t("生成需要几十秒（直连模型，不走对话）") + '</div></div>';
+     '<button class="btn primary" data-gen="html_ppt">' + t("HTML 幻灯片") + '</button></div>' +
+     '<div class=meta id=gn-hint style="margin-top:10px">' +
+     t("走内置技能执行（PPT→pptx、HTML 幻灯片→frontend-design），通常需数分钟；涉及命令执行时确认按钮会出现在下方。") +
+     '</div><div id="gn-confirm"></div></div>';
     document.body.appendChild(w);
-    w.querySelector("#gn-close").onclick = function () { w.remove(); };
+    var watch = null;
+    var busy = false;
+    function stopWatch() { if (watch) { watch.stop(); watch = null; } }
+    w.querySelector("#gn-close").onclick = function () { stopWatch(); w.remove(); };
     w.querySelectorAll("[data-gen]").forEach(function (b) {
       b.onclick = async function () {
+        if (busy) return;
+        busy = true;
+        w.querySelectorAll("[data-gen]").forEach(function (x) { x.disabled = true; });
         var hint = w.querySelector("#gn-hint");
-        hint.textContent = t("生成中…（几十秒，请稍候）");
+        hint.textContent = t("技能执行中…（需数分钟；可关闭抽屉，完成后产物列表可见）");
+        // 命中权限确认时 HTTP 请求挂起等批准：就地轮询确认队列（session= notebook-<id>）
+        watch = confirmWatch(w.querySelector("#gn-confirm"), "notebook-" + nid);
         try {
           var r = await api("POST", "/api/notebooks/" + nid + "/generate", {
             kind: b.dataset.gen,
             instruction: w.querySelector("#gn-instruction").value.trim()
           });
+          stopWatch();
           toast(t("已生成") + ": " + r.artifact.title);
-          w.remove(); renderMain();
-        } catch (e) { hint.textContent = ""; toast(e.message, true); }
+          // 生成即会话：切换主区到新产物的会话视图
+          NB_STATE.current = nid; NB_STATE.session = r.artifact.id;
+          NB_STATE.expanded[nid] = true; delete NB_STATE.details[nid];
+          w.remove(); await reload(); renderMain();
+        } catch (e) {
+          stopWatch();
+          hint.textContent = ""; toast(e.message, true);
+        } finally {
+          busy = false;
+          if (w.parentNode) {
+            w.querySelectorAll("[data-gen]").forEach(function (x) { x.disabled = false; });
+          }
+        }
       };
     });
   }

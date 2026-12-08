@@ -23,7 +23,7 @@ import yaml
 SOURCE_MAX_CHARS = 200_000  # 单个来源上限（约 10 万汉字）
 NOTEBOOK_MAX_SOURCES = 50
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
-GENERATE_KINDS = ("ppt", "html_ppt", "mindmap")
+GENERATE_KINDS = ("ppt", "html_ppt")  # mindmap 生成已停用（渲染代码保留以便恢复）
 
 
 class NotebookError(ValueError):
@@ -172,6 +172,38 @@ class Notebook:
         return next(
             (a for a in self.manifest.get("artifacts") or [] if a["id"] == aid), None
         )
+
+    # ── 产物会话（生成即会话：每个产物一个可延续的修改对话）──
+
+    def artifact_chat_path(self, key: str) -> Path | None:
+        """产物会话落盘文件；key 须为安全 id（nbart-xxxx，防路径拼接）。"""
+        if not ID_RE.match(str(key or "")):
+            return None
+        return self.root / "sessions" / f"{key}.json"
+
+    def artifact_chat(self, key: str) -> list[dict]:
+        p = self.artifact_chat_path(key)
+        if p is None or not p.is_file():
+            return []
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001  # 坏文件当空会话
+            return []
+        return data.get("messages") if isinstance(data, dict) else []
+
+    def append_artifact_chat(self, key: str, role: str, text: str) -> dict:
+        msg = {"role": role, "text": str(text or "")[:100_000], "ts": _now()}
+        p = self.artifact_chat_path(key)
+        if p is None:
+            raise NotebookError("非法的会话标识")
+        messages = self.artifact_chat(key)
+        messages.append(msg)
+        messages = messages[-200:]  # 与来源对话同款上限
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(
+            json.dumps({"messages": messages}, ensure_ascii=False), encoding="utf-8"
+        )
+        return msg
 
     # ── 会话（来源对话，NotebookLM 式）──
 

@@ -1,14 +1,17 @@
-"""笔记本生成：资料来源 → PPT / HTML PPT / 思维导图。
+"""笔记本生成：资料来源 → PPT / HTML 幻灯片（走内置技能，agent 派发执行）。
 
-流程（NotebookLM 式的「基于来源生成」）：
-1. 组装提示词：来源全文（单篇截断）+ 用户指令（受众/页数/重点）
-2. 直接调模型（不走 Orchestrator——这是内容生成不是对话；同 workflow/nl 的做法）
-3. 严格 JSON 解析 + 结构校验（页数/节点数上限，防失控）
-4. 渲染成生成物：
-   - ppt      → python-pptx 生成 .pptx（标题页 + 内容页 + 演讲备注）
-   - html_ppt → 单文件 HTML 幻灯片（内嵌 CSS/JS，方向键翻页，可直接浏览器放映）
-   - mindmap  → 单文件 HTML 思维导图（内嵌树 JSON，可折叠展开）
-解析失败 / 校验失败抛 ValueError（API 转 400）。
+流程（生成即会话）：
+1. 解析目标技能（ppt→pptx、html_ppt→frontend-design），未安装/禁用直接报错
+2. 组装任务提示词：完整技能方法论（全文内联，规避 use_skill 的 8000 字符截断）
+   + 输出契约（产物绝对路径 + meta.json）+ 用户指令 + 来源全文（单篇截断）
+3. 编排器显式派发 execute_skill → skill_execute agent 按方法论用 run_command 落地产物
+   （权限引擎管控；确认经 ToolContext(session_id=notebook-<id>) 广播，前端 confirmWatch 就地渲染）
+4. 服务端校验产物文件存在 + 读 meta.json → 登记 manifest.artifacts（extra.session 记会话键）
+5. 每个产物对应一个持久会话（SessionManager/SQLiteSession + sessions/<key>.json UI 历史），
+   后续对话修改走 artifact_chat_turn —— 同一会话续轮，agent 沿用方法论改产物文件
+
+思维导图生成已停用（generate_artifact 直接拒绝）；其渲染/校验代码保留以便恢复。
+解析/校验失败抛 NotebookError（API 转 400）。
 """
 
 from __future__ import annotations
@@ -17,30 +20,13 @@ import html
 import json
 import logging
 import re
+import uuid
 
 from my_jarvis.notebooks.registry import Notebook, NotebookError
 
 log = logging.getLogger("jarvis.notebooks")
 
 _SOURCE_TOTAL_MAX = 60_000  # 喂给模型的来源总字符上限
-
-_SLIDES_SYSTEM = """你是资料整理与演示设计助手。基于给出的资料生成演示文稿结构。只输出 JSON，不要任何解释、不要 markdown 代码块。
-
-JSON 结构：
-{
-  "title": "演示文稿标题",
-  "subtitle": "副标题（一句话，可基于资料概括）",
-  "slides": [
-    {"title": "页标题", "bullets": ["要点1", "要点2", …], "notes": "演讲备注（可选）"}
-  ]
-}
-
-规则：
-- 8~12 页；每页 bullets 3~6 条、每条不超过 40 字；第一页是标题页之后的目录或背景页
-- 内容必须来自资料，不编造数据与事实；资料没覆盖的角度如实留白
-- 用户指令（受众、页数、重点）优先于默认规则
-- 语言与资料语言一致
-"""
 
 _MINDMAP_SYSTEM = """你是资料整理助手。基于给出的资料生成思维导图。只输出 JSON，不要任何解释、不要 markdown 代码块。
 
@@ -51,7 +37,7 @@ JSON 结构（树）：
 - 深度不超过 4 层；每个节点 children 不超过 8 个；节点文字不超过 20 字
 - 叶子节点的 children 为空数组
 - 结构必须反映资料的真实组织，不编造；语言与资料语言一致
-"""
+"""  # 脑图生成已停用；保留以备恢复
 
 
 def _strip_fence(text: str) -> str:
@@ -92,36 +78,7 @@ async def _call_model(system: str, user: str) -> str:
         raise NotebookError(f"模型调用失败: {str(e)[:200]}") from e
 
 
-# ── 结构校验 ──
-
-
-def validate_slides(data: dict) -> dict:
-    if not isinstance(data, dict):
-        raise NotebookError("模型未返回 JSON 对象")
-    slides = data.get("slides")
-    if not isinstance(slides, list) or not (2 <= len(slides) <= 30):
-        raise NotebookError(
-            f"生成的页数不合适（{len(slides) if isinstance(slides, list) else 0} 页），请重试"
-        )
-    cleaned = []
-    for s in slides:
-        if not isinstance(s, dict):
-            continue
-        bullets = [_clip(b, 120) for b in (s.get("bullets") or []) if str(b).strip()]
-        cleaned.append(
-            {
-                "title": _clip(s.get("title") or "未命名", 120),
-                "bullets": bullets[:8],
-                "notes": _clip(s.get("notes") or "", 600),
-            }
-        )
-    if len(cleaned) < 2:
-        raise NotebookError("生成的页面内容为空，请重试")
-    return {
-        "title": _clip(data.get("title") or "演示文稿", 120),
-        "subtitle": _clip(data.get("subtitle") or "", 200),
-        "slides": cleaned,
-    }
+# ── 结构校验（脑图；生成已停用，保留以备恢复）──
 
 
 def _clean_node(node: dict, depth: int, counter: list[int]) -> dict | None:
@@ -152,85 +109,7 @@ def validate_mindmap(data: dict) -> dict:
     return root
 
 
-# ── 渲染 ──
-
-
-def build_pptx(deck: dict, path) -> None:
-    """slides 结构 → .pptx（标题页 + 内容页；bullets 进正文占位符，notes 进演讲备注）。"""
-    from pptx import Presentation
-
-    prs = Presentation()
-    title_slide = prs.slides.add_slide(prs.slide_layouts[0])
-    title_slide.shapes.title.text = deck["title"]
-    if len(title_slide.placeholders) > 1:
-        title_slide.placeholders[1].text = deck.get("subtitle", "")
-
-    for s in deck["slides"]:
-        slide = prs.slides.add_slide(prs.slide_layouts[1])
-        slide.shapes.title.text = s["title"]
-        body = slide.placeholders[1].text_frame
-        body.text = s["bullets"][0] if s["bullets"] else "（本页无要点）"
-        for b in s["bullets"][1:]:
-            p = body.add_paragraph()
-            p.text = b
-        if s.get("notes"):
-            slide.notes_slide.notes_text_frame.text = s["notes"]
-    prs.save(str(path))
-
-
-def build_html_deck(deck: dict, path) -> None:
-    """slides 结构 → 单文件 HTML 幻灯片（方向键 / 空格 / 点击翻页，可直接放映）。"""
-    import json as _json
-
-    sections = []
-    for i, s in enumerate(deck["slides"]):
-        bullets = "".join(f"<li>{html.escape(b)}</li>" for b in s["bullets"])
-        sections.append(
-            f"<section><h2>{html.escape(s['title'])}</h2><ul>{bullets}</ul>"
-            + (
-                f"<div class=notes>{html.escape(s['notes'])}</div>"
-                if s.get("notes")
-                else ""
-            )
-            + "</section>"
-        )
-    doc = """<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>__TITLE__</title>
-<style>
-body{margin:0;background:#101418;color:#e8eaed;font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;overflow:hidden}
-#deck{position:relative;height:100vh}
-section{position:absolute;inset:0;display:none;flex-direction:column;justify-content:center;padding:8vh 10vw;box-sizing:border-box}
-section.on{display:flex}
-h2{font-size:2.4rem;margin:0 0 6vh;color:#8ab4f8}
-ul{font-size:1.5rem;line-height:2;margin:0;padding-left:1.4em}
-li{margin:0.5em 0}
-.notes{margin-top:5vh;font-size:1rem;color:#9aa0a6;white-space:pre-wrap}
-.sub{color:#9aa0a6;font-size:1.2rem}
-#bar{position:fixed;left:0;bottom:0;height:3px;background:#8ab4f8;transition:width .2s}
-#page{position:fixed;right:1em;bottom:0.6em;color:#9aa0a6;font-size:0.9rem}
-h1{font-size:3rem;margin:0 0 2vh;color:#fff}
-#cover h1+div{font-size:1.4rem;color:#8ab4f8}
-</style></head><body>
-<div id="deck"><section id="cover" class="on"><h1>__TITLE__</h1><div class="sub">__SUBTITLE__</div></section>__SECTIONS__</div>
-<div id="bar"></div><div id="page"></div>
-<script>
-const secs=[...document.querySelectorAll("section")];let cur=0;
-function go(n){cur=Math.max(0,Math.min(secs.length-1,n));secs.forEach((s,i)=>s.classList.toggle("on",i===cur));
-document.getElementById("bar").style.width=((cur+1)/secs.length*100)+"%";
-document.getElementById("page").textContent=(cur+1)+" / "+secs.length;}
-function next(){go(cur+1)}function prev(){go(cur-1)}
-addEventListener("keydown",e=>{if(["ArrowRight","PageDown"," "].includes(e.key)){e.preventDefault();next()}
-if(["ArrowLeft","PageUp"].includes(e.key)){e.preventDefault();prev()}});
-addEventListener("click",e=>{e.clientX>innerWidth/2?next():prev()});
-go(0);
-</script></body></html>"""
-    doc = doc.replace("__TITLE__", html.escape(deck["title"]))
-    doc = doc.replace("__SUBTITLE__", html.escape(deck.get("subtitle", "")))
-    doc = doc.replace("__SECTIONS__", "".join(sections))
-    doc = doc.replace("__DATA__", _json.dumps(deck, ensure_ascii=False))
-    path.write_text(doc, encoding="utf-8")
+# ── 渲染（脑图；生成已停用，保留以备恢复）──
 
 
 def build_mindmap_html(tree: dict, path) -> None:
@@ -420,46 +299,208 @@ async def chat_with_sources(nb: Notebook, message: str) -> str:
     return reply
 
 
-# ── 入口 ──
+# ── 入口：走内置技能（agent 派发执行，生成即会话）──
+
+_GEN_SKILLS = {"ppt": "pptx", "html_ppt": "frontend-design"}
+_KIND_LABELS = {"ppt": "PPT（.pptx）", "html_ppt": "HTML 幻灯片（单文件 .html）"}
 
 
-async def generate_artifact(nb: Notebook, kind: str, instruction: str) -> dict:
-    """生成一种生成物并落盘，返回 manifest 里的 artifact 条目。"""
-    if kind not in ("ppt", "html_ppt", "mindmap"):
+def _artifact_fname(nb: Notebook, kind: str) -> str:
+    return f"deck-{nb.manifest['id']}.{'pptx' if kind == 'ppt' else 'html'}"
+
+
+def _gen_task(nb: Notebook, kind: str, skill, instruction: str, sources: str) -> str:
+    """execute_skill 的 task 文本：完整技能方法论（全文内联）+ 输出契约 + 用户指令 + 资料。"""
+    target = nb.artifacts_dir / _artifact_fname(nb, kind)
+    meta = target.with_suffix(".meta.json")
+    spec = [
+        (f"【技能：{skill.name}】完整方法论正文如下"
+         "（已全文给出，无需调用 use_skill 重复读取——那里的正文会被截断）："),
+        skill.body,
+        "",
+        f"【任务】基于下方资料生成{_KIND_LABELS[kind]}。",
+        f"- 产物文件（绝对路径，直接写到此路径）：{target}",
+        f"- 完成后另写元数据文件（绝对路径）：{meta}",
+        '  内容为 JSON：{"title": "演示文稿标题", "pages": <总页数>}',
+    ]
+    if kind == "html_ppt":
+        spec += [
+            ("- HTML 幻灯片硬性要求：单文件自包含（CSS/JS 全部内联，不引用任何 http(s):// 外部资源，"
+             "可离线打开）；UTF-8 编码；结构含封面（标题+副标题）与每个内容页（标题+要点列表+可选备注）；"),
+            "  ←/→ 方向键与点击左/右半屏翻页；底部进度条与右下角页码；所有动态文本做 HTML 转义。",
+        ]
+    else:
+        spec.append("- 产物必须是合法可打开的 .pptx。")
+    spec += [
+        "- 约束：只写上述两个文件，不改其它文件、不删除已有产物；命令里路径含空格时加引号。",
+        (f"- 技能附件目录：{skill.root}（附件可优先用 read_skill_file 读取；"
+         ".js 等不在白名单内的附件用 run_command 的 cat/类型命令查看）。"),
+        f"【用户指令】{_clip(instruction, 2000) or '（无特别要求）'}",
+        "【资料】",
+        sources,
+    ]
+    return "\n".join(spec)
+
+
+def _gen_prompt(skill_name: str, task: str) -> str:
+    """编排器提示词：显式要求派发 execute_skill，并防止它改写/自己动手做任务。"""
+    return (
+        "把下面的任务交给 execute_skill 工具执行：skill_name 传任务里【技能：】标注的名字，"
+        "task 参数原样传递任务全文（不要改写、删减或总结）。\n"
+        "不要自己动手做任务本身，也不要跳过 execute_skill；执行完成后汇报结果。\n\n"
+        "―― 任务开始 ――\n" + task + "\n―― 任务结束 ――"
+    )
+
+
+async def _skill_agent_run(prompt: str, agent_session, *, nid: str, engine,
+                           store, send, confirm_timeout_min) -> str:
+    """带权限上下文运行 agent（先例：workflow/engine.py 的 _run_agent）。
+
+    确认/审计面 = notebook-<id>：确认请求经 broadcast 进 pending_actions，
+    由前端 confirmWatch(el, "notebook-<id>") 就地渲染五决策按钮。
+    """
+    from my_jarvis.agent.core import run_agent
+    if engine is None or store is None:  # 测试/无权限引擎：与工作流引擎同款降级
+        return await run_agent(prompt, session=agent_session)
+    from my_jarvis.gateway.protocol import Entrance
+    from my_jarvis.tools.context import CURRENT_CTX, ToolContext
+
+    ctx = ToolContext(entrance=Entrance.web, session_id=f"notebook-{nid}",
+                      engine=engine, store=store, send=send,
+                      confirm_timeout_min=confirm_timeout_min)
+    token = CURRENT_CTX.set(ctx)
+    try:
+        return await run_agent(prompt, session=agent_session)
+    finally:
+        CURRENT_CTX.reset(token)
+
+
+def _read_meta(path) -> tuple[str, int | None]:
+    """读 agent 写的 meta.json（缺失/损坏容忍），返回 (title, pages|None)。"""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001  # 缺失/损坏只是没有元信息
+        log.debug("meta.json unreadable: %s", e)
+        return "", None
+    if not isinstance(data, dict):
+        return "", None
+    title = _clip(data.get("title") or "", 120).strip()
+    pages = data.get("pages")
+    if isinstance(pages, (int, float)) and pages > 0:
+        return title, int(pages)
+    return title, None
+
+
+async def generate_artifact(nb: Notebook, kind: str, instruction: str, *, engine=None,
+                            store=None, send=None, confirm_timeout_min: int = 10,
+                            sessions=None) -> dict:
+    """生成一种产物：编排器派发 execute_skill 按内置技能执行，产物落盘后登记 manifest，
+    并开一个可续聊的产物会话（extra.session 记会话键，sessions 为 SessionManager）。"""
+    if kind == "mindmap":
+        raise NotebookError("思维导图生成已停用")
+    skill_name = _GEN_SKILLS.get(kind)
+    if skill_name is None:
         raise NotebookError(f"不支持的生成类型: {kind}")
+    from my_jarvis.skills.registry import get_skill
+
+    skill = get_skill(skill_name)
+    if skill is None or not skill.is_active():
+        raise NotebookError(f"技能 {skill_name} 未安装或已禁用：请到「技能」页安装/启用后重试")
     sources = nb.all_source_text()
     if not sources.strip():
         raise NotebookError("笔记本还没有资料来源，先添加来源再生成")
     sources = sources[:_SOURCE_TOTAL_MAX]
-    user = f"【用户指令】\n{_clip(instruction, 2000) or '（无特别要求）'}\n\n【资料】\n{sources}"
 
-    if kind == "mindmap":
-        raw = await _call_model(_MINDMAP_SYSTEM, user)
-        try:
-            data = json.loads(_strip_fence(raw))
-        except json.JSONDecodeError as e:
-            log.warning("mindmap JSON parse failed: %s | %r", e, raw[:200])
-            raise NotebookError(f"模型返回的不是合法 JSON: {e}") from e
-        tree = validate_mindmap(data)
-        nb.artifacts_dir.mkdir(parents=True, exist_ok=True)
-        fname = f"mindmap-{nb.manifest['id']}.html"
-        build_mindmap_html(tree, nb.artifacts_dir / fname)
-        return nb.add_artifact(kind, tree["title"], fname, extra={"nodes": tree})
-
-    raw = await _call_model(_SLIDES_SYSTEM, user)
-    try:
-        data = json.loads(_strip_fence(raw))
-    except json.JSONDecodeError as e:
-        log.warning("slides JSON parse failed: %s | %r", e, raw[:200])
-        raise NotebookError(f"模型返回的不是合法 JSON: {e}") from e
-    deck = validate_slides(data)
+    session_key = f"nbart-{uuid.uuid4().hex[:10]}"
     nb.artifacts_dir.mkdir(parents=True, exist_ok=True)
-    if kind == "ppt":
-        fname = f"deck-{nb.manifest['id']}.pptx"
-        build_pptx(deck, nb.artifacts_dir / fname)
-    else:  # html_ppt
-        fname = f"deck-{nb.manifest['id']}.html"
-        build_html_deck(deck, nb.artifacts_dir / fname)
-    return nb.add_artifact(
-        kind, deck["title"], fname, extra={"pages": len(deck["slides"])}
-    )
+    # 预清理上次生成的同名产物与 meta：保证「未产出文件」检测有效、agent 从零重做
+    for stale in (nb.artifacts_dir / _artifact_fname(nb, kind),
+                  nb.artifacts_dir / f"deck-{nb.manifest['id']}.meta.json"):
+        stale.unlink(missing_ok=True)
+    agent_session = sessions.get(session_key) if sessions is not None else None
+    prompt = _gen_prompt(skill_name, _gen_task(nb, kind, skill, instruction, sources))
+    out = await _skill_agent_run(prompt, agent_session, nid=nb.manifest["id"],
+                                 engine=engine, store=store, send=send,
+                                 confirm_timeout_min=confirm_timeout_min)
+
+    fname = _artifact_fname(nb, kind)
+    path = nb.artifacts_dir / fname
+    if not path.is_file() or path.stat().st_size == 0:
+        raise NotebookError(
+            f"生成未产出文件（{fname}）。agent 输出尾部：{_clip(out, 400)}")
+    title, pages = _read_meta(
+        nb.artifacts_dir / f"deck-{nb.manifest['id']}.meta.json")
+    extra: dict = {"session": session_key}
+    if pages:
+        extra["pages"] = pages
+    art = nb.add_artifact(kind, title or _KIND_LABELS[kind], fname, extra=extra)
+    # 会话 UI 历史：初始一问一答
+    nb.append_artifact_chat(
+        session_key, "user",
+        f"生成{_KIND_LABELS[kind]}"
+        + (f"：{instruction.strip()}" if instruction.strip() else ""))
+    nb.append_artifact_chat(
+        session_key, "assistant",
+        f"已生成「{art['title']}」（{fname}）。继续对话即可修改这份产物。")
+    log.info("notebook %s generated %s via skill %s: %s",
+             nb.manifest["id"], kind, skill_name, art["id"])
+    return art
+
+
+async def artifact_chat_turn(nb: Notebook, art: dict, message: str, *, engine=None,
+                             store=None, send=None, confirm_timeout_min: int = 10,
+                             sessions=None) -> str:
+    """产物会话续聊：同一持久会话上再跑一轮 agent，按技能方法论修改产物文件。"""
+    key = str(art.get("session") or "")
+    if nb.artifact_chat_path(key) is None:
+        raise NotebookError("该产物没有可续聊的会话（旧版生成物不支持对话修改）")
+    message = (message or "").strip()
+    if not message:
+        raise NotebookError("消息不能为空")
+    target = nb.artifacts_dir / art["file"]
+    agent_session = sessions.get(key) if sessions is not None else None
+    if agent_session is None:
+        # 无持久会话（测试/降级）：补齐方法论与资料，保证这一轮独立可执行
+        from my_jarvis.skills.registry import get_skill
+
+        skill = get_skill(_GEN_SKILLS.get(str(art.get("kind")), ""))
+        parts = []
+        if skill is not None and skill.is_active():
+            parts += [f"【技能：{skill.name}】方法论：", skill.body, ""]
+        parts += [
+            f"【产物修改】当前产物文件（绝对路径）：{target}",
+            ("请按用户要求修改这份产物：直接更新该文件（保持路径与格式不变），"
+             "若存在配套 .meta.json 一并更新，完成后简述改动。"),
+            f"【用户要求】{message}",
+        ]
+        src = nb.all_source_text()[:_SOURCE_TOTAL_MAX]
+        if src.strip():
+            parts += ["【资料】", src]
+        prompt = "\n".join(parts)
+    else:
+        # 持久会话：首轮的技能方法论与资料都在历史里，本轮只给修改要求
+        prompt = (
+            f"【产物修改】当前产物文件（绝对路径）：{target}\n"
+            "请沿用此前会话中的技能方法论与资料，按用户要求修改这份产物："
+            "直接更新该文件（保持路径与格式不变），若存在配套 .meta.json 一并更新，"
+            "完成后简述改动。\n\n"
+            f"【用户要求】{message}"
+        )
+    out = await _skill_agent_run(prompt, agent_session, nid=nb.manifest["id"],
+                                 engine=engine, store=store, send=send,
+                                 confirm_timeout_min=confirm_timeout_min)
+    path = nb.artifacts_dir / art["file"]
+    if not path.is_file() or path.stat().st_size == 0:
+        # 修改失败不落历史：会话面板停留在上一次成功状态
+        raise NotebookError(
+            f"修改失败：产物文件丢失（{art['file']}）。agent 输出尾部：{_clip(out, 400)}")
+    # meta 变了就轻刷新登记项（标题/页数）
+    mtitle, mpages = _read_meta(nb.artifacts_dir / f"deck-{nb.manifest['id']}.meta.json")
+    if mtitle:
+        art["title"] = mtitle
+    if mpages:
+        art["pages"] = mpages
+    nb._save()
+    nb.append_artifact_chat(key, "user", message)
+    nb.append_artifact_chat(key, "assistant", _clip(out, 4000) or "（无输出）")
+    return _clip(out, 6000) or "（无输出）"

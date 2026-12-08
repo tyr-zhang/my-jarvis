@@ -1,8 +1,10 @@
 # Notebooks
 
 A NotebookLM-style workbench: collect **sources** into a notebook, **chat with
-them**, and generate grounded deliverables — **PPT (.pptx)**, **HTML slides**
-and a **mind map** — with one click per format.
+them**, and generate grounded deliverables — **PPT (.pptx)** and **HTML
+slides** — with one click per format. Generation runs through the notebook's
+**pre-installed curated skills**, and every artifact is a **resumable
+conversation** you can keep chatting with to refine it.
 
 ## Layout
 
@@ -37,17 +39,47 @@ feed the model's context; clearing the chat is one click.
 
 In the **Artifacts** tab, optionally type an instruction (audience, page
 count, focus — e.g. "for management, under 10 slides, highlight
-conclusions") and press one of the three buttons. Generation is a **direct
-model call** — not a chat turn through the orchestrator — so it costs tens of
-seconds and never touches your tools or permissions. The model is instructed
-to use only the sources and to leave gaps honest; output is strict JSON,
-validated server-side (page/node caps) before anything is written.
+conclusions") and press **PPT** or **HTML slides**. Generation is executed by
+the product's native agent dispatch: the orchestrator hands the task to
+`execute_skill` with the curated skill —
 
-- **PPT** → real `.pptx` via python-pptx (title slide + content slides +
-  speaker notes).
-- **HTML slides** → one self-contained HTML file (no external assets).
-- **Mind map** → collapsible tree; the app renders it live from the structure
-  and the downloaded file works offline.
+- **PPT** → the `pptx` skill (the agent writes/runs its pptxgenjs or bundled
+  scripts, verifies the deck per the skill's QA loop) and produces
+  `deck-<notebook>.pptx`.
+- **HTML slides** → the `frontend-design` skill; the agent writes one
+  **self-contained** HTML file (`deck-<notebook>.html`, no external
+  http(s) assets, keyboard/click navigation) that opens offline in any
+  browser.
+
+The full skill playbook is inlined into the task prompt, and the sources are
+included (per-source truncation at 12k chars, total cap 60k) — the model is
+instructed to use only the sources and leave gaps honest. The request is
+**synchronous** like a workflow run (minutes, not seconds) and every command
+the agent executes goes through the permission engine: when a command needs
+approval (first-run `npm install`, for example), the five decision buttons
+render **inside the generate drawer** (the confirm surface is
+`notebook-<id>`, same polling pattern as workflow runs). If the skill is
+missing or disabled the request fails with an explicit hint; there is no
+fallback renderer. After the run the server verifies the artifact file
+exists, reads the sidecar `deck-<notebook>.meta.json` (title / page count)
+and registers the artifact in the manifest.
+
+**Mind map generation is suspended** — the button is gone and mind map
+specific generation code is disabled; existing mind map artifacts remain
+previewable and downloadable.
+
+## Artifact sessions
+
+Every generated artifact is a **resumable agent conversation** (session key
+`nbart-*`, stored per artifact). In the left sidebar each notebook expands
+into its artifact sessions; opening one switches the main area to a session
+view — the modification chat on the left, the artifact preview / download on
+the right. Each message runs one more agent turn on the same session
+(the first turn's skill playbook and sources stay in context) and the agent
+edits the artifact **in place**; the UI history persists at
+`<data>/notebooks/<id>/sessions/<key>.json`. A turn whose edit failed is not
+recorded. Artifacts generated before this change have no session and show a
+hint instead.
 
 ## Management
 
@@ -58,4 +90,5 @@ REST: `GET/POST/DELETE /api/notebooks`, `GET/PUT /api/notebooks/{id}`,
 `POST /api/notebooks/{id}/sources[|/upload|/link]`, `GET/DELETE
 /api/notebooks/{id}/sources/{sid}`, `GET/POST/DELETE /api/notebooks/{id}/chat`,
 `POST /api/notebooks/{id}/generate`,
-`GET /api/notebooks/{id}/artifacts/{aid}[/download]`.
+`GET /api/notebooks/{id}/artifacts/{aid}[/download]`,
+`GET/POST /api/notebooks/{id}/artifacts/{aid}/chat`.

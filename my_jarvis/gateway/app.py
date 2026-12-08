@@ -2535,18 +2535,68 @@ async def notebook_source_link(nid: str, body: SourceLinkIn,
 @app.post("/api/notebooks/{nid}/generate")
 async def notebook_generate(nid: str, body: NotebookGenerateIn,
                             _: None = Depends(auth)) -> dict:
-    """基于资料生成一种产物：ppt | html_ppt | mindmap。直连模型（不走 Orchestrator）。"""
+    """基于资料生成一种产物：ppt | html_ppt。走内置技能（编排器派发执行，
+    产物即会话——extra.session 记会话键，可续聊修改）；同步等待，确认经
+    ToolContext(session_id=notebook-<id>) 广播，由前端 confirmWatch 就地渲染。"""
     from my_jarvis.notebooks import NotebookError, get_notebook
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
     from my_jarvis.notebooks.generate import generate_artifact
     try:
-        art = await generate_artifact(nb, body.kind, body.instruction)
+        art = await generate_artifact(
+            nb, body.kind, body.instruction,
+            engine=engine, store=store, send=broadcast,
+            confirm_timeout_min=int(CFG.get("confirm", {}).get(
+                "default_timeout_min", 10)),
+            sessions=router.sessions)
     except NotebookError as e:
         raise HTTPException(400, str(e))
+    store.audit("web", f"notebook-{nid}", "notebook_generate",
+                {"kind": body.kind, "artifact_id": art["id"]}, "allow", "notebook")
     log.info("notebook %s generated %s: %s", nid, body.kind, art["id"])
     return {"ok": True, "artifact": art}
+
+
+@app.get("/api/notebooks/{nid}/artifacts/{aid}/chat")
+async def notebook_artifact_chat_get(nid: str, aid: str,
+                                     _: None = Depends(auth)) -> dict:
+    """产物会话历史（生成即会话：对话修改产物的记录）。"""
+    from my_jarvis.notebooks import get_notebook
+    nb = get_notebook(nid)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    entry = nb.artifact_entry(aid)
+    if entry is None:
+        raise HTTPException(404, "artifact not found")
+    key = str(entry.get("session") or "")
+    return {"session": key, "messages": nb.artifact_chat(key)}
+
+
+@app.post("/api/notebooks/{nid}/artifacts/{aid}/chat")
+async def notebook_artifact_chat(nid: str, aid: str, body: NotebookChatIn,
+                                 _: None = Depends(auth)) -> dict:
+    """产物会话续聊：按技能方法论修改产物文件（同一持久会话，走权限引擎）。"""
+    from my_jarvis.notebooks import NotebookError, get_notebook
+    nb = get_notebook(nid)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    entry = nb.artifact_entry(aid)
+    if entry is None:
+        raise HTTPException(404, "artifact not found")
+    from my_jarvis.notebooks.generate import artifact_chat_turn
+    try:
+        reply = await artifact_chat_turn(
+            nb, entry, body.message,
+            engine=engine, store=store, send=broadcast,
+            confirm_timeout_min=int(CFG.get("confirm", {}).get(
+                "default_timeout_min", 10)),
+            sessions=router.sessions)
+    except NotebookError as e:
+        raise HTTPException(400, str(e))
+    store.audit("web", f"notebook-{nid}", "notebook_artifact_chat",
+                {"artifact_id": aid}, "allow", "notebook")
+    return {"ok": True, "reply": reply}
 
 
 class NotebookChatIn(BaseModel):

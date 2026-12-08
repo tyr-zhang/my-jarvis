@@ -1,7 +1,8 @@
 # 笔记本
 
 NotebookLM 式的资料工作台：把**资料来源**收进笔记本，**与来源对话**，然后
-一键生成**PPT（.pptx）**、**HTML 幻灯片**与**思维导图**。
+一键生成**PPT（.pptx）**与**HTML 幻灯片**。生成走笔记本的**预装精选技能**，
+每个产物都是一条**可续聊的会话**——继续对话即可修改产物。
 
 ## 布局
 
@@ -31,13 +32,34 @@ NotebookLM 式的资料工作台：把**资料来源**收进笔记本，**与来
 ## 生成
 
 在**生成物** TAB 输入可选要求（受众、页数、重点——如"面向管理层，10 页以内，
-突出结论"），点三个按钮之一。生成是**直连模型**——不走 Orchestrator 对话，
-所以只花几十秒，也不会碰你的工具与权限。提示词要求模型只用资料、不编造，
-资料没覆盖的如实留白；输出是严格 JSON，服务端先校验（页数/节点上限）再落盘。
+突出结论"），点 **PPT** 或 **HTML 幻灯片**。生成由产品的原生 agent 派发执行：
+编排器把任务交给 `execute_skill`，用预装技能完成——
 
-- **PPT** → python-pptx 生成真正的 .pptx（标题页 + 内容页 + 演讲备注）。
-- **HTML 幻灯片** → 单文件 HTML（不引用任何外部资源）。
-- **思维导图** → 可折叠树；控制台里按结构即时渲染，下载的文件可离线查看。
+- **PPT** → `pptx` 技能（agent 按技能方法论写 pptxgenjs / 运行自带脚本、
+  按技能的 QA 循环校验），产出 `deck-<笔记本>.pptx`。
+- **HTML 幻灯片** → `frontend-design` 技能；agent 写出**单文件自包含**
+  HTML（`deck-<笔记本>.html`，不引用任何外部 http(s) 资源，方向键/点击
+  翻页，浏览器直接打开可离线放映）。
+
+完整技能方法论全文内联进任务提示词，资料一并附上（单篇截断 1.2 万字符，
+总量 6 万上限）——提示词要求只用资料、不编造，资料没覆盖的如实留白。请求与
+工作流运行同款是**同步**的（数分钟而非几十秒），agent 执行的每条命令都过
+权限引擎：需要批准时（如首次 `npm install`），五个决策按钮直接出现在
+**生成抽屉里**（确认面 = `notebook-<id>`，与工作流运行同款轮询）。技能
+缺失或禁用时明确报错，没有旧渲染器兜底。跑完后服务端校验产物文件存在、
+读取旁车文件 `deck-<笔记本>.meta.json`（标题/页数）并登记进 manifest。
+
+**思维导图生成已停用**——按钮已移除，生成代码停用；已有的思维导图产物
+仍可预览与下载。
+
+## 产物会话
+
+每个生成的产物都是一条**可延续的 agent 会话**（会话键 `nbart-*`，按产物
+存储）。左侧笔记本可展开为产物会话二级菜单；点开即切换主区到会话视图——
+左边是修改对话，右边是产物预览/下载。每条消息在同一个会话上追加一轮
+agent 运行（首轮的技能方法论与资料都在上下文里），agent **就地修改**
+产物文件；UI 历史落盘在 `<data>/notebooks/<id>/sessions/<key>.json`。
+修改失败的轮次不落历史。此版本之前生成的产物没有会话，打开时会提示。
 
 ## 管理
 
@@ -47,4 +69,5 @@ REST：`GET/POST/DELETE /api/notebooks`、`GET/PUT /api/notebooks/{id}`、
 `POST /api/notebooks/{id}/sources[|/upload|/link]`、`GET/DELETE
 /api/notebooks/{id}/sources/{sid}`、`GET/POST/DELETE /api/notebooks/{id}/chat`、
 `POST /api/notebooks/{id}/generate`、
-`GET /api/notebooks/{id}/artifacts/{aid}[/download]`。
+`GET /api/notebooks/{id}/artifacts/{aid}[/download]`、
+`GET/POST /api/notebooks/{id}/artifacts/{aid}/chat`。

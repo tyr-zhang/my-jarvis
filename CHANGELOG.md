@@ -85,6 +85,19 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Notebook artifact generation now runs the pre-installed curated skills.**
+  `ppt` is executed via the `pptx` skill (the agent writes/runs pptxgenjs or
+  the skill's bundled scripts and follows its QA loop), `html_ppt` via the
+  `frontend-design` skill (a self-contained single-file HTML deck). The old
+  direct-model JSON pipeline and its python-pptx / HTML-template renderers
+  are removed; a missing/disabled skill fails with an explicit hint instead
+  of falling back. Generation is a synchronous multi-minute agent run like a
+  workflow run; commands go through the permission engine and the five
+  decision buttons render inside the generate drawer (confirm surface
+  `notebook-<id>`). **Mind map generation is suspended** (button removed,
+  generation code disabled; existing mind map artifacts stay previewable and
+  downloadable).
+
 - **The package no longer ships builtin example skills.** The repo `skills/`
   directory is gone; the curated skill set is now imported from upstream
   repositories and pre-installed into the user skills dir (see Added). The
@@ -118,6 +131,16 @@ All notable changes to this project are documented here. The format follows
 - One-line installers no longer print a LAN URL and require Python 3.12+.
 
 ### Added
+
+- **Notebook artifact sessions（生成即会话）.** Every generated artifact starts
+  a persistent agent conversation (`nbart-*`, SQLiteSession + a per-artifact
+  UI history at `notebooks/<id>/sessions/<key>.json`). The notebook sidebar
+  expands into second-level artifact-session entries; a session view pairs
+  the modification chat with the artifact preview, and `GET/POST
+  /api/notebooks/{id}/artifacts/{aid}/chat` continue the conversation — each
+  turn edits the artifact in place under the same skill playbook, refreshing
+  the manifest's title/page metadata from the sidecar meta file. Failed turns
+  are not recorded in the UI history.
 
 - **Curated external skills are pre-installed at startup.** Three git sources
   are built in and need no configuration — `anthropic-skills`

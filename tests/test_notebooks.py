@@ -1,13 +1,14 @@
-"""笔记本（NotebookLM 式）：来源管理、三种生成物、API。
+"""笔记本（NotebookLM 式）：来源管理、技能驱动的产物生成、产物会话、API。
 
-生成用脚本化假模型（不走网络）：monkeypatch notebooks.generate._call_model
-返回固定的 JSON，验证解析 / 校验 / 渲染落盘与 API 行为。
+生成用假 agent（不走网络）：monkeypatch agent.core.run_agent，从提示词里解析
+产物/元数据绝对路径并写文件，验证派发提示词 / 校验 / manifest 登记与会话语义。
 """
 
 from __future__ import annotations
 
 import importlib
 import json
+import re
 
 import pytest
 
@@ -251,16 +252,7 @@ async def test_chat_with_sources_grounds_on_notebook(nb_with_source, monkeypatch
     assert nb_with_source.chat_history()[-1]["text"] == "上一答"
 
 
-# ── generate（假模型）──
-
-SLIDES_JSON = {
-    "title": "季度汇报",
-    "subtitle": "2026 Q1",
-    "slides": [
-        {"title": "背景", "bullets": ["要点一", "要点二"], "notes": "开场白"},
-        {"title": "结论", "bullets": ["结论甲", "结论乙", "结论丙"]},
-    ],
-}
+# ── generate（假 agent：按提示词写产物文件，不走网络）──
 
 MINDMAP_JSON = {
     "title": "资料总览",
@@ -285,89 +277,208 @@ def nb_with_source(tmp_path, monkeypatch):
     return nb
 
 
-def _fake_model(payload: dict):
-    async def fake(system, user):
-        return "```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```"
+def _fake_skill(name, body="方法论正文标记甲乙丙"):
+    from my_jarvis.skills import write_skill_doc
+
+    return write_skill_doc(name, {"name": name, "description": f"{name} 技能", "body": body})
+
+
+def _writer_agent(capture=None, content: bytes = b"PK\x03\x04dummy", meta=None,
+                  write: bool = True, out: str = "完成：产物已写入"):
+    """假 run_agent：从提示词解析产物/元数据绝对路径并写文件（模拟 agent 产出）。"""
+
+    async def fake(text, script_tools=None, session=None, workspace=None):
+        if capture is not None:
+            capture["prompt"] = text
+            capture["session"] = session
+        if write:
+            from pathlib import Path as _P
+
+            target = _P(re.search(r"产物文件（绝对路径，直接写到此路径）：(.+)", text).group(1).strip())
+            target.write_bytes(content)
+            if meta is not None:
+                meta_p = _P(re.search(r"元数据文件（绝对路径）：(.+)", text).group(1).strip())
+                meta_p.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        return out
 
     return fake
 
 
 @pytest.mark.asyncio
-async def test_generate_pptx_writes_openable_file(nb_with_source, monkeypatch):
-    from my_jarvis.notebooks import generate
+async def test_generate_ppt_via_agent(nb_with_source, monkeypatch):
+    import my_jarvis.agent.core as core_mod
     from my_jarvis.notebooks.generate import generate_artifact
 
-    monkeypatch.setattr(generate, "_call_model", _fake_model(SLIDES_JSON))
+    _fake_skill("pptx", "PPTX 方法论标记甲乙丙")
+    cap: dict = {}
+    monkeypatch.setattr(
+        core_mod, "run_agent",
+        _writer_agent(capture=cap, meta={"title": "季度汇报", "pages": 5}))
     art = await generate_artifact(nb_with_source, "ppt", "面向管理层")
-    assert art["kind"] == "ppt" and art["pages"] == 2
-    path = nb_with_source.artifact_path(art["id"])
-    assert path.suffix == ".pptx"
-    # 用 python-pptx 读回：1 标题页 + 2 内容页
-    from pptx import Presentation
-
-    prs = Presentation(str(path))
-    assert len(prs.slides) == 3
-    assert prs.slides[0].shapes.title.text == "季度汇报"
-    assert prs.slides[2].shapes.title.text == "结论"
+    assert art["kind"] == "ppt" and art["title"] == "季度汇报" and art["pages"] == 5
+    assert art["session"].startswith("nbart-")
+    assert nb_with_source.artifact_path(art["id"]).suffix == ".pptx"
+    prompt = cap["prompt"]
+    assert "execute_skill" in prompt and "【技能：pptx】" in prompt
+    assert "PPTX 方法论标记甲乙丙" in prompt  # 技能正文全文内联
+    assert str(nb_with_source.artifacts_dir) in prompt and "任务开始" in prompt
+    # 会话初始历史：一问一答
+    msgs = nb_with_source.artifact_chat(art["session"])
+    assert [m["role"] for m in msgs] == ["user", "assistant"]
 
 
 @pytest.mark.asyncio
-async def test_generate_html_deck_is_standalone(nb_with_source, monkeypatch):
-    from my_jarvis.notebooks import generate
+async def test_generate_html_ppt_via_agent(nb_with_source, monkeypatch):
+    import my_jarvis.agent.core as core_mod
     from my_jarvis.notebooks.generate import generate_artifact
 
-    monkeypatch.setattr(generate, "_call_model", _fake_model(SLIDES_JSON))
+    _fake_skill("frontend-design", "设计方法论标记甲乙丙")
+    cap: dict = {}
+    monkeypatch.setattr(
+        core_mod, "run_agent",
+        _writer_agent(capture=cap, content=b"<html><body>deck</body></html>",
+                      meta={"title": "设计汇报", "pages": 9}))
     art = await generate_artifact(nb_with_source, "html_ppt", "")
-    path = nb_with_source.artifact_path(art["id"])
-    html_text = path.read_text(encoding="utf-8")
-    assert "<section>" in html_text and "季度汇报" in html_text
-    assert "http" not in html_text.split("<body>")[0].split("src=")[-1][:0] or True
-    # 单文件：不引外部资源（无 <script src= / <link href=）
-    assert "<script src=" not in html_text and "<link " not in html_text
+    assert art["kind"] == "html_ppt" and art["pages"] == 9 and art["session"]
+    prompt = cap["prompt"]
+    assert "frontend-design" in prompt and "设计方法论标记甲乙丙" in prompt
+    assert "自包含" in prompt and "方向键" in prompt  # HTML 硬性要求进了提示词
 
 
 @pytest.mark.asyncio
-async def test_generate_mindmap_tree_and_html(nb_with_source, monkeypatch):
-    from my_jarvis.notebooks import generate
+async def test_generate_skill_missing_or_disabled(nb_with_source):
+    from my_jarvis.notebooks import NotebookError
     from my_jarvis.notebooks.generate import generate_artifact
 
-    monkeypatch.setattr(generate, "_call_model", _fake_model(MINDMAP_JSON))
-    art = await generate_artifact(nb_with_source, "mindmap", "")
-    assert art["nodes"]["title"] == "资料总览"
-    assert len(art["nodes"]["children"]) == 2
-    path = nb_with_source.artifact_path(art["id"])
-    assert path.suffix == ".html"
-    assert "资料总览" in path.read_text(encoding="utf-8")
+    with pytest.raises(NotebookError, match="未安装或已禁用"):
+        await generate_artifact(nb_with_source, "ppt", "")
+    from my_jarvis.skills import write_skill_doc
+
+    write_skill_doc("pptx", {"name": "pptx", "description": "x", "body": "b",
+                             "status": "disabled"})
+    with pytest.raises(NotebookError, match="未安装或已禁用"):
+        await generate_artifact(nb_with_source, "ppt", "")
 
 
 @pytest.mark.asyncio
-async def test_generate_rejects_bad_model_output(nb_with_source, monkeypatch):
-    from my_jarvis.notebooks import generate
+async def test_generate_mindmap_rejected_keeps_builders(nb_with_source):
+    from my_jarvis.notebooks import NotebookError
+    from my_jarvis.notebooks.generate import (
+        build_mindmap_html,
+        generate_artifact,
+        validate_mindmap,
+    )
+
+    with pytest.raises(NotebookError, match="停用"):
+        await generate_artifact(nb_with_source, "mindmap", "")
+    assert nb_with_source.manifest.get("artifacts") in (None, [])
+    # 保留的渲染/校验器仍可用（恢复生成时直接复用）
+    tree = validate_mindmap(MINDMAP_JSON)
+    nb_with_source.artifacts_dir.mkdir(parents=True, exist_ok=True)
+    out = nb_with_source.artifacts_dir / "m.html"
+    build_mindmap_html(tree, out)
+    assert "资料总览" in out.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_generate_no_file_fails_with_output_tail(nb_with_source, monkeypatch):
+    import my_jarvis.agent.core as core_mod
+    from my_jarvis.notebooks import NotebookError
     from my_jarvis.notebooks.generate import generate_artifact
 
-    async def bad(system, user):
-        return "这不是 JSON"
-
-    monkeypatch.setattr(generate, "_call_model", bad)
-    with pytest.raises(ValueError, match="JSON"):
+    _fake_skill("pptx")
+    monkeypatch.setattr(core_mod, "run_agent",
+                        _writer_agent(write=False, out="失败了XYZTAIL"))
+    with pytest.raises(NotebookError, match="未产出文件") as ei:
         await generate_artifact(nb_with_source, "ppt", "")
+    assert "XYZTAIL" in str(ei.value)  # agent 输出尾部进错误信息便于诊断
 
-    async def too_few(system, user):
-        return json.dumps({"title": "x", "slides": [{"title": "only", "bullets": []}]})
 
-    monkeypatch.setattr(generate, "_call_model", too_few)
-    with pytest.raises(ValueError, match="页数"):
-        await generate_artifact(nb_with_source, "ppt", "")
+@pytest.mark.asyncio
+async def test_generate_meta_missing_falls_back(nb_with_source, monkeypatch):
+    import my_jarvis.agent.core as core_mod
+    from my_jarvis.notebooks.generate import generate_artifact
 
-    with pytest.raises(ValueError, match="不支持的生成类型"):
+    _fake_skill("pptx")
+    monkeypatch.setattr(core_mod, "run_agent", _writer_agent(meta=None))
+    art = await generate_artifact(nb_with_source, "ppt", "面向管理层")
+    assert art["title"] == "PPT（.pptx）"  # 兜底标题（meta 缺失容忍）
+    assert "pages" not in art
+
+
+@pytest.mark.asyncio
+async def test_generate_rejects_bad_kind_and_empty_sources(nb_with_source, monkeypatch):
+    import my_jarvis.agent.core as core_mod
+    from my_jarvis.notebooks import NotebookError, create_notebook
+    from my_jarvis.notebooks.generate import generate_artifact
+
+    _fake_skill("pptx")
+    monkeypatch.setattr(core_mod, "run_agent", _writer_agent())
+    with pytest.raises(NotebookError, match="不支持的生成类型"):
         await generate_artifact(nb_with_source, "video", "")
-    # 无来源直接拒绝
-    from my_jarvis.notebooks import create_notebook
-
     empty = create_notebook("empty")
-    monkeypatch.setattr(generate, "_call_model", _fake_model(SLIDES_JSON))
-    with pytest.raises(ValueError, match="来源"):
+    with pytest.raises(NotebookError, match="来源"):
         await generate_artifact(empty, "ppt", "")
+
+
+@pytest.mark.asyncio
+async def test_modify_artifact_updates_file_meta_and_history(nb_with_source, monkeypatch):
+    import my_jarvis.agent.core as core_mod
+    from my_jarvis.notebooks.generate import artifact_chat_turn, generate_artifact
+
+    _fake_skill("pptx")
+    monkeypatch.setattr(core_mod, "run_agent",
+                        _writer_agent(meta={"title": "季度汇报", "pages": 5}))
+    art = await generate_artifact(nb_with_source, "ppt", "")
+    path = nb_with_source.artifact_path(art["id"])
+    old = path.read_bytes()
+
+    async def modifier(text, script_tools=None, session=None, workspace=None):
+        from pathlib import Path as _P
+
+        target = _P(re.search(r"当前产物文件（绝对路径）：(.+)", text).group(1).strip())
+        target.write_bytes(old + b"-edited")
+        meta_p = target.with_suffix(".meta.json")
+        meta_p.write_text(json.dumps({"title": "新标题", "pages": 6}, ensure_ascii=False),
+                          encoding="utf-8")
+        return "已把第 2 页改成结论先行"
+
+    monkeypatch.setattr(core_mod, "run_agent", modifier)
+    reply = await artifact_chat_turn(nb_with_source, art, "把第 2 页改成结论先行")
+    assert "结论先行" in reply
+    fresh = nb_with_source.artifact_entry(art["id"])
+    assert fresh["title"] == "新标题" and fresh["pages"] == 6  # meta 变化回写登记项
+    assert path.read_bytes() == old + b"-edited"
+    msgs = nb_with_source.artifact_chat(art["session"])
+    assert [m["role"] for m in msgs] == ["user", "assistant", "user", "assistant"]
+
+
+@pytest.mark.asyncio
+async def test_modify_rejections_and_lost_file(nb_with_source, monkeypatch):
+    import my_jarvis.agent.core as core_mod
+    from my_jarvis.notebooks import NotebookError
+    from my_jarvis.notebooks.generate import artifact_chat_turn
+
+    # 旧产物（无 session 键）不支持续聊
+    legacy = nb_with_source.add_artifact("mindmap", "旧产物", "mindmap-x.html")
+    with pytest.raises(NotebookError, match="没有可续聊的会话"):
+        await artifact_chat_turn(nb_with_source, legacy, "改一下")
+    # 有会话键但消息为空
+    art = nb_with_source.add_artifact("ppt", "t", "deck-x.pptx",
+                                      extra={"session": "nbart-test12345"})
+    with pytest.raises(NotebookError, match="消息不能为空"):
+        await artifact_chat_turn(nb_with_source, art, "  ")
+    # agent 跑完但产物文件丢了 → 报错且历史不落盘
+    _fake_skill("pptx")
+
+    async def ghost(text, script_tools=None, session=None, workspace=None):
+        return "跑完了LOSTTAIL"
+
+    monkeypatch.setattr(core_mod, "run_agent", ghost)
+    with pytest.raises(NotebookError, match="产物文件丢失") as ei:
+        await artifact_chat_turn(nb_with_source, art, "改一下")
+    assert "LOSTTAIL" in str(ei.value)
+    assert nb_with_source.artifact_chat("nbart-test12345") == []
 
 
 # ── API ──
@@ -422,21 +533,33 @@ class TestNotebooksAPI:
             c.get(f"/api/notebooks/{nid}/sources/{sid}", headers=h).status_code == 404
         )
 
-        # 生成（假模型）：monkeypatch generate._call_model
+        # 生成（假 agent）：未装技能 → 400
+        import my_jarvis.agent.core as core_mod
         from my_jarvis.notebooks import generate
 
-        async def fake_model(system, user):
-            return json.dumps(SLIDES_JSON, ensure_ascii=False)
-
-        monkeypatch.setattr(generate, "_call_model", fake_model)
         r = c.post(
             f"/api/notebooks/{nid}/generate",
             headers=h,
             json={"kind": "ppt", "instruction": ""},
         )
-        assert r.status_code == 200
+        assert r.status_code == 400
+
+        # 建技能 + 写产物的假 agent → 200，产物带会话键
+        _fake_skill("pptx")
+        cap: dict = {}
+        monkeypatch.setattr(
+            core_mod, "run_agent",
+            _writer_agent(capture=cap, meta={"title": "季度汇报", "pages": 2}))
+        r = c.post(
+            f"/api/notebooks/{nid}/generate",
+            headers=h,
+            json={"kind": "ppt", "instruction": "面向管理层"},
+        )
+        assert r.status_code == 200, r.text
         art = r.json()["artifact"]
         assert art["kind"] == "ppt" and art["pages"] == 2
+        assert art["session"].startswith("nbart-")
+        assert cap["session"] is not None  # 持久会话（SQLiteSession）已挂上
 
         # 生成物内容接口：pptx 无 content，走下载
         got = c.get(f"/api/notebooks/{nid}/artifacts/{art['id']}", headers=h).json()
@@ -445,25 +568,51 @@ class TestNotebooksAPI:
         assert dl.status_code == 200
         assert dl.content[:2] == b"PK"  # pptx = zip
 
-        # 未知 id 404；生成失败 400
+        # 产物会话：初始一问一答 → 续聊修改
+        hist = c.get(f"/api/notebooks/{nid}/artifacts/{art['id']}/chat",
+                     headers=h).json()
+        assert [m["role"] for m in hist["messages"]] == ["user", "assistant"]
+
+        async def modifier(text, script_tools=None, session=None, workspace=None):
+            from pathlib import Path as _P
+
+            target = _P(re.search(r"当前产物文件（绝对路径）：(.+)", text).group(1).strip())
+            target.write_bytes(b"PK\x03\x04edited")
+            return "已修改"
+
+        monkeypatch.setattr(core_mod, "run_agent", modifier)
+        r = c.post(f"/api/notebooks/{nid}/artifacts/{art['id']}/chat",
+                   headers=h, json={"message": "改第 2 页"})
+        assert r.status_code == 200, r.text
+        hist = c.get(f"/api/notebooks/{nid}/artifacts/{art['id']}/chat",
+                     headers=h).json()
+        assert len(hist["messages"]) == 4
+
+        # mindmap 生成 → 400 停用；agent 未产出文件 → 400 带输出尾部
+        r = c.post(f"/api/notebooks/{nid}/generate", headers=h,
+                   json={"kind": "mindmap", "instruction": ""})
+        assert r.status_code == 400 and "停用" in r.text
+
+        async def nowrite(text, script_tools=None, session=None, workspace=None):
+            return "没写文件NOFILE"
+
+        monkeypatch.setattr(core_mod, "run_agent", nowrite)
+        r = c.post(f"/api/notebooks/{nid}/generate", headers=h,
+                   json={"kind": "ppt", "instruction": ""})
+        assert r.status_code == 400 and "NOFILE" in r.text
+
+        # 未知产物 id 的会话接口 → 404
+        assert (
+            c.get(f"/api/notebooks/{nid}/artifacts/nope/chat", headers=h).status_code
+            == 404
+        )
+
+        # 未知 id 404
         assert (
             c.get(f"/api/notebooks/{nid}/artifacts/nope", headers=h).status_code == 404
         )
 
-        async def bad_model(system, user):
-            return "not-json"
-
-        monkeypatch.setattr(generate, "_call_model", bad_model)
-        r = c.post(
-            f"/api/notebooks/{nid}/generate",
-            headers=h,
-            json={"kind": "ppt", "instruction": ""},
-        )
-        assert r.status_code == 400
-
         # 链接来源（mock 抓取）与来源对话（假模型）
-        from my_jarvis.notebooks import generate
-
         async def fake_fetch(url):
             return ("抓到的页", "页面正文")
 
