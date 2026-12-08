@@ -114,10 +114,141 @@ def test_notebook_all_source_text_truncates(tmp_path, monkeypatch):
 
     nb = create_notebook("n")
     nb.add_source("a", "甲" * 50)
-    nb.add_source("b", "乙" * 50)
+    nb.add_source("b", "乙" * 50, via="link")
     text = nb.all_source_text()
     assert "【来源：a】" in text and "【来源：b】" in text
     assert "甲" in text and "乙" in text
+    # via 标记进 manifest 并在 detail 里暴露
+    assert [s["via"] for s in nb.detail()["sources"]] == ["text", "link"]
+
+
+def test_notebook_chat_storage(tmp_path, monkeypatch):
+    monkeypatch.setenv("JARVIS_HOME", str(tmp_path))
+    from my_jarvis.gateway import paths
+
+    importlib.reload(paths)
+    paths.ensure_dirs()
+    from my_jarvis.notebooks import create_notebook
+
+    nb = create_notebook("n")
+    assert nb.chat_history() == []
+    nb.append_chat("user", "第一条")
+    nb.append_chat("assistant", "回答")
+    assert [m["role"] for m in nb.chat_history()] == ["user", "assistant"]
+    nb.clear_chat()
+    assert nb.chat_history() == []
+
+
+def test_url_guard_blocks_private_targets():
+    """抓取护栏：内网/回环地址拒绝，公网 http/https 放行。"""
+    from my_jarvis.notebooks.generate import _url_problem
+
+    assert "内网" in _url_problem("http://127.0.0.1/admin")
+    assert "内网" in _url_problem("http://169.254.169.254/latest/meta-data")
+    assert "内网" in _url_problem("http://localhost:8080")
+    assert "仅支持" in _url_problem("ftp://example.com/x")
+    assert _url_problem("https://example.com/article") == ""
+
+
+def test_html_to_text_extracts_title_and_body():
+    from my_jarvis.notebooks.generate import _html_to_text
+
+    title, text = _html_to_text(
+        "<html><head><title>页标题</title></head><body>"
+        "<script>var x=1;</script><style>p{}</style>"
+        "<h1>标题行</h1><p>第一段</p><p>第二段</p></body></html>"
+    )
+    assert title == "页标题"
+    assert "标题行" in text and "第一段" in text
+    assert "var x" not in text and "p{}" not in text
+
+
+@pytest.mark.asyncio
+async def test_fetch_url_text_with_fake_http(nb_with_source, monkeypatch):
+    """fetch_url_text：mock httpx 客户端，抓取 → 正文抽取 → 直接可作来源。"""
+    import httpx
+
+    from my_jarvis.notebooks.generate import fetch_url_text
+
+    class FakeResp:
+        def __init__(self):
+            self.content = (
+                "<html><head><title>抓到的页</title></head><body>"
+                "<p>正文第一段</p><p>正文第二段</p></body></html>"
+            ).encode()
+            self.headers = {"content-type": "text/html"}
+            self.text = self.content.decode("utf-8")
+
+        def raise_for_status(self):
+            pass
+
+    class FakeClient:
+        def __init__(self, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url):
+            return FakeResp()
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    title, text = await fetch_url_text("https://example.com/article")
+    assert title == "抓到的页"
+    assert "正文第一段" in text
+    entry = nb_with_source.add_source(title, text, via="link")
+    assert entry["via"] == "link"
+
+
+@pytest.mark.asyncio
+async def test_chat_with_sources_grounds_on_notebook(nb_with_source, monkeypatch):
+    """来源对话：资料与历史都进 prompt；回复原样返回、不自动落盘。"""
+    from my_jarvis.notebooks.generate import chat_with_sources
+
+    nb_with_source.append_chat("user", "上一问")
+    nb_with_source.append_chat("assistant", "上一答")
+
+    from types import SimpleNamespace
+
+    fake_resp = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="资料说：营收上升。"))]
+    )
+    captured: dict = {}
+
+    async def fake_create(model, temperature, messages):
+        captured["messages"] = messages
+        return fake_resp
+
+    class FakeChat:
+        completions = SimpleNamespace(create=staticmethod(fake_create))
+
+    class FakeClient2:
+        def __init__(self, base_url, key):
+            self.chat = FakeChat()
+
+    from my_jarvis.agent import core
+
+    monkeypatch.setattr(
+        core, "_client_for", lambda base_url, key: FakeClient2(base_url, key)
+    )
+    monkeypatch.setattr(
+        core,
+        "_resolve_route",
+        lambda alias: ("m", "https://relay.example", "sk-x", "env", None),
+    )
+    reply = await chat_with_sources(nb_with_source, "结论是什么？")
+    assert reply == "资料说：营收上升。"
+    msgs = captured["messages"]
+    assert (
+        msgs[0]["role"] == "system" and "营收上升" in msgs[0]["content"]
+    )  # 资料进了 system
+    assert any(m["content"] == "上一问" for m in msgs)  # 历史进了上下文
+    assert msgs[-1]["content"] == "结论是什么？"
+    # 不自动落盘（调用方负责）
+    assert nb_with_source.chat_history()[-1]["text"] == "上一答"
 
 
 # ── generate（假模型）──
@@ -329,6 +460,34 @@ class TestNotebooksAPI:
             json={"kind": "ppt", "instruction": ""},
         )
         assert r.status_code == 400
+
+        # 链接来源（mock 抓取）与来源对话（假模型）
+        from my_jarvis.notebooks import generate
+
+        async def fake_fetch(url):
+            return ("抓到的页", "页面正文")
+
+        monkeypatch.setattr(generate, "fetch_url_text", fake_fetch)
+        r = c.post(
+            f"/api/notebooks/{nid}/sources/link",
+            headers=h,
+            json={"url": "https://example.com/a"},
+        )
+        assert r.status_code == 200
+        assert r.json()["source"]["via"] == "link"
+
+        async def fake_chat(nb, message):
+            return "回答：" + message
+
+        monkeypatch.setattr(generate, "chat_with_sources", fake_chat)
+        r = c.post(
+            f"/api/notebooks/{nid}/chat", headers=h, json={"message": "核心结论？"}
+        )
+        assert r.status_code == 200
+        history = c.get(f"/api/notebooks/{nid}/chat", headers=h).json()["messages"]
+        assert [m["role"] for m in history] == ["user", "assistant"]
+        assert c.delete(f"/api/notebooks/{nid}/chat", headers=h).status_code == 200
+        assert c.get(f"/api/notebooks/{nid}/chat", headers=h).json()["messages"] == []
 
         # 更新与删除
         assert (

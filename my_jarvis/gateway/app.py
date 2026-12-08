@@ -2372,6 +2372,11 @@ class NotebookGenerateIn(BaseModel):
     instruction: str = ""
 
 
+class SourceLinkIn(BaseModel):
+    url: str
+    title: str = ""
+
+
 @app.get("/api/notebooks")
 async def notebooks_list(_: None = Depends(auth)) -> list:
     from my_jarvis.notebooks import load_notebooks
@@ -2479,6 +2484,26 @@ async def notebook_source_delete(nid: str, sid: str,
     return {"ok": True}
 
 
+@app.post("/api/notebooks/{nid}/sources/link")
+async def notebook_source_link(nid: str, body: SourceLinkIn,
+                               _: None = Depends(auth)) -> dict:
+    """添加链接来源：抓取网页正文入库（仅 http/https 公网地址，防 SSRF）。"""
+    from my_jarvis.notebooks import NotebookError, get_notebook
+    nb = get_notebook(nid)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    from my_jarvis.notebooks.generate import fetch_url_text
+    try:
+        title, text = await fetch_url_text(body.url)
+    except NotebookError as e:
+        raise HTTPException(400, str(e))
+    try:
+        entry = nb.add_source(body.title or title, text, via="link")
+    except NotebookError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "source": entry}
+
+
 @app.post("/api/notebooks/{nid}/generate")
 async def notebook_generate(nid: str, body: NotebookGenerateIn,
                             _: None = Depends(auth)) -> dict:
@@ -2494,6 +2519,50 @@ async def notebook_generate(nid: str, body: NotebookGenerateIn,
         raise HTTPException(400, str(e))
     log.info("notebook %s generated %s: %s", nid, body.kind, art["id"])
     return {"ok": True, "artifact": art}
+
+
+class NotebookChatIn(BaseModel):
+    message: str
+
+
+@app.post("/api/notebooks/{nid}/chat")
+async def notebook_chat(nid: str, body: NotebookChatIn,
+                        _: None = Depends(auth)) -> dict:
+    """来源对话：基于笔记本资料回答（NotebookLM 式）。问答双方都落盘。"""
+    from my_jarvis.notebooks import NotebookError, get_notebook
+    nb = get_notebook(nid)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    message = (body.message or "").strip()
+    if not message:
+        raise HTTPException(400, "消息不能为空")
+    from my_jarvis.notebooks.generate import chat_with_sources
+    try:
+        reply = await chat_with_sources(nb, message)
+    except NotebookError as e:
+        raise HTTPException(400, str(e))
+    nb.append_chat("user", message)
+    nb.append_chat("assistant", reply)
+    return {"ok": True, "reply": reply}
+
+
+@app.get("/api/notebooks/{nid}/chat")
+async def notebook_chat_get(nid: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.notebooks import get_notebook
+    nb = get_notebook(nid)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    return {"messages": nb.chat_history()}
+
+
+@app.delete("/api/notebooks/{nid}/chat")
+async def notebook_chat_clear(nid: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.notebooks import get_notebook
+    nb = get_notebook(nid)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    nb.clear_chat()
+    return {"ok": True}
 
 
 @app.get("/api/notebooks/{nid}/artifacts/{aid}")

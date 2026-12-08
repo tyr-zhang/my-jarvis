@@ -1,6 +1,7 @@
-/* notebooks.js — 笔记本（NotebookLM 式）：资料来源 + 基于来源生成
-   PPT / HTML PPT / 思维导图。布局仿开发区：左列表右主区。
-   生成直连模型（不走 Orchestrator），产物在 <data>/notebooks/<id>/artifacts/。 */
+/* notebooks.js — 笔记本（NotebookLM 式）：左笔记本列表；主区 = 来源对话窗口，
+   右侧工具条面板 = 资料来源 / 生成物（NotebookLM 的 Sources/Studio 布局）。
+   添加来源弹窗支持：链接（抓取正文）/ 上传文件 / 粘贴文本。
+   生成与对话都直连模型（不走 Orchestrator）。 */
 "use strict";
 
 var NB_STATE = {current: null, list: []};
@@ -52,11 +53,13 @@ function renderMindmapTree(container, tree) {
   container.querySelector(".nbtree").appendChild(build(tree));
 }
 
+var NB_VIA_ICON = {link: "🔗", upload: "📄", text: "📋"};
+
 register("notebooks", {title: t("笔记本"), render: async function (el) {
   el.innerHTML =
    '<div class="page-head"><h1>' + t("笔记本") + '</h1>' +
    '<button class="btn primary" id="nb-new">' + t("新建笔记本") + '</button>' +
-   '<div class="sub">' + t("NotebookLM 式的资料工作台：把资料收进笔记本，基于来源生成 PPT、HTML 幻灯片与思维导图。") + '</div></div>' +
+   '<div class="sub">' + t("NotebookLM 式的资料工作台：收来源、对话问答、生成 PPT / HTML 幻灯片 / 思维导图。") + '</div></div>' +
    '<div class="page-body fill"><div class="dz-layout">' +
    '<div class="dz-side" id="nb-side"></div>' +
    '<div class="dz-main" id="nb-main">' + t("选择或新建一个笔记本") + '</div></div></div>';
@@ -86,8 +89,6 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     return NB_STATE.list.find(function (x) { return x.id === NB_STATE.current; });
   }
 
-  var tab = "sources";   // 页面级：增删/生成后刷新当前 TAB，不跳回默认页
-
   function renderMain() {
     var main = el.querySelector("#nb-main");
     var n = cur();
@@ -96,146 +97,273 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
      '<div class="dz-head"><h2>' + esc(n.name) + '</h2>' +
      (n.description ? "<span class=meta>" + esc(n.description) + "</span>" : "") +
      '<span class=spacer></span>' +
+     '<button class="btn sm" id=nb-add-src>' + t("添加来源") + '</button>' +
      '<button class="btn sm" id=nb-edit>' + t("编辑") + '</button>' +
      '<button class="btn sm danger" id=nb-del>' + t("删除") + '</button></div>' +
-     '<div class="tabs" id="nb-tabs">' +
-     '<button data-t="sources" class="on">' + t("资料来源") + '</button>' +
-     '<button data-t="artifacts">' + t("生成物") + '</button></div>' +
-     '<div id="nb-body"></div>';
+     '<div class="nb-work"><div class="nb-chat" id="nb-chat"></div>' +
+     '<div class="nb-side-panel" id="nb-panel"></div></div>';
+    main.querySelector("#nb-add-src").onclick = function () { openAddSources(n.id, n.name); };
     main.querySelector("#nb-edit").onclick = function () { openEditor(n); };
     main.querySelector("#nb-del").onclick = async function () {
       if (!confirm(t("删除笔记本 ") + n.name + t("？（来源与生成物一并删除）"))) return;
       try {
         await api("DELETE", "/api/notebooks/" + n.id);
-        NB_STATE.current = null; tab = "sources"; await reload(); renderMain();
+        NB_STATE.current = null; await reload(); renderMain();
       } catch (e) { toast(e.message, true); }
     };
-    main.querySelectorAll("#nb-tabs button").forEach(function (b) {
-      b.classList.toggle("on", b.dataset.t === tab);
+    renderChat(main.querySelector("#nb-chat"), n);
+    renderPanel(main.querySelector("#nb-panel"), n);
+  }
+
+  /* ── 来源对话窗口 ── */
+  function renderChat(box, n) {
+    box.innerHTML =
+     '<div class="nb-msgs" id="nb-msgs">' + t("加载中…") + '</div>' +
+     '<form class="nb-chat-form" id="nb-chat-form">' +
+     '<input id="nb-chat-inp" placeholder="' + t("基于资料提问，如：总结核心结论") + '" autocomplete="off">' +
+     '<button class="btn primary">' + t("发送") + '</button>' +
+     '<button type="button" class="btn sm" id="nb-chat-clear" title="' + t("清空对话") + '">🗑</button></form>';
+    var log = box.querySelector("#nb-msgs");
+    function add(role, text) {
+      var d = document.createElement("div");
+      d.className = "nb-msg " + (role === "user" ? "user" : "assistant");
+      d.textContent = text;
+      log.appendChild(d);
+      log.scrollTop = 1e9;
+      return d;
+    }
+    async function load() {
+      var h = await api("GET", "/api/notebooks/" + n.id + "/chat")
+        .catch(function () { return {messages: []}; });
+      log.innerHTML = "";
+      var msgs = h.messages || [];
+      if (!msgs.length) {
+        log.innerHTML = '<div class="nb-chat-empty">' + t("向资料提问——回答只基于笔记本里的来源。") + '</div>';
+        return;
+      }
+      msgs.forEach(function (m) { add(m.role === "user" ? "user" : "assistant", m.text); });
+    }
+    box.querySelector("#nb-chat-clear").onclick = async function () {
+      if (!confirm(t("清空对话记录？"))) return;
+      try { await api("DELETE", "/api/notebooks/" + n.id + "/chat"); load(); }
+      catch (e) { toast(e.message, true); }
+    };
+    box.querySelector("#nb-chat-form").onsubmit = async function (e) {
+      e.preventDefault();
+      var inp = box.querySelector("#nb-chat-inp");
+      var text = inp.value.trim();
+      if (!text) return;
+      inp.value = "";
+      add("user", text);
+      var pending = add("assistant", t("思考中…"));
+      try {
+        var r = await api("POST", "/api/notebooks/" + n.id + "/chat", {message: text});
+        pending.textContent = r.reply;
+        log.scrollTop = 1e9;
+      } catch (err) {
+        pending.remove();
+        toast(err.message, true);
+      }
+    };
+    load();
+  }
+
+  /* ── 右侧工具条：资料来源 / 生成物 ── */
+  function renderPanel(panel, n) {
+    panel.innerHTML =
+     '<div class="nb-panel-tabs">' +
+     '<button data-p="sources" class="on">' + t("资料来源") + '</button>' +
+     '<button data-p="artifacts">' + t("生成物") + '</button></div>' +
+     '<div class="nb-panel-body" id="nb-panel-body">' + t("加载中…") + '</div>';
+    var current = "sources";
+    panel.querySelectorAll(".nb-panel-tabs button").forEach(function (b) {
       b.onclick = function () {
-        tab = b.dataset.t;
-        main.querySelectorAll("#nb-tabs button").forEach(function (x) { x.classList.toggle("on", x === b); });
-        renderTab();
+        current = b.dataset.p;
+        panel.querySelectorAll(".nb-panel-tabs button").forEach(function (x) {
+          x.classList.toggle("on", x === b);
+        });
+        render();
       };
     });
-
-    async function renderTab() {
-      var body = main.querySelector("#nb-body");
+    async function render() {
+      var body = panel.querySelector("#nb-panel-body");
       var detail = await api("GET", "/api/notebooks/" + n.id)
         .catch(function () { return null; });
       if (!detail) { body.innerHTML = "<div class=empty>" + t("(笔记本不存在)") + "</div>"; return; }
-      if (tab === "sources") renderSources(body, detail);
+      if (current === "sources") renderSources(body, detail);
       else renderArtifacts(body, detail);
     }
 
-    /* ── 资料来源 ── */
     function renderSources(body, detail) {
       var srcs = detail.sources || [];
       body.innerHTML =
-       '<div class="panel"><h3>' + t("添加来源") + '</h3>' +
-       '<label>' + t("标题") + '</label><input type=text id=nb-src-title placeholder="' + t("如：会议纪要") + '">' +
-       '<label>' + t("内容（粘贴文本或 markdown）") + '</label>' +
-       '<textarea id=nb-src-text rows=6></textarea>' +
-       '<div class=actions style="margin-top:10px">' +
-       '<button class="btn primary" id=nb-src-add>' + t("添加来源") + '</button>' +
-       '<button class="btn" id=nb-src-upload-btn>' + t("上传文件") + '</button>' +
-       '<input type=file id=nb-src-file accept=".md,.txt,.markdown,text/plain" style="display:none">' +
-       '<span class=meta id=nb-src-hint>' + t("单个来源 ≤ 20 万字符；文本文件 ≤ 2MB") + '</span></div></div>' +
-       '<h3 style="margin:14px 0 8px">' + t("来源列表（") + srcs.length + "）</h3>" +
-       (srcs.length ? srcs.map(function (s) {
-         return "<div class=item><b>" + esc(s.title) + "</b> " +
-          "<span class=meta>" + s.chars + t(" 字符 · ") + esc(fmtTime(s.created_at)) + "</span>" +
-          "<div class=actions>" +
-          "<button class='btn sm' data-view='" + esc(s.id) + "'>" + t("查看") + "</button>" +
-          "<button class='btn sm danger' data-del='" + esc(s.id) + "'>" + t("删除") + "</button></div></div>";
-       }).join("") : "<div class=empty>" + t("(还没有来源——粘贴或上传资料后再生成)") + "</div>");
-      body.querySelector("#nb-src-add").onclick = async function () {
-        var title = body.querySelector("#nb-src-title").value.trim();
-        var text = body.querySelector("#nb-src-text").value;
-        if (!text.trim()) { toast(t("来源内容不能为空"), true); return; }
-        try {
-          await api("POST", "/api/notebooks/" + n.id + "/sources", {title: title, text: text});
-          body.querySelector("#nb-src-text").value = "";
-          body.querySelector("#nb-src-title").value = "";
-          toast(t("已添加")); await reload(); renderMain(); renderTab();
-        } catch (e) { toast(e.message, true); }
-      };
-      body.querySelector("#nb-src-upload-btn").onclick = function () {
-        body.querySelector("#nb-src-file").click();
-      };
-      body.querySelector("#nb-src-file").onchange = async function () {
-        var f = body.querySelector("#nb-src-file").files[0];
-        if (!f) return;
-        var fd = new FormData();
-        fd.append("file", f);
-        try {
-          await nbApiForm("/api/notebooks/" + n.id + "/sources/upload", fd);
-          toast(t("已添加")); body.querySelector("#nb-src-file").value = "";
-          await reload(); renderMain(); renderTab();
-        } catch (e) { toast(e.message, true); }
-      };
-      body.querySelectorAll("[data-view]").forEach(function (b) {
-        b.onclick = async function () { openSourceViewer(n.id, b.dataset.view); };
+       '<button class="btn primary nb-wide" id="np-add">' + t("＋ 添加来源") + '</button>' +
+       '<div class="nb-src-list">' + (srcs.length ? srcs.map(function (s) {
+         return "<div class='nb-src-item' data-view='" + esc(s.id) + "'>" +
+          "<span class=nb-ico>" + (NB_VIA_ICON[s.via] || "📋") + "</span>" +
+          "<div class=nb-src-txt><div class=nm>" + esc(s.title) + "</div>" +
+          "<div class=mt>" + s.chars + t(" 字符") + "</div></div>" +
+          "<button class='btn sm danger' data-del='" + esc(s.id) + "'>×</button></div>";
+       }).join("") : "<div class=empty>" + t("(还没有来源)") + "</div>") + '</div>';
+      body.querySelector("#np-add").onclick = function () { openAddSources(n.id, n.name); };
+      body.querySelectorAll("[data-view]").forEach(function (row) {
+        row.onclick = function (e) {
+          if (e.target.closest("[data-del]")) return;
+          openSourceViewer(n.id, row.dataset.view);
+        };
       });
       body.querySelectorAll("[data-del]").forEach(function (b) {
-        b.onclick = async function () {
+        b.onclick = async function (e) {
+          e.stopPropagation();
           try {
             await api("DELETE", "/api/notebooks/" + n.id + "/sources/" + b.dataset.del);
-            toast(t("已删除")); await reload(); renderMain(); renderTab();
-          } catch (e) { toast(e.message, true); }
+            toast(t("已删除")); render();
+          } catch (err) { toast(err.message, true); }
         };
       });
     }
 
-    /* ── 生成物 ── */
     function renderArtifacts(body, detail) {
       var arts = detail.artifacts || [];
       body.innerHTML =
-       '<div class="panel"><h3>' + t("基于来源生成") + '</h3>' +
-       '<label>' + t("要求（可选：受众、页数、重点…）") + '</label>' +
-       '<input type=text id=nb-gen-instruction placeholder="' + t("如：面向管理层，10 页以内，突出结论") + '">' +
-       '<div class=actions style="margin-top:10px">' +
-       '<button class="btn primary" data-gen="ppt">' + t("生成 PPT") + '</button>' +
-       '<button class="btn primary" data-gen="html_ppt">' + t("生成 HTML 幻灯片") + '</button>' +
-       '<button class="btn primary" data-gen="mindmap">' + t("生成思维导图") + '</button>' +
-       '<span class=meta id=nb-gen-hint>' + t("生成需要几十秒（直连模型，不走对话）") + '</span></div></div>' +
-       '<h3 style="margin:14px 0 8px">' + t("生成物（") + arts.length + "）</h3>" +
-       '<div id="nb-arts">' + (arts.length ? arts.map(function (a) {
+       '<button class="btn primary nb-wide" id="np-gen">' + t("✨ 生成产物") + '</button>' +
+       '<div class=meta style="margin:6px 2px">' + t("三种产物：PPT / HTML 幻灯片 / 思维导图") + '</div>' +
+       '<div class="nb-src-list">' + (arts.length ? arts.map(function (a) {
          var kindLabel = a.kind === "ppt" ? "PPT"
-           : a.kind === "html_ppt" ? "HTML " + t("幻灯片") : t("思维导图");
-         return "<div class=item><b>" + esc(a.title) + "</b> " +
-          "<span class='badge info'>" + esc(kindLabel) + "</span> " +
-          "<span class=meta>" + esc(fmtTime(a.created_at)) +
-          (a.pages ? " · " + a.pages + t(" 页") : "") + "</span>" +
-          "<div class=actions>" +
-          "<button class='btn sm' data-preview='" + esc(a.id) + "'>" + t("预览") + "</button>" +
-          "<button class='btn sm' data-dl='" + esc(a.id) + "' data-fn='" + esc(a.file) + "'>" + t("下载") + "</button></div></div>";
-       }).join("") : "<div class=empty>" + t("(还没有生成物)") + "</div>") + "</div>";
-      body.querySelectorAll("[data-gen]").forEach(function (b) {
-        b.onclick = async function () {
-          var hint = body.querySelector("#nb-gen-hint");
-          hint.textContent = t("生成中…（几十秒，请稍候）");
-          try {
-            var r = await api("POST", "/api/notebooks/" + n.id + "/generate", {
-              kind: b.dataset.gen,
-              instruction: body.querySelector("#nb-gen-instruction").value.trim()
-            });
-            toast(t("已生成") + ": " + r.artifact.title);
-            await reload(); renderMain(); renderTab();
-          } catch (e) { hint.textContent = ""; toast(e.message, true); }
+           : a.kind === "html_ppt" ? "HTML" : t("思维导图");
+         return "<div class='nb-src-item' data-preview='" + esc(a.id) + "'>" +
+          "<span class='badge info'>" + esc(kindLabel) + "</span>" +
+          "<div class=nb-src-txt><div class=nm>" + esc(a.title) + "</div>" +
+          "<div class=mt>" + esc(fmtTime(a.created_at)) +
+          (a.pages ? " · " + a.pages + t(" 页") : "") + "</div></div>" +
+          "<button class='btn sm' data-dl='" + esc(a.id) + "' data-fn='" + esc(a.file) + "'>⬇</button></div>";
+       }).join("") : "<div class=empty>" + t("(还没有生成物)") + "</div>") + '</div>';
+      body.querySelector("#np-gen").onclick = function () { openGenerate(n.id, n.name); };
+      body.querySelectorAll("[data-preview]").forEach(function (row) {
+        row.onclick = function (e) {
+          if (e.target.closest("[data-dl]")) return;
+          openPreview(n.id, arts.find(function (x) { return x.id === row.dataset.preview; }));
         };
       });
-      body.querySelectorAll("[data-preview]").forEach(function (b) {
-        b.onclick = function () { openPreview(n.id, arts.find(function (x) { return x.id === b.dataset.preview; })); };
-      });
       body.querySelectorAll("[data-dl]").forEach(function (b) {
-        b.onclick = function () {
+        b.onclick = function (e) {
+          e.stopPropagation();
           nbDownload("/api/notebooks/" + n.id + "/artifacts/" + b.dataset.dl + "/download", b.dataset.fn);
         };
       });
     }
 
-    renderTab();
+    render();
+  }
+
+  /* ── 添加来源弹窗（链接 / 上传文件 / 粘贴文本）── */
+  function openAddSources(nid, name) {
+    var w = document.createElement("div"); w.className = "drawer";
+    w.innerHTML = "<div class=drawer-body style='max-width:600px'>" +
+     "<div class=drawer-head><h2>" + t("添加来源") + " · " + esc(name) + "</h2>" +
+     "<button class='btn' id=as-close>" + t("关闭") + "</button></div>" +
+     '<div class="tabs" id="as-tabs">' +
+     '<button data-s="link" class="on">' + t("🔗 链接") + '</button>' +
+     '<button data-s="file">' + t("📄 上传文件") + '</button>' +
+     '<button data-s="text">' + t("📋 粘贴文本") + '</button></div>' +
+     '<div id="as-body"></div></div>';
+    document.body.appendChild(w);
+    w.querySelector("#as-close").onclick = function () { w.remove(); };
+    var kind = "link";
+    w.querySelectorAll("#as-tabs button").forEach(function (b) {
+      b.onclick = function () {
+        kind = b.dataset.s;
+        w.querySelectorAll("#as-tabs button").forEach(function (x) { x.classList.toggle("on", x === b); });
+        render();
+      };
+    });
+    function done(msg) {
+      toast(msg || t("已添加"));
+      w.remove();
+      renderMain();
+    }
+    function render() {
+      var body = w.querySelector("#as-body");
+      if (kind === "link") {
+        body.innerHTML =
+         '<label>URL</label><input type=text id=as-url placeholder="https://example.com/article">' +
+         '<label>' + t("标题（留空取页面标题）") + '</label><input type=text id=as-title>' +
+         '<div class=meta style="margin-top:6px">' + t("抓取网页正文入库（仅公网 http/https，单页 ≤ 2MB）") + '</div>' +
+         '<button class="btn primary nb-wide" id=as-go style="margin-top:12px">' + t("抓取并添加") + '</button>';
+        body.querySelector("#as-go").onclick = async function () {
+          var url = body.querySelector("#as-url").value.trim();
+          if (!url) { toast(t("URL 必填"), true); return; }
+          var btn = body.querySelector("#as-go");
+          btn.disabled = true; btn.textContent = t("抓取中…");
+          try {
+            await api("POST", "/api/notebooks/" + nid + "/sources/link",
+                      {url: url, title: body.querySelector("#as-title").value.trim()});
+            done();
+          } catch (e) { btn.disabled = false; btn.textContent = t("抓取并添加"); toast(e.message, true); }
+        };
+      } else if (kind === "file") {
+        body.innerHTML =
+         '<button class="btn primary nb-wide" id=as-pick>' + t("选择文件（.md / .txt，≤ 2MB）") + '</button>' +
+         '<input type=file id=as-file accept=".md,.txt,.markdown,text/plain" style="display:none">' +
+         '<div class=meta style="margin-top:8px">' + t("文件内容原样入库；标题取文件名。") + '</div>';
+        body.querySelector("#as-pick").onclick = function () { body.querySelector("#as-file").click(); };
+        body.querySelector("#as-file").onchange = async function () {
+          var f = body.querySelector("#as-file").files[0];
+          if (!f) return;
+          var fd = new FormData();
+          fd.append("file", f);
+          try { await nbApiForm("/api/notebooks/" + nid + "/sources/upload", fd); done(); }
+          catch (e) { toast(e.message, true); }
+        };
+      } else {
+        body.innerHTML =
+         '<label>' + t("标题") + '</label><input type=text id=as-title placeholder="' + t("如：会议纪要") + '">' +
+         '<label>' + t("内容（粘贴文本或 markdown）") + '</label>' +
+         '<textarea id=as-text rows=8></textarea>' +
+         '<button class="btn primary nb-wide" id=as-go style="margin-top:12px">' + t("添加") + '</button>';
+        body.querySelector("#as-go").onclick = async function () {
+          var text = body.querySelector("#as-text").value;
+          if (!text.trim()) { toast(t("来源内容不能为空"), true); return; }
+          try {
+            await api("POST", "/api/notebooks/" + nid + "/sources",
+                      {title: body.querySelector("#as-title").value.trim(), text: text});
+            done();
+          } catch (e) { toast(e.message, true); }
+        };
+      }
+    }
+    render();
+  }
+
+  /* ── 生成弹窗 ── */
+  function openGenerate(nid, name) {
+    var w = document.createElement("div"); w.className = "drawer";
+    w.innerHTML = "<div class=drawer-body style='max-width:560px'>" +
+     "<div class=drawer-head><h2>" + t("生成产物") + " · " + esc(name) + "</h2>" +
+     "<button class='btn' id=gn-close>" + t("关闭") + "</button></div>" +
+     '<label>' + t("要求（可选：受众、页数、重点…）") + '</label>' +
+     '<input type=text id=gn-instruction placeholder="' + t("如：面向管理层，10 页以内，突出结论") + '">' +
+     '<div class=form-row style="margin-top:12px">' +
+     '<button class="btn primary" data-gen="ppt">' + t("PPT") + '</button>' +
+     '<button class="btn primary" data-gen="html_ppt">' + t("HTML 幻灯片") + '</button>' +
+     '<button class="btn primary" data-gen="mindmap">' + t("思维导图") + '</button></div>' +
+     '<div class=meta id=gn-hint style="margin-top:10px">' + t("生成需要几十秒（直连模型，不走对话）") + '</div></div>';
+    document.body.appendChild(w);
+    w.querySelector("#gn-close").onclick = function () { w.remove(); };
+    w.querySelectorAll("[data-gen]").forEach(function (b) {
+      b.onclick = async function () {
+        var hint = w.querySelector("#gn-hint");
+        hint.textContent = t("生成中…（几十秒，请稍候）");
+        try {
+          var r = await api("POST", "/api/notebooks/" + nid + "/generate", {
+            kind: b.dataset.gen,
+            instruction: w.querySelector("#gn-instruction").value.trim()
+          });
+          toast(t("已生成") + ": " + r.artifact.title);
+          w.remove(); renderMain();
+        } catch (e) { hint.textContent = ""; toast(e.message, true); }
+      };
+    });
   }
 
   /* ── 来源查看 ── */

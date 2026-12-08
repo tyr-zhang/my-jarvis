@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from dataclasses import dataclass
@@ -73,7 +74,7 @@ class Notebook:
     def detail(self) -> dict:
         out = self.brief()
         out["sources"] = [
-            {k: s.get(k) for k in ("id", "title", "chars", "created_at")}
+            {k: s.get(k) for k in ("id", "title", "chars", "via", "created_at")}
             for s in self.manifest.get("sources") or []
         ]
         out["artifacts"] = list(self.manifest.get("artifacts") or [])
@@ -87,7 +88,8 @@ class Notebook:
 
     # ── 来源 ──
 
-    def add_source(self, title: str, text: str) -> dict:
+    def add_source(self, title: str, text: str, via: str = "text") -> dict:
+        """登记一条来源。via = text（粘贴）/ upload（文件）/ link（网页抓取）。"""
         title = (title or "").strip() or "未命名来源"
         text = (text or "").rstrip()
         if not text.strip():
@@ -104,6 +106,7 @@ class Notebook:
             "title": title[:120],
             "file": f"sources/{sid}.md",
             "chars": len(text),
+            "via": via if via in ("text", "upload", "link") else "text",
             "created_at": _now(),
         }
         sources.append(entry)
@@ -169,6 +172,38 @@ class Notebook:
         return next(
             (a for a in self.manifest.get("artifacts") or [] if a["id"] == aid), None
         )
+
+    # ── 会话（来源对话，NotebookLM 式）──
+
+    _CHAT_MAX = 200  # 落盘的对话条数上限（超出裁最旧）
+
+    @property
+    def _chat_file(self) -> Path:
+        return self.root / "chat.json"
+
+    def chat_history(self) -> list[dict]:
+        p = self._chat_file
+        if not p.is_file():
+            return []
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001  # 坏文件当空会话
+            return []
+        return data.get("messages") if isinstance(data, dict) else []
+
+    def append_chat(self, role: str, text: str) -> dict:
+        msg = {"role": role, "text": str(text or "")[:100_000], "ts": _now()}
+        messages = self.chat_history()
+        messages.append(msg)
+        if len(messages) > self._CHAT_MAX:
+            messages = messages[-self._CHAT_MAX :]
+        self._chat_file.write_text(
+            json.dumps({"messages": messages}, ensure_ascii=False), encoding="utf-8"
+        )
+        return msg
+
+    def clear_chat(self) -> None:
+        self._chat_file.unlink(missing_ok=True)
 
 
 # ── 笔记本 CRUD ──

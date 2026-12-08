@@ -278,6 +278,148 @@ const rootUl=document.getElementById("tree");rootUl.appendChild(build(tree,0));
     path.write_text(doc, encoding="utf-8")
 
 
+# ── 链接来源（NotebookLM 式：贴 URL 抓正文）──
+
+_FETCH_MAX_BYTES = 2_000_000
+
+
+def _url_problem(url: str) -> str:
+    """用户链接的抓取护栏：仅 http/https，解析出的 IP 不得指向本机/内网/链路本地
+    （防 SSRF 打元数据接口或内网面板）。返回原因；空串表示可抓。"""
+    import ipaddress
+    import socket
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(str(url).strip())
+    except ValueError:
+        return "URL 无法解析"
+    if parts.scheme not in ("http", "https"):
+        return "仅支持 http/https 链接"
+    host = parts.hostname
+    if not host:
+        return "URL 缺少主机名"
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return "无法解析该主机名"
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            continue
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_unspecified
+            or ip.is_reserved
+        ):
+            return "该链接解析到本机/内网地址，不允许抓取"
+    return ""
+
+
+def _html_to_text(html_text: str) -> tuple[str, str]:
+    """极简正文抽取：<title> 与去标签文本（不追求排版，够喂模型即可）。"""
+    title_m = re.search(
+        r"<title[^>]*>(.*?)</title>", html_text, re.DOTALL | re.IGNORECASE
+    )
+    title = re.sub(r"\s+", " ", title_m.group(1)).strip() if title_m else ""
+    t = re.sub(
+        r"<(script|style|noscript|svg|template)[^>]*>.*?</\1>",
+        " ",
+        html_text,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    t = re.sub(
+        r"<br\s*/?>|</p>|</div>|</li>|</h[1-6]>|</tr>|</blockquote>",
+        "\n",
+        t,
+        flags=re.IGNORECASE,
+    )
+    t = re.sub(r"<[^>]+>", " ", t)
+    t = html.unescape(t)
+    t = re.sub(r"[ \t]+", " ", t)
+    t = re.sub(r"\n\s*\n+", "\n\n", t)
+    return title[:120], t.strip()
+
+
+async def fetch_url_text(url: str) -> tuple[str, str]:
+    """抓取网页 → (标题, 正文文本)。护栏不过 / 抓取失败 / 空正文抛 NotebookError。"""
+    problem = _url_problem(url)
+    if problem:
+        raise NotebookError(problem)
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=20,
+            follow_redirects=True,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; my-jarvis-notebook)"},
+        ) as client:
+            resp = await client.get(str(url).strip())
+            resp.raise_for_status()
+    except NotebookError:
+        raise
+    except Exception as e:
+        raise NotebookError(f"抓取失败: {str(e)[:200]}") from e
+    if len(resp.content) > _FETCH_MAX_BYTES:
+        raise NotebookError("页面过大（上限 2MB）")
+    content_type = resp.headers.get("content-type", "")
+    if "html" in content_type or "xml" in content_type or not content_type:
+        title, text = _html_to_text(resp.text)
+    else:  # 纯文本类
+        title, text = "", resp.text
+    if not text.strip():
+        raise NotebookError("页面没有可提取的正文")
+    return title or url, text
+
+
+# ── 会话（来源对话）──
+
+_CHAT_CONTEXT_MAX = 12  # 喂给模型的最近对话条数
+
+_CHAT_SYSTEM = """你是笔记本助手：只基于下方「资料」回答用户的问题。
+- 资料里有的内容如实引用作答（可注明来自哪个来源）；资料没有的如实说"资料中没有"，不要编造。
+- 回答简明，按需分点；与资料语言一致。
+"""
+
+
+async def chat_with_sources(nb: Notebook, message: str) -> str:
+    """来源对话：资料 + 最近对话历史 + 问题 → 回复（不落盘，落盘由调用方做）。"""
+    sources = nb.all_source_text()
+    if not sources.strip():
+        raise NotebookError("笔记本还没有资料来源，先添加来源再对话")
+    history = nb.chat_history()[-_CHAT_CONTEXT_MAX:]
+    msgs = [
+        {
+            "role": "system",
+            "content": _CHAT_SYSTEM + f"\n\n【资料】\n{sources[:_SOURCE_TOTAL_MAX]}",
+        }
+    ]
+    for m in history:
+        role = "user" if m.get("role") == "user" else "assistant"
+        if str(m.get("text") or "").strip():
+            msgs.append({"role": role, "content": _clip(m.get("text"), 6000)})
+    msgs.append({"role": "user", "content": _clip(message, 8000)})
+    from my_jarvis.agent.core import _client_for, _resolve_route
+
+    name, base_url, key, _src, _env = _resolve_route("strong")
+    if not key:
+        raise NotebookError("未配置模型 API key，无法对话")
+    client = _client_for(base_url, key)
+    try:
+        resp = await client.chat.completions.create(
+            model=name, temperature=0.3, messages=msgs
+        )
+        reply = (resp.choices[0].message.content or "").strip()
+    except Exception as e:
+        raise NotebookError(f"模型调用失败: {str(e)[:200]}") from e
+    if not reply:
+        raise NotebookError("模型没有返回内容，请重试")
+    return reply
+
+
 # ── 入口 ──
 
 
