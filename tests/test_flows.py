@@ -647,14 +647,37 @@ class TestConfigAPI:
         h = {"X-Jarvis-Token": app_mod.TOKEN}
         import my_jarvis.agent.core as core_mod
 
-        async def fake_test(alias="strong"):
+        async def fake_test(alias="strong", gateway=None):
             return {"ok": True, "latency_ms": 42,
-                    "route": {"alias": alias, "base_url": "https://x.test/v1",
+                    "route": {"alias": alias, "gateway": gateway,
+                              "base_url": "https://x.test/v1",
                               "model": "m", "has_key": True, "key_source": "keyring"}}
         monkeypatch.setattr(core_mod, "test_model_route", fake_test)
         d = c.post("/api/config/test-model", headers=h).json()
         assert d["ok"] is True and d["latency_ms"] == 42
         assert c.post("/api/config/test-model?alias=bogus", headers=h).status_code == 400
+        d = c.post("/api/config/test-model?gateway=relay-b", headers=h).json()
+        assert d["route"]["gateway"] == "relay-b"
+
+    def test_put_gateways_enforces_single_enabled(self, client):
+        """网关列表落盘：畸形条目丢弃；多启用收敛为一个；无启用自动启用第一个。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        r = c.put("/api/config", headers=h, json={"models": {"gateways": [
+            {"model": "no-name", "enabled": True},
+            {"name": "a", "model": "ma", "base_url": "https://a.test/v1", "enabled": True},
+            {"name": "b", "model": "mb", "enabled": False},
+        ]}})
+        assert r.status_code == 200
+        gws = c.get("/api/config", headers=h).json()["models"]["gateways"]
+        assert [g["name"] for g in gws] == ["a", "b"]
+        assert [g["enabled"] for g in gws] == [True, False]
+        assert c.get("/api/config", headers=h).json()["gateway_routes"][0]["model"] == "ma"
+        # 无启用 → 自动启用第一个
+        c.put("/api/config", headers=h, json={"models": {"gateways": [
+            {"name": "a", "model": "ma"}, {"name": "b", "model": "mb"}]}})
+        gws = c.get("/api/config", headers=h).json()["models"]["gateways"]
+        assert [g["enabled"] for g in gws] == [True, False]
 
     def test_permissions_roundtrip(self, client):
         c, app_mod = client

@@ -34,15 +34,21 @@ register("config",{title:t("配置"),render:async function(el){
     var cf=cfg.confirm||{};
 
     if(tab==="model"){
-      el.querySelector("#cf-body").innerHTML=
+      var gws=(m.gateways||[]).filter(function(g){return g&&g.name});
+      var groutes=cfg.gateway_routes||[];
+      var routeOf=function(n){for(var i=0;i<groutes.length;i++)if(groutes[i].name===n)return groutes[i];return{}};
+      var html=
        '<div class="panel"><h3>'+t("模型路由")+'</h3>'+
        '<div style="margin-bottom:10px">API Key：<span class="badge '+(ks.has_key?"active":"destructive")+'">'+
        (ks.has_key?t("已配置")+" · "+esc(ks.key_source):t("缺失"))+'</span> '+
        '<button class="btn sm" id=cf-test>'+t("测试连接")+'</button> <span class="meta" id=cf-test-out></span></div>'+
-       '<label>'+t("模型")+'</label><input type=text id=cf-model value="'+esc(curModel)+'" placeholder="hy4">'+
-       '<label>'+t("网关 base_url（留空用官方端点）")+'</label>'+
-       '<input type=text id=cf-base value="'+esc(m.base_url||"")+'">'+
-       '<label>'+t("API Key（存系统钥匙串，留空不改动）")+'</label><input type=password id=cf-apikey placeholder="sk-…">'+
+       '<h3>'+t("网关列表（恰有一个启用）")+'</h3><div id=cf-gw-body></div>'+
+       '<button class="btn sm" id=cf-gw-add style="margin-top:6px">'+t("＋ 添加网关")+'</button>'+
+       (gws.length?'':'<div class="meta" style="margin-top:8px">'+t("未配置网关列表——使用下方单网关配置")+'</div>'+
+        '<label>'+t("模型")+'</label><input type=text id=cf-model value="'+esc(curModel)+'" placeholder="hy4">'+
+        '<label>'+t("网关 base_url（留空用官方端点）")+'</label>'+
+        '<input type=text id=cf-base value="'+esc(m.base_url||"")+'">')+
+       '<label style="margin-top:14px">'+t("API Key（存系统钥匙串，留空不改动）")+'</label><input type=password id=cf-apikey placeholder="sk-…">'+
        '<label style="display:flex;align-items:center;gap:6px"><input type=checkbox id=cf-keyclear style="width:auto">'+t("清除钥匙串 Key")+'</label>'+
        '<button class="btn primary" id=cf-models-save style="margin-top:14px">'+t("保存并热重载")+'</button>'+
        '<h3 style="margin-top:20px">'+t("当前生效路由")+'</h3>'+
@@ -51,6 +57,46 @@ register("config",{title:t("配置"),render:async function(el){
        '<tr><th>'+t("网关")+'</th><td class="mono">'+esc(ks.base_url||t("（官方端点）"))+'</td></tr>'+
        '<tr><th>'+t("key 来源")+'</th><td class="mono">'+esc(ks.key_source||"—")+'</td></tr></table>'+
        '</div>';
+      el.querySelector("#cf-body").innerHTML=html;
+
+      function gwRow(g,i){
+        var rt=routeOf(g.name);
+        return '<div class="panel" style="margin:8px 0" data-gw="'+i+'">'+
+         '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+
+         '<label style="display:flex;align-items:center;gap:4px;width:auto">'+
+         '<input type=radio name=cf-gw-on data-i="'+i+'" '+(g.enabled?"checked":"")+' style=width:auto>'+t("启用")+'</label>'+
+         '<span class="badge '+(rt.has_key?"active":"destructive")+'">'+(rt.has_key?t("已配置")+" · "+esc(rt.key_source||""):t("缺失"))+'</span>'+
+         '<button class="btn sm" data-test-gw="'+i+'">'+t("测试")+'</button>'+
+         '<button class="btn sm" data-del-gw="'+i+'">'+t("删除")+'</button>'+
+         '<span class="meta" data-test-out="'+i+'"></span></div>'+
+         '<label>'+t("名称")+'</label><input type=text data-f="name" value="'+esc(g.name||"")+'">'+
+         '<label>'+t("模型")+'</label><input type=text data-f="model" value="'+esc(g.model||"")+'" placeholder="hy4">'+
+         '<label>'+t("网关 base_url（留空用官方端点）")+'</label><input type=text data-f="base_url" value="'+esc(g.base_url||"")+'">'+
+         '<label>api_key_env</label><input type=text data-f="api_key_env" value="'+esc(g.api_key_env||"")+'" placeholder="OPENAI_API_KEY">'+
+         '</div>';
+      }
+      function renderGws(){
+        var body=el.querySelector("#cf-gw-body");
+        body.innerHTML=gws.map(gwRow).join("")||'<div class="meta">—</div>';
+        body.querySelectorAll("[data-del-gw]").forEach(function(b){
+          b.onclick=function(){gws.splice(+b.dataset.delGw,1);renderGws();};
+        });
+        body.querySelectorAll("[data-test-gw]").forEach(function(b){
+          b.onclick=async function(){
+            var i=+b.dataset.testGw,out=body.querySelector('[data-test-out="'+i+'"]');
+            out.textContent=t("测试中…");
+            try{var d=await api("POST","/api/config/test-model?gateway="+encodeURIComponent(gws[i].name||""));
+              if(d.ok){out.textContent="✔ "+d.latency_ms+"ms（"+d.route.model+"）";out.style.color="var(--ok)"}
+              else{out.textContent="✘ "+(d.error||t("失败")).slice(0,120);out.style.color="var(--bad)"}
+            }catch(e){out.textContent="✘ "+e.message;out.style.color="var(--bad)"}
+          };
+        });
+      }
+      renderGws();
+      el.querySelector("#cf-gw-add").onclick=function(){
+        gws.push({name:"gw-"+(gws.length+1),model:"",base_url:"",api_key_env:"",enabled:!gws.length});
+        renderGws();
+      };
       el.querySelector("#cf-test").onclick=async function(){
         var o=el.querySelector("#cf-test-out");o.textContent=t("测试中…");
         try{var d=await api("POST","/api/config/test-model");
@@ -59,8 +105,30 @@ register("config",{title:t("配置"),render:async function(el){
         }catch(e){o.textContent="✘ "+e.message;o.style.color="var(--bad)"}
       };
       el.querySelector("#cf-models-save").onclick=async function(){
-        var models={base_url:el.querySelector("#cf-base").value.trim(),
-          model:el.querySelector("#cf-model").value.trim()||"hy4"};
+        var models={};
+        var body=el.querySelector("#cf-gw-body");
+        var newGws=[];
+        body.querySelectorAll("[data-gw]").forEach(function(row){
+          var name=row.querySelector('[data-f=name]').value.trim();
+          if(!name)return;
+          var g={name:name};
+          ["model","base_url","api_key_env"].forEach(function(f){
+            g[f]=row.querySelector('[data-f='+f+']').value.trim();});
+          if(row.querySelector('input[name=cf-gw-on]').checked)g.enabled=true;
+          newGws.push(g);
+        });
+        if(newGws.length){
+          // 恰有一个启用：勾选的生效；一个都没勾 → 第一个
+          if(!newGws.some(function(g){return g.enabled}))newGws[0].enabled=true;
+          models.gateways=newGws;
+        }else if(el.querySelector("#cf-model")){
+          // 本来就没配网关列表（单网关模式）：保存旧版单网关字段
+          models.model=el.querySelector("#cf-model").value.trim()||"hy4";
+          models.base_url=el.querySelector("#cf-base").value.trim();
+        }else{
+          // 网关被删光：显式清空列表，回退旧版单网关配置
+          models.gateways=[];
+        }
         var key=el.querySelector("#cf-apikey").value.trim();
         if(el.querySelector("#cf-keyclear").checked)models.api_key="";
         else if(key)models.api_key=key;

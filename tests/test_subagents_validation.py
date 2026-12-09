@@ -115,3 +115,50 @@ def test_input_and_tool_names_still_accept_normal_values():
 def test_tool_name_longer_than_the_provider_limit_is_rejected(extra):
     with pytest.raises(DefError, match="64"):
         parse_def({**VALID, **extra}, source="user")
+
+
+# ── instructions 纯字符串（不再必须写 en: |）──
+
+
+def test_plain_string_instructions_apply_to_every_language():
+    d = parse_def({**VALID, "instructions": "You are a helper."}, source="user")
+    assert d.instructions == {"en": "You are a helper."}
+    assert d.instructions_for("en") == "You are a helper."
+    assert d.instructions_for("zh-CN") == "You are a helper."
+    assert d.instructions_for("zh-TW") == "You are a helper."
+
+
+def test_plain_string_instructions_override_replaces_builtin_languages(user_dir):
+    """纯字符串覆盖内置定义：整体替换（所有语言换成这一份），合并后仍合法。"""
+    (user_dir / "skill_execute.yaml").write_text(
+        "instructions: |\n  One prompt for all languages.\n", encoding="utf-8"
+    )
+    agents = load("zh-CN")
+    skill = agents.get("skill_execute")
+    assert not agents.errors.get("user:skill_execute.yaml"), agents.errors
+    assert skill.instructions == {"en": "One prompt for all languages.\n"}
+    assert skill.instructions_for("zh-CN").startswith("One prompt for all languages.")
+
+
+@pytest.mark.parametrize("bad", ["", "   ", {"en": ""}, {"en": None}, 123, []])
+def test_invalid_instructions_still_rejected(bad):
+    with pytest.raises(DefError):
+        parse_def({**VALID, "instructions": bad}, source="user")
+
+
+# ── gateway 字段（agent 自定义模型网关，缺省不配置）──
+
+
+def test_gateway_field_roundtrip_and_default():
+    d = parse_def({**VALID, "gateway": "relay-b"}, source="user")
+    assert d.gateway == "relay-b"
+    assert parse_def(VALID, source="user").gateway is None
+    assert "gateway" in parse_def(VALID, source="user").brief()
+
+
+@pytest.mark.parametrize(
+    "bad", [123, "", "-gw", "_gw", "gw has space", "g" * 65, {"name": "gw"}]
+)
+def test_invalid_gateway_rejected(bad):
+    with pytest.raises(DefError, match="gateway"):
+        parse_def({**VALID, "gateway": bad}, source="user")

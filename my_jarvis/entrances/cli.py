@@ -185,9 +185,12 @@ def _show_config() -> None:
         "缺失（Web 配置页可存入钥匙串，或设 OPENAI_API_KEY 环境变量后重启）"
     hb = cfg.get("heartbeat") or {}
     print(f"my-jarvis 配置（{CONFIG_DIR / 'jarvis.yaml'}）{ks.get('_hint', '')}")
-    print(f"  服务: {srv.get('host', '127.0.0.1')}:{srv.get('port', 8080)}  "
-          f"Web 控制台: http://127.0.0.1:{srv.get('port', 8080)}/web")
-    print(f"  模型网关: {ks.get('base_url') or '官方端点（未配置 base_url）'}")
+    print(
+        f"  服务: {srv.get('host', '127.0.0.1')}:{srv.get('port', 8080)}  "
+        f"Web 控制台: http://127.0.0.1:{srv.get('port', 8080)}/web"
+    )
+    _gw = f"（网关 {ks['gateway']}）" if ks.get("gateway") else ""
+    print(f"  模型网关: {ks.get('base_url') or '官方端点（未配置 base_url）'}{_gw}")
     print(f"  模型: {ks.get('model')}")
     print(f"  API Key: {key_state}")
     print(f"  心跳: {'启用 ' + str(hb.get('cron')) if hb.get('enabled') else '未启用'}")

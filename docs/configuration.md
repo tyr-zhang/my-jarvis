@@ -81,12 +81,42 @@ models:
   api_key_env: DEEPSEEK_KEY
 ```
 
+**Multiple gateways.** A `gateways` list supports several pre-configured
+endpoints while exactly **one** (`enabled: true`) is active:
+
+```yaml
+models:
+  gateways:
+    - name: relay                 # referenced by agent definitions (gateway: relay)
+      model: "deepseek-chat"
+      base_url: "https://api.deepseek.com/v1"
+      api_key_env: DEEPSEEK_KEY
+      enabled: true
+    - name: official
+      model: "gpt-4.1"
+      base_url: ""                # empty = official endpoint
+      api_key_env: OPENAI_API_KEY
+      enabled: false
+```
+
+- If several entries are `enabled`, the first one wins (a warning is logged);
+  if none is, the fallback below applies. Malformed entries (missing/duplicate
+  `name`) are dropped with a warning.
+- An agent definition can pin its own gateway with `gateway: relay`
+  (even a disabled one); without that field it uses the enabled gateway —
+  see [sub-agents](subagents.md#reference).
+- Editing the list in the console enforces the single-enabled rule before saving.
+
+**Route resolution.** With `gateways`, the enabled entry (or the agent's own)
+supplies model / `base_url` / `api_key_env`; a gateway without `model` falls
+back to `models.model`. Without `gateways`, the flat config above applies:
+`base_url`: `models.base_url` → `OPENAI_BASE_URL`.
+**Key**: `api_key_env` → `OPENAI_API_KEY` → keyring entry
+`my-jarvis/openai_api_key` (shared fallback; give each gateway its own
+`api_key_env` to keep keys separate).
+
 Legacy dual-alias configs (`strong:` / `light:`) keep working: when
 `models.model` is absent, the `strong` alias is used.
-
-**Route resolution.** `base_url`: `models.base_url` → `OPENAI_BASE_URL`.
-**Key**: `api_key_env` → `OPENAI_API_KEY` → keyring entry
-`my-jarvis/openai_api_key`.
 
 **Keys are never written to `jarvis.yaml`, the database or the logs.** Enter one
 in the console (stored in the OS keychain) or export it in the environment of the

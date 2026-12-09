@@ -24,6 +24,7 @@ KINDS = (KIND_EXECUTOR, KIND_ORCHESTRATOR)
 STATUSES = ("active", "disabled")
 MODEL_ALIASES = ("strong", "light")
 DEFAULT_MODEL = "strong"
+GATEWAY_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 INPUT_TYPES: dict[str, type] = {
     "string": str,
     "integer": int,
@@ -139,6 +140,7 @@ class SubAgentDef:
     tool_name: str = ""
     max_turns: int = DEFAULT_MAX_TURNS
     model: str | None = None
+    gateway: str | None = None
     model_settings: dict[str, Any] = field(default_factory=dict)
     status: str = "active"
     platforms: list[str] | None = None
@@ -190,6 +192,7 @@ class SubAgentDef:
             "inputs": [x.get("name") for x in (self.inputs or DEFAULT_INPUT)],
             "max_turns": self.max_turns,
             "model": self.model,
+            "gateway": self.gateway,
             "platforms": self.platforms,
             "runtime": list(self.runtime),
         }
@@ -216,8 +219,13 @@ def parse_def(
         raise DefError(f"kind 须为 {'/'.join(KINDS)}")
 
     instructions = data.get("instructions")
+    if isinstance(instructions, str):
+        # 纯字符串提示词：所有语言共用这一份（规范化到 en，回退链保证任何语言都取到它）。
+        instructions = {"en": instructions}
     if not isinstance(instructions, dict) or not instructions:
-        raise DefError("instructions 必填（按语言的系统提示词）")
+        raise DefError(
+            "instructions 必填——按语言的映射（zh-CN/zh-TW/en）或单语言纯字符串"
+        )
     if not all(isinstance(v, str) and v.strip() for v in instructions.values()):
         raise DefError("instructions 每种语言须为非空字符串")
     description = data.get("description")
@@ -318,6 +326,15 @@ def parse_def(
     if model is not None and model not in MODEL_ALIASES:
         raise DefError(f"model 须为 {'/'.join(MODEL_ALIASES)}")
 
+    gateway = data.get("gateway")
+    if gateway is not None and (
+        not isinstance(gateway, str) or not GATEWAY_NAME_RE.fullmatch(gateway)
+    ):
+        raise DefError(
+            "gateway 须为 models.gateways 里的网关名（字母/数字/下划线/连字符，"
+            "字母或数字开头，≤64 位）；缺省不配置，走当前启用的网关"
+        )
+
     settings = data.get("model_settings") or {}
     if (
         not isinstance(settings, dict)
@@ -359,6 +376,7 @@ def parse_def(
         tool_name=tool_name,
         max_turns=max_turns,
         model=model,
+        gateway=gateway,
         model_settings=settings,
         status=status,
         platforms=platforms,

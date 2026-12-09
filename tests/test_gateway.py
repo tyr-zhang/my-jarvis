@@ -210,6 +210,105 @@ class TestModelRouting:
         assert core._resolve_route("light")[0] == "legacy-b"
 
 
+class TestGatewayRouting:
+    """多网关配置（models.gateways）：恰有一个 enabled 生效；agent 可指定网关。"""
+
+    GW_YAML = (
+        "models:\n"
+        "  gateways:\n"
+        "    - { name: relay-a, model: ma, base_url: 'https://a.example.com/v1', api_key_env: KEY_A, enabled: true }\n"
+        "    - { name: relay-b, model: mb, base_url: 'https://b.example.com/v1', api_key_env: KEY_B, enabled: false }\n"
+    )
+
+    def _cfg(self, monkeypatch, tmp_path, text):
+        from my_jarvis.agent import core
+        from my_jarvis.gateway import paths
+
+        monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
+        (tmp_path / "jarvis.yaml").write_text(text, encoding="utf-8")
+        monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+        return core
+
+    def test_enabled_gateway_is_the_active_route(self, monkeypatch, tmp_path):
+        core = self._cfg(monkeypatch, tmp_path, self.GW_YAML)
+        monkeypatch.setenv("KEY_A", "ka")
+        name, base_url, key, source, env = core._resolve_route("strong")
+        assert (name, base_url) == ("ma", "https://a.example.com/v1")
+        assert (key, source, env) == ("ka", "env:KEY_A", "KEY_A")
+
+    def test_agent_can_pick_a_disabled_gateway_by_name(self, monkeypatch, tmp_path):
+        """agent 定义 gateway: <name> 指定自己的网关（哪怕它没启用）。"""
+        core = self._cfg(monkeypatch, tmp_path, self.GW_YAML)
+        monkeypatch.setenv("KEY_B", "kb")
+        name, base_url, _k, _s, env = core._resolve_route("strong", gateway="relay-b")
+        assert (name, base_url, env) == ("mb", "https://b.example.com/v1", "KEY_B")
+
+    def test_unknown_gateway_falls_back_to_enabled(self, monkeypatch, tmp_path):
+        core = self._cfg(monkeypatch, tmp_path, self.GW_YAML)
+        monkeypatch.setenv("KEY_A", "ka")
+        assert core._resolve_route("strong", gateway="nope")[0] == "ma"
+
+    def test_gateway_without_model_falls_back_to_legacy_model(
+        self, monkeypatch, tmp_path
+    ):
+        core = self._cfg(
+            monkeypatch, tmp_path,
+            "models:\n  model: hy4\n"
+            "  gateways:\n"
+            "    - { name: g1, enabled: true }\n",
+        )
+        assert core._resolve_route("strong")[0] == "hy4"
+        # 连 models.model 都没有 → 回退别名本身
+        core2 = self._cfg(
+            monkeypatch, tmp_path,
+            "models:\n  gateways:\n    - { name: g1, enabled: true }\n",
+        )
+        assert core2._resolve_route("light")[0] == "light"
+
+    def test_no_enabled_gateway_falls_back_to_legacy_flat(self, monkeypatch, tmp_path):
+        core = self._cfg(
+            monkeypatch, tmp_path,
+            "models:\n  base_url: 'https://flat.example.com/v1'\n  model: mf\n"
+            "  gateways:\n"
+            "    - { name: g1, enabled: false }\n",
+        )
+        name, base_url, *_ = core._resolve_route("strong")
+        assert (name, base_url) == ("mf", "https://flat.example.com/v1")
+
+    def test_malformed_gateway_entries_are_dropped(self, monkeypatch, tmp_path):
+        core = self._cfg(
+            monkeypatch, tmp_path,
+            "models:\n"
+            "  gateways:\n"
+            "    - { model: no-name, enabled: true }\n"
+            "    - { name: dup, model: d1, enabled: true }\n"
+            "    - { name: dup, model: d2, enabled: true }\n",
+        )
+        assert core._resolve_route("strong")[0] == "d1"
+        assert [g["name"] for g in core._gateways_cfg()] == ["dup"]
+        assert core._gateways_cfg()[0]["enabled"] is True
+
+    def test_gateway_routes_lists_every_gateway(self, monkeypatch, tmp_path):
+        import keyring as _kr
+
+        core = self._cfg(monkeypatch, tmp_path, self.GW_YAML)
+        monkeypatch.setenv("KEY_A", "ka")
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        monkeypatch.setattr(_kr, "get_password", lambda *a, **k: None)
+        routes = core.gateway_routes()
+        assert [r["name"] for r in routes] == ["relay-a", "relay-b"]
+        assert routes[0]["enabled"] is True and routes[1]["enabled"] is False
+        assert routes[0]["has_key"] is True and routes[1]["has_key"] is False
+        assert routes[0]["model"] == "ma"
+
+    def test_gateway_env_names_registered_as_secret(self, monkeypatch, tmp_path):
+        from my_jarvis.tools.base import SECRET_ENV_NAMES
+
+        core = self._cfg(monkeypatch, tmp_path, self.GW_YAML)
+        core._register_secret_env()
+        assert {"KEY_A", "KEY_B"} <= SECRET_ENV_NAMES
+
+
 class TestExecBase:
     async def test_run_spec_shell(self):
         from my_jarvis.tools.base import ExecSpec, run_spec

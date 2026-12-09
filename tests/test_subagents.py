@@ -773,7 +773,8 @@ class TestBuild:
         _write(user_dir, "shortcuts_execute", "model: light\n")
         models: dict = {}
 
-        def model_for(alias):  # Agent.model 只接受 str / Model / None → 用别名当标记
+        def model_for(alias, gateway=None):
+            # Agent.model 只接受 str / Model / None → 用别名当标记
             return models.setdefault(alias, alias.upper())
 
         built = _build(
@@ -784,6 +785,22 @@ class TestBuild:
         for name, tool in built.executor_tools.items():
             alias = "light" if name == "shortcuts_execute" else "strong"
             assert _agent_of(tool).model == alias.upper(), name
+
+    def test_agent_gateway_passes_through_to_model_for(self, user_dir):
+        """定义声明 gateway: <name> 时原样传给 model_for；未声明的传 None。"""
+        _write(user_dir, "shortcuts_execute", "model: light\ngateway: relay-b\n")
+        calls: list[tuple] = []
+
+        def model_for(alias, gateway=None):
+            calls.append((alias, gateway))
+            return f"{alias}@{gateway}"
+
+        built = _build(
+            model=None, model_for=model_for, script_tools=[SimpleTool("run_script")]
+        )
+        assert built.orchestrator.model == "strong@None"
+        assert _agent_of(built.executor_tools["shortcuts_execute"]).model == "light@relay-b"
+        assert ("strong", None) in calls and ("light", "relay-b") in calls
 
     def test_legacy_dual_alias_config_still_resolves_a_model(
         self, user_dir, monkeypatch
@@ -1016,7 +1033,7 @@ def isolated_core(monkeypatch):
     from my_jarvis.agent import core
 
     box: dict = {}
-    monkeypatch.setattr(core, "_model_for", lambda alias: box["model"])
+    monkeypatch.setattr(core, "_model_for", lambda alias, gateway=None: box["model"])
     for name in (
         "_workspace_section",
         "_shortcut_section",

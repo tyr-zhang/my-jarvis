@@ -408,7 +408,8 @@ def build(
     """把定义装配成 Orchestrator 与执行工具。
 
     script_tools：scripts 注册器动态生成的工具（run_script），workflow_execute 用；
-    model_for(alias)：按别名取模型（core._model_for）；model：直接给模型（测试用假模型）；
+    model_for(alias, gateway=None)：按别名（+ 可选网关名）取模型（core._model_for）；
+    model：直接给模型（测试用假模型）；
     runtime_for(section)：给声明了 `runtime:` 的执行 agent 提供运行时清单（core 注入）。
     只装配 Orchestrator 可达的执行 agent；每轮新建 Agent，不复用、不改共享对象。
     """
@@ -418,10 +419,10 @@ def build(
     platform = platform or current_platform()
     agents = agents or load(lang)
 
-    def pick_model(alias: str | None) -> Any:
+    def pick_model(alias: str | None, gateway: str | None = None) -> Any:
         if model is not None:
             return model
-        return model_for(alias or DEFAULT_MODEL) if model_for else None
+        return model_for(alias or DEFAULT_MODEL, gateway=gateway) if model_for else None
 
     orch_def = agents.orchestrator()
     if orch_def is None:
@@ -482,7 +483,7 @@ def build(
             name=d.name,
             instructions=instructions_for(d, agents, lang, warnings, runtime_for),
             tools=[*tools, *refs],
-            model=pick_model(d.model),
+            model=pick_model(d.model, d.gateway),
             **_model_settings_kw(d.model_settings),
         )
         executor_tools[name] = agent.as_tool(
@@ -508,7 +509,7 @@ def build(
             *orch_tools,
             *(executor_tools[r] for r in orch_def.subagents if r in executor_tools),
         ],
-        model=pick_model(orch_def.model),
+        model=pick_model(orch_def.model, orch_def.gateway),
         **_model_settings_kw(orch_def.model_settings),
     )
     for warning in warnings:

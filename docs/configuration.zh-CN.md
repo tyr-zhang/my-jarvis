@@ -77,10 +77,37 @@ models:
   api_key_env: DEEPSEEK_KEY
 ```
 
+**多网关配置。** `gateways` 列表可预置多个端点，**恰有一个**（`enabled: true`）生效：
+
+```yaml
+models:
+  gateways:
+    - name: relay               # agent 定义用 gateway: relay 引用
+      model: "deepseek-chat"
+      base_url: "https://api.deepseek.com/v1"
+      api_key_env: DEEPSEEK_KEY
+      enabled: true
+    - name: official
+      model: "gpt-4.1"
+      base_url: ""              # 空则用官方端点
+      api_key_env: OPENAI_API_KEY
+      enabled: false
+```
+
+- 多个条目同时 `enabled` 时用第一个（记录告警）；一个都没有时回退下方旧配置。
+  畸形条目（缺 `name` / 重名）丢弃并告警。
+- agent 定义可用 `gateway: relay` 指定自己的网关（哪怕未启用）；不写就用启用网关
+  ——见[子 Agent](subagents.zh-CN.md#字段参考)。
+- 控制台编辑网关列表时，保存前会强制"恰有一个启用"。
+
+**路由解析。** 配了 `gateways` 时按启用网关（或 agent 自己指定的）取 model /
+`base_url` / `api_key_env`，网关没写 `model` 时回退 `models.model`；没配
+`gateways` 时按上方旧格式解析：`base_url`：`models.base_url` → `OPENAI_BASE_URL`。
+**Key**：`api_key_env` → `OPENAI_API_KEY` → 钥匙串条目 `my-jarvis/openai_api_key`
+（共享兜底；各网关配独立 `api_key_env` 才能隔离 key）。
+
 旧版双别名配置（`strong:` / `light:`）仍然有效：`models.model` 缺省时回退使用
 `strong` 别名的模型，无需手工迁移。
-
-**路由解析。** `base_url`：`models.base_url` → `OPENAI_BASE_URL`。**Key**：`api_key_env` → `OPENAI_API_KEY` → 钥匙串条目 `my-jarvis/openai_api_key`。
 
 **Key 永远不会写进 `jarvis.yaml`、数据库或日志。** 在控制台填写（存入系统钥匙串），或在网关进程的环境变量中导出。控制台只显示*是否有 key* 与*来源*。
 

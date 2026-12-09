@@ -9,9 +9,10 @@ var _AG_TEMPLATE =
   "title: 我的执行 agent\n" +
   "description:\n" +
   "  zh-CN: 一句话说明这个 agent 做什么（给调度中心的工具描述）\n" +
-  "instructions:\n" +
-  "  zh-CN: |\n" +
-  "    你是执行 agent：完成派发给你的单一任务，把结果如实返回给调度中心。\n" +
+  "# instructions 直接写一份提示词即可；也可以写成 {zh-CN: …, en: …} 按语言区分\n" +
+  "instructions: |\n" +
+  "  你是执行 agent：完成派发给你的单一任务，把结果如实返回给调度中心。\n" +
+  "# gateway: 留空走当前启用的模型网关；也可填 models.gateways 里的网关名指定专属网关\n" +
   "tools: []\n" +
   "inputs:\n" +
   "  - name: task\n" +
@@ -60,6 +61,7 @@ async function renderAgentPanel(container, mode) {
   function metaLine(d) {
     var bits = [];
     if (d.model) bits.push(t("模型") + ": " + d.model);
+    if (d.gateway) bits.push(t("网关") + ": " + d.gateway);
     bits.push(t("轮数上限") + ": " + d.max_turns);
     if (d.inputs && d.inputs.length) bits.push(t("入参") + ": " + d.inputs.join(", "));
     if (d.runtime && d.runtime.length) bits.push(t("运行时注入") + ": " + d.runtime.join(", "));

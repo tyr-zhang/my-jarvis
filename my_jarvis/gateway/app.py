@@ -15,6 +15,20 @@ from urllib.parse import urlsplit
 if __name__ == "__main__":
     sys.modules["my_jarvis.gateway.app"] = sys.modules[__name__]
 
+
+def _config_base_urls(m: dict) -> list[str]:
+    """models 段里所有网关/别名的 base_url（含旧扁平配置）——非官方端点判定用。"""
+    urls = [m.get("base_url") or ""]
+    for _a in ("strong", "light"):
+        _aa = m.get(_a)
+        if isinstance(_aa, dict):
+            urls.append(_aa.get("base_url") or "")
+    for _g in m.get("gateways") or []:
+        if isinstance(_g, dict):
+            urls.append(_g.get("base_url") or "")
+    return urls
+
+
 def _relay_configured() -> bool:
     env_url = os.environ.get("OPENAI_BASE_URL", "")
     if env_url and "api.openai.com" not in env_url:
@@ -22,17 +36,18 @@ def _relay_configured() -> bool:
     try:
         import yaml as _yaml
         home_cfg = Path.home() / ".my-jarvis" / "config" / "jarvis.yaml"
-        cfg_path = home_cfg if home_cfg.exists() else (
-            Path(__file__).resolve().parent.parent.parent / "config" / "jarvis.yaml")
-        m = (_yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}).get("models") or {}
-        urls = [m.get("base_url") or ""]
-        for _a in ("strong", "light"):
-            _aa = m.get(_a)
-            if isinstance(_aa, dict):
-                urls.append(_aa.get("base_url") or "")
-        return any(u and "api.openai.com" not in u for u in urls)
+        cfg_path = (
+            home_cfg
+            if home_cfg.exists()
+            else (Path(__file__).resolve().parent.parent.parent / "config" / "jarvis.yaml")
+        )
+        m = (_yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}).get(
+            "models"
+        ) or {}
+        return any(u and "api.openai.com" not in u for u in _config_base_urls(m))
     except Exception:
         return False
+
 
 if _relay_configured():
     os.environ["OPENAI_AGENTS_DISABLE_TRACING"] = "1"
@@ -2157,9 +2172,11 @@ _CONFIG_KEYS = ("server", "confirm", "heartbeat", "models", "wecom", "session",
 
 @app.get("/api/config")
 async def config_get(_: None = Depends(auth)) -> dict:
-    from my_jarvis.agent.core import model_route
+    from my_jarvis.agent.core import gateway_routes, model_route
+
     out = {k: CFG.get(k) for k in _CONFIG_KEYS if CFG.get(k) is not None}
     out["key_status"] = model_route("strong")
+    out["gateway_routes"] = gateway_routes()
     return out
 
 
@@ -2173,8 +2190,46 @@ class ConfigIn(BaseModel):
     system: dict | None = None
 
 
+def _normalize_gateways(new_gws: list, existing_gws: list) -> list[dict]:
+    """models.gateways 落盘前规范化：按 name 合并旧字段；强制恰有一个 enabled。
+
+    条目缺 name 直接丢弃；多个 enabled 保留第一个；一个都没有时启用第一个网关
+    （列表非空的前提下）。与旧扁平配置兼容：gateways 缺失或为空 → 原样返回 []。
+    """
+    old_by_name = {
+        str(g.get("name") or ""): g
+        for g in (existing_gws or [])
+        if isinstance(g, dict) and g.get("name")
+    }
+    out: list[dict] = []
+    seen: set[str] = set()
+    for g in new_gws or []:
+        if not isinstance(g, dict):
+            continue
+        name = str(g.get("name") or "").strip()
+        if not name or name in seen:
+            log.warning("models.gateways: 丢弃缺 name 或重名的网关条目 %r", name)
+            continue
+        seen.add(name)
+        merged = {**old_by_name.get(name, {}), **g}
+        merged["name"] = name
+        merged["enabled"] = bool(merged.get("enabled"))
+        out.append(merged)
+    enabled = [g for g in out if g["enabled"]]
+    if out and len(enabled) > 1:
+        log.warning(
+            "models.gateways: 多个网关同时启用，保留第一个 %s", enabled[0]["name"]
+        )
+        for g in out:
+            g["enabled"] = g is enabled[0]
+    elif out and not enabled:
+        log.info("models.gateways: 无启用网关，自动启用第一个 %s", out[0]["name"])
+        out[0]["enabled"] = True
+    return out
+
+
 def _apply_models_update(models: dict) -> dict:
-    """models 段落盘前处理：api_key 存钥匙串；保留别名内附加键。"""
+    """models 段落盘前处理：api_key 存钥匙串；保留别名/网关内附加键。"""
     models = dict(models)
     api_key = models.pop("api_key", None)
     if api_key is not None:
@@ -2187,7 +2242,11 @@ def _apply_models_update(models: dict) -> dict:
                 keyring.delete_password("my-jarvis", "openai_api_key")
             except Exception:  # noqa: BLE001
                 pass
-    existing = (CFG.get("models") or {})
+    existing = CFG.get("models") or {}
+    if "gateways" in models:
+        models["gateways"] = _normalize_gateways(
+            models.get("gateways"), existing.get("gateways")
+        )
     for k, v in existing.items():
         if k not in models and k != "api_key":
             models[k] = v
@@ -2205,11 +2264,12 @@ async def config_put(body: ConfigIn, _: None = Depends(auth)) -> dict:
         raise HTTPException(400, "无可更新段")
     if "models" in updates:
         models = _apply_models_update(updates["models"])
-        base_url = str(models.get("base_url") or "")
-        if base_url:
-            problem = plain_http_problem(base_url)
-            if problem:
-                raise HTTPException(400, f"models.base_url 不合法：{problem}")
+        for _url in _config_base_urls(models):
+            _url = str(_url)
+            if _url:
+                problem = plain_http_problem(_url)
+                if problem:
+                    raise HTTPException(400, f"models.base_url 不合法：{problem}")
         updates["models"] = models
     raw = yaml.safe_load((CONFIG_DIR / "jarvis.yaml").read_text(encoding="utf-8")) or {}
     raw.update(updates)
@@ -2222,12 +2282,7 @@ async def config_put(body: ConfigIn, _: None = Depends(auth)) -> dict:
         from my_jarvis.agent.core import reset_model_cache
         reset_model_cache()
         _m = updates["models"] or {}
-        _urls = [_m.get("base_url") or ""]
-        for _a in ("strong", "light"):
-            _aa = _m.get(_a)
-            if isinstance(_aa, dict):
-                _urls.append(_aa.get("base_url") or "")
-        if any(u and "api.openai.com" not in u for u in _urls):
+        if any(u and "api.openai.com" not in u for u in _config_base_urls(_m)):
             os.environ["OPENAI_AGENTS_DISABLE_TRACING"] = "1"
             try:
                 from agents import set_tracing_disabled
@@ -2239,13 +2294,15 @@ async def config_put(body: ConfigIn, _: None = Depends(auth)) -> dict:
 
 
 @app.post("/api/config/test-model")
-async def config_test_model(alias: str = "strong", _: None = Depends(auth)) -> dict:
-    if alias not in ("strong", "light"):
-        raise HTTPException(400, "alias 须为 strong|light")
+async def config_test_model(
+    alias: str = "strong", gateway: str | None = None, _: None = Depends(auth)
+) -> dict:
+    if gateway is None and alias not in ("strong", "light"):
+        raise HTTPException(400, "alias 须为 strong|light，或用 gateway 指定网关名")
     from my_jarvis.agent.core import test_model_route
-    result = await test_model_route(alias)
+    result = await test_model_route(alias, gateway=gateway)
     result["route"]["base_url"] = str(result["route"]["base_url"])[:80]
-    log.info("model route test (%s): ok=%s", alias, result.get("ok"))
+    log.info("model route test (%s|%s): ok=%s", gateway, alias, result.get("ok"))
     return result
 
 

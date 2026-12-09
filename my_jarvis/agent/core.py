@@ -5,8 +5,16 @@
 `my_jarvis/subagents` 包从 YAML 定义加载（内置 + `~/.my-jarvis/subagents/` 用户覆盖），
 每轮对话重新装配——改定义下一轮即生效，无需重启。
 
-本模块保留的是"模型路由"（base_url / key / 别名）与"运行时注入段"（快捷指令/工作流/技能/
-开发区/记忆清单）的拼装。
+本模块保留的是"模型路由"（多网关 / base_url / key / 别名）与"运行时注入段"（快捷指令/
+工作流/技能/开发区/记忆清单）的拼装。
+
+模型路由支持两种配置形态（`jarvis.yaml` 的 `models` 段）：
+
+- `gateways:` 列表——多网关，每个网关 {name, model, base_url, api_key_env, enabled}，
+  **恰有一个 enabled: true** 的网关生效（多个启用时用第一个并告警，一个都没启用时
+  回退旧配置）。agent 定义可用 `gateway: <name>` 指定自己的网关，缺省用启用网关。
+- 旧版扁平配置（`model` / `base_url` / `api_key_env` / `strong` / `light`）——没有
+  `gateways` 时按旧规则解析，老配置无需迁移。
 """
 
 from __future__ import annotations
@@ -44,6 +52,55 @@ def _models_cfg() -> dict:
 _CLIENTS: dict[str, "object"] = {}
 
 
+def _gateways_cfg() -> list[dict]:
+    """models.gateways 列表规范化：name 必填且唯一，字段收敛为字符串。
+
+    畸形条目（缺 name、重名）直接丢弃并告警——配置手误不应拖垮整个路由。
+    """
+    raw = _models_cfg().get("gateways")
+    if not isinstance(raw, list):
+        return []
+    out: list[dict] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name or name in seen:
+            log.warning("models.gateways: 忽略缺 name 或重名的网关条目")
+            continue
+        seen.add(name)
+        out.append(
+            {
+                "name": name,
+                "model": str(item.get("model") or "").strip(),
+                "base_url": str(item.get("base_url") or "").strip(),
+                "api_key_env": str(item.get("api_key_env") or "").strip(),
+                "enabled": bool(item.get("enabled")),
+            }
+        )
+    return out
+
+
+def _api_key(api_key_env: str) -> tuple[str | None, str | None]:
+    """按环境变量名找 key：api_key_env → OPENAI_API_KEY → 钥匙串。"""
+    import os
+
+    if os.environ.get(api_key_env):
+        return os.environ[api_key_env], f"env:{api_key_env}"
+    if os.environ.get("OPENAI_API_KEY"):
+        return os.environ["OPENAI_API_KEY"], "env:OPENAI_API_KEY"
+    try:
+        import keyring
+
+        key = keyring.get_password("my-jarvis", KEYRING_KEY) or None
+        if key:
+            return key, "keyring"
+    except Exception:
+        pass
+    return None, None
+
+
 def _client_for(base_url: str | None, api_key: str | None):
     """按 base_url 复用 AsyncOpenAI client（同网关共享连接池）。
 
@@ -70,14 +127,14 @@ def _client_for(base_url: str | None, api_key: str | None):
     return _CLIENTS[key]
 
 
-def _model_for(alias: str):
-    """别名 → OpenAIChatCompletionsModel（绑定共享 client）。
+def _model_for(alias: str, gateway: str | None = None):
+    """别名（+ 可选网关名）→ OpenAIChatCompletionsModel（绑定共享 client）。
 
     统一显式 client（含官方端点）：AI 调试钩子才能覆盖全部报文——返回裸模型名
     时 SDK 内部自建 client，钩子挂不上。AsyncOpenAI 默认同样读环境变量，
     行为与 SDK 默认 client 等价。
     """
-    name, base_url, api_key, _source, _env = _resolve_route(alias)
+    name, base_url, api_key, _source, _env = _resolve_route(alias, gateway)
     from agents import OpenAIChatCompletionsModel
 
     return OpenAIChatCompletionsModel(
@@ -88,15 +145,48 @@ def _model_for(alias: str):
 KEYRING_KEY = "openai_api_key"
 
 
-def _resolve_route(alias: str = "strong") -> tuple:
-    """别名 → (model, base_url|None, api_key|None, key_source|None, api_key_env)。
+def _pick_gateway(gateway: str | None) -> dict | None:
+    """多网关选择：agent 指定 name → 启用的网关（多个启用取第一个并告警）。
 
-    单模型配置：models.model 优先；旧版 strong/light 双别名配置自动回退
-    （models.<alias>.model），无需手工迁移。
+    指定的 name 不存在时告警并回退启用网关；没有任何启用网关返回 None（走旧配置）。
+    """
+    gateways = _gateways_cfg()
+    if not gateways:
+        return None
+    if gateway:
+        target = next((g for g in gateways if g["name"] == gateway), None)
+        if target is None:
+            log.warning("models.gateways 无名为 %r 的网关，回退到启用网关", gateway)
+        else:
+            return target
+    enabled = [g for g in gateways if g["enabled"]]
+    if len(enabled) > 1:
+        log.warning(
+            "多个网关同时 enabled（%s…），使用第一个 %s",
+            ", ".join(g["name"] for g in enabled[:3]),
+            enabled[0]["name"],
+        )
+    return enabled[0] if enabled else None
+
+
+def _resolve_route(alias: str = "strong", gateway: str | None = None) -> tuple:
+    """别名（+ 可选网关名）→ (model, base_url|None, api_key|None, key_source|None, api_key_env)。
+
+    `models.gateways` 存在时按网关解析（gateway 指定名字 / 缺省用启用网关），
+    网关缺 model 时回退 `models.model` 再回退别名；没有 `gateways` 段时按旧版
+    扁平配置解析（单模型优先，旧 strong/light 双别名自动回退），无需迁移。
     """
     import os
 
     cfg = _models_cfg()
+    target = _pick_gateway(gateway)
+    if target is not None:
+        name = target["model"] or cfg.get("model") or alias
+        base_url = target["base_url"] or os.environ.get("OPENAI_BASE_URL") or None
+        api_key_env = target["api_key_env"] or "OPENAI_API_KEY"
+        key, source = _api_key(api_key_env)
+        return name, base_url, key, source, api_key_env
+
     m = cfg.get(alias) or {}
     if isinstance(m, str):
         m = {"model": m}
@@ -108,28 +198,16 @@ def _resolve_route(alias: str = "strong") -> tuple:
         or None
     )
     api_key_env = m.get("api_key_env") or cfg.get("api_key_env") or "OPENAI_API_KEY"
-    if os.environ.get(api_key_env):
-        key, source = os.environ[api_key_env], f"env:{api_key_env}"
-    elif os.environ.get("OPENAI_API_KEY"):
-        key, source = os.environ["OPENAI_API_KEY"], "env:OPENAI_API_KEY"
-    else:
-        key, source = None, None
-        try:
-            import keyring
-
-            key = keyring.get_password("my-jarvis", KEYRING_KEY) or None
-            if key:
-                source = "keyring"
-        except Exception:
-            pass
+    key, source = _api_key(api_key_env)
     return name, base_url, key, source, api_key_env
 
 
-def model_route(alias: str = "strong") -> dict:
+def model_route(alias: str = "strong", gateway: str | None = None) -> dict:
     """解析别名的实际路由（配置页展示用）。不含 key 本体。"""
-    name, base_url, key, source, api_key_env = _resolve_route(alias)
+    name, base_url, key, source, api_key_env = _resolve_route(alias, gateway)
     return {
         "alias": alias,
+        "gateway": gateway,
         "base_url": base_url,
         "api_key_env": api_key_env,
         "model": name,
@@ -138,13 +216,33 @@ def model_route(alias: str = "strong") -> dict:
     }
 
 
-async def test_model_route(alias: str = "strong") -> dict:
+def gateway_routes() -> list[dict]:
+    """每个已配置网关的路由概要（配置页网关列表用）。不含 key 本体。"""
+    routes: list[dict] = []
+    for g in _gateways_cfg():
+        name, base_url, key, source, env = _resolve_route("strong", g["name"])
+        routes.append(
+            {
+                "name": g["name"],
+                "enabled": g["enabled"],
+                "base_url": base_url,
+                "api_key_env": env,
+                "model": name,
+                "has_key": bool(key),
+                "key_source": source,
+            }
+        )
+    return routes
+
+
+async def test_model_route(alias: str = "strong", gateway: str | None = None) -> dict:
     """最小真实调用（max_tokens=1）验证模型路由连通性。"""
     import time as _t
 
-    name, base_url, key, source, _env = _resolve_route(alias)
+    name, base_url, key, source, _env = _resolve_route(alias, gateway)
     route = {
         "alias": alias,
+        "gateway": gateway,
         "base_url": base_url,
         "model": name,
         "has_key": bool(key),
@@ -250,6 +348,9 @@ def _register_secret_env() -> None:
         sub = cfg.get(alias)
         if isinstance(sub, dict) and sub.get("api_key_env"):
             names.append(str(sub["api_key_env"]))
+    for gw in _gateways_cfg():
+        if gw["api_key_env"]:
+            names.append(gw["api_key_env"])
     SECRET_ENV_NAMES.update(n for n in names if n)
 
 
