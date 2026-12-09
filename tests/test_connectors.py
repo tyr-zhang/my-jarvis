@@ -1,5 +1,6 @@
 """连接器测试：注册器 / 凭据不外泄 / MCP server 构建 / 权限闸口 / 管理器 / API / 工作流节点。"""
 from __future__ import annotations
+
 import asyncio
 import importlib
 from contextlib import contextmanager
@@ -138,16 +139,23 @@ class TestRegistry:
         assert c.resolved_credentials() == {"API_TOKEN": "s3cr3t"}
 
     def test_delete_clears_credentials(self, cn_dir, fake_keyring):
-        from my_jarvis.connectors import (create_connector, delete_connector,
-                                          read_credential, write_credential)
+        from my_jarvis.connectors import (
+            create_connector,
+            delete_connector,
+            read_credential,
+            write_credential,
+        )
         create_connector(_data())
         write_credential("local-fs", "API_TOKEN", "s3cr3t")
         assert delete_connector("local-fs") is True
         assert read_credential("local-fs", "API_TOKEN") is None
 
     def test_status_toggle(self, cn_dir, fake_keyring):
-        from my_jarvis.connectors import (create_connector, get_connector,
-                                          set_connector_status)
+        from my_jarvis.connectors import (
+            create_connector,
+            get_connector,
+            set_connector_status,
+        )
         create_connector(_data())
         set_connector_status("local-fs", "disabled")
         assert not get_connector("local-fs").is_active()
@@ -200,6 +208,7 @@ class TestBuildServer:
 @contextmanager
 def tool_ctx(perm: "Path | None" = None):
     import tempfile
+
     from my_jarvis.gateway.permission import PermissionEngine
     from my_jarvis.gateway.protocol import Entrance
     from my_jarvis.gateway.store import Store
@@ -260,6 +269,7 @@ class TestGuardrail:
 
     def test_mcp_rule_can_allow(self, tmp_path):
         import yaml
+
         from my_jarvis.connectors.guardrail import make_tool_guardrail
         cfg = yaml.safe_load(PERM_YAML.read_text())
         cfg["rules"] = [{"match": {"type": "mcp", "server": "jira", "tool": "search_*"},
@@ -276,6 +286,7 @@ class TestGuardrail:
 
     def test_mcp_rule_can_deny(self, tmp_path):
         import yaml
+
         from my_jarvis.connectors.guardrail import make_tool_guardrail
         cfg = yaml.safe_load(PERM_YAML.read_text())
         cfg["rules"] = [{"match": {"type": "mcp", "server": "jira", "tool": "delete_*"},
@@ -292,6 +303,7 @@ class TestGuardrail:
     def test_other_server_not_matched(self, tmp_path, monkeypatch):
         """规则按 server 隔离：放行 jira 不等于放行别的连接器。"""
         import yaml
+
         import my_jarvis.tools.confirmbus as confirmbus
         from my_jarvis.connectors.guardrail import make_tool_guardrail
 
@@ -361,8 +373,8 @@ class _FakeServer:
 
 class TestManager:
     def test_start_collects_tools(self, cn_dir, fake_keyring, monkeypatch):
-        from my_jarvis.connectors import create_connector
         import my_jarvis.connectors.manager as mgr
+        from my_jarvis.connectors import create_connector
         create_connector(_data())
         monkeypatch.setattr(mgr, "build_server", lambda c: _FakeServer(c.id))
         m = mgr.ConnectorManager()
@@ -374,8 +386,8 @@ class TestManager:
         assert m.active_servers() == []
 
     def test_disabled_connector_not_started(self, cn_dir, fake_keyring, monkeypatch):
-        from my_jarvis.connectors import create_connector
         import my_jarvis.connectors.manager as mgr
+        from my_jarvis.connectors import create_connector
         create_connector(_data(status="disabled"))
         monkeypatch.setattr(mgr, "build_server", lambda c: _FakeServer(c.id))
         m = mgr.ConnectorManager()
@@ -383,8 +395,8 @@ class TestManager:
         assert not m.is_online("local-fs")
 
     def test_failed_connection_recorded(self, cn_dir, fake_keyring, monkeypatch):
-        from my_jarvis.connectors import create_connector
         import my_jarvis.connectors.manager as mgr
+        from my_jarvis.connectors import create_connector
         create_connector(_data())
         monkeypatch.setattr(mgr, "build_server",
                             lambda c: _FakeServer(c.id, fail=True))
@@ -402,8 +414,8 @@ class TestManager:
             asyncio.run(m.call_tool("nope", "t", {}))
 
     def test_call_tool_renders_text(self, cn_dir, fake_keyring, monkeypatch):
-        from my_jarvis.connectors import create_connector
         import my_jarvis.connectors.manager as mgr
+        from my_jarvis.connectors import create_connector
         create_connector(_data())
         monkeypatch.setattr(mgr, "build_server", lambda c: _FakeServer(c.id))
         m = mgr.ConnectorManager()
@@ -562,6 +574,7 @@ class TestWorkflowNode:
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
         import yaml
+
         import my_jarvis.connectors.manager as mgr
         # 默认 network=confirm；给一条放行规则，本例验证调用本身而非确认流程
         perm = app_mod.CONFIG_DIR / "permissions.yaml"
@@ -595,6 +608,7 @@ class TestWorkflowNode:
                                                               monkeypatch):
         """deny 规则必须真的挡住工作流里的连接器调用（而不是只挡 agent 那条路）。"""
         import yaml
+
         import my_jarvis.connectors.manager as mgr
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
@@ -632,6 +646,7 @@ class TestStdioNormalize:
     def test_executable_path_with_spaces_stays_whole(self, tmp_path):
         """整串本身是存在的可执行文件（路径含空格）→ 不拆。"""
         import os
+
         from my_jarvis.connectors.registry import normalize_stdio
         exe = tmp_path / "my mcp tool"
         exe.write_text("#!/bin/sh\nexit 0\n")
@@ -654,8 +669,9 @@ class TestStdioNormalize:
     def test_build_server_heals_saved_whole_line(self, cn_dir, fake_keyring):
         """旧数据/手改 YAML 的整行形态在构建期自愈，不重存也能连。"""
         import yaml
-        from my_jarvis.connectors import create_connector
+
         import my_jarvis.connectors.manager as mgr
+        from my_jarvis.connectors import create_connector
         c = create_connector(_data(stdio={"command": "echo", "args": []}))
         m = yaml.safe_load(c.path.read_text())
         m["stdio"] = {"command": "echo hello ~/x", "args": [], "cwd": "", "env": {}}

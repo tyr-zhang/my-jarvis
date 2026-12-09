@@ -8,6 +8,7 @@
 用户目录的档案覆盖随包内置档案（与技能的 builtin/user 优先级同款）。
 """
 from __future__ import annotations
+
 import re
 import shutil
 from dataclasses import dataclass
@@ -107,8 +108,6 @@ class AgentProfile:
         return [a for a in self.command if "{prompt}" not in a]
 
 
-# ── 开发区 ──
-
 def _zone_dirs() -> list[Path]:
     import my_jarvis.gateway.paths as paths
     return [paths.DEVZONES_DIR]
@@ -190,6 +189,7 @@ def update_zone(zid: str, data: dict) -> ZoneDef | None:
 
 def delete_zone(zid: str) -> bool:
     import shutil as _sh
+
     import my_jarvis.gateway.paths as paths
     z = get_zone(zid)
     if z is None or z.root.parent != paths.DEVZONES_DIR:
@@ -197,8 +197,6 @@ def delete_zone(zid: str) -> bool:
     _sh.rmtree(z.root)
     return True
 
-
-# ── 代理档案 ──
 
 def _builtin_agents_dir() -> Path:
     return Path(__file__).parent.parent.parent / "config" / "agents"
@@ -245,7 +243,7 @@ def validate_profile(data: dict) -> list[str]:
     if data.get("risk") and data["risk"] not in RISK_LEVELS:
         errs.append(f"risk 须为 {'/'.join(RISK_LEVELS)}")
     ic = data.get("interactive")
-    if ic:                            # 空/缺省 = 未声明（回落去 {prompt} 形态）
+    if ic:
         if not isinstance(ic, list) or not all(isinstance(a, str) and a for a in ic):
             errs.append("interactive 须为非空字符串数组")
     if data.get("timeout_min") is not None:

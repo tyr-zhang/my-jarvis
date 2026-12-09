@@ -20,6 +20,7 @@
 只报 has_value，永不携带凭据本体。
 """
 from __future__ import annotations
+
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,7 +47,7 @@ def read_credential(connector_id: str, name: str) -> str | None:
     try:
         import keyring
         return keyring.get_password(KEYRING_SERVICE, cred_ref(connector_id, name)) or None
-    except Exception:  # noqa: BLE001  # 无钥匙串后端（CI/容器）
+    except Exception:
         return None
 
 
@@ -59,7 +60,7 @@ def delete_credential(connector_id: str, name: str) -> None:
     try:
         import keyring
         keyring.delete_password(KEYRING_SERVICE, cred_ref(connector_id, name))
-    except Exception:  # noqa: BLE001  # 本就不存在
+    except Exception:
         pass
 
 
@@ -99,7 +100,7 @@ class ConnectorDef:
     @property
     def credentials(self) -> list[str]:
         creds = self.manifest.get("credentials") or []
-        if isinstance(creds, dict):     # 兼容 {NAME: ref} 写法
+        if isinstance(creds, dict):
             return list(creds)
         return [str(c) for c in creds]
 
@@ -190,8 +191,6 @@ def validate_connector(data: dict) -> list[str]:
             errs.append("stdio.env 须为对象")
     else:
         url = str(data.get("url") or "")
-        # SSE / Streamable HTTP 端点：连接器凭据会注入请求头——公网主机的明文 http 等于
-        # 明文外发凭据与工具参数，只放行本机/内网的 http 与任意 https
         problem = plain_http_problem(url)
         if problem:
             errs.append(f"url 不合法：{problem}")
@@ -240,7 +239,7 @@ def normalize_stdio(stdio: dict) -> dict:
     if command and " " in command and not _executable_exists(command):
         try:
             parts = shlex.split(command)
-        except ValueError:            # 引号不配对等——交给 spawn 报错
+        except ValueError:
             parts = [command]
         if len(parts) > 1:
             command, args = parts[0], parts[1:] + args

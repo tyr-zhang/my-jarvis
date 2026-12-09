@@ -3,10 +3,10 @@ import asyncio
 from datetime import datetime
 from pathlib import Path
 
+import permutil
 import pytest
 import yaml
 
-import permutil
 from my_jarvis.gateway import allowlist
 from my_jarvis.gateway.permission import Decision, PermissionEngine
 from my_jarvis.gateway.protocol import Entrance, RiskLevel
@@ -38,6 +38,7 @@ def test_fingerprint_variants():
 
 def _mk_ctx(tmp_path, perm=None, msg_id="m1"):
     import tempfile
+
     from my_jarvis.gateway.store import Store
     from my_jarvis.tools.context import ToolContext
 
@@ -67,8 +68,8 @@ def test_session_allow_skips_confirm(tmp_path):
 
 
 def test_session_allow_scoped_to_session_and_fingerprint(tmp_path):
-    from my_jarvis.tools.context import CURRENT_CTX, guard
     import my_jarvis.tools.confirmbus as confirmbus
+    from my_jarvis.tools.context import CURRENT_CTX, guard
 
     async def timeout_wait(action_id, timeout_min):
         return False
@@ -108,8 +109,8 @@ def test_run_allow_covers_whole_run(tmp_path):
 
 def test_destructive_always_bypasses_exemptions(tmp_path):
     """rm 类（destructive always:true）：会话/运行豁免都不生效，仍挂起确认。"""
-    from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, guard
     import my_jarvis.tools.confirmbus as confirmbus
+    from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, guard
 
     async def timeout_wait(action_id, timeout_min):
         return False

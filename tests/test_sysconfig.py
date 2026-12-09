@@ -66,8 +66,8 @@ def _orchestrator_identity(lang: str) -> str:
 
 def test_lang_and_prompts_switch(monkeypatch, tmp_path):
     sysconfig = _patch_dir(monkeypatch, tmp_path)
-    assert sysconfig.lang() == "zh-CN"            # 无配置 → 默认简体
-    assert "电脑上的私人 AI 助手" in _orchestrator_identity(sysconfig.lang())
+    assert sysconfig.lang() == "en"               # 无配置 → 默认英文
+    assert "personal AI assistant" in _orchestrator_identity(sysconfig.lang())
 
     def set_lang(v):
         sysconfig._CACHE.update(mtime=None, data={})
@@ -76,13 +76,13 @@ def test_lang_and_prompts_switch(monkeypatch, tmp_path):
     set_lang("zh-TW")
     sysconfig._CACHE.update(mtime=None, data={})
     assert sysconfig.lang() == "zh-TW"
-    assert "電腦上的私人 AI 助手" in _orchestrator_identity(sysconfig.lang())
+    assert "personal AI assistant" in _orchestrator_identity(sysconfig.lang())
     set_lang("en")
     sysconfig._CACHE.update(mtime=None, data={})
     assert "personal AI assistant" in _orchestrator_identity(sysconfig.lang())
-    set_lang("fr")                                 # 非法值回落简体
+    set_lang("fr")                                 # 非法值回落英文
     sysconfig._CACHE.update(mtime=None, data={})
-    assert sysconfig.lang() == "zh-CN"
+    assert sysconfig.lang() == "en"
 
 
 def test_skill_market_cfg_hot_reloads(monkeypatch, tmp_path):

@@ -31,7 +31,6 @@ from typing import Any
 
 import yaml
 
-# 一级分类预置（二级自由填写，前端按现有值聚合成树）
 CATEGORIES = ("办公", "文件", "系统", "网页", "开发", "其他")
 SCRIPT_KINDS = ("shell", "applescript", "jxa", "python", "playwright")
 RISK_LEVELS = ("readonly", "write", "destructive", "network")
@@ -145,7 +144,7 @@ class ShortcutDef:
 def _source_dirs() -> list[Path]:
     import my_jarvis.gateway.paths as paths
 
-    builtin = Path(__file__).parent.parent.parent / "shortcuts"  # 随包分发的示例
+    builtin = Path(__file__).parent.parent.parent / "shortcuts"
     return [paths.SHORTCUTS_DIR, builtin]
 
 
@@ -256,14 +255,14 @@ def write_shortcut(sc_id: str, data: dict) -> ShortcutDef:
     """落盘 manifest + 脚本本体。data 需含 script_text。"""
     import my_jarvis.gateway.paths as paths
 
-    if not _ID_RE.match(str(sc_id or "")):  # sc_id 直接拼进目录路径
+    if not _ID_RE.match(str(sc_id or "")):
         raise ValueError("快捷指令 id 非法")
     root = paths.SHORTCUTS_DIR / sc_id
     root.mkdir(parents=True, exist_ok=True)
 
     script_in = dict(data.get("script") or {})
     kind = script_in.get("kind") or "shell"
-    fname = safe_script_file(script_in.get("file"), kind)  # 落盘路径钉在 root 内
+    fname = safe_script_file(script_in.get("file"), kind)
     (root / fname).write_text(data.get("script_text") or "", encoding="utf-8")
 
     manifest = {
@@ -312,12 +311,12 @@ def update_shortcut(sc_id: str, data: dict) -> ShortcutDef | None:
     if (data.get("script") or {}).get("kind") and data["script"][
         "kind"
     ] != s.script_kind:
-        script.pop("file", None)  # 换语言 → 换扩展名，重算文件名
+        script.pop("file", None)
     if (
         script.get("file")
         and safe_script_file(script["file"], script.get("kind")) != script["file"]
     ):
-        script.pop("file", None)  # 手工改坏的 manifest：回落到目录内默认名
+        script.pop("file", None)
     merged = {
         "id": sc_id,
         "version": int(s.manifest.get("version", 1)) + 1,
@@ -344,7 +343,7 @@ def update_shortcut(sc_id: str, data: dict) -> ShortcutDef | None:
     old_file = s.script_path
     out = write_shortcut(sc_id, merged)
     if old_file.exists() and old_file != out.script_path:
-        old_file.unlink()  # 换语言后清掉旧扩展名文件
+        old_file.unlink()
         out = get_shortcut(sc_id) or out
     return out
 
@@ -402,7 +401,6 @@ def shortcut_prompt_section() -> str:
         for s in groups[key]:
             ps = ", ".join(s.params) or "无"
             lines.append(f"- {s.id}（{s.name}）: {s.description}（参数: {ps}）")
-    # 标题面向调度方：它们没有 run_shortcut，命中后把 id 与参数交给快捷指令执行 agent
     return (
         "\n[已注册快捷指令——命中即把 id 与参数（params_json）交给 execute_shortcuts]\n"
         + "\n".join(lines)

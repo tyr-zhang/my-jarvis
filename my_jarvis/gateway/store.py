@@ -1,10 +1,11 @@
 """SQLite 存储：sessions / pending_actions / audit_log / candidate_templates / schedules / memories。"""
 from __future__ import annotations
+
 import sqlite3
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
-import uuid
 
 from .protocol import Entrance, RiskLevel
 
@@ -90,15 +91,11 @@ class Store:
                 if col not in have:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
 
-        # v1.1：候选模板步骤/参数/类型
         add_cols("candidate_templates", [("params_json", "TEXT"), ("steps_json", "TEXT"),
                                          ("kind", "TEXT DEFAULT 'script'")])
-        # v3：定时任务结构化（kind + payload）与运行结果回写
         add_cols("schedules", [("kind", "TEXT"), ("payload_json", "TEXT"), ("name", "TEXT"),
                                ("last_run_at", "TEXT"), ("last_status", "TEXT")])
-        # v3：工作流运行归属与触发来源
         add_cols("workflow_runs", [("workspace_id", "TEXT"), ("trigger", "TEXT")])
-        # v3：审计归属工作区
         add_cols("audit_log", [("workspace_id", "TEXT")])
         self._migrate_legacy_schedules()
         self._migrate_memory_json()
@@ -106,13 +103,14 @@ class Store:
     def _migrate_memory_json(self) -> None:
         """旧版全局 memory.json → memories 表（一次性；导入后改名 .bak）。"""
         import json as _json
+
         import my_jarvis.gateway.paths as paths
         src = paths.DATA_DIR / "memory.json"
         if not src.exists():
             return
         try:
             data = _json.loads(src.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001  # 解析失败：保留原文件，不动
+        except Exception:
             return
         if not isinstance(data, dict):
             data = {}
@@ -147,7 +145,6 @@ class Store:
         if rows:
             self.conn.commit()
 
-    # ── 工作区（workspace：临时会话 / 项目）──
     def create_workspace(self, name: str, ws_type: str = "ephemeral", description: str = "",
                          workdir: str = "", notes: str = "", pinned_skills: list | None = None,
                          entrance: str = "web", ws_id: str | None = None) -> dict:
@@ -200,7 +197,6 @@ class Store:
 
     def delete_workspace(self, ws_id: str) -> bool:
         cur = self.conn.execute("DELETE FROM workspaces WHERE id=?", (ws_id,))
-        # 工作区删除 → 其 scoped 记忆与对话历史一并清除（全局记忆不受影响）
         self.conn.execute(
             "DELETE FROM memories WHERE scope='workspace' AND workspace_id=?",
             (ws_id,))
@@ -208,15 +204,13 @@ class Store:
         self.conn.commit()
         return cur.rowcount > 0
 
-    # ── 对话历史（工作区聊天页回放用；agent 上下文在 SQLiteSession，是两回事）──
-    _CHAT_KEEP = 500          # 每个工作区最多保留的条数
+    _CHAT_KEEP = 500
 
     def log_chat(self, workspace_id: str, role: str, text: str) -> None:
         self.conn.execute(
             "INSERT INTO chat_msgs (workspace_id, role, text, created_at)"
             " VALUES (?,?,?,?)",
             (workspace_id, role, text, datetime.now().isoformat()))
-        # 限量裁剪：删掉最旧的（保留最近 _CHAT_KEEP 条）
         self.conn.execute(
             "DELETE FROM chat_msgs WHERE workspace_id=? AND id < "
             "(SELECT MIN(id) FROM (SELECT id FROM chat_msgs"
@@ -231,7 +225,6 @@ class Store:
             (workspace_id, limit)).fetchall()
         return [dict(r) for r in reversed(rows)]
 
-    # ── 通道入站消息（含被白名单拒绝的，供通道页会话查看与一键加白）──
     _CHAN_KEEP = 500
 
     def log_channel_msg(self, channel: str, userid: str, chatid: str,
@@ -447,7 +440,6 @@ class Store:
         self.conn.commit()
         return cur.rowcount > 0
 
-    # ── 工作流运行历史 ──
     def create_run(self, record: dict) -> None:
         self.conn.execute(
             "INSERT INTO workflow_runs (run_id, workflow_id, description, status, mode,"
@@ -490,7 +482,6 @@ class Store:
                 d[k] = {} if k == "params_json" else []
         return d
 
-    # ── 长期记忆（global / workspace 作用域，active | archived）──
 
     def list_memories(self, workspace_id: str | None = None, scope: str | None = None,
                       status: str = "active", q: str | None = None,
@@ -624,7 +615,6 @@ class Store:
         self.conn.commit()
         return cur.rowcount
 
-    # ── 编码代理运行（开发区）──
 
     def create_agent_run(self, record: dict) -> None:
         self.conn.execute(
@@ -686,7 +676,6 @@ class Store:
             "SELECT * FROM agent_runs WHERE status='running'").fetchall()
         return [self.get_agent_run(r["run_id"]) for r in rows]
 
-    # ── 定时任务执行记录 ──
 
     def add_schedule_run(self, record: dict) -> None:
         self.conn.execute(

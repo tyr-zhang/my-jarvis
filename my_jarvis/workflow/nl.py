@@ -6,6 +6,7 @@
 - 解析失败/校验失败抛 ValueError（API 转 400）
 """
 from __future__ import annotations
+
 import json
 import logging
 import re
@@ -91,7 +92,6 @@ async def draft_from_nl(prompt: str) -> dict:
     if not isinstance(data, dict) or not data.get("nodes"):
         raise ValueError("模型未生成流程节点，请把需求描述得更具体")
 
-    # 容错：旧 steps 形态自动转换；补齐缺省字段
     if not data.get("nodes") and data.get("steps"):
         data = normalize_manifest(data)
     data.setdefault("start", "start")

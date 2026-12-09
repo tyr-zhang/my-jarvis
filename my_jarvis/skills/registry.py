@@ -28,7 +28,7 @@ EXEC_TYPES = (
     "jxa",
     "browser",
     "playwright",
-)  # 兼容导出（workflow inline 用）
+)
 RISK_LEVELS = ("readonly", "write", "destructive", "network")
 _DOC_EXTS = {".md", ".txt", ".sh", ".py", ".json", ".yaml", ".csv"}
 
@@ -59,8 +59,7 @@ class SkillDoc:
     body: str = ""
     triggers: list[str] = field(default_factory=list)
     status: str = "active"
-    files: list[str] = field(default_factory=list)  # bundle 内附件（相对路径）
-    # 溯源（frontmatter 透出给 API/UI）：市场来源 / git 来源 / 本地已手改
+    files: list[str] = field(default_factory=list)
     market_source: str = ""
     git_url: str = ""
     local_modified: bool = False
@@ -69,7 +68,7 @@ class SkillDoc:
         return self.status == "active"
 
     @property
-    def manifest(self) -> dict:  # 供统一视图 duck-type
+    def manifest(self) -> dict:
         return {
             "id": self.name,
             "kind": "skill",
@@ -155,7 +154,7 @@ def _skill_from_dir(root: Path) -> SkillDoc | None:
 def _source_dirs() -> list[Path]:
     import my_jarvis.gateway.paths as paths
 
-    builtin = Path(__file__).parent.parent.parent / "skills"  # 随包分发的示例技能
+    builtin = Path(__file__).parent.parent.parent / "skills"
     return [paths.SKILLS_DIR, builtin]
 
 
@@ -214,7 +213,6 @@ def update_skill_doc(name: str, data: dict) -> SkillDoc | None:
     s = get_skill(name)
     if s is None:
         return None
-    # 保留未知 frontmatter 键（market_source 等溯源信息不在编辑表单里）
     fm, _ = parse_skill_md((s.root / "SKILL.md").read_text(encoding="utf-8"))
     extra = {
         k: v
@@ -232,7 +230,7 @@ def update_skill_doc(name: str, data: dict) -> SkillDoc | None:
     if errs:
         raise ValueError("; ".join(errs))
     doc = write_skill_doc(name, merged)
-    if extra:  # 追加回溯源键
+    if extra:
         from my_jarvis.skills.registry import parse_skill_md as _p
 
         _fm, body = _p((doc.root / "SKILL.md").read_text(encoding="utf-8"))
@@ -253,7 +251,7 @@ def set_skill_status(name: str, status: str) -> SkillDoc | None:
 
     import my_jarvis.gateway.paths as paths
 
-    if s.root.parent != paths.SKILLS_DIR:  # 内置：拷贝副本到用户目录后改状态
+    if s.root.parent != paths.SKILLS_DIR:
         target = paths.SKILLS_DIR / name
         target.mkdir(parents=True, exist_ok=True)
         for f in s.root.iterdir():
@@ -318,13 +316,12 @@ def read_skill_file(name: str, rel_path: str) -> str | None:
         f = (s.root / str(rel_path)).resolve()
     except (OSError, RuntimeError, ValueError):
         return None
-    # 解析后的真实路径必须落在技能目录内——字符串前缀比较会被 `<技能名>-evil/…` 绕过
     if (
         not f.is_relative_to(root)
         or f.suffix.lower() not in _DOC_EXTS
         or not f.is_file()
     ):
-        return None  # 越界或非文本类型拒绝
+        return None
     if f.stat().st_size > 512 * 1024:
         return "（附件超过 512KB，过大不直接返回；请用 run_command 分段读取）"
     return f.read_text(encoding="utf-8", errors="replace")

@@ -1,8 +1,7 @@
-/* termpanel.js — 开发区页内嵌终端面板（PTY 会话 + xterm.js 双向流）
-   不注册路由：由 devzones.js 挂载。 */
+
 "use strict";
 
-/* 面板级单例状态：重新挂载前先清上一轮 */
+
 var _tp_poller = null, _tp_term = null, _tp_fit = null, _tp_ws = null;
 var _tp_winResize = null;
 
@@ -19,12 +18,7 @@ function _wsCloseQuiet(ws) {
   try { ws.close(); } catch (e) {}
 }
 
-/**
- * 挂载终端面板。
- * box: 容器元素（含会话条 + xterm 区 + 操作行）
- * opts: { zoneId, zoneName, workdir, agents(已安装代理), sessionsChanged 回调 }
- * 返回 { refresh, connect, currentSid }
- */
+
 function mountTermPanel(box, opts) {
   _tp_cleanup();
   box.innerHTML =
@@ -54,7 +48,6 @@ function mountTermPanel(box, opts) {
   box.querySelector("#dzta-shell").onclick = async function () {
     await launch({shell: true, cwd: opts.workdir});
   };
-  // 全屏：只留一个右上角浮动退出按钮，终端撑满视口
   var isFull = false;
   function toggleFull(on) {
     var el = box.querySelector("#dzta-term");
@@ -75,11 +68,9 @@ function mountTermPanel(box, opts) {
       if (el._exitBtn) { el._exitBtn.remove(); el._exitBtn = null; }
       bar.style.display = "";
     }
-    // xterm 尺寸同步：等 DOM 布局完成后再 fit
     requestAnimationFrame(function () {
       requestAnimationFrame(function () {
         try { if (_tp_fit) _tp_fit.fit(); } catch (e) {}
-        // fit 后通知 WS 端同步行/列
         try {
           if (_tp_ws && _tp_ws.readyState === 1 && _tp_term) {
             _tp_ws.send(JSON.stringify({t: "r", c: _tp_term.cols, w: _tp_term.rows}));
@@ -111,7 +102,6 @@ function mountTermPanel(box, opts) {
   async function launch(body) {
     if (pending) return;
     var info = box.querySelector("#dzta-info");
-    // nonce：确认框只匹配本次启动（弃置的旧确认不会叠进来）
     var nonce = Math.random().toString(36).slice(2, 8);
     body.launch_id = nonce;
     pending = confirmWatch(info, "term-launch-" + nonce);

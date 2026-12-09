@@ -14,6 +14,7 @@ payload：
 工作流 manifest 的 on.schedule 由 sync_workflow_triggers 同步为 kind=workflow 任务（id 前缀 wf:）。
 """
 from __future__ import annotations
+
 import json
 import logging
 import uuid
@@ -32,7 +33,6 @@ class JarvisScheduler:
         self.router = router
         self.sched = AsyncIOScheduler()
 
-    # ── 生命周期 ──
     def start(self) -> None:
         self._load()
         self.sched.start()
@@ -55,7 +55,6 @@ class JarvisScheduler:
             except Exception as e:  # noqa: BLE001
                 log.warning("schedule %s invalid cron %r: %s", row["id"], row["cron"], e)
 
-    # ── 管理面 ──
     def list_schedules(self) -> list[dict]:
         rows = self.router.store.conn.execute(
             "SELECT * FROM schedules ORDER BY created_at").fetchall()
@@ -71,7 +70,7 @@ class JarvisScheduler:
             job = None
             try:
                 job = self.sched.get_job(d["id"])
-            except Exception:  # noqa: BLE001  # scheduler 未启动（测试环境）
+            except Exception:
                 pass
             d["next_run_at"] = (job.next_run_time.isoformat()
                                 if job and job.next_run_time else None)
@@ -147,7 +146,6 @@ class JarvisScheduler:
         return self.add(cron, "llm", {"prompt": prompt}, push_entrance,
                         name="心跳简报", sid="heartbeat-main")
 
-    # ── 工作流触发器同步 ──
     def sync_workflow_triggers(self) -> None:
         """active 工作流 manifest.on.schedule → kind=workflow 任务（wf:<id>，受保护）。"""
         from my_jarvis.workflow import load_workflows
@@ -169,7 +167,7 @@ class JarvisScheduler:
             elif r["cron"] != wanted[wid][0]:
                 conn.execute("UPDATE schedules SET cron=? WHERE id=?",
                              (wanted[wid][0], r["id"]))
-                resync.append(r["id"])     # 库里的 cron 变了：进程内的 job 也必须换触发器
+                resync.append(r["id"])
         for wid, (cron, entrance) in wanted.items():
             sid = f"wf:{wid}"
             row = conn.execute("SELECT cron FROM schedules WHERE id=?", (sid,)).fetchone()
@@ -197,7 +195,6 @@ class JarvisScheduler:
         except Exception:  # noqa: BLE001
             return False
 
-    # ── 触发执行 ──
     async def _fire(self, schedule_id: str) -> None:
         row = self.router.store.conn.execute(
             "SELECT * FROM schedules WHERE id=?", (schedule_id,)).fetchone()
@@ -221,7 +218,6 @@ class JarvisScheduler:
             "UPDATE schedules SET last_run_at=?, last_status=? WHERE id=?",
             (datetime.now().isoformat(), status, schedule_id))
         self.router.store.conn.commit()
-        # 执行记录（schedule_runs 表）
         try:
             import uuid as _uuid
             self.router.store.add_schedule_run({
@@ -230,7 +226,6 @@ class JarvisScheduler:
                 "started_at": started_at, "finished_at": datetime.now().isoformat()})
         except Exception:
             log.exception("schedule run record failed (schedule=%s)", schedule_id)
-        # 推送结果到入口（web 入口经 WS 广播；企微经 outbound）
         if summary:
             await self._push(entrance, f"[定时任务 {row['name'] or schedule_id}] {summary}")
 
@@ -270,11 +265,12 @@ class JarvisScheduler:
             return await self._run_agent(prompt, ent, schedule_id)
 
         if kind == "script":
-            # 定时脚本与手工执行走同一条路径：权限引擎判定 + 审计行。无人值守时
-            # 确认窗口只有 1 分钟——destructive 类（always 强制确认）到点未批准即失败，
-            # 这正是「定时/无人值守运行没有批准者，此类调用失败而不是执行」的承诺。
-            from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, ToolContext
             from my_jarvis.tools.base import ExecSpec
+            from my_jarvis.tools.context import (
+                CURRENT_CTX,
+                PermissionDenied,
+                ToolContext,
+            )
             from my_jarvis.tools.embedded_shell import embedded_shell_text
             text = str(payload.get("text") or "")
             if not text:
@@ -305,12 +301,14 @@ class JarvisScheduler:
 
         if kind == "shortcut":
             from my_jarvis.shortcuts import get_shortcut, run_shortcut_def
-            from my_jarvis.tools.context import (CURRENT_CTX, PermissionDenied,
-                                                 ToolContext)
+            from my_jarvis.tools.context import (
+                CURRENT_CTX,
+                PermissionDenied,
+                ToolContext,
+            )
             sc = get_shortcut(str(payload.get("shortcut") or ""))
             if sc is None or not sc.is_active():
                 return "failed", f"快捷指令 {payload.get('shortcut')} 不存在或已禁用"
-            # 定时执行无人盯着：确认超时取 1 分钟，到点未批准即失败，不挂死任务
             ctx = ToolContext(entrance=ent, session_id=f"cron-{schedule_id}",
                               engine=self.router.engine, store=self.router.store,
                               send=self.router.send, confirm_timeout_min=1,
@@ -370,7 +368,7 @@ class JarvisScheduler:
             try:
                 days = max(1, int(session_cfg().get("retention_days") or 30))
             except (TypeError, ValueError):
-                days = 30                      # 配置写坏了 → 用默认 30 天
+                days = 30
             removed = self.router.store.sweep_ephemeral(days)
             if removed:
                 log.info("ephemeral workspaces swept: %s", removed)

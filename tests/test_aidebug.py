@@ -50,6 +50,7 @@ def _records(log_dir: Path) -> list[dict]:
 
 def test_writes_req_and_res_with_usage(_state):
     import asyncio
+
     from my_jarvis.agent import aidebug
     state, log_dir = _state
     req = _FakeRequest({"model": "hy4", "messages": [{"role": "user", "content": "hi"}],
@@ -72,6 +73,7 @@ def test_writes_req_and_res_with_usage(_state):
 
 def test_silent_when_debug_off(_state):
     import asyncio
+
     from my_jarvis.agent import aidebug
     state, log_dir = _state
     state["debug"] = False
@@ -84,6 +86,7 @@ def test_silent_when_debug_off(_state):
 def test_react_trace_expands_thought_action_observation(_state):
     """ReAct 轨迹：请求里的 system/user/assistant thought+action/tool observation 逐步展开。"""
     import asyncio
+
     from my_jarvis.agent import aidebug
     state, log_dir = _state
     req = _FakeRequest({

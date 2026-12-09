@@ -29,7 +29,7 @@ from my_jarvis.notebooks.registry import Notebook, NotebookError
 
 log = logging.getLogger("jarvis.notebooks")
 
-_SOURCE_TOTAL_MAX = 60_000  # 喂给模型的来源总字符上限
+_SOURCE_TOTAL_MAX = 60_000
 
 _MINDMAP_SYSTEM = """你是资料整理助手。基于给出的资料生成思维导图。只输出 JSON，不要任何解释、不要 markdown 代码块。
 
@@ -40,7 +40,7 @@ JSON 结构（树）：
 - 深度不超过 4 层；每个节点 children 不超过 8 个；节点文字不超过 20 字
 - 叶子节点的 children 为空数组
 - 结构必须反映资料的真实组织，不编造；语言与资料语言一致
-"""  # 脑图生成已停用；保留以备恢复
+"""
 
 
 def _strip_fence(text: str) -> str:
@@ -81,9 +81,6 @@ async def _call_model(system: str, user: str) -> str:
         raise NotebookError(f"模型调用失败: {str(e)[:200]}") from e
 
 
-# ── 结构校验（脑图；生成已停用，保留以备恢复）──
-
-
 def _clean_node(node: dict, depth: int, counter: list[int]) -> dict | None:
     if not isinstance(node, dict) or depth > 4:
         return None
@@ -91,7 +88,7 @@ def _clean_node(node: dict, depth: int, counter: list[int]) -> dict | None:
     if not title:
         return None
     counter[0] += 1
-    if counter[0] > 60:  # 节点总量上限
+    if counter[0] > 60:
         return None
     children = []
     for child in node.get("children") or []:
@@ -110,9 +107,6 @@ def validate_mindmap(data: dict) -> dict:
     if not root or not root["children"]:
         raise NotebookError("生成的思维导图为空，请重试")
     return root
-
-
-# ── 渲染（脑图；生成已停用，保留以备恢复）──
 
 
 def build_mindmap_html(tree: dict, path) -> None:
@@ -159,8 +153,6 @@ const rootUl=document.getElementById("tree");rootUl.appendChild(build(tree,0));
     doc = doc.replace("__DATA__", _json.dumps(tree, ensure_ascii=False))
     path.write_text(doc, encoding="utf-8")
 
-
-# ── 链接来源（NotebookLM 式：贴 URL 抓正文）──
 
 _FETCH_MAX_BYTES = 2_000_000
 
@@ -250,16 +242,14 @@ async def fetch_url_text(url: str) -> tuple[str, str]:
     content_type = resp.headers.get("content-type", "")
     if "html" in content_type or "xml" in content_type or not content_type:
         title, text = _html_to_text(resp.text)
-    else:  # 纯文本类
+    else:
         title, text = "", resp.text
     if not text.strip():
         raise NotebookError("页面没有可提取的正文")
     return title or url, text
 
 
-# ── 会话（来源对话）──
-
-_CHAT_CONTEXT_MAX = 12  # 喂给模型的最近对话条数
+_CHAT_CONTEXT_MAX = 12
 
 _CHAT_SYSTEM = """你是笔记本助手：只基于下方「资料」回答用户的问题。
 - 资料里有的内容如实引用作答（可注明来自哪个来源）；资料没有的如实说"资料中没有"，不要编造。
@@ -306,7 +296,7 @@ def _read_meta(path) -> tuple[str, int | None]:
     """读 agent 写的 meta.json（缺失/损坏容忍），返回 (title, pages|None)。"""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except Exception as e:  # noqa: BLE001  # 缺失/损坏只是没有元信息
+    except Exception as e:
         log.debug("meta.json unreadable: %s", e)
         return "", None
     if not isinstance(data, dict):
@@ -318,14 +308,11 @@ def _read_meta(path) -> tuple[str, int | None]:
     return title, None
 
 
-# ── 入口：走内置技能（agent 派发执行，生成即会话）──
-
 _GEN_SKILLS = {"ppt": "pptx", "html_ppt": "frontend-design"}
 _KIND_LABELS = {"ppt": "PPT（.pptx）", "html_ppt": "HTML 幻灯片（单文件 .html）"}
 
 
 def _artifact_fname(kind: str) -> str:
-    # 文件名按产物唯一（不是按笔记本）：重复生成互不覆盖，会话各归各的产物
     ext = "pptx" if kind == "ppt" else "html"
     return f"deck-{uuid.uuid4().hex[:8]}.{ext}"
 
@@ -394,7 +381,7 @@ async def _skill_agent_run(
     """
     from my_jarvis.agent.core import run_agent
 
-    if engine is None or store is None:  # 测试/无权限引擎：与工作流引擎同款降级
+    if engine is None or store is None:
         return await run_agent(prompt, session=agent_session)
     from my_jarvis.gateway.protocol import Entrance
     from my_jarvis.tools.context import CURRENT_CTX, ToolContext
@@ -418,7 +405,7 @@ def _read_meta(path) -> tuple[str, int | None]:
     """读 agent 写的 meta.json（缺失/损坏容忍），返回 (title, pages|None)。"""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except Exception as e:  # noqa: BLE001  # 缺失/损坏只是没有元信息
+    except Exception as e:
         log.debug("meta.json unreadable: %s", e)
         return "", None
     if not isinstance(data, dict):
@@ -430,13 +417,8 @@ def _read_meta(path) -> tuple[str, int | None]:
     return title, None
 
 
-# ── 后台任务：生成与修改统一为产物会话上的 job ──
-# 点生成/发修改立刻返回（产物与会话随即可见），任务后台执行；
-# 进度 = 权限引擎审计行（session_id=notebook-<id>，job.audit_base 之后的增量），
-# 前端会话视图轮询 /artifacts/{aid}/status 渲染，确认按钮也在同一视图。
-
-_JOBS: dict[str, asyncio.Task] = {}  # job id → 运行中任务（持引用防 GC；重启即清空）
-_JOB_TIMEOUT_SEC = 30 * 60  # 单任务硬超时
+_JOBS: dict[str, asyncio.Task] = {}
+_JOB_TIMEOUT_SEC = 30 * 60
 
 
 def _job_now() -> str:
@@ -516,7 +498,6 @@ async def _execute_job(
             ),
             timeout=_JOB_TIMEOUT_SEC,
         )
-    # 3.10 上 asyncio.TimeoutError ≠ 内置 TimeoutError（3.11 才统一），不能按 UP041 替换
     except asyncio.TimeoutError:  # noqa: UP041
         _finish_job(
             nb,
@@ -731,7 +712,6 @@ async def start_artifact_chat(
     target = nb.artifacts_dir / entry["file"]
     agent_session = sessions.get(key) if sessions is not None else None
     if agent_session is None:
-        # 无持久会话（测试/降级）：补齐方法论与资料，保证这一轮独立可执行
         from my_jarvis.skills.registry import get_skill
 
         skill = get_skill(_GEN_SKILLS.get(str(entry.get("kind")), ""))
@@ -751,7 +731,6 @@ async def start_artifact_chat(
             parts += ["【资料】", src]
         prompt = "\n".join(parts)
     else:
-        # 持久会话：首轮的技能方法论与资料都在历史里，本轮只给修改要求
         prompt = (
             f"【产物修改】当前产物文件（绝对路径）：{target}\n"
             "请沿用此前会话中的技能方法论与资料，按用户要求修改这份产物："

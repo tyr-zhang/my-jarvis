@@ -15,14 +15,12 @@
 缺失时写一行 {"t":"error"} 后退出，由管理台提示用户去授权。
 """
 from __future__ import annotations
+
 import json
 import signal
 import sys
 import time
 
-
-# 特殊键 → 事件名：这些键不进文本缓冲（原始控制字符/私用区码混进文本会让
-# 回放的 keystroke 出错），单独落成 key 步骤
 _SPECIAL_KEYS = {36: "return", 48: "tab", 51: "delete", 53: "escape",
                  123: "left", 124: "right", 125: "down", 126: "up"}
 
@@ -43,9 +41,11 @@ def _printable(chars: str) -> str:
 def _ax_element_at(x: float, y: float) -> dict:
     """AX 查询光标处元素。返回 {role, name, app}，取不到则空 dict。"""
     try:
-        from ApplicationServices import (AXUIElementCopyAttributeValue,
-                                         AXUIElementCopyElementAtPosition,
-                                         AXUIElementCreateSystemWide)
+        from ApplicationServices import (
+            AXUIElementCopyAttributeValue,
+            AXUIElementCopyElementAtPosition,
+            AXUIElementCreateSystemWide,
+        )
     except Exception:  # noqa: BLE001
         return {}
     try:
@@ -79,8 +79,8 @@ def _frontmost_app() -> str:
 def _frontmost_window_bounds() -> tuple | None:
     """前台应用主窗口的位置（左上角 x, y）。用于把屏幕坐标转成窗口相对坐标。"""
     try:
-        from ApplicationServices import AXUIElementCopyAttributeValue
         from AppKit import NSWorkspace
+        from ApplicationServices import AXUIElementCopyAttributeValue
         app = NSWorkspace.sharedWorkspace().frontmostApplication()
         if not app:
             return None
@@ -93,7 +93,6 @@ def _frontmost_window_bounds() -> tuple | None:
         err2, pos = AXUIElementCopyAttributeValue(focused, "AXPosition", None)
         if err2 != 0 or pos is None:
             return None
-        # pos 是 CGPoint-like，value() 取值
         try:
             v = pos.value()
             return (v.x, v.y)
@@ -127,7 +126,7 @@ def main(out_path: str) -> int:
                        f"请安装可选依赖：{ADAPTER.extra_install_hint('record')}"})
         return 2
 
-    fh = open(out_path, "a", encoding="utf-8")     # _emit 用 ensure_ascii=False：必须 UTF-8
+    fh = open(out_path, "a", encoding="utf-8")
     pending_keys: list[str] = []
     last_app = {"name": ""}
 
@@ -160,8 +159,6 @@ def main(out_path: str) -> int:
             elif etype == Quartz.kCGEventKeyDown:
                 keycode = Quartz.CGEventGetIntegerValueField(
                     event, Quartz.kCGKeyboardEventKeycode)
-                # 退格/删除：从缓冲弹出（用户在纠正，不是真的在按删除键）
-                # 只在缓冲空时才单独记录（用户确实想按删除键删除已有内容）
                 if keycode == 51:  # delete/backspace
                     if pending_keys and pending_keys[-1]:
                         pending_keys[-1] = pending_keys[-1][:-1]
@@ -203,10 +200,6 @@ def main(out_path: str) -> int:
                               Quartz.kCFRunLoopCommonModes)
     Quartz.CGEventTapEnable(tap, True)
 
-    # 「停止录制」发的是 SIGTERM。CFRunLoopRun() 是一个长驻的 C 调用，期间 Python
-    # 的信号处理器根本轮不到执行，进程会被直接杀掉——尚未落盘的键入缓冲（也就是
-    # 你停止前刚打的那串字）就丢了。改成按 0.25s 切片跑 run loop：每片之间回到
-    # Python，信号得以处理，停止时还能把缓冲冲干净。
     stopping = {"flag": False}
 
     def _on_signal(_sig, _frame):
@@ -215,7 +208,7 @@ def main(out_path: str) -> int:
     for sig in (signal.SIGTERM, signal.SIGINT):
         try:
             signal.signal(sig, _on_signal)
-        except ValueError:      # 非主线程（不会发生，防御）
+        except ValueError:
             pass
 
     try:

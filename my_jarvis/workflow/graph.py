@@ -23,6 +23,7 @@ connector 节点各自过一次权限引擎——前者复用快捷指令自身�
 转换为等价节点图；保存新格式后不再回写 steps。
 """
 from __future__ import annotations
+
 import re
 from typing import Any
 
@@ -33,8 +34,6 @@ SCRIPT_KINDS = ("shell", "applescript", "jxa", "browser", "playwright", "entry")
 RISK_LEVELS = ("readonly", "write", "destructive", "network")
 _ID_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")
 
-
-# ── 校验 ──
 
 def validate_process(data: dict) -> list[str]:
     errs: list[str] = []
@@ -114,7 +113,6 @@ def validate_process(data: dict) -> list[str]:
             if not n.get("join"):
                 errs.append(f"节点 {nid}.join 必填（并行汇合节点）")
 
-    # 引用完整性
     starts = [n for n in nodes if isinstance(n, dict) and n.get("type") == "start"]
     if len(starts) != 1:
         errs.append(f"须有且仅有一个 start 节点（当前 {len(starts)} 个）")
@@ -143,8 +141,6 @@ def validate_process(data: dict) -> list[str]:
             check_ref(nid, n.get("join"), "join")
     return errs
 
-
-# ── 旧 steps[] → 节点图（加载期兼容转换）──
 
 def steps_to_nodes(steps: list) -> dict:
     """v2 steps → 等价节点图。build/emit 返回 (首节点 id, 出口尾巴列表)。"""

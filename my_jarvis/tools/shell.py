@@ -6,7 +6,7 @@ from agents import function_tool
 from my_jarvis.tools.base import ExecResult, ExecSpec
 from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, exec_guarded
 
-MAX_TIMEOUT = 600     # 单条命令超时上限（秒）：timeout 由模型给出，不能无界
+MAX_TIMEOUT = 600
 
 
 def denial_text(err: Exception) -> str:
@@ -47,7 +47,6 @@ async def _run_command_impl(command: str, timeout: int = 60) -> str:
     return result.brief()
 
 
-# function_tool 包装（agent 调用面）；实现体供测试直调
 run_command = function_tool(_run_command_impl, name_override="run_command")
 
 

@@ -1,13 +1,11 @@
-/* app.js — 核心：token / API / 路由 / 主题 / 提示 */
+
 "use strict";
 
 var TOKEN = localStorage.getItem("jarvis-token") || "";
 var ROUTES = {};
 var THEMES = ["night", "paper", "amber", "forest"];
 
-/* HTML 转义。textContent→innerHTML 只管文本节点（& < >），而本文件大量把
-   esc() 的结果拼进单/双引号属性（data-cok='…'、title="…"）：引号不转义就是
-   属性注入面——服务端数据里一个 ' 就能闭合属性、挂上新事件处理器。 */
+
 function esc(s){
   return (s==null?"":String(s)).replace(/&/g,"&amp;").replace(/</g,"&lt;")
     .replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
@@ -33,14 +31,14 @@ async function api(method, path, body){
   return data;
 }
 
-/* ── 主题 ── */
+
 function applyTheme(name){
   if(THEMES.indexOf(name)<0)name="night";
   document.documentElement.setAttribute("data-theme",name);
   localStorage.setItem("jarvis-theme",name);
 }
 
-/* ── 登录/退出 ── */
+
 function showGate(){
   document.getElementById("token-gate").classList.remove("hidden");
   document.querySelector(".topbar").style.display="none";
@@ -58,10 +56,9 @@ document.getElementById("logout-btn").onclick=function(){
   toast(t("已退出登录"));
 };
 
-/* ── 路由 ── */
+
 function route(){
   var name=(location.hash||"#/workspaces").slice(2).split("?")[0]||"workspaces";
-  // 开关关闭的功能页重定向回工作区（配置保存后 features 会随 pollStatus 刷新）
   if(name==="devzones"&&!FEATURES.devzones){
     location.hash="#/workspaces";return}
   var r=ROUTES[name]||ROUTES.workspaces;
@@ -80,9 +77,7 @@ window.addEventListener("hashchange",route);
 
 function register(name,view){ROUTES[name]=view}
 
-/* ── 功能开关驱动的导航显隐（开发区）──
-   FEATURES 来自 /api/status 的 features 段，随 pollStatus 刷新：
-   配置页保存开关后最多 8 秒（或保存时主动触发）菜单即显隐。 */
+
 var FEATURES={debug:false,devzones:true};
 function applyNavFeatures(){
   var dz=document.querySelector('#nav a[data-route="devzones"]');
@@ -92,7 +87,6 @@ function applyNavFeatures(){
 async function pollStatus(){
   try{
     var s=await api("GET","/api/status");
-    // 网关更新后自动刷新一次：静态资源指纹变化 = 部署了新前端，旧页面不再残留
     if(s.ui_version){
       var seen=sessionStorage.getItem("jarvis-ui-ver");
       if(seen&&seen!==s.ui_version){
@@ -135,7 +129,6 @@ function boot(){
     if(e.key==="Enter"&&!document.getElementById("gate-btn").disabled)
       document.getElementById("gate-btn").click()};
 
-  // 修复闪烁：有 token 也先验证再展示——避免 401→showGate 的 UI 抖动
   if(TOKEN){
     api("GET","/api/status")
       .then(function(){hideGate();route();})
@@ -146,7 +139,7 @@ function boot(){
   pollStatus();setInterval(pollStatus,8000);
 }
 
-/* ── WebSocket（工作区对话用）── */
+
 var ws=null, wsHandler=null;
 function connectWS(onMsg){
   wsHandler=onMsg;
@@ -161,10 +154,7 @@ function sendWS(payload){
   return false;
 }
 
-/* ── 确认队列监视（运行抽屉用）──
-   试跑/演练命中确认时，HTTP 请求会挂起等批准，而确认提示只经 WS 广播到
-   工作区聊天页——运行抽屉所在的页面看不见。就地轮询 /api/confirm，
-   把属于本次运行（按 session_id 匹配）的待确认项渲染成批准/拒绝按钮。 */
+
 function confirmWatch(el, sessionId){
   var timer=null, stopped=false, seen={};
   async function tick(){

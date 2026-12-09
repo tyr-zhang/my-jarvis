@@ -11,6 +11,7 @@ manifest 结构：
 旧 v2 的 steps[] 在加载时经 graph.normalize_manifest 自动转换为等价节点图。
 """
 from __future__ import annotations
+
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -44,7 +45,7 @@ class WorkflowDef:
         return self.manifest.get("nodes") or []
 
     @property
-    def steps(self) -> list:  # 兼容接口（agent 提示词用）
+    def steps(self) -> list:
         return self.manifest.get("nodes") or self.manifest.get("steps") or []
 
     @property
@@ -141,7 +142,7 @@ def validate_workflow(data: dict) -> list[str]:
                or not any(k in st for k in _STEP_ACTIONS)]
         if bad:
             return [f"未知步骤动作（支持 {'/'.join(_STEP_ACTIONS)}）: {bad[0]!r}"[:200]]
-        data = normalize_manifest(data)   # 旧 steps 先转节点图再校验
+        data = normalize_manifest(data)
     errs = validate_process(data)
     if data.get("on_failure") and data["on_failure"] not in ON_FAILURE:
         errs.append(f"on_failure 须为 {'/'.join(ON_FAILURE)}")
@@ -187,7 +188,7 @@ def update_workflow(wf_id: str, data: dict) -> WorkflowDef | None:
         return None
     merged = {**w.manifest, **{k: v for k, v in data.items() if v is not None},
               "id": wf_id, "version": int(w.manifest.get("version", 1)) + 1}
-    merged.pop("steps", None)  # 迁移到 nodes 后不再保留旧格式
+    merged.pop("steps", None)
     errs = validate_workflow(merged)
     if errs:
         raise ValueError("; ".join(errs))
@@ -196,6 +197,7 @@ def update_workflow(wf_id: str, data: dict) -> WorkflowDef | None:
 
 def delete_workflow(wf_id: str) -> bool:
     import shutil
+
     import my_jarvis.gateway.paths as paths
     w = get_workflow(wf_id)
     if w is None or w.root.parent not in (paths.WORKFLOWS_DIR, paths.SCRIPTS_DIR):

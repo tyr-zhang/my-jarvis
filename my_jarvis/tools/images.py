@@ -24,7 +24,7 @@ _SUFFIX_MIME = {
     ".gif": "image/gif",
     ".webp": "image/webp",
 }
-_MAX_BYTES = 10 * 1024 * 1024  # 150dpi 的整副幻灯片渲染图远小于此
+_MAX_BYTES = 10 * 1024 * 1024
 _DETAIL_LEVELS = {"low", "high", "auto"}
 
 

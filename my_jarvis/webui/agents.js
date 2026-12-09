@@ -1,11 +1,4 @@
-/* agents.js — Agent 管理：配置页「主 Agent」/「子 Agent」两个 TAB
-   （renderMainAgentTab / renderSubAgentTab 由 config.js 调用）。
-   - 主 Agent = 调度中心（jarvis-core）：只允许修改——name 与 kind 锁死，
-     禁用 / 删除 / 新增第二个都被后端拒绝，UI 也不出这些按钮。
-   - 子 Agent = 执行 agent：修改 / 禁用 / 新增 / 删除全功能。
-   定义是 YAML：内置随包（my_jarvis/subagents/builtin/），自定义/覆盖存
-   ~/.my-jarvis/subagents/<name>.yaml（同名深合并覆盖内置）。保存即热生效：
-   每轮对话重新装配，下一条消息生效。 */
+
 "use strict";
 
 var _AG_TEMPLATE =
@@ -154,7 +147,7 @@ async function renderAgentPanel(container, mode) {
     });
   }
 
-  /* ── YAML 编辑抽屉（新建 / 编辑两用）── */
+  
   async function openEditor(name, isMain) {
     var isNew = !name;
     var doc = isNew ? null : await api("GET", "/api/subagents/" + name).catch(function () { return null; });

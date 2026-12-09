@@ -12,11 +12,11 @@ typeText 用**剪贴板 + Ctrl+V** 而非逐键 SendKeys：VkKeyScan 系 API 对
 等无键位字符无能为力。
 """
 from __future__ import annotations
+
 import json
 
 from my_jarvis.shortcuts.record_ui import _strip_stop_click, read_events  # noqa: F401
 
-# 回放脚本头：与录制器的落点语义同构（role = ControlType 去 Control 后缀小写）
 _HEADER = r'''# my-jarvis 桌面录制回放脚本（Windows / uiautomation）
 # 匹配规则："role:name" 两侧都需命中（空侧忽略），大小写不敏感、含子串
 import ctypes
@@ -182,7 +182,6 @@ def events_to_py(events: list[dict]) -> tuple[str, list[str]]:
             if label:
                 sel = f"{role}:{label}" if role else label
                 body.append(f"# 步骤 {step}: 点击 {label}")
-                # 带上窗口相对坐标：元素找不到时的兜底（窗口挪了也能点对）
                 wx, wy = ev.get("wx"), ev.get("wy")
                 fx = int(wx) if wx is not None else int(ev.get("x", 0))
                 fy = int(wy) if wy is not None else int(ev.get("y", 0))
@@ -222,6 +221,7 @@ def events_to_py(events: list[dict]) -> tuple[str, list[str]]:
 def recorder_available() -> tuple[bool, str]:
     """检查 Windows 桌面录制依赖（pynput + uiautomation）。"""
     import importlib.util
+
     from my_jarvis.platform import ADAPTER
     for mod, hint in (("pynput", "pynput"), ("uiautomation", "uiautomation")):
         if importlib.util.find_spec(mod) is None:

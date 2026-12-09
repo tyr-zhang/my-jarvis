@@ -1,4 +1,4 @@
-/* connectors.js — 连接器：MCP server 接入、凭据（钥匙串）、测试连接、工具清单 */
+
 "use strict";
 
 register("connectors", {title: t("连接器"), render: async function (el) {
@@ -91,7 +91,7 @@ register("connectors", {title: t("连接器"), render: async function (el) {
     });
   }
 
-  /* ── 编辑器 ── */
+  
   function openEditor(c) {
     var isNew = !c;
     c = c || {transport: "stdio", stdio: {command: "", args: [], cwd: "", env: {}},
@@ -199,7 +199,7 @@ register("connectors", {title: t("连接器"), render: async function (el) {
     };
   }
 
-  /* ── 凭据（只写不读）── */
+  
   function openCreds(c) {
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body style='max-width:560px'>" +

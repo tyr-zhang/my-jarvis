@@ -161,8 +161,8 @@ class TestBlankReply:
         calls = _fake_runner(monkeypatch, [None, "这是最终答复"])
         out = await isolated_agent.run_agent("使用opencli 登录cebtool")
         assert out == "这是最终答复"
-        assert len(calls) == 2 and calls[1].startswith("[系统提示]")
-        assert "execute_fake_executor" in calls[1] and "正式的工具调用" in calls[1]
+        assert len(calls) == 2 and calls[1].startswith("[System notice]")
+        assert "execute_fake_executor" in calls[1] and "proper tool call" in calls[1]
         assert "execute_ghost" not in calls[1]  # 装配了但没挂的执行 agent 不进提示
         assert "transfer_to_" not in calls[1]
         # 每次运行都带旧会话兼容过滤与"工具不存在回给模型"策略
@@ -175,7 +175,7 @@ class TestBlankReply:
     ):
         _fake_runner(monkeypatch, [None, "   "])
         out = await isolated_agent.run_agent("使用opencli 登录cebtool")
-        assert out and "没有执行任何操作" in out
+        assert out and "nothing was executed" in out
 
     async def test_normal_reply_is_returned_untouched(
         self, isolated_agent, monkeypatch

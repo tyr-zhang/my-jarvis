@@ -1,4 +1,4 @@
-/* config.js — 配置：多 Tab（模型 / 调度与确认 / 权限 / 技能市场 / 系统 / 界面） */
+
 "use strict";
 
 register("config",{title:t("配置"),render:async function(el){
@@ -29,7 +29,6 @@ register("config",{title:t("配置"),render:async function(el){
   function render(){
     var ks=cfg.key_status||{};
     var m=cfg.models||{};
-    // 单模型：models.model 优先；旧版 strong/light 配置回退显示 strong 值
     var curModel=m.model||(typeof m.strong==="string"?m.strong:(m.strong&&m.strong.model))||"";
     var hb=cfg.heartbeat||{};
     var cf=cfg.confirm||{};
@@ -72,12 +71,10 @@ register("config",{title:t("配置"),render:async function(el){
     }
 
     else if(tab==="main-agent"){
-      // 主 Agent（调度中心）：只允许修改——name/kind 锁死，禁用/删除/新增都没有
       renderMainAgentTab(el.querySelector("#cf-body"));
     }
 
     else if(tab==="sub-agents"){
-      // 子 Agent（执行 agent）：修改 / 禁用 / 新增 / 删除全功能
       renderSubAgentTab(el.querySelector("#cf-body"));
     }
 
@@ -171,7 +168,6 @@ register("config",{title:t("配置"),render:async function(el){
        '<div class=meta style="margin-top:6px">'+t("关闭后控制台隐藏「开发区」菜单，开发区接口一并停用（agent 提示词里也不再注入开发区清单）。")+'</div>'+
        '<button class="btn primary" id=cf-sys-save style="margin-top:14px">'+t("保存")+'</button></div>';
       el.querySelector("#cf-sys-save").onclick=async function(){
-        // system 段整段保存：带上当前 lang，避免只提交一个开关把其它字段冲掉
         try{await api("PUT","/api/config",{system:{
           debug:el.querySelector("#cf-debug").checked,
           devzones:el.querySelector("#cf-dz").checked,
@@ -204,7 +200,6 @@ register("config",{title:t("配置"),render:async function(el){
       el.querySelectorAll("[data-lang-pick]").forEach(function(d){
         d.onclick=async function(){
           var l=d.dataset.langPick;
-          // system 段整段保存：合并现有字段（debug/devzones），切换语言不清掉开关
           try{await api("PUT","/api/config",{system:Object.assign({},cfg.system||{},{lang:l})});
             cfg=await api("GET","/api/config");pollStatus();}
           catch(e){toast(e.message,true)}

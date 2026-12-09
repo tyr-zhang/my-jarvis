@@ -22,8 +22,8 @@ from my_jarvis.gateway.sysconfig import debug_enabled
 
 log = logging.getLogger("jarvis.ai")
 react_log = logging.getLogger("jarvis.react")
-_MAX_CHARS = 128_000  # JSONL 单条上限
-_STEP_MAX = 1500  # 可读轨迹单步上限（上下文可能很大，留要点）
+_MAX_CHARS = 128_000
+_STEP_MAX = 1500
 _ROUND = {"n": 0}
 
 _handler: logging.Handler | None = None
@@ -187,7 +187,6 @@ async def _on_request(request) -> None:
         meta: dict = {}
         if isinstance(payload, dict):
             msgs = payload.get("messages") or []
-            # 发起这次模型调用的是哪个 agent：Orchestrator（无标签）或某个执行 agent
             from my_jarvis.tools.context import CURRENT_CTX, CURRENT_SUBAGENT
 
             meta = {
@@ -249,8 +248,6 @@ async def _on_response(response) -> None:
         elapsed = (
             int(response.elapsed.total_seconds() * 1000) if response.elapsed else None
         )
-        # 发起这次模型调用的 agent（与请求记录同一标签）：Orchestrator 无标签；
-        # 会话归属取当前 ToolContext（web 工作区对话 = workspace id，其余为入口会话 id）
         from my_jarvis.tools.context import CURRENT_CTX, CURRENT_SUBAGENT
 
         agent = CURRENT_SUBAGENT.get()
@@ -302,11 +299,9 @@ def event_hooks() -> dict:
     return {"request": [_on_request], "response": [_on_response]}
 
 
-# ── 调试页读取（GET /api/debug/*）：从 ai-debug.log 尾部取最近的记录 ──
-
 _CALL_KINDS = ("openai-req", "openai-res")
 _REACT_KINDS = ("react-req", "react-res")
-_TAIL_BYTES = 2 * 1024 * 1024  # 只读文件尾部 2MB（单条上限 128KB，足够最近几百条）
+_TAIL_BYTES = 2 * 1024 * 1024
 
 
 def _tail_records(path, kinds: set[str], with_payload: bool = False) -> list[dict]:
@@ -328,11 +323,11 @@ def _tail_records(path, kinds: set[str], with_payload: bool = False) -> list[dic
     with p.open("rb") as f:
         if size > _TAIL_BYTES:
             f.seek(size - _TAIL_BYTES)
-            f.readline()  # 丢弃被截断的残行
+            f.readline()
         for raw in f:
             try:
                 rec = json.loads(raw)
-            except Exception:  # noqa: BLE001, S112  # 坏行（截断/半行）静默跳过
+            except Exception:
                 continue
             if not (isinstance(rec, dict) and rec.get("kind") in kinds):
                 continue

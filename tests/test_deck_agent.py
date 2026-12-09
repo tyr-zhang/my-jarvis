@@ -98,7 +98,7 @@ def test_deck_execute_loads_as_executor():
     deck = agents.get("deck_execute")
     assert deck is not None and deck.kind == "executor"
     assert deck.tool_name == "execute_deck"
-    assert set(deck.instructions) >= {"zh-CN", "zh-TW", "en"}
+    assert set(deck.instructions) == {"en"}
     assert "read_image" in deck.tools and "run_command" in deck.tools
 
 
@@ -116,8 +116,7 @@ def test_jarvis_core_routes_to_deck():
     agents = _load_bundle()
     orch = agents.orchestrator()
     assert "deck_execute" in orch.subagents
-    for lang in ("zh-CN", "zh-TW", "en"):
-        assert "execute_deck" in orch.instructions[lang]
+    assert "execute_deck" in orch.instructions["en"]
 
 
 def test_deck_executor_tools_resolve_in_bundle():

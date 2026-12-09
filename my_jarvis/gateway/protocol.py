@@ -1,10 +1,12 @@
 """统一消息协议。"""
 from __future__ import annotations
+
+import uuid
 from datetime import datetime
 from enum import Enum
 from typing import Any, Optional
+
 from pydantic import BaseModel, Field
-import uuid
 
 
 def _uuid() -> str:
@@ -48,7 +50,7 @@ class OutboundType(str, Enum):
     confirm_request = "confirm_request"
     task_progress = "task_progress"
     push = "push"
-    debug = "debug"          # 调试轨迹（system.debug 开启时由工具闸口发出）
+    debug = "debug"
 
 
 class OutboundMessage(BaseModel):
@@ -57,4 +59,4 @@ class OutboundMessage(BaseModel):
     type: OutboundType = OutboundType.reply
     text: str = ""
     confirm: Optional[ConfirmRequest] = None
-    entrance: Optional[Entrance] = None  # 目标入口（push 用）
+    entrance: Optional[Entrance] = None

@@ -1,4 +1,4 @@
-/* shortcuts.js — 快捷指令：一级/二级分类归档、编辑、试跑、录制（浏览器 / 桌面） */
+
 "use strict";
 
 var SC_META = {categories: [], script_kinds: [], tree: []};
@@ -121,7 +121,7 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
     });
   }
 
-  /* ── 编辑器 ── */
+  
   function openEditor(s) {
     var isNew = !s;
     s = s || {category: "其他", subcategory: "", status: "active", params: {}, triggers: [],
@@ -227,7 +227,7 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
     };
   }
 
-  /* ── 运行 ── */
+  
   function openRun(s) {
     var names = Object.keys(s.params || {});
     var w = document.createElement("div"); w.className = "drawer";
@@ -268,11 +268,10 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
     };
   }
 
-  /* ── 录制 ── */
+  
   async function openRecord(mode, overwriteId) {
     var w = document.createElement("div"); w.className = "drawer";
     var isBrowser = mode === "browser";
-    // 重录：先拉现有数据预填表单
     var existing = null;
     if (overwriteId) {
       existing = await api("GET", "/api/shortcuts/" + overwriteId).catch(function () { return null; });
@@ -303,7 +302,7 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
     };
     loadSessions();
 
-    /* 已有会话：页面刷新 / 网关重启后凭这里接续，录制不丢 */
+    
     async function loadSessions() {
       var box = w.querySelector("#rc-sessions");
       var list;
@@ -433,8 +432,6 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
           }).join("") + "</select></div></div>" +
         "<label>" + t("脚本草稿（") + esc(r.script_kind) + t("，可直接改）") + "</label>" +
         "<textarea id=rc-text rows=16>" + esc(r.script_text) + "</textarea>" +
-        // 参数区始终显示：桌面录制不会自动抽参，但可手工把脚本里的
-        // 文本/路径抽成参数（jxa 用 {{params.x}} 插值；python 读 JARVIS_PARAMS）
         "<label>" + t("参数（可空。jxa 脚本里写 {{params.名}}；python 脚本自行解析 JARVIS_PARAMS）") + "</label>" +
         "<textarea id=rc-params rows=4 placeholder='{}'>" +
         esc(JSON.stringify(r.params || {}, null, 2)) + "</textarea>" +

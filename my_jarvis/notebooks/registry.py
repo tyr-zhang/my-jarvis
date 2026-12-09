@@ -20,10 +20,10 @@ from typing import Any
 
 import yaml
 
-SOURCE_MAX_CHARS = 200_000  # 单个来源上限（约 10 万汉字）
+SOURCE_MAX_CHARS = 200_000
 NOTEBOOK_MAX_SOURCES = 50
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
-GENERATE_KINDS = ("ppt", "html_ppt")  # mindmap 生成已停用（渲染代码保留以便恢复）
+GENERATE_KINDS = ("ppt", "html_ppt")
 
 
 class NotebookError(ValueError):
@@ -86,7 +86,6 @@ class Notebook:
             encoding="utf-8",
         )
 
-    # ── 来源 ──
 
     def add_source(self, title: str, text: str, via: str = "text") -> dict:
         """登记一条来源。via = text（粘贴）/ upload（文件）/ link（网页抓取）。"""
@@ -143,7 +142,6 @@ class Notebook:
             parts.append(f"【来源：{s['title']}】\n{body}")
         return "\n\n".join(parts)
 
-    # ── 生成物 ──
 
     def add_artifact(
         self, kind: str, title: str, filename: str, extra: dict | None = None
@@ -186,7 +184,6 @@ class Notebook:
         self._save()
         return entry
 
-    # ── 产物会话（生成即会话：每个产物一个可延续的修改对话）──
 
     def artifact_chat_path(self, key: str) -> Path | None:
         """产物会话落盘文件；key 须为安全 id（nbart-xxxx，防路径拼接）。"""
@@ -200,7 +197,7 @@ class Notebook:
             return []
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001  # 坏文件当空会话
+        except Exception:
             return []
         return data.get("messages") if isinstance(data, dict) else []
 
@@ -211,16 +208,15 @@ class Notebook:
             raise NotebookError("非法的会话标识")
         messages = self.artifact_chat(key)
         messages.append(msg)
-        messages = messages[-200:]  # 与来源对话同款上限
+        messages = messages[-200:]
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(
             json.dumps({"messages": messages}, ensure_ascii=False), encoding="utf-8"
         )
         return msg
 
-    # ── 会话（来源对话，NotebookLM 式）──
 
-    _CHAT_MAX = 200  # 落盘的对话条数上限（超出裁最旧）
+    _CHAT_MAX = 200
 
     @property
     def _chat_file(self) -> Path:
@@ -232,7 +228,7 @@ class Notebook:
             return []
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001  # 坏文件当空会话
+        except Exception:
             return []
         return data.get("messages") if isinstance(data, dict) else []
 
@@ -249,9 +245,6 @@ class Notebook:
 
     def clear_chat(self) -> None:
         self._chat_file.unlink(missing_ok=True)
-
-
-# ── 笔记本 CRUD ──
 
 
 def _nb_dirs() -> list[Path]:

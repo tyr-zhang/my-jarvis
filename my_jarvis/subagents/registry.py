@@ -41,24 +41,19 @@ log = logging.getLogger("jarvis.subagents")
 
 BUILTIN_DIR = Path(__file__).parent / "builtin"
 SHARED_FILE = "_shared.yaml"
-OUTPUT_LIMIT = 6000  # 执行 agent 结果回传给 Orchestrator 的字符上限
-LEGACY_HANDOFF_PREFIX = "transfer_to_"  # 旧版 handoff 工具名前缀（历史会话里仍有）
-
-# 执行 agent 看不到对话历史；声明了 `runtime:` 的定义在这里拿到运行时清单，
-# 文案与 Orchestrator 的运行时注入段同一份（definition.RUNTIME_NOTE）。
-
-_LAST_ERRORS: dict[str, str] = {}  # 只在错误集合变化时打一次 warning
+OUTPUT_LIMIT = 6000
+LEGACY_HANDOFF_PREFIX = "transfer_to_"
 
 
-# ── 加载 ──
+_LAST_ERRORS: dict[str, str] = {}
 
 
 @dataclass
 class SubAgentSet:
     defs: list[SubAgentDef]
-    errors: dict[str, str] = field(default_factory=dict)  # "<source>:<file>" → 原因
+    errors: dict[str, str] = field(default_factory=dict)
     snippets: dict[str, dict[str, str]] = field(default_factory=dict)
-    cyclic: set[str] = field(default_factory=set)  # subagents 互相引用成环的定义
+    cyclic: set[str] = field(default_factory=set)
 
     def get(self, name: str) -> SubAgentDef | None:
         return next((d for d in self.defs if d.name == name), None)
@@ -92,7 +87,7 @@ def _collect(
     if not dir_path.is_dir():
         return out
     for path in sorted(dir_path.glob("*.yaml")):
-        if path.name.startswith("_"):  # _shared.yaml 等辅助文件另行处理
+        if path.name.startswith("_"):
             continue
         try:
             data = _read_yaml(path)
@@ -103,7 +98,7 @@ def _collect(
                     name = path.stem
                 else:
                     raise DefError("缺少 name（新定义必须写 name）")
-        except Exception as e:  # noqa: BLE001  # YAML 语法错等：记错误、跳过该文件
+        except Exception as e:
             errors[f"{source}:{path.name}"] = f"{type(e).__name__}: {str(e)[:200]}"
             continue
         out[name] = (data, path)
@@ -136,16 +131,16 @@ def _find_cycles(defs: list[SubAgentDef]) -> set[str]:
     （它按"引用了非 executor"单独报告），别把照常装配的 Orchestrator 也算成环。
     """
     by_name = {d.name: d for d in defs}
-    color: dict[str, int] = {}  # 0 未访问 / 1 栈中 / 2 完成
+    color: dict[str, int] = {}
     cyclic: set[str] = set()
 
     def visit(name: str, stack: list[str]) -> None:
         color[name] = 1
         stack.append(name)
-        if by_name[name].kind == KIND_EXECUTOR:  # Orchestrator 的引用不从它继续走
+        if by_name[name].kind == KIND_EXECUTOR:
             for ref in by_name[name].subagents:
                 if ref not in by_name:
-                    continue  # 引用不存在：装配时丢弃并告警，不算环
+                    continue
                 state = color.get(ref, 0)
                 if state == 1:
                     cyclic.update(stack[stack.index(ref) :])
@@ -218,7 +213,7 @@ def load(lang: str | None = None) -> SubAgentSet:
         overridden_builtin = source == "user" and data.get("name") in builtin
         try:
             defs.append(parse_def(data, source=source, path=path, lang_hint=lang))
-        except Exception as e:  # noqa: BLE001  # parse_def 之外也可能炸（畸形类型等）：记错误、跳过
+        except Exception as e:
             reason = (
                 str(e)
                 if isinstance(e, DefError)
@@ -227,7 +222,6 @@ def load(lang: str | None = None) -> SubAgentSet:
             if not overridden_builtin:
                 errors[f"{source}:{path.name}"] = reason
                 continue
-            # 用户覆盖把内置定义改坏了：回退到内置原定义，错误照样报告
             original, original_path = builtin[data["name"]]
             try:
                 defs.append(
@@ -235,7 +229,7 @@ def load(lang: str | None = None) -> SubAgentSet:
                         original, source="builtin", path=original_path, lang_hint=lang
                     )
                 )
-            except Exception:  # noqa: BLE001, S112  # 内置定义本身也坏：没有可用回退
+            except Exception:
                 continue
             errors[f"{source}:{path.name}"] = (
                 f"用户覆盖不合法，已回退内置定义 — {reason}"
@@ -248,18 +242,15 @@ def load(lang: str | None = None) -> SubAgentSet:
     result.cyclic = _find_cycles(defs)
     for name in sorted(result.cyclic):
         errors[f"definition:{name}"] = "subagents 引用成环，装配时跳过"
-    # subagents 只能引用存在的 executor 定义：引用不存在的名字（拼错、被剔除、指向
-    # orchestrator）在装配时会被忽略，这里报告出来，否则用户只看到"工具没出现"
     executor_names = {d.name for d in defs if d.kind == KIND_EXECUTOR}
     for d in defs:
         unknown = [r for r in d.subagents if r not in executor_names]
         if unknown and f"definition:{d.name}" not in errors:
-            # 已有成环等诊断时不覆盖（保留最先、更具体的那条）
             errors[f"definition:{d.name}"] = (
                 f"subagents 引用了不存在或非 executor 的定义: {', '.join(unknown)}"
                 "（装配时忽略该引用）"
             )
-    if errors != _LAST_ERRORS:  # 同一组错误只告警一次（每轮都会 load）
+    if errors != _LAST_ERRORS:
         for key, why in errors.items():
             log.warning("subagent definition skipped/ignored: %s — %s", key, why)
         if not errors:
@@ -269,16 +260,13 @@ def load(lang: str | None = None) -> SubAgentSet:
     return result
 
 
-# ── 装配 ──
-
-
 @dataclass
 class Built:
     orchestrator: Agent
-    executor_tools: dict[str, Any]  # 定义名 → 执行工具（FunctionTool）
+    executor_tools: dict[str, Any]
     max_turns: int
-    identity: str  # Orchestrator 的静态提示词（run_agent 每轮重拼时用）
-    skipped: dict[str, str] = field(default_factory=dict)  # 定义名 → 未装配的原因
+    identity: str
+    skipped: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -335,7 +323,6 @@ def _input_builder(defn: SubAgentDef):
         parent = CURRENT_SUBAGENT.get()
         CURRENT_SUBAGENT.set(f"{parent}>{defn.name}" if parent else defn.name)
         params = options.get("params") or {}
-        # 派发方是调度中心，也可能是另一个执行 agent（如 task_execute › shortcuts_execute）
         lines = [
             f"【{defn.title}】任务（由上级 agent 派发；完成后把结果返回给调用方）："
         ]
@@ -357,7 +344,6 @@ def _result_text(run_result: Any) -> str:
     for item in reversed(getattr(run_result, "new_items", []) or []):
         kind = type(item).__name__
         if kind == "MessageOutputItem":
-            # 文本在 raw_item.content 的列表里（item 本身没有 .content 属性）
             text = ItemHelpers.text_message_output(item)
         elif kind == "ToolCallOutputItem":
             text = getattr(item, "output", "")
@@ -375,7 +361,7 @@ def _output_extractor(defn: SubAgentDef):
         try:
             text = _result_text(run_result)
         finally:
-            _restore_subagent(defn.name)  # 嵌套 run 结束：之后的调用不再归属于它
+            _restore_subagent(defn.name)
         if len(text) > OUTPUT_LIMIT:
             return (
                 text[:OUTPUT_LIMIT]
@@ -433,7 +419,6 @@ def build(
     agents = agents or load(lang)
 
     def pick_model(alias: str | None) -> Any:
-        # 未声明 model 的定义走主模型：别名缺省为 strong（传 None 进路由会解析出 model=None）
         if model is not None:
             return model
         return model_for(alias or DEFAULT_MODEL) if model_for else None
@@ -445,7 +430,7 @@ def build(
         )
 
     by_name = {d.name: d for d in agents.executors()}
-    reachable: list[str] = []  # 从 Orchestrator 的 subagents 出发（保持声明顺序）
+    reachable: list[str] = []
     seen: set[str] = set()
 
     def reach(names: list[str]) -> None:
@@ -454,7 +439,7 @@ def build(
                 continue
             seen.add(name)
             reach(by_name[name].subagents)
-            reachable.append(name)  # 被引用者已在前 → 后面按序装配即可
+            reachable.append(name)
 
     reach(orch_def.subagents)
 
@@ -462,7 +447,7 @@ def build(
     warnings: list[str] = []
     executor_tools: dict[str, Any] = {}
 
-    def unavailable(ref: str) -> str:  # 引用没装配上的原因
+    def unavailable(ref: str) -> str:
         if ref in skipped:
             return skipped[ref]
         if ref in agents.cyclic:
@@ -538,9 +523,6 @@ def build(
     )
 
 
-# ── 旧会话兼容 ──
-
-
 def strip_legacy_handoffs(data: CallModelData) -> Any:
     """发给模型前，剔除旧会话历史里的 handoff 调用及其输出。
 
@@ -588,7 +570,6 @@ def listing(agents: SubAgentSet | None = None, platform: str | None = None) -> d
             | {
                 "enabled": d.is_enabled(platform),
                 "cyclic": d.name in agents.cyclic,
-                # 内置定义被用户同名文件覆盖（deep merge）时标出，便于"恢复内置"
                 "overridden": d.name in builtin and d.name in user_names,
                 "description": pick_lang(d.description, None),
             }
@@ -596,9 +577,6 @@ def listing(agents: SubAgentSet | None = None, platform: str | None = None) -> d
         ],
         "errors": dict(agents.errors),
     }
-
-
-# ── 控制台管理（Agent 管理页的增删改与启停）──
 
 
 def _user_def_path(name: str) -> Path:
@@ -648,7 +626,7 @@ def _validate_data(data: dict, name: str, path: Path) -> dict:
         parse_def(data, source="user", path=path)
     except (
         Exception
-    ) as e:  # DefError 与漏网的畸形输入都归一成 ValueError（re-raise 不吞异常）
+    ) as e:
         raise ValueError(
             str(e) if isinstance(e, DefError) else f"{type(e).__name__}: {str(e)[:200]}"
         ) from e
@@ -694,7 +672,7 @@ def save_from_text(name: str, text: str) -> None:
     主 Agent（内置调度中心）锁定：kind 不可改（合并后必须是 orchestrator），
     其它名字也不能声明 kind: orchestrator——调度中心只有一个，不可新增。
     """
-    path = _user_def_path(name)  # name 不合法 → ValueError
+    path = _user_def_path(name)
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as e:
@@ -707,8 +685,6 @@ def save_from_text(name: str, text: str) -> None:
         raise ValueError(
             f"yaml 里的 name 须与路径一致（{data.get('name')!r} ≠ {name!r}）"
         )
-    # 主 Agent 的 kind 锁定要在 parse 校验之前判（用合并结果），否则用户会把
-    # "kind 不可修改" 听成一条无关的 description 报错。
     from my_jarvis.subagents.definition import deep_merge
 
     orch = _builtin_orchestrator_name()

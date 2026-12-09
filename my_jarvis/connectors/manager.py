@@ -9,6 +9,7 @@ connect_in_parallel=True 让每个 server 的 connect/cleanup 落在各自的工
 的安全默认集 + 连接器自己声明的 env + keyring 里的凭据。
 """
 from __future__ import annotations
+
 import asyncio
 import logging
 from contextlib import AsyncExitStack
@@ -31,8 +32,12 @@ def _safe_base_env() -> dict[str, str]:
 
 def build_server(c: ConnectorDef):
     """ConnectorDef → 未连接的 MCPServer 实例（含权限闸口与工具过滤）。"""
-    from agents.mcp import (MCPServerSse, MCPServerStdio, MCPServerStreamableHttp,
-                            create_static_tool_filter)
+    from agents.mcp import (
+        MCPServerSse,
+        MCPServerStdio,
+        MCPServerStreamableHttp,
+        create_static_tool_filter,
+    )
 
     tf = c.tool_filter or {}
     tool_filter = create_static_tool_filter(
@@ -48,7 +53,6 @@ def build_server(c: ConnectorDef):
     }
 
     if c.transport == "stdio":
-        # 归一：整行命令拆开、~ 展开（旧数据/手改 YAML 里的未拆形态也在这里自愈）
         from my_jarvis.connectors.registry import normalize_stdio
         stdio = normalize_stdio(c.stdio)
         env = {**_safe_base_env(), **{str(k): str(v) for k, v in (stdio.get("env") or {}).items()}}
@@ -105,11 +109,10 @@ class ConnectorManager:
 
     def __init__(self) -> None:
         self._stack: AsyncExitStack | None = None
-        self._servers: dict[str, Any] = {}      # cid → 已连上的 server
-        self._errors: dict[str, str] = {}       # cid → 连接错误
+        self._servers: dict[str, Any] = {}
+        self._errors: dict[str, str] = {}
         self._tools: dict[str, list[dict]] = {}
 
-    # ── 生命周期 ──
     async def start(self) -> None:
         from agents.mcp import MCPServerManager
 
@@ -132,7 +135,6 @@ class ConnectorManager:
             servers.append(s)
 
         self._stack = AsyncExitStack()
-        # 连接超时取各连接器 timeout 的最大值：首次 `npx -y …` 要下载包，10s 常不够
         connect_timeout = max([c.timeout for c in conns] + [10.0])
         manager = await self._stack.enter_async_context(
             MCPServerManager(servers, drop_failed_servers=True, strict=False,
@@ -165,7 +167,6 @@ class ConnectorManager:
         await self.start()
         return {"online": sorted(self._servers), "errors": dict(self._errors)}
 
-    # ── 查询面 ──
     def active_servers(self) -> list:
         return list(self._servers.values())
 
@@ -187,7 +188,6 @@ class ConnectorManager:
                         "error": self.error_of(c.id)})
         return out
 
-    # ── 调用面（工作流 connector 节点用）──
     async def call_tool(self, cid: str, tool: str, arguments: dict | None = None) -> str:
         s = self._servers.get(cid)
         if s is None:

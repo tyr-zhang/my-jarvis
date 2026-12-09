@@ -47,7 +47,6 @@ _register(
     read_image,
 )
 
-# 运行期才存在的工具名：定义里可以引用，但只有在装配时传入了对应工具才可用
 DYNAMIC_TOOLS = frozenset({"run_script"})
 
 

@@ -1,5 +1,6 @@
 """Gateway FastAPI 装配。"""
 from __future__ import annotations
+
 import asyncio
 import json
 import logging
@@ -11,16 +12,9 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-# `python -m my_jarvis.gateway.app`（jarvis CLI / launchd / NSSM 的启动方式）会让本文件
-# 以 __main__ 身份执行；此后任何 `import my_jarvis.gateway.app` 会按规范名二次导入，
-# 复制出第二套 CFG/store/router 单例——配置页 PUT 只更新 __main__.CFG，而工具层
-# （skills/market、tools/memory）读到的是旧快照，表现为"改配置要重启才生效"。
-# 在运行任何其它导入前把规范名指向同一模块对象，保证全局只有一份状态。
 if __name__ == "__main__":
     sys.modules["my_jarvis.gateway.app"] = sys.modules[__name__]
 
-# tracing 降级：仅官方 OpenAI 端点启用 tracing，中转网关自动关闭（消除 401/403 噪音）。
-# 必须在 agents SDK 被导入（经 router→core）之前完成：同时覆盖环境变量与配置文件两种 base_url 配置方式。
 def _relay_configured() -> bool:
     env_url = os.environ.get("OPENAI_BASE_URL", "")
     if env_url and "api.openai.com" not in env_url:
@@ -46,14 +40,30 @@ if _relay_configured():
 from contextlib import asynccontextmanager
 
 import yaml
-from fastapi import (Depends, FastAPI, File, Form, Header, HTTPException, Request,
-                     UploadFile, WebSocket, WebSocketDisconnect)
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from my_jarvis.gateway.logsetup import setup_logging
-from my_jarvis.gateway.paths import (CONFIG_DIR, DATA_DIR, LOG_DIR, SCRIPTS_DIR, TOKEN_PATH,
-                                     ensure_dirs)
+from my_jarvis.gateway.paths import (
+    CONFIG_DIR,
+    DATA_DIR,
+    LOG_DIR,
+    SCRIPTS_DIR,
+    TOKEN_PATH,
+    ensure_dirs,
+)
 from my_jarvis.gateway.permission import PermissionEngine
 from my_jarvis.gateway.protocol import Entrance, InboundMessage, OutboundMessage
 from my_jarvis.gateway.router import MessageRouter
@@ -114,7 +124,6 @@ if not TOKEN_PATH.exists():
     TOKEN_PATH.write_text(secrets.token_hex(24), encoding="utf-8")
 if sys.platform != "win32":
     try:
-        # 每次启动都收紧：已存在但权限过宽的 token 文件同样处理（Windows 的只读位不代表 ACL）
         os.chmod(TOKEN_PATH, 0o600)
     except OSError:
         pass
@@ -130,18 +139,15 @@ def auth(x_jarvis_token: str | None = Header(default=None)) -> None:
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
-    # scheduler 在模块后段定义；此处运行期才解析（延迟全局查找）
     try:
         scheduler.start()
-    except Exception:  # noqa: BLE001  # 无事件循环环境（测试）下降级
+    except Exception:
         log.warning("scheduler not started in this environment", exc_info=True)
-    # 默认工作区（各入口的临时会话容器）
     for ent in ("web", "cli", "wecom", "whatsapp"):
         try:
             store.default_workspace(ent)
         except Exception:  # noqa: BLE001
             log.warning("default workspace init failed for %s", ent, exc_info=True)
-    # 心跳：jarvis.yaml heartbeat 段开启即自动注册（固定 id，配置覆盖）
     hb = CFG.get("heartbeat") or {}
     if hb.get("enabled") and hb.get("prompt") and hb.get("cron"):
         try:
@@ -149,38 +155,32 @@ async def _lifespan(app: FastAPI):
             log.info("heartbeat registered: cron=%r", hb["cron"])
         except Exception as e:  # noqa: BLE001
             log.warning("heartbeat cron invalid: %s", e)
-    # 录制会话重挂：网关重启不丢正在进行的录制（进程还活着就接回，否则采集草稿）
     from my_jarvis.shortcuts import recording as _recording
     try:
         await _recording.recover()
     except Exception:  # noqa: BLE001
         log.warning("recording recover failed", exc_info=True)
-    # 编码代理运行重挂：子进程日志直写文件，网关死掉后仍活着——pid 校验后接回监控
     from my_jarvis.devzones.runner import RUNNER as _agent_runner
     try:
         await _agent_runner.recover(store)
     except Exception:  # noqa: BLE001
         log.warning("agent run recover failed", exc_info=True)
-    # 企微智能机器人长连接：已绑定则拉起（断线自动重连，重连自动踢旧连接）
     from my_jarvis.entrances.wecom import WECOM_BOT
     try:
         if WECOM_BOT.maybe_start(router):
             log.info("wecom bot long-connection starting")
     except Exception:  # noqa: BLE001
         log.warning("wecom bot start failed", exc_info=True)
-    # WhatsApp 桥接（Baileys）：启用则拉起（扫码状态经 /api/channels 呈现）
     from my_jarvis.entrances.whatsapp import WA_BRIDGE
     try:
         WA_BRIDGE.maybe_start(router)
     except Exception:  # noqa: BLE001
         log.warning("whatsapp bridge start failed", exc_info=True)
-    # 连接器：拉起 active 连接器的 MCP server（失败的记错误，不阻塞启动）
     from my_jarvis.connectors.manager import MANAGER
     try:
         await MANAGER.start()
     except Exception:  # noqa: BLE001
         log.warning("connector startup failed", exc_info=True)
-    # 精选技能预装（播种）：后台任务，绝不阻塞启动；测试进程由开关短路
     try:
         from my_jarvis.skills.market import seed_curated_skills
         _seed_task = asyncio.create_task(seed_curated_skills())
@@ -189,7 +189,7 @@ async def _lifespan(app: FastAPI):
     except Exception:
         log.warning("curated skill seed not scheduled", exc_info=True)
     yield
-    try:   # 停机：整组终止在跑的脚本子进程，不留孤儿
+    try:
         from my_jarvis.tools.base import kill_all
         await kill_all()
     except Exception:  # noqa: BLE001
@@ -221,7 +221,6 @@ if not perm_path.exists():
     perm_path.write_text((Path(__file__).parent.parent.parent / "config" / "permissions.yaml").read_text(encoding="utf-8"), encoding="utf-8")
 engine = PermissionEngine(perm_path)
 
-# WS 客户端注册表（出站推送目标）
 _ws_clients: list[WebSocket] = []
 
 
@@ -234,7 +233,6 @@ async def broadcast(out: OutboundMessage) -> None:
             dead.append(ws)
     for ws in dead:
         _ws_clients.remove(ws)
-    # 通道出口（best effort；仅绑定启用时，避免报错刷屏）
     if out.entrance in (Entrance.wecom, Entrance.whatsapp):
         try:
             if out.entrance == Entrance.wecom:
@@ -255,7 +253,7 @@ router = MessageRouter(store, engine, broadcast,
                        confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)))
 scheduler = JarvisScheduler(router)
 
-_WS_MAX_INFLIGHT = 8     # 每个 WS 连接同时在跑的 agent 任务数上限（无界建任务=低成本 DoS）
+_WS_MAX_INFLIGHT = 8
 
 
 def _ws_origin_ok(ws: WebSocket) -> bool:
@@ -275,16 +273,14 @@ def _ws_origin_ok(ws: WebSocket) -> bool:
     return o.netloc.lower() in hosts
 
 
-# ── 消息入口 ──
 @app.websocket("/api/ws")
 async def ws_endpoint(ws: WebSocket) -> None:
-    # WS 鉴权：query 参数携带 token（与 REST 同源同强度；访问日志对 token 脱敏）
     if not _ws_origin_ok(ws):
-        await ws.close(code=4403)   # 跨站握手
+        await ws.close(code=4403)
         return
     supplied = ws.query_params.get("token", "")
     if not TOKEN or not secrets.compare_digest(supplied, TOKEN):
-        await ws.close(code=4401)  # 握手期拒绝（HTTP 403）
+        await ws.close(code=4401)
         return
     await ws.accept()
     _ws_clients.append(ws)
@@ -314,7 +310,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
 class ChatIn(BaseModel):
     text: str
     workspace_id: str | None = None
-    session_id: str | None = None      # 兼容旧客户端（同 workspace_id 语义）
+    session_id: str | None = None
     entrance: str = "web"
 
 
@@ -329,7 +325,6 @@ async def chat(body: ChatIn, _: None = Depends(auth)) -> dict:
             "session_id": out.session_id}
 
 
-# ── 工作区（临时会话 / 项目）──
 class WorkspaceIn(BaseModel):
     name: str = ""
     type: str = "ephemeral"
@@ -394,11 +389,8 @@ async def workspace_history(ws_id: str, limit: int = 200,
     return store.chat_history(ws_id, limit=max(1, min(limit, 500)))
 
 
-# ── 确认 ──
 class ConfirmIn(BaseModel):
     action_id: str
-    # approve | approve_session（本次会话允许）| approve_run（本次运行允许）
-    # | approve_always（始终允许，写 permissions.auto.yaml）| reject
     decision: str
 
 
@@ -414,8 +406,6 @@ async def confirm(body: ConfirmIn, _: None = Depends(auth)) -> dict:
     if not row:
         raise HTTPException(404, "action not found")
     if not row.get("applied", True):
-        # 已决 / 已过期的动作：不重复通知，也不做任何扩展授予——否则一条从未
-        # 执行（被拒或超时）的调用也能学出永久的「始终允许」规则或会话豁免
         log.info("confirm %s ignored: already %s", body.action_id[:8], row["status"])
         return {"ok": False, "status": row["status"], "error": "该确认已处理或已过期"}
     notify(body.action_id, approved)
@@ -456,7 +446,6 @@ async def confirm_list(_: None = Depends(auth)) -> list:
     return store.pending_list()
 
 
-# ── 脚本管理 ──
 @app.get("/api/scripts")
 async def scripts_list(_: None = Depends(auth)) -> list:
     from my_jarvis.scripts import load_scripts
@@ -480,13 +469,11 @@ async def script_status(script_id: str, body: ScriptStatusIn, _: None = Depends(
     return {"ok": True, "id": script_id, "status": body.status}
 
 
-# 兼容旧路径：/api/scripts/{id}/promote 等价 status=active
 @app.post("/api/scripts/{script_id}/promote")
 async def promote_script(script_id: str, _: None = Depends(auth)) -> dict:
     return await script_status(script_id, ScriptStatusIn(status="active"), _)
 
 
-# ── 候选模板（飞轮：沉淀 → 审核 → 转正）──
 @app.get("/api/candidates")
 async def candidates(status: str | None = None, _: None = Depends(auth)) -> list:
     return store.candidates(status)
@@ -530,8 +517,6 @@ class SessionIn2(BaseModel):
     session_id: str
 
 
-# ── 技能（SKILL.md 方法论）+ 工作流管理 ──
-
 def _flow_brief(s) -> dict:
     common = {"id": s.id, "kind": s.kind, "description": s.description,
               "status": s.manifest.get("status"),
@@ -559,7 +544,6 @@ def _valid_flow_id(sid: str | None) -> str:
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{2,63}", sid or ""):
         raise HTTPException(400, "id 须为 3-64 位小写字母/数字/连字符/下划线")
     return sid
-
 
 
 @app.get("/api/skills")
@@ -652,8 +636,6 @@ async def skill_status(name: str, body: ScriptStatusIn, _: None = Depends(auth))
     return {"ok": True, "name": name, "status": body.status}
 
 
-# ── 技能文件（读取/编辑/新建）──
-
 @app.get("/api/skills/{name}/file")
 async def skill_file_get(name: str, path: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.skills.market import read_skill_file_content
@@ -680,8 +662,6 @@ async def skill_file_put(name: str, body: SkillFileIn, _: None = Depends(auth)) 
     router.reload_scripts()
     return {"ok": True, **r}
 
-
-# ── 技能：git 仓库创建与更新 ──
 
 class SkillFromGitIn(BaseModel):
     url: str
@@ -725,8 +705,6 @@ async def skill_update_from_git(name: str, _: None = Depends(auth)) -> dict:
     router.reload_scripts()
     return {"ok": True, **r}
 
-
-# ── 技能市场 ──
 
 @app.get("/api/market")
 async def market_list(_: None = Depends(auth)) -> dict:
@@ -803,6 +781,7 @@ async def skill_upload(file: "UploadFile" = File(...), _: None = Depends(auth)) 
     """上传 zip 技能包安装（根或唯一顶层目录须含 SKILL.md；附件随包入库）。"""
     import tempfile
     from pathlib import Path as _P
+
     from my_jarvis.skills.market import install_from_zip
     data = await file.read()
     if not data:
@@ -874,9 +853,9 @@ class WorkflowIn(BaseModel):
     description: str
     trigger_examples: list[str] = []
     params: dict = {}
-    nodes: list[dict] = []          # 流程图定义（JBPM 风格）
+    nodes: list[dict] = []
     start: str = "start"
-    steps: list[dict] = []          # 旧格式（自动转换，前端不再提交）
+    steps: list[dict] = []
     on: dict = {}
     on_failure: str = "abort"
     timeout: int = 1800
@@ -887,7 +866,6 @@ def _validate_wf_body(body: WorkflowIn) -> dict:
     from my_jarvis.workflow import validate_workflow
     from my_jarvis.workflow.graph import normalize_manifest
     data = body.model_dump()
-    # 先按原始形态校验（旧的未知 steps 动作在此报错，不被静默丢弃）
     errs = validate_workflow(data)
     if errs:
         raise HTTPException(400, "; ".join(errs))
@@ -1001,9 +979,6 @@ def _new_flow_id(description: str) -> str:
     return f"{ascii_part or 'flow'}-{digest}"
 
 
-
-# ── 快捷指令（单脚本可执行单元，按一级/二级分类归档）──
-
 def _sc_brief(s) -> dict:
     return {"id": s.id, "name": s.name, "description": s.description,
             "category": s.category, "subcategory": s.subcategory,
@@ -1045,8 +1020,6 @@ class ShortcutIn(BaseModel):
     status: str = "active"
 
 
-# ── 录制（人工操作 → 脚本草稿）──
-
 @app.get("/api/shortcuts/record")
 async def record_list(_: None = Depends(auth)) -> list:
     """列出录制会话（含重挂的）：页面刷新或网关重启后从这里接续。"""
@@ -1068,7 +1041,7 @@ async def record_start(body: RecordStartIn, _: None = Depends(auth)) -> dict:
         rec = await recording.start(body.mode, body.url)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    except RuntimeError as e:       # 依赖缺失 / 平台不支持 → 明确指引
+    except RuntimeError as e:
         raise HTTPException(400, str(e))
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, f"启动录制失败: {e}")
@@ -1194,8 +1167,6 @@ async def shortcut_run(sc_id: str, body: ShortcutRunIn, _: None = Depends(auth))
         CURRENT_CTX.reset(token)
 
 
-# ── 开发区（代码目录 + 编码代理运行）──
-
 def _require_devzones() -> None:
     """开发区开关（system.devzones）：关闭时整组接口停用——菜单藏了，API 也不给绕过。"""
     from my_jarvis.gateway.sysconfig import devzones_enabled
@@ -1286,7 +1257,7 @@ class AgentProfileIn(BaseModel):
     name: str
     description: str = ""
     command: list[str] = []
-    interactive: list[str] = []     # 交互式（TUI）形态；缺省回落去 {prompt} 的单发命令
+    interactive: list[str] = []
     detect: str = ""
     timeout_min: int = 30
     risk: str = "write"
@@ -1310,8 +1281,8 @@ async def agent_profile_save(name: str, body: AgentProfileIn,
 class AgentRunIn(BaseModel):
     agent: str
     prompt: str
-    timeout_min: int = 0          # 0 = 用档案默认
-    launch_id: str = ""           # nonce：确认会话唯一化（同终端）
+    timeout_min: int = 0
+    launch_id: str = ""
 
 
 @app.post("/api/devzones/{zid}/run")
@@ -1380,8 +1351,6 @@ async def agent_run_stop(run_id: str, _: None = Depends(auth)) -> dict:
         raise HTTPException(404, "run not found")
     return {"ok": True, "status": r["status"]}
 
-
-# ── 通道（IM 平台绑定）──
 
 @app.get("/api/channels")
 async def channels_list(request: "Request", _: None = Depends(auth)) -> list:
@@ -1534,20 +1503,17 @@ async def channel_wecom_test(_: None = Depends(auth)) -> dict:
     from my_jarvis.entrances.wecom import test_connection
     r = await test_connection()
     if r.get("ok"):
-        WECOM_BOT.maybe_start(router)   # 一次性测试成功 → 立即接管为主连接
+        WECOM_BOT.maybe_start(router)
     return r
 
 
-# ── 网页终端（PTY 会话）──
-
 class TermSessionIn(BaseModel):
-    command: list[str] = []         # 命令数组（与 shell 二选一）
-    shell: bool = False             # true = 起用户默认 shell
+    command: list[str] = []
+    shell: bool = False
     cwd: str = ""
-    zone: str = ""                  # 开发区 id（与 agent 连用 → 交互式代理）
+    zone: str = ""
     agent: str = ""
-    launch_id: str = ""             # 客户端生成的 nonce：确认会话唯一化，
-                                    # 避免弃置的旧确认叠进后续启动的确认框
+    launch_id: str = ""
 
 
 @app.post("/api/term/sessions")
@@ -1557,8 +1523,8 @@ async def term_open(body: "TermSessionIn", _: None = Depends(auth)) -> dict:
     - 通用命令：command 数组 + cwd；无日志（pty 回显会把输入也记进日志）
     - 开发区代理：zone + agent → 用代理档案命令，记 agent_runs、输出落日志
     """
-    from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, ToolContext
     from my_jarvis.terminal import MANAGER
+    from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, ToolContext
     cwd = body.cwd or str(Path.home())
     log_path = None
     zone_id, agent = "", ""
@@ -1572,7 +1538,6 @@ async def term_open(body: "TermSessionIn", _: None = Depends(auth)) -> dict:
             raise HTTPException(400, f"代理档案 {body.agent} 不存在")
         if not p.installed():
             raise HTTPException(400, f"代理 {body.agent} 未安装（{p.detect} 不在 PATH）")
-        # 交互式：用档案声明的 interactive 形态（TUI），而非单发命令去掉 {prompt}
         argv = p.interactive_command
         cwd = z.workdir
         zone_id, agent = z.id, p.name
@@ -1603,7 +1568,7 @@ async def term_open(body: "TermSessionIn", _: None = Depends(auth)) -> dict:
         raise HTTPException(400, str(e))
     finally:
         CURRENT_CTX.reset(token)
-    if zone_id:   # 开发区代理会话入运行历史；退出时收尾记录
+    if zone_id:
         store.create_agent_run({"run_id": s.sid, "zone_id": zone_id,
                                 "agent": agent, "prompt": "（交互会话）",
                                 "workdir": cwd, "command": argv,
@@ -1627,8 +1592,6 @@ async def term_open(body: "TermSessionIn", _: None = Depends(auth)) -> dict:
             "zone_id": zone_id, "agent": agent}
 
 
-
-
 @app.get("/api/term/sessions")
 async def term_list(_: None = Depends(auth)) -> list:
     from my_jarvis.terminal import MANAGER
@@ -1647,6 +1610,7 @@ async def term_kill(sid: str, _: None = Depends(auth)) -> dict:
 @app.websocket("/api/term/{sid}/ws")
 async def term_ws(ws: WebSocket, sid: str) -> None:
     import base64 as _b64
+
     from my_jarvis.terminal import MANAGER
     if not _ws_origin_ok(ws):
         await ws.close(code=4403)
@@ -1685,8 +1649,6 @@ async def term_ws(ws: WebSocket, sid: str) -> None:
         log.info("term ws detach: %s (%d client(s))", sid, len(s.clients))
 
 
-# ── 长期记忆（global / workspace 作用域）──
-
 @app.get("/api/memories")
 async def memories_list(workspace_id: str | None = None, scope: str | None = None,
                         status: str = "active", q: str | None = None,
@@ -1713,7 +1675,7 @@ class MemoryIn(BaseModel):
     key: str
     value: str
     scope: str = "global"            # global | workspace
-    workspace_id: str = ""           # scope=workspace 时必填
+    workspace_id: str = ""
     category: str = ""
     pinned: bool = False
     expires_at: str | None = None
@@ -1774,8 +1736,6 @@ async def memory_delete(mid: int, _: None = Depends(auth)) -> dict:
     return {"ok": True}
 
 
-# ── 快捷指令 LLM 后处理与修复 ──
-
 @app.post("/api/shortcuts/record/{rid}/refine")
 async def record_refine(rid: str, _: None = Depends(auth)) -> dict:
     """录制草稿 → LLM 整理（生成说明/清理脚本/提炼参数/自动 ID）。"""
@@ -1787,7 +1747,6 @@ async def record_refine(rid: str, _: None = Depends(auth)) -> dict:
     result = await refine_draft(rec.script_text, rec.mode)
     if "error" in result:
         return {"ok": False, "error": result["error"]}
-    # 验证整理后的脚本
     from my_jarvis.shortcuts.registry import CATEGORIES
     if result.get("category") not in CATEGORIES:
         result["category"] = "其他"
@@ -1797,7 +1756,7 @@ async def record_refine(rid: str, _: None = Depends(auth)) -> dict:
 
 
 class _FixIn(BaseModel):
-    failing: str = ""      # 已知的失败行/失败点；留空则自动试跑定位
+    failing: str = ""
     error: str = ""
 
 
@@ -1815,7 +1774,12 @@ async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
     from my_jarvis.shortcuts.refine import fix_script
     from my_jarvis.shortcuts.runner import prepared_spec
     from my_jarvis.tools.base import ExecSpec
-    from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, ToolContext, exec_guarded
+    from my_jarvis.tools.context import (
+        CURRENT_CTX,
+        PermissionDenied,
+        ToolContext,
+        exec_guarded,
+    )
     from my_jarvis.tools.shell import denial_text
     s = get_shortcut(sc_id)
     if s is None:
@@ -1835,7 +1799,6 @@ async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
         token = CURRENT_CTX.set(ctx)
         try:
             if s.script_kind == "shell":
-                # 逐行试跑：每行都是一次经判定的工具调用，定位第一处失败
                 from my_jarvis.shortcuts.runner import tool_call_for
                 from my_jarvis.workflow.engine import render
                 variables = {f"params.{k}": v for k, v in given.items()}
@@ -1879,11 +1842,6 @@ async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
             "explanation": result.get("explanation") or ""}
 
 
-
-# ── 快捷指令调试（逐行执行）──
-
-# ── 连接器（MCP server 接入）──
-
 @app.get("/api/connectors")
 async def connectors_list(_: None = Depends(auth)) -> list:
     from my_jarvis.connectors.manager import MANAGER
@@ -1909,7 +1867,7 @@ class ConnectorIn(BaseModel):
     stdio: dict = {}                 # {command, args, cwd, env}
     url: str = ""
     headers: dict = {}
-    credentials: list[str] = []      # 凭据名；值走 keyring，不经本接口
+    credentials: list[str] = []
     credential_target: str = "env"
     tool_filter: dict = {}
     timeout: float = 10
@@ -2016,7 +1974,6 @@ async def connector_del_credential(cid: str, body: CredentialIn,
     return {"ok": True}
 
 
-# ── 调度管理（技能 / 脚本 / 工作流 / LLM 推理）──
 @app.get("/api/schedules")
 async def schedules_list(_: None = Depends(auth)) -> dict:
     return {"items": scheduler.list_schedules()}
@@ -2025,7 +1982,7 @@ async def schedules_list(_: None = Depends(auth)) -> dict:
 class ScheduleIn(BaseModel):
     cron: str
     kind: str                       # skill | script | shortcut | workflow | llm
-    payload: dict = {}              # 依 kind：{skill,task} {kind,text,risk} {shortcut,params} {workflow,params} {prompt}
+    payload: dict = {}
     push_entrance: str = "web"
     name: str = ""
 
@@ -2070,19 +2027,19 @@ class NlScheduleIn(BaseModel):
 async def schedule_draft_from_nl(body: NlScheduleIn,
                                  _: None = Depends(auth)) -> dict:
     """自然语言 → 定时任务草稿（LLM 解析 cron + kind + payload，不保存）。"""
-    from my_jarvis.gateway.scheduler import KINDS
     import httpx as _httpx
+
     from my_jarvis.agent.core import _client_for, _resolve_route
+    from my_jarvis.gateway.scheduler import KINDS
     name, base_url, api_key, _, _env = _resolve_route("light")
     client = _client_for(base_url, api_key)
     skills = [s["name"] for s in store.conn.execute(
         "SELECT DISTINCT name FROM (SELECT name FROM sqlite_master WHERE type='table')"
-    ).fetchall()]  # 占位，下面换实际逻辑
+    ).fetchall()]
 
-    # 收集可引用的目标
+    from my_jarvis.shortcuts import load_shortcuts
     from my_jarvis.skills.registry import load_skills
     from my_jarvis.workflow import load_workflows
-    from my_jarvis.shortcuts import load_shortcuts
     skill_list = [s.name for s in load_skills() if s.is_active()]
     wf_list = [w.id for w in load_workflows() if w.is_active()]
     sc_list = [sc.id for sc in load_shortcuts() if sc.is_active()]
@@ -2105,7 +2062,7 @@ JSON 结构：
         model=name, temperature=0.2,
         messages=[{"role": "user", "content": prompt}])
     raw = (resp.choices[0].message.content or "").strip()
-    raw = re.sub(r"^```[\w]*\n?|\n?```$", "", raw)  # 去 markdown 围栏
+    raw = re.sub(r"^```[\w]*\n?|\n?```$", "", raw)
     try:
         draft = json.loads(raw)
     except Exception:
@@ -2129,7 +2086,6 @@ async def schedules_update(sid: str, body: ScheduleIn,
     row = store.conn.execute("SELECT * FROM schedules WHERE id=?", (sid,)).fetchone()
     if not row:
         raise HTTPException(404, "schedule not found")
-    # 校验（同 POST）
     if body.kind == "skill":
         from my_jarvis.skills.registry import get_skill
         if get_skill(str(body.payload.get("skill") or "")) is None:
@@ -2147,7 +2103,6 @@ async def schedules_update(sid: str, body: ScheduleIn,
         (body.cron, body.kind, json.dumps(body.payload, ensure_ascii=False),
          body.name or "", sid))
     store.conn.commit()
-    # 重新注册 job
     try:
         scheduler.sched.remove_job(sid)
     except Exception:
@@ -2187,8 +2142,6 @@ async def schedules_rm(sid: str, _: None = Depends(auth)) -> dict:
     return {"ok": True}
 
 
-# ── 配置管理（jarvis.yaml / permissions.yaml / 热重载）──
-
 _CONFIG_KEYS = ("server", "confirm", "heartbeat", "models", "wecom", "session",
                 "skill_market", "system")
 
@@ -2226,7 +2179,6 @@ def _apply_models_update(models: dict) -> dict:
             except Exception:  # noqa: BLE001
                 pass
     existing = (CFG.get("models") or {})
-    # 保留前端未提交的顶层键（api_key_env 等），避免部分保存清空中转配置
     for k, v in existing.items():
         if k not in models and k != "api_key":
             models[k] = v
@@ -2243,7 +2195,6 @@ async def config_put(body: ConfigIn, _: None = Depends(auth)) -> dict:
     if not updates:
         raise HTTPException(400, "无可更新段")
     if "models" in updates:
-        # 先落 keyring（保存动作不应因校验失败而半途丢失），再校验出站地址
         models = _apply_models_update(updates["models"])
         base_url = str(models.get("base_url") or "")
         if base_url:
@@ -2257,10 +2208,8 @@ async def config_put(body: ConfigIn, _: None = Depends(auth)) -> dict:
         yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
     CFG.update(updates)
     if "system" in updates:
-        # system.lang 切换：Orchestrator/执行 agent 每轮按当前语言重新装配，下一条消息即生效
         pass
     if "models" in updates:
-        # 模型路由变更：清缓存让下次对话按新 url/key 装配；中转端点运行时关闭 tracing
         from my_jarvis.agent.core import reset_model_cache
         reset_model_cache()
         _m = updates["models"] or {}
@@ -2403,8 +2352,6 @@ async def debug_detail(id: str = "", _: None = Depends(auth)) -> dict:
     return rec
 
 
-# ── 笔记本（NotebookLM 式：资料来源 → PPT / HTML PPT / 思维导图）──
-
 class NotebookIn(BaseModel):
     name: str = ""
     description: str = ""
@@ -2484,7 +2431,7 @@ async def notebook_source_add(nid: str, body: SourceIn,
 
 
 @app.post("/api/notebooks/{nid}/sources/upload")
-async def notebook_source_upload(nid: str, file: UploadFile = File(...),  # noqa: B008  # FastAPI 依赖注入写法
+async def notebook_source_upload(nid: str, file: UploadFile = File(...),
                                  title: str = Form(""),
                                  _: None = Depends(auth)) -> dict:
     """上传文本来源（.md / .txt / 其它文本文件，≤2MB，utf-8 解码）。"""
@@ -2741,14 +2688,13 @@ async def permissions_put(body: PermissionsIn, _: None = Depends(auth)) -> dict:
         data = yaml.safe_load(body.yaml_text)
         if not isinstance(data, dict):
             raise ValueError("顶层须为映射")
-        from my_jarvis.gateway.permission import PermissionEngine as _PE
         import tempfile
+
+        from my_jarvis.gateway.permission import PermissionEngine as _PE
         with tempfile.NamedTemporaryFile("w", suffix=".yaml", encoding="utf-8", delete=False) as f:
             f.write(body.yaml_text)
             tmp = f.name
         try:
-            # 严格校验：policy 非法 / 正则写坏 / 类别策略不合法都在落盘前拦下
-            # （运行期引擎只是丢弃坏规则，那等于用户以为配了，实际没生效）
             _PE.check(Path(tmp))
         finally:
             Path(tmp).unlink(missing_ok=True)
@@ -2768,10 +2714,9 @@ def _reload_engine() -> None:
 
 @app.post("/api/reload")
 async def reload_all(_: None = Depends(auth)) -> dict:
-    # 配置段可能被外部编辑（或经 PUT 落盘）：就地重读，保持所有持有 CFG 引用的地方同步
     try:
         fresh = load_config()
-    except Exception as e:  # noqa: BLE001  # 配置文件损坏时保留旧值，其余组件照常重载
+    except Exception as e:
         log.warning("config reload failed: %s", e)
     else:
         CFG.clear()
@@ -2787,7 +2732,6 @@ async def reload_all(_: None = Depends(auth)) -> dict:
     router.confirm_timeout_min = int(CFG.get("confirm", {}).get("default_timeout_min", 10))
     reloaded = ["permissions", "models", "scripts", "shortcuts",
                 "workflow-triggers", "confirm-timeout"]
-    # 连接器热重载 = 断开再连（stdio 连接器的子进程会重启）
     from my_jarvis.connectors.manager import MANAGER
     try:
         state = await MANAGER.reload()
@@ -2798,13 +2742,11 @@ async def reload_all(_: None = Depends(auth)) -> dict:
     return {"ok": True, "reloaded": reloaded, "connectors": state}
 
 
-# ── 审计 ──
 @app.get("/api/audit")
 async def audit(page: int = 1, size: int = 50, decision: str | None = None,
                 tool_name: str | None = None, entrance: str | None = None,
                 session_id: str | None = None,
                 _: None = Depends(auth)) -> dict:
-    # 分页参数来自请求：钳到有界范围，防止 size=10^7 这种一次拉全表
     try:
         page = max(1, min(int(page or 1), 100000))
         size = max(1, min(int(size or 50), 500))
@@ -2859,12 +2801,10 @@ async def status(x_jarvis_token: str | None = Header(default=None)) -> dict:
             "shortcuts_active": sum(1 for s in shortcuts if s.is_active()),
             "connectors_online": len(MANAGER.active_servers()),
             "schedules": len(scheduler.list_schedules()),
-            # 控制台据此显隐导航（开发区/调试页）；配置页保存后会拉取刷新
             "features": {"debug": debug_enabled(), "devzones": devzones_enabled()},
             "ws_clients": len(_ws_clients)}
 
 
-# ── Web 控制台（静态，强制协商缓存：更新即时可见）──
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 
@@ -2881,10 +2821,6 @@ webui_dir = Path(__file__).parent.parent / "webui"
 app.mount("/", NoCacheStatic(directory=str(webui_dir), html=True), name="webui")
 
 
-# ── URL 前缀（/jarvis）：入站 /jarvis/xxx → /xxx，ASGI 路径重写 ──
-# 不修改任何路由声明；浏览器请求 /jarvis/api/... 和 /jarvis/web/... 都走这里。
-# 前端 fetch 用相对路径 /api/...（浏览器自动带上当前 origin + middleware 剥前缀后转发），
-# 但 WS 和静态资源引用需要绝对路径——前端从 <base> 标签拿前缀。
 PREFIX = os.environ.get("JARVIS_PREFIX", "/jarvis")
 
 
@@ -2920,7 +2856,6 @@ class PrefixMiddleware:
 asgi_app = PrefixMiddleware(app, PREFIX) if PREFIX else app
 
 
-# ── 启动入口 ──
 def main() -> None:  # python -m my_jarvis.gateway.app
     import uvicorn
     setup_logging()
@@ -2930,7 +2865,6 @@ def main() -> None:  # python -m my_jarvis.gateway.app
     port = int(os.environ.get("JARVIS_PORT", server.get("port", 8080)))
     host = str(server.get("host") or "127.0.0.1")
     if not is_private_host(host):
-        # 明文 HTTP + 单一 bearer token：监听非回环地址等于把整机控制面暴露给同网段
         log.warning("server.host=%s：网关将监听非本机地址（明文 HTTP、单一 token）。"
                     "除非确实需要局域网访问（且有 TLS/鉴权代理），请改回 127.0.0.1", host)
     uvicorn.run(asgi_app, host=host, port=port, log_config=None)

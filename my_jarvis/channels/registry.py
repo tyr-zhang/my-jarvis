@@ -14,6 +14,7 @@
 存 channels/<type>.yaml —— jarvis.yaml 的旧 wecom 段自此弃用（不删，不破坏）。
 """
 from __future__ import annotations
+
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,14 +24,11 @@ import yaml
 
 KEYRING_SERVICE = "my-jarvis"
 
-# 凭据名 → keyring key（企微智能机器人长连接：只需 BotID + Secret）
 WECOM_CREDS = {
     "bot_id": "wecom/bot_id",
     "secret": "wecom/bot_secret",
 }
 
-# 通道类型注册表：planned=True 为占位（控制台灰显），扩展路径 =
-# 加一条类型 + 一个 entrances/<type>.py 驱动 + Entrance 枚举值
 CHANNEL_TYPES: list[dict] = [
     {"type": "wecom", "name": "企业微信", "entrance": "wecom",
      "description": "企微智能机器人（API 模式 · 长连接）。只需 BotID + Secret，"
@@ -49,7 +47,7 @@ class ChannelBinding:
     ctype: str
     enabled: bool = False
     allowed_userids: list[str] = field(default_factory=list)
-    default_chatid: str = ""       # 无近期会话时主动推送的目标（单聊=用户id，群聊=群id）
+    default_chatid: str = ""
     notes: str = ""
 
     def brief(self) -> dict:
@@ -74,7 +72,7 @@ def read_credential(ctype: str, name: str) -> str | None:
                 return None
             return keyring.get_password(KEYRING_SERVICE, key) or None
         return keyring.get_password(KEYRING_SERVICE, f"channel/{ctype}/{name}") or None
-    except Exception:  # noqa: BLE001  # 无钥匙串后端（CI/容器）
+    except Exception:
         return None
 
 
@@ -98,7 +96,7 @@ def delete_credential(ctype: str, name: str) -> None:
                 keyring.delete_password(KEYRING_SERVICE, key)
         else:
             keyring.delete_password(KEYRING_SERVICE, f"channel/{ctype}/{name}")
-    except Exception:  # noqa: BLE001  # 本就不存在
+    except Exception:
         pass
 
 

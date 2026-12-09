@@ -63,7 +63,7 @@ class _RoutingModel(Model):
         self.calls: list[tuple[str, list[str], str | None]] = []
 
     def _route(self, system_instructions: str) -> str:
-        for marker in self.script:  # dict 保序：具体角色在前，"调度中心" 在最后
+        for marker in self.script:  # dict 保序：具体角色在前，"You are my jarvis" 在最后
             if marker in (system_instructions or ""):
                 return marker
         raise AssertionError(
@@ -214,7 +214,7 @@ def test_documented_examples_load_as_written(monkeypatch):
     assert plan.source == "user" and plan.max_turns == 20
     assert plan.tool_name == "execute_task" and plan.inputs[0]["name"] == "task"
     assert plan.instructions["en"].startswith("Report in English")
-    assert "zh-TW" in plan.instructions
+    assert set(plan.instructions) == {"en"}  # 内置已收敛为英文
     researcher = agents.get("researcher")
     assert researcher.source == "user" and researcher.tool_name == "execute_researcher"
     assert researcher.tools == ["use_skill", "read_skill_file", "run_command"]
@@ -234,13 +234,9 @@ class TestLoad:
         ]
         assert {d.name for d in agents.executors()} == set(EXECUTORS)
         for d in agents.defs:
-            assert set(d.instructions) >= {"zh-CN", "zh-TW", "en"}
+            assert set(d.instructions) == {"en"}
             if d.kind == "executor":
-                assert d.source == "builtin" and set(d.description) >= {
-                    "zh-CN",
-                    "zh-TW",
-                    "en",
-                }
+                assert d.source == "builtin" and set(d.description) == {"en"}
                 for name in d.snippets:
                     assert name in agents.snippets, (d.name, name)
         orch = agents.orchestrator()
@@ -259,7 +255,7 @@ class TestLoad:
         sc = agents.get("shortcuts_execute")
         assert sc.max_turns == 9 and sc.source == "user"
         assert (
-            sc.instructions["en"] == "only en\n" and "zh-CN" in sc.instructions
+            sc.instructions["en"] == "only en\n" 
         )  # 其它语言继承
         _write(
             user_dir,
@@ -389,7 +385,7 @@ class TestLoad:
         instructions = str(
             _agent_of(built.executor_tools["skill_execute"]).instructions
         )
-        assert "shell 操作规则" in instructions and "额外规则" in instructions
+        assert "Shell rules:" in instructions and "额外规则" in instructions
 
     def test_unexpected_parse_errors_do_not_break_the_turn(self, user_dir, monkeypatch):
         """parse_def 抛出 DefError 之外的异常（畸形类型等）也不能让整轮对话失败：
@@ -748,13 +744,13 @@ class TestBuild:
             assert f"[{section}-listing]" in plan
         assert "listing]" not in short and "listing]" not in built.identity
         for text in (skill, plan, short, built.identity):
-            assert "不可信内容" in text  # 每个 agent 都带不可信内容声明
+            assert "Untrusted content:" in text  # every agent carries the untrusted-content notice
 
     def test_unknown_snippet_is_ignored_with_warning(self, user_dir):
         _write(user_dir, "skill_execute", "snippets: [shell_rules, nope]\n")
         built = _build()
         assert any("未知 snippet nope" in w for w in built.warnings)
-        assert "shell 操作规则" in str(
+        assert "Shell rules:" in str(
             _agent_of(built.executor_tools["skill_execute"]).instructions
         )
 
@@ -1072,11 +1068,11 @@ class TestEndToEnd:
         core, install = isolated_core
         model = install(
             {
-                "技能执行 agent": [
+                "You are the skill executor": [
                     ("run_command", {"command": "df -h", "timeout": 60}),
                     "df 显示磁盘用了 12G",
                 ],
-                "调度中心": [
+                "You are my jarvis": [
                     [("execute_skill", {"skill_name": None, "task": "看看磁盘空间"})],
                     "磁盘用了 12G，主要在下载目录",
                 ],
@@ -1090,10 +1086,10 @@ class TestEndToEnd:
             CURRENT_CTX.reset(token)
         assert out == "磁盘用了 12G，主要在下载目录"
         assert [c[0] for c in model.calls] == [
-            "调度中心",
-            "技能执行 agent",
-            "技能执行 agent",
-            "调度中心",
+            "You are my jarvis",
+            "You are the skill executor",
+            "You are the skill executor",
+            "You are my jarvis",
         ]
         # Orchestrator 自己没有原子工具；嵌套 run 里的调用带着执行 agent 的标签
         assert (
@@ -1129,18 +1125,18 @@ class TestEndToEnd:
         )
         model = install(
             {
-                "你是通用任务 agent": [
+                "You are the general task agent": [
                     (
                         "execute_shortcuts",
                         {"shortcut_id": "say-hi", "params_json": "{}"},
                     ),
                     "任务完成",
                 ],
-                "快捷指令执行 agent": [
+                "You are the shortcuts executor": [
                     ("run_shortcut", {"shortcut_id": "say-hi", "params_json": "{}"}),
                     "快捷指令执行完成",
                 ],
-                "调度中心": [
+                "You are my jarvis": [
                     ("execute_task", {"task": "打个招呼"}),
                     "最终答复",
                 ],
@@ -1151,14 +1147,14 @@ class TestEndToEnd:
             assert await core.run_agent("打个招呼") == "最终答复"
         finally:
             CURRENT_CTX.reset(token)
-        nested = [c for c in model.calls if c[0] != "调度中心"]
+        nested = [c for c in model.calls if c[0] != "You are my jarvis"]
         assert [c[2] for c in nested] == [  # 外层标签在嵌套调用结束后恢复
             "task_execute",
             "task_execute>shortcuts_execute",
             "task_execute>shortcuts_execute",
             "task_execute",
         ]
-        assert [c[2] for c in model.calls if c[0] == "调度中心"] == [
+        assert [c[2] for c in model.calls if c[0] == "You are my jarvis"] == [
             None,
             None,
         ]  # Orchestrator 始终无标签
@@ -1187,11 +1183,11 @@ class TestEndToEnd:
                     ("run_command", {"command": "sleep 1", "timeout": 5}),
                     "慢执行完成",
                 ],
-                "技能执行 agent": [
+                "You are the skill executor": [
                     ("run_command", {"command": "sleep 1", "timeout": 5}),
                     "skill 完成",
                 ],
-                "调度中心": [
+                "You are my jarvis": [
                     [
                         ("execute_slowpoke", {"seconds": 1}),
                         ("execute_skill", {"task": "睡一下"}),
@@ -1207,8 +1203,8 @@ class TestEndToEnd:
             elapsed = time.monotonic() - t0
             assert {c[0] for c in model.calls} == {
                 "慢执行 agent",
-                "技能执行 agent",
-                "调度中心",
+                "You are the skill executor",
+                "You are my jarvis",
             }
         finally:
             CURRENT_CTX.reset(token)
@@ -1226,11 +1222,11 @@ class TestEndToEnd:
         core, install = isolated_core
         model = install(
             {
-                "技能执行 agent": [
+                "You are the skill executor": [
                     ("run_command", {"command": "rm -rf /tmp/never", "timeout": 5}),
                     "删除被拒绝了",
                 ],
-                "调度中心": [
+                "You are my jarvis": [
                     [("execute_skill", {"skill_name": None, "task": "删掉它"})],
                     "删除操作需要你确认，未执行。",
                 ],
@@ -1268,12 +1264,12 @@ class TestEndToEnd:
         core, install = isolated_core
         model = install(
             {
-                "调度中心": [
+                "You are my jarvis": [
                     ("transfer_to_shell_agent", {}),
                     ("execute_skill", {"skill_name": None, "task": "看看磁盘"}),
                     "磁盘用了 12G",
                 ],
-                "技能执行 agent": [
+                "You are the skill executor": [
                     ("run_command", {"command": "df -h", "timeout": 60}),
                     "ok",
                 ],
@@ -1285,9 +1281,9 @@ class TestEndToEnd:
         finally:
             CURRENT_CTX.reset(token)
         assert [c[0] for c in model.calls][:3] == [
-            "调度中心",
-            "调度中心",
-            "技能执行 agent",
+            "You are my jarvis",
+            "You are my jarvis",
+            "You are the skill executor",
         ]
 
 

@@ -12,6 +12,7 @@
 声明 readonly 的脚本如果内容是 `sudo …` / `rm …`，按 destructive 强制确认。
 """
 from __future__ import annotations
+
 import os
 import tempfile
 from pathlib import Path
@@ -45,7 +46,7 @@ def prepared_spec(sc: ShortcutDef, params: dict) -> tuple[ExecSpec, str | None, 
             fh.write(rendered)
         path = Path(tmp)
     return ExecSpec(kind="shell", script_text=file_run_command(path, params),
-                    timeout=sc.timeout), tmp, None     # python 源码无法按内容分类：以声明为准
+                    timeout=sc.timeout), tmp, None
 
 
 def _classify_text(kind: str, rendered: str) -> str:
@@ -102,7 +103,6 @@ async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
                 "exit_code": 0, "duration_ms": 0}
 
     if dry:
-        # 演练只真跑「权限判定为 allow」的只读指令：需要确认的直接跳过，不挂起
         from my_jarvis.gateway.permission import Decision
         from my_jarvis.tools.context import CURRENT_CTX, rehearsal_now
         ctx = CURRENT_CTX.get()

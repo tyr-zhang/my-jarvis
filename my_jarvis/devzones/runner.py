@@ -12,6 +12,7 @@
 工作，因此继承完整环境（与 run_command 同策略）；文档里写明这条对比。
 """
 from __future__ import annotations
+
 import asyncio
 import logging
 import os
@@ -81,9 +82,8 @@ class AgentRunner:
         self._procs: dict[str, "asyncio.subprocess.Process | None"] = {}
         self._tasks: dict[str, asyncio.Task] = {}
         self._pids: dict[str, int] = {}
-        self._stopping: set[str] = set()  # stop() 发起过终止的 run：非零退出记 stopped
+        self._stopping: set[str] = set()
 
-    # ── 启动 ──
     async def launch(self, zone, profile, prompt: str, ctx,
                      timeout_min: int | None = None) -> dict:
         """guard → 建记录 → 拉子进程 → 挂监控。返回运行概要。
@@ -98,7 +98,6 @@ class AgentRunner:
         if not argv:
             raise ValueError("代理档案的 command 为空")
 
-        # 权限闸门：放自主代理进目录 = 写级（档案可调）；过 guard，确认默认
         await guard(
             {"tool": "run_code_agent", "kind": "command",
              "command": f"{profile.name} @ {zone.workdir}",
@@ -116,9 +115,7 @@ class AgentRunner:
                   "log_path": str(log_path), "entrance": ctx.entrance.value,
                   "workspace_id": ctx.workspace_id or "", "started_at": started}
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        # 日志一律 UTF-8：缺省会按系统代码页（Windows 是 GBK/cp1252），prompt 里的
-        # emoji 或目录名里的生僻字会直接 UnicodeEncodeError，且发生在 guard 已放行之后
-        with open(log_path, "w", encoding="utf-8") as fh:   # 预创建；子进程直接写
+        with open(log_path, "w", encoding="utf-8") as fh:
             fh.write(f"# my-jarvis 代理运行 {run_id}\n"
                      f"# agent: {' '.join(argv)}\n# workdir: {zone.workdir}\n\n")
         proc = await asyncio.create_subprocess_exec(
@@ -137,7 +134,6 @@ class AgentRunner:
                 "status": "running", "log_path": str(log_path),
                 "pid": proc.pid, "timeout_min": timeout}
 
-    # ── 监控与收尾 ──
     async def _monitor(self, run_id: str, proc, ctx, timeout_min: int) -> None:
         t0 = time.monotonic()
         try:
@@ -145,8 +141,6 @@ class AgentRunner:
             status = "done" if proc.returncode == 0 else "failed"
             exit_code = proc.returncode
             if run_id in self._stopping and proc.returncode != 0:
-                # stop() 整组终止的收尾竞态：监控任务的 proc.wait() 先于
-                # cancel 落地时，SIGTERM 的非零退出会盖掉 stopped 语义
                 status, exit_code = "stopped", None
         except asyncio.TimeoutError:
             _killpg(proc.pid, 15)
@@ -184,7 +178,6 @@ class AgentRunner:
         except Exception:  # noqa: BLE001
             log.warning("agent run %s result push failed", run_id, exc_info=True)
 
-    # ── 停止 ──
     async def stop(self, store, run_id: str) -> dict | None:
         run = store.get_agent_run(run_id)
         if run is None or run["status"] != "running":
@@ -198,7 +191,6 @@ class AgentRunner:
                 await asyncio.sleep(0.15)
             if _pid_alive(pid):
                 _killpg(pid, 9)
-        # 收尾交给监控任务（本网关拉起的）；重挂的运行没有监控，这里直接收尾
         if run_id not in self._tasks:
             started = run.get("started_at") or ""
             dur = 0
@@ -209,13 +201,11 @@ class AgentRunner:
                 pass
             store.finish_agent_run(run_id, "stopped", None, dur)
         else:
-            # 监控任务会以非零退出码收尾为 failed；改成 stopped 语义
             self._tasks[run_id].cancel()
             self._procs.pop(run_id, None)
             store.finish_agent_run(run_id, "stopped", None, 0)
         return store.get_agent_run(run_id)
 
-    # ── 查询 ──
     def status(self, store, run_id: str) -> dict | None:
         run = store.get_agent_run(run_id)
         if run is None:
@@ -225,12 +215,10 @@ class AgentRunner:
         if run["status"] == "running" and not run["live"]:
             pid = run.get("pid")
             if pid and run_id not in self._procs:
-                # 重挂的运行：凭 pid 判定
                 run["live"] = _pid_alive(pid, (run.get("command") or [""])[0])
         run["tail"] = tail_file(Path(run["log_path"]))
         return run
 
-    # ── 崩溃恢复 ──
     async def recover(self, store) -> list[dict]:
         """网关重启：日志文件直写让子进程活了下来；pid + ps 校验后重挂监控。"""
         out = []

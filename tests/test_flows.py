@@ -1,13 +1,13 @@
 """技能 / 工作流体系测试：注册器 / 执行器 / 运行历史 / API / 候选分流。"""
 from __future__ import annotations
+
 import asyncio
 import importlib
 import json
 from pathlib import Path
 
-import pytest
-
 import permutil
+import pytest
 
 PERM_YAML = Path(__file__).parent.parent / "config" / "permissions.yaml"
 
@@ -58,8 +58,14 @@ class TestSkillRegistry:
     def test_write_load_update_delete(self, tmp_path, monkeypatch):
         import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")
-        from my_jarvis.skills import (delete_skill_doc, get_skill, load_skills,
-                                       update_skill_doc, validate_skill_doc, write_skill_doc)
+        from my_jarvis.skills import (
+            delete_skill_doc,
+            get_skill,
+            load_skills,
+            update_skill_doc,
+            validate_skill_doc,
+            write_skill_doc,
+        )
         errs = validate_skill_doc({"name": "Bad Name", "description": "", "body": ""})
         assert len(errs) == 3  # name/description/body
         write_skill_doc("daily-report", {
@@ -76,8 +82,12 @@ class TestSkillRegistry:
     def test_skill_prompt_section_and_status(self, tmp_path, monkeypatch):
         import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")
-        from my_jarvis.skills import (load_skills, set_skill_status, skill_prompt_section,
-                                       write_skill_doc)
+        from my_jarvis.skills import (
+            load_skills,
+            set_skill_status,
+            skill_prompt_section,
+            write_skill_doc,
+        )
         assert "t-skill" not in skill_prompt_section()  # 初始无用户技能（随包技能已移除）
         write_skill_doc("t-skill", {"name": "t-skill", "description": "做某事", "body": "how"})
         assert "use_skill" in skill_prompt_section() and "t-skill" in skill_prompt_section()
@@ -146,8 +156,13 @@ class TestWorkflowRegistry:
     def test_write_load_update_delete(self, tmp_path, monkeypatch):
         import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "WORKFLOWS_DIR", tmp_path / "workflows")
-        from my_jarvis.workflow import (delete_workflow, get_workflow, load_workflows,
-                                        update_workflow, write_workflow)
+        from my_jarvis.workflow import (
+            delete_workflow,
+            get_workflow,
+            load_workflows,
+            update_workflow,
+            write_workflow,
+        )
         write_workflow("wf-a", {"description": "A", "steps": [
             {"id": "s1", "agent": "hi"}], "on": {"schedule": "0 8 * * *"}})
         w = get_workflow("wf-a")
@@ -289,7 +304,7 @@ class TestRunner:
     def test_entry_step_legacy_file(self, monkeypatch, tmp_path):
         import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "WORKFLOWS_DIR", tmp_path / "wfs")
-        from my_jarvis.workflow import write_workflow, get_workflow, make_runner
+        from my_jarvis.workflow import get_workflow, make_runner, write_workflow
         write_workflow("wf-entry", {"description": "x", "status": "active",
             "params": {"k": {"type": "string"}}, "steps": [{"id": "main", "entry": "run.py"}]})
         d = tmp_path / "wfs/wf-entry"
@@ -346,7 +361,7 @@ class TestRunner:
         import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "WORKFLOWS_DIR", tmp_path / "wfs")
         from my_jarvis.gateway.store import Store
-        from my_jarvis.workflow import write_workflow, get_workflow, make_runner
+        from my_jarvis.workflow import get_workflow, make_runner, write_workflow
         write_workflow("wf-rec", {"description": "x", "status": "active", "steps": [
             {"id": "a", "inline": {"type": "shell", "script_text": "echo hi",
                                    "risk": "readonly"}}]})

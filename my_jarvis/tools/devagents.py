@@ -18,7 +18,7 @@ async def _run_code_agent_impl(zone: str, agent: str, task: str,
     task: 要代理完成的任务描述（越具体越好：目标、验收标准、约束）
     timeout_min: 可选超时（分钟）；0 = 用档案默认
     """
-    from my_jarvis.devzones.registry import (get_profile, get_zone, load_zones)
+    from my_jarvis.devzones.registry import get_profile, get_zone, load_zones
     from my_jarvis.devzones.runner import RUNNER
     from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied
 
@@ -46,7 +46,6 @@ async def _run_code_agent_impl(zone: str, agent: str, task: str,
             f"中途可用 code_agent_status 查询。")
 
 
-# function_tool 包装（agent 调用面）；实现体供测试直调
 run_code_agent = function_tool(_run_code_agent_impl, name_override="run_code_agent")
 
 
@@ -71,5 +70,4 @@ async def _code_agent_status_impl(run_id: str) -> str:
     return head + "\n—— 输出尾部 ——\n" + (tail or "(暂无输出)")
 
 
-# function_tool 包装（agent 调用面）；实现体供测试直调
 code_agent_status = function_tool(_code_agent_status_impl, name_override="code_agent_status")

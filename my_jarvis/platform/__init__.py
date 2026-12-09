@@ -35,7 +35,6 @@ class PlatformAdapter:
 
     @property
     def shell_args(self) -> list[str]:
-        # ExecSpec(kind="shell") 的执行载体
         if self.name == "darwin":
             return ["/bin/zsh", "-c"]
         if self.name == "windows":
@@ -55,7 +54,6 @@ class PlatformAdapter:
         return ["osascript", "-e", script]
 
     def jxa_args(self, script: str) -> list[str]:
-        # JavaScript for Automation（System Events UI 脚本化用）
         return ["osascript", "-l", "JavaScript", "-e", script]
 
     def expand(self, p: str) -> str:
@@ -73,5 +71,4 @@ class PlatformAdapter:
 
 ADAPTER = PlatformAdapter()
 
-# 进程组：POSIX 上让子进程自成会话，超时/停机时可整组终止；Windows 无此语义。
 GROUP_KW: dict = {"start_new_session": True} if sys.platform != "win32" else {}

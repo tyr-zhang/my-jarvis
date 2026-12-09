@@ -4,6 +4,7 @@
 （用户目录同名优先，加载器已保证）；git 源缓存在 ~/.my-jarvis/market/<name>/。
 """
 from __future__ import annotations
+
 import asyncio
 import json
 import logging
@@ -15,15 +16,20 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from my_jarvis.skills.gitops import validate_git_url
-from my_jarvis.skills.registry import (SkillDoc, load_skills, parse_skill_md,
-                                       render_skill_md, safe_skill_name, write_skill_doc)
+from my_jarvis.skills.registry import (
+    SkillDoc,
+    load_skills,
+    parse_skill_md,
+    render_skill_md,
+    safe_skill_name,
+    write_skill_doc,
+)
 
 log = logging.getLogger("jarvis.market")
 
 SOURCE_TYPES = ("builtin", "git", "local")
-MARKET_CACHE = None  # 延迟初始化（JARVIS_HOME）
+MARKET_CACHE = None
 
-# 内置精选源：恒在、无需配置；精选技能随网关启动自动预装到用户技能目录（见 seed_curated_skills）。
 CURATED_SOURCES = (
     {"name": "anthropic-skills", "type": "git",
      "url": "https://github.com/anthropics/skills"},
@@ -49,8 +55,6 @@ def _market_cache() -> Path:
 
 
 def _cfg() -> dict:
-    # 工具层不能反向 import gateway.app（-m 启动会造出第二套 CFG 单例）；
-    # 走带 mtime 缓存的配置读取，PUT /api/config 落盘后即时生效。
     from my_jarvis.gateway.sysconfig import skill_market_cfg
     return skill_market_cfg()
 
@@ -117,7 +121,6 @@ async def refresh_source(source_name: str) -> dict:
     if not _valid_source_name(source_name):
         return {"ok": False, "detail": "源名非法（不能含路径分隔符）"}
     try:
-        # 以 - 开头会被 git 当作选项（--upload-pack=<cmd> 即执行本地命令）；传输助手同理
         url = validate_git_url(url)
     except ValueError as e:
         return {"ok": False, "detail": f"git 源地址不合法：{e}"}
@@ -125,16 +128,14 @@ async def refresh_source(source_name: str) -> dict:
     cache.parent.mkdir(parents=True, exist_ok=True)
     is_repo = (cache / ".git").is_dir()
     if cache.exists() and not is_repo:
-        # 上次克隆中断留下的空目录/半成品：不清理就永远走 pull，报 "not a git repository"
         log.warning("market cache %s is not a git repo, removing before clone", cache)
         if cache.is_symlink():
             cache.unlink()
         else:
             shutil.rmtree(cache)
-    # core.autocrlf=false：缓存工作树保持上游字节原样，指纹比对不被 Windows 换行改写干扰
     cmd = (["git", "-C", str(cache), "-c", "core.autocrlf=false", "pull", "--ff-only"] if is_repo else
            ["git", "-c", "core.autocrlf=false", "clone", "--depth", "1", url, str(cache)])
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}  # 私有仓库不弹凭据提示
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
         r = await asyncio.to_thread(
             subprocess.run, cmd, capture_output=True, encoding="utf-8",
@@ -186,7 +187,6 @@ class MarketEntry:
     updatable: bool = False
 
 
-# 指纹不参与安装器注入/溯源键：market_source/local_modified 为溯源，status 由安装器强制 active
 _FP_STRIP_KEYS = ("market_source", "local_modified", "status")
 
 
@@ -206,7 +206,7 @@ def _bundle_fingerprint(root: Path) -> str:
                     if p.is_file() and p.name != "SKILL.md" and ".git" not in p.parts):
         h.update(f.relative_to(root).as_posix().encode("utf-8"))
         data = f.read_bytes()
-        if b"\x00" not in data:  # 无 NUL 视为文本：换行归一
+        if b"\x00" not in data:
             data = data.replace(b"\r\n", b"\n")
         h.update(data)
     return h.hexdigest()
@@ -227,7 +227,7 @@ def scan_market() -> list[MarketEntry]:
                 try:
                     updatable = (_bundle_fingerprint(docs[s.name].root)
                                  != _bundle_fingerprint(s.root))
-                except OSError:  # 文件读取失败（权限/竞争）不误报
+                except OSError:
                     updatable = False
             entries.append(MarketEntry(
                 skill=s, source={"name": src["name"], "type": src["type"]},
@@ -250,7 +250,6 @@ def install_from_market(name: str, source_name: str, force: bool = False) -> Ski
     if src is None:
         raise ValueError(f"源 {source_name} 不存在")
     if not safe_skill_name(name):
-        # name 来自仓库 SKILL.md 的 frontmatter，会拼进技能目录路径
         raise ValueError(f"技能名不合法: {name!r}")
     d = _source_dir(src)
     market_skill = next((s for s in scan_dir(d) if s.name == name), None)
@@ -260,7 +259,6 @@ def install_from_market(name: str, source_name: str, force: bool = False) -> Ski
     if existing and not force and existing.root.parent == paths.SKILLS_DIR:
         raise ValueError(f"技能 {name} 已安装（用户目录），如需覆盖请用更新/force")
 
-    # 覆盖前清空旧 bundle：上游删掉的文件不残留；Windows 只读旧文件不再卡 copy2
     target = paths.SKILLS_DIR / name
     if target.exists():
         shutil.rmtree(target, onerror=_rm_ro)
@@ -269,8 +267,6 @@ def install_from_market(name: str, source_name: str, force: bool = False) -> Ski
             "triggers": market_skill.triggers, "status": "active",
             "body": market_skill.body}
     s = write_skill_doc(name, data)
-    # 拷贝 bundle 附件（保留完整技能包）；不跟随符号链接——仓库里放
-    # `payload -> /etc/passwd`，跟随复制就会把目录外的文件带进技能包
     for f in market_skill.files:
         src_f = market_skill.root / f
         if src_f.is_symlink() or not src_f.is_file():
@@ -278,7 +274,6 @@ def install_from_market(name: str, source_name: str, force: bool = False) -> Ski
         dst = s.root / f
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src_f, dst, follow_symlinks=False)
-    # frontmatter：保留上游原始键，只追加市场溯源（重写会丢 license/metadata 等）
     from my_jarvis.skills.registry import parse_skill_md, render_skill_md
     raw = (market_skill.root / "SKILL.md").read_text(encoding="utf-8")
     fm, body = parse_skill_md(raw)
@@ -313,8 +308,6 @@ def uninstall(name: str) -> bool:
     return delete_skill_doc(name)
 
 
-# ── 精选技能启动预装（seed）──
-
 def _seed_marker() -> Path:
     return _market_cache() / "seeded.json"
 
@@ -338,7 +331,7 @@ def _mark_seeded(name: str) -> None:
 
 def _seed_disabled() -> bool:
     """播种开关：测试进程绝不联网；e2e 子进程显式关闭；用户可在配置关掉。"""
-    if "pytest" in sys.modules:  # TestClient lifespan 跑在 pytest 进程内
+    if "pytest" in sys.modules:
         return True
     if os.environ.get("JARVIS_NO_SEED"):
         return True
@@ -374,7 +367,7 @@ async def seed_curated_skills() -> None:
                     continue
                 try:
                     install_from_market(skill, source_name)
-                    _mark_seeded(skill)  # 逐个落盘：中断后不重装已成功项
+                    _mark_seeded(skill)
                     done.add(skill)
                     log.info("seeded curated skill %s (from %s)", skill, source_name)
                 except Exception as e:  # noqa: BLE001
@@ -383,9 +376,7 @@ async def seed_curated_skills() -> None:
         log.warning("curated skill seed aborted", exc_info=True)
 
 
-# ── 自定义上传（zip 技能包）──
-
-MAX_ZIP_SIZE = 20 * 1024 * 1024   # 解压总量上限 20MB
+MAX_ZIP_SIZE = 20 * 1024 * 1024
 MAX_ZIP_FILES = 100
 
 
@@ -402,7 +393,6 @@ def _safe_extract(zip_path: Path, dest: Path) -> list[str]:
             n = i.filename
             if n.startswith("/") or ".." in Path(n).parts or n.startswith("~"):
                 raise ValueError(f"非法路径条目: {n}")
-            # symlink 检测（unix 模式位）
             mode = (i.external_attr >> 16) & 0o170000
             if mode == 0o120000:
                 raise ValueError(f"拒绝符号链接条目: {n}")
@@ -417,13 +407,17 @@ def _safe_extract(zip_path: Path, dest: Path) -> list[str]:
 def install_from_zip(zip_path: Path, force: bool = False) -> SkillDoc:
     """安装 zip 技能包：根（或唯一顶层目录）须含 SKILL.md。"""
     import tempfile
-    from my_jarvis.skills.registry import validate_skill_doc, write_skill_doc, parse_skill_md
+
     import my_jarvis.gateway.paths as paths
+    from my_jarvis.skills.registry import (
+        parse_skill_md,
+        validate_skill_doc,
+        write_skill_doc,
+    )
 
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         _safe_extract(zip_path, root)
-        # 定位 SKILL.md：根目录或唯一顶层目录
         candidates = [root] if (root / "SKILL.md").exists() else \
             [d for d in root.iterdir() if d.is_dir() and (d / "SKILL.md").exists()]
         if len(candidates) != 1:
@@ -439,7 +433,6 @@ def install_from_zip(zip_path: Path, force: bool = False) -> SkillDoc:
         if errs:
             raise ValueError("; ".join(errs))
         s = write_skill_doc(name, data)
-        # 拷贝 bundle 附件
         for f in sorted(skill_dir.rglob("*")):
             if f.is_file() and f.name != "SKILL.md":
                 rel = f.relative_to(skill_dir)
@@ -453,8 +446,8 @@ def install_from_zip(zip_path: Path, force: bool = False) -> SkillDoc:
 
 def add_bundle_file(name: str, rel_path: str, content: bytes) -> str:
     """向技能包添加/替换附件文件（防穿越）。"""
-    from my_jarvis.skills.registry import get_skill
     import my_jarvis.gateway.paths as paths
+    from my_jarvis.skills.registry import get_skill
     s = get_skill(name)
     if s is None:
         raise ValueError(f"技能 {name} 不存在")
@@ -485,16 +478,14 @@ def remove_bundle_file(name: str, rel_path: str) -> bool:
     return False
 
 
-# ── 技能文件读/写（编辑器内管理包内文件）──
-
 EDIT_EXTS = {".md", ".txt", ".sh", ".py", ".js", ".ts", ".json", ".yaml", ".yml",
              ".toml", ".ini", ".cfg", ".csv", ".html", ".css", ".sql"}
 EDIT_MAX_BYTES = 512 * 1024
 
 
 def _skill_root(name: str, allow_builtin: bool = False) -> Path:
-    from my_jarvis.skills.registry import get_skill
     import my_jarvis.gateway.paths as paths
+    from my_jarvis.skills.registry import get_skill
     s = get_skill(name)
     if s is None:
         raise ValueError(f"技能 {name} 不存在")
@@ -538,8 +529,12 @@ def read_skill_file_content(name: str, rel: str) -> dict:
 
 def write_skill_file_content(name: str, rel: str, content: str) -> dict:
     """写入技能包内文本文件（新建或修改）。SKILL.md 需符合 frontmatter 结构。"""
-    from my_jarvis.skills.registry import (get_skill, parse_skill_md, render_skill_md,
-                                           validate_skill_doc)
+    from my_jarvis.skills.registry import (
+        get_skill,
+        parse_skill_md,
+        render_skill_md,
+        validate_skill_doc,
+    )
     root = _skill_root(name)
     f = root / _safe_rel(rel, root)
     if f.suffix.lower() not in EDIT_EXTS and f.name != "SKILL.md":
@@ -555,7 +550,6 @@ def write_skill_file_content(name: str, rel: str, content: str) -> dict:
                                    "body": body})
         if errs:
             raise ValueError("SKILL.md 结构不合法: " + "; ".join(errs))
-        # 保留既有溯源键（git_url 等）
         old_fm, _ = parse_skill_md((root / "SKILL.md").read_text(encoding="utf-8") or "")
         merged = {**old_fm, **fm}
         content = render_skill_md(merged, body)

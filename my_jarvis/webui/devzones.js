@@ -1,5 +1,4 @@
-/* devzones.js — 开发区：左右布局（仿工作区）。左=区列表，右=选中区的
-   终端（交互会话）/ 任务（-p 单发）/ 代理档案。 */
+
 "use strict";
 
 var _dz_agents = [];       // 已安装代理档案（面板/表单共用）
@@ -24,7 +23,7 @@ register("devzones", {title: t("开发区"), render: async function (el) {
   el.querySelector("#dz-new").onclick = function () { openZoneEditor(null); };
   el.querySelector("#dz-agents-btn").onclick = function () { openAgentsDrawer(); };
 
-  /* ── 左侧：区列表 ── */
+  
   function renderSide() {
     var side = el.querySelector("#dz-side");
     side.innerHTML = zones.map(function (z) {
@@ -39,7 +38,7 @@ register("devzones", {title: t("开发区"), render: async function (el) {
     });
   }
 
-  /* ── 右侧：选中区 ── */
+  
   function renderMain() {
     var main = el.querySelector("#dz-main");
     var z = zones.find(function (x) { return x.id === selected; });
@@ -81,7 +80,7 @@ register("devzones", {title: t("开发区"), render: async function (el) {
     renderTab();
   }
 
-  /* ── 终端 tab ── */
+  
   function renderTerm(body, z) {
     body.innerHTML = '<div id="dz-term"></div>';
     mountTermPanel(body.querySelector("#dz-term"), {
@@ -89,7 +88,7 @@ register("devzones", {title: t("开发区"), render: async function (el) {
     });
   }
 
-  /* ── 任务 tab：-p 单发 + 运行历史 ── */
+  
   async function renderTasks(body, z) {
     body.innerHTML =
      '<div class=dz-task-bar>' +
@@ -161,7 +160,7 @@ register("devzones", {title: t("开发区"), render: async function (el) {
     await loadRuns();
   }
 
-  /* ── 代理档案（页头按钮 → 抽屉，参考工作区新建项目的做法）── */
+  
   function openAgentsDrawer() {
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body style='max-width:920px'>" +
@@ -205,7 +204,7 @@ register("devzones", {title: t("开发区"), render: async function (el) {
     load();
   }
 
-  /* ── 新建/编辑区 ── */
+  
   function openZoneEditor(z) {
     var isNew = !z;
     z = z || {name: "", workdir: "", description: "", id: ""};
@@ -240,7 +239,7 @@ register("devzones", {title: t("开发区"), render: async function (el) {
     };
   }
 
-  /* ── 代理档案编辑（新建/编辑两用）── */
+  
   function openProfileEditor(a, onSaved) {
     var isNew = !a;
     a = a || {name: "", description: "", command: [], interactive: [],
@@ -288,7 +287,7 @@ register("devzones", {title: t("开发区"), render: async function (el) {
     };
   }
 
-  /* ── 任务输出查看 ── */
+  
   async function openRunViewer(runId) {
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body style='max-width:900px'>" +

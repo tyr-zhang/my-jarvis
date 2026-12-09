@@ -14,6 +14,7 @@
   群消息按参与者手机号匹配
 """
 from __future__ import annotations
+
 import asyncio
 import json
 import logging
@@ -26,7 +27,7 @@ from my_jarvis.gateway.protocol import Entrance, InboundMessage
 log = logging.getLogger("jarvis.whatsapp")
 
 _REPLY_MAX = 4000
-_SRC_DIR = Path(__file__).parent.parent / "whatsapp"   # 随包的 bridge.js / package.json
+_SRC_DIR = Path(__file__).parent.parent / "whatsapp"
 
 
 def _binding():
@@ -74,7 +75,6 @@ class WhatsappBridge:
         self.me = ""
         self.last_error = ""
 
-    # ── 生命周期 ──
     def maybe_start(self, router) -> bool:
         from my_jarvis.channels.registry import load_binding
         self._router = router
@@ -130,10 +130,7 @@ class WhatsappBridge:
         self._proc = await asyncio.create_subprocess_exec(
             "node", str(rt / "bridge.js"), "--session", str(rt / "session"),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL)   # Baileys 的 pino 日志走 stderr，
-        # ⚠ 不能 PIPE：读循环只读 stdout，Baileys 每条事件都写日志，64KB 管道
-        # 缓冲填满后子进程写阻塞 → 整个桥接冻结（消息进不来也发不出）。
-        # DEVNULL 丢弃；需要的诊断信息 bridge.js 已转发到 stdout 事件里。
+            stderr=asyncio.subprocess.DEVNULL)
         self._reader = asyncio.get_event_loop().create_task(self._read_loop())
         log.info("whatsapp bridge spawned (pid %d)", self._proc.pid)
 
@@ -145,7 +142,7 @@ class WhatsappBridge:
         proc, self._proc = self._proc, None
         if proc is not None and proc.returncode is None:
             try:
-                proc.stdin.close()             # bridge.js 监听 stdin close 退出
+                proc.stdin.close()
             except Exception:  # noqa: BLE001
                 pass
             try:
@@ -170,7 +167,6 @@ class WhatsappBridge:
                 "me": self.me, "last_error": self.last_error,
                 "allowed": (b.allowed_userids if b else [])}
 
-    # ── 事件循环 ──
     async def _read_loop(self) -> None:
         proc = self._proc
         assert proc is not None and proc.stdout is not None
@@ -182,7 +178,7 @@ class WhatsappBridge:
             except Exception:  # noqa: BLE001
                 break
             if not line:
-                break                      # 桥接退出
+                break
             text = line.decode(errors="replace").strip()
             if not text:
                 continue
@@ -191,7 +187,6 @@ class WhatsappBridge:
             except Exception:  # noqa: BLE001
                 continue
             await self._handle_event(ev)
-        # 桥接进程退出：记录状态（stop() 主动关闭时 _proc 已置 None）
         if self._proc is not None:
             rc = self._proc.returncode
             if self.state != "auth_invalid":
@@ -234,7 +229,6 @@ class WhatsappBridge:
         if not text:
             return
         ok = allowed(sender, participant)
-        # 落库（含被拒）：通道页「会话」查看谁发了什么、一键加白
         try:
             if self._router is not None:
                 self._router.store.log_channel_msg(
@@ -246,7 +240,7 @@ class WhatsappBridge:
                      sender, participant)
             return
         ws_id = self._default_ws_id()
-        self._last_chat[ws_id] = sender     # 回复直接发回该会话
+        self._last_chat[ws_id] = sender
         log.info("whatsapp msg in: from=%s text=%r", sender, text[:80])
         if self._router is None:
             return
@@ -260,7 +254,6 @@ class WhatsappBridge:
         except Exception:  # noqa: BLE001
             return "tmp-default-whatsapp"
 
-    # ── 出站（broadcast 调用）──
     async def deliver(self, text: str, session_id: str = "") -> None:
         proc = self._proc
         if proc is None or proc.stdin is None or self.state != "ready":

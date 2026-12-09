@@ -8,6 +8,7 @@ CoInitialize——每个入口函数开头 _init_com()。uiautomation 与 PIL �
 延迟导入：macOS 上 import 本模块无副作用（供测试与类型检查）。
 """
 from __future__ import annotations
+
 import json
 import time
 
@@ -16,7 +17,7 @@ def _init_com() -> None:
     try:
         from comtypes import CoInitialize
         CoInitialize()
-    except Exception:  # noqa: BLE001  # 已初始化 / 非 Windows
+    except Exception:
         pass
 
 

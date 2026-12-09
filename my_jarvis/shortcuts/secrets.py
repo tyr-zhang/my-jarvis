@@ -9,10 +9,10 @@ playwright codegen 会把录制时手输的内容原样写进脚本：
 按值猜密码既会漏也会误伤正常文本。
 """
 from __future__ import annotations
+
 import re
 from dataclasses import dataclass
 
-# 控件侧的敏感特征：命中则该次 fill 的值视为凭据
 _SECRET_HINTS = (
     "password", "passwd", "pwd", "secret", "token", "apikey", "api_key",
     "credential", "otp", "verifycode", "captcha",
@@ -32,8 +32,8 @@ _FILL_DIRECT = re.compile(
 @dataclass
 class ScrubResult:
     text: str
-    params: dict           # 新增的参数定义（供 manifest.params 合并）
-    replaced: list[str]    # 被替换的参数名（给用户看的提示）
+    params: dict
+    replaced: list[str]
 
 
 def _is_secret_target(blob: str) -> bool:

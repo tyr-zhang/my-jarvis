@@ -14,6 +14,7 @@ pywinpty 缺失时退化为管道模式（依赖 TTY 的 TUI 不可用）。
 attach——与 CLI 的 zones attach 同一语义。
 """
 from __future__ import annotations
+
 import asyncio
 import base64
 import logging
@@ -72,7 +73,6 @@ class _WinPtyProcess:
             self._outer = outer
 
         def write(self, data: bytes) -> None:
-            # pywinpty 的 write 接 str；xterm.js 发来的字节按 UTF-8 还原。
             self._outer._pty.write(data.decode("utf-8", errors="replace"))
 
         async def drain(self) -> None:
@@ -152,10 +152,9 @@ class TermSession:
         self._log_fh = open(log_path, "a", encoding="utf-8") if log_path else None
         self._reader_task: asyncio.Task | None = None
         self._waiter_task: asyncio.Task | None = None
-        self.on_exit: Any = None          # 会话退出回调（开发区会话收尾记录用）
-        self.manager: "TerminalManager | None" = None   # 注册表归属
+        self.on_exit: Any = None
+        self.manager: "TerminalManager | None" = None
 
-    # ── 输入/尺寸（WS 收到后调用）──
     def write_input(self, data: bytes) -> None:
         if self.exited:
             return
@@ -188,7 +187,6 @@ class TermSession:
         if self.mode == "winpty":
             self.proc.setwinsize(rows, cols)
             return
-        # 管道模式没有 TIOCSWINSZ；xterm.js 的行列同步在彼端无效但无害。
         if not self._use_pty:
             return
         try:
@@ -199,7 +197,6 @@ class TermSession:
         except (ImportError, OSError):
             pass
 
-    # ── 输出广播 ──
     async def broadcast(self, data: bytes) -> None:
         if self._log_fh:
             try:
@@ -227,7 +224,6 @@ class TermSession:
             except Exception:  # noqa: BLE001
                 pass
 
-    # ── 读循环 ──
     def start(self) -> None:
         loop = asyncio.get_event_loop()
         self._reader_task = loop.create_task(self._read_loop())
@@ -279,7 +275,6 @@ class TermSession:
                 data = b"".join(pending)
                 pending.clear()
                 await self.broadcast(data)
-        # 收尾：drain 残留
         try:
             while True:
                 chunk = os.read(self.master, _READ_CHUNK)
@@ -322,7 +317,6 @@ class TermSession:
             self.manager._sessions.pop(self.sid, None)
         log.info("term session %s exited (%s)", self.sid, self.exit_code)
 
-    # ── 停止 ──
     async def kill(self) -> None:
         if self.mode == "pty":
             _killpg(self.proc.pid, 15)
@@ -344,8 +338,6 @@ class TermSession:
                 except ProcessLookupError:
                     pass
                 await self.proc.wait()
-        # 不清 clients：退出事件由 _wait_exit → send_exit 广播给在场客户端
-        # （先清空会让前端永远等不到「会话已结束」）
 
     def brief(self) -> dict:
         return {"sid": self.sid, "command": self.argv, "cwd": self.cwd,
@@ -387,14 +379,11 @@ class TerminalManager:
         if _IS_WINDOWS:
             PtyProcess = _winpty_process_cls()
             if PtyProcess is not None:
-                # 真 PTY：claude/codex 等 CLI 看到 isatty 才会进 TUI，
-                # 否则会把 stdin 当管道并落到 --print 模式报错。
                 mode = "winpty"
                 master = None
                 proc = _WinPtyProcess(PtyProcess.spawn(
                     argv, cwd=cwd, env=dict(os.environ), dimensions=(32, 120)))
             else:
-                # 兜底：标准库没有 PTY 时退化为管道（依赖 TTY 的 TUI 不可用）。
                 mode = "pipe"
                 master = None
                 proc = await asyncio.create_subprocess_exec(
@@ -408,12 +397,12 @@ class TerminalManager:
             proc = await asyncio.create_subprocess_exec(
                 *argv, stdin=slave, stdout=slave, stderr=slave,
                 cwd=cwd, env=dict(os.environ), **_GROUP_KW)
-            os.close(slave)                    # 父进程只留 master
+            os.close(slave)
         session = TermSession(sid=sid, argv=argv, cwd=cwd, master_fd=master,
                               proc=proc, log_path=log_path,
                               zone_id=zone_id, agent=agent, mode=mode)
         session.manager = self
-        session.resize(120, 32)                # 初始窗口尺寸，attach 时再同步
+        session.resize(120, 32)
         self._sessions[sid] = session
         session.start()
         log.info("term session %s: %s @ %s (pid %d)", sid, label, cwd, proc.pid)

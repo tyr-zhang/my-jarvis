@@ -28,8 +28,6 @@ async def browser_explore(instruction: str) -> str:
     if not _has("agent-browser"):
         return "agent-browser CLI 未安装，请先安装（brew/npm）后再使用网页探索能力。"
     instruction = str(instruction or "")
-    # 指令作为单个字面量参数传给 shell（按方言引用），`"; curl …|sh; #` 之类
-    # 的输入只是 agent-browser 的参数，不会被 shell 执行。
     script = f"agent-browser {ADAPTER.quote_arg(instruction)}"
     try:
         result = await exec_guarded(

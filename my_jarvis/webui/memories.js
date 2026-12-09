@@ -1,4 +1,4 @@
-/* memories.js — 长期记忆：查看 / 检索 / 编辑 / 置顶 / 归档 / 删除 + 注入预览 */
+
 "use strict";
 
 register("memories", {title: t("记忆"), render: async function (el) {
@@ -131,7 +131,7 @@ register("memories", {title: t("记忆"), render: async function (el) {
     });
   }
 
-  /* ── 编辑器 ── */
+  
   function openEditor(m) {
     var isNew = !m;
     m = m || {key: "", value: "", scope: "global", workspace_id: "",

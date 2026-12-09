@@ -8,10 +8,10 @@ tools/ui.py 的 ui_click / ui_type 完全一致，因此行为可预期、可审
 换分辨率或移动窗口即失效，这是方法本身的上限，不是实现缺陷。
 """
 from __future__ import annotations
+
 import json
 from pathlib import Path
 
-# 回放用的 JXA 头：与 tools/ui.py 的匹配逻辑同构（role:name，大小写不敏感，含子串）
 _HEADER = """// my-jarvis 桌面录制回放脚本（JXA / osascript -l JavaScript）
 // 匹配规则与 ui_click 一致："role:name" 两侧都需命中（空侧忽略）
 const SE = Application('System Events');
@@ -132,7 +132,6 @@ def events_to_jxa(events: list[dict]) -> tuple[str, list[str]]:
             if label:
                 sel = f"{role.replace('AX', '').lower()}:{label}" if role else label
                 body.append(f"// 步骤 {step}: 点击 {label}")
-                # 带上窗口相对坐标：元素找不到时的兜底（窗口挪了也能点对）
                 wx, wy = ev.get("wx"), ev.get("wy")
                 fx = int(wx) if wx is not None else int(ev.get("x", 0))
                 fy = int(wy) if wy is not None else int(ev.get("y", 0))
@@ -169,8 +168,6 @@ def events_to_jxa(events: list[dict]) -> tuple[str, list[str]]:
     return script, warnings
 
 
-# 「停止录制」按钮本身的点击：从网页端停止的桌面录制，末尾必然带上这一步
-# （结束录制靠的就是点它）；回放时抽屉没开、按钮不存在，脚本必然失败
 _STOP_BUTTON_LABELS = ("停止录制",)
 
 
@@ -207,6 +204,7 @@ def _strip_stop_click(events: list[dict]) -> list[dict]:
 def recorder_available() -> tuple[bool, str]:
     """检查桌面录制依赖（macOS: pyobjc）。"""
     import importlib.util
+
     from my_jarvis.platform import ADAPTER
     for mod, hint in (("Quartz", "pyobjc-framework-Quartz"),
                       ("ApplicationServices", "pyobjc-framework-ApplicationServices")):

@@ -1,4 +1,4 @@
-/* skills.js — 技能管理：新建 / 从 Git 创建 / 上传 zip / 启停 / 删除 / 更新检测 / 市场 */
+
 "use strict";
 
 register("skills",{title:t("技能"),render:async function(el){
@@ -42,14 +42,13 @@ register("skills",{title:t("技能"),render:async function(el){
       load();};
   });
 
-  /* 技能列表 + 更新检测 */
+  
   async function load(){
     var skills=await api("GET","/api/skills").catch(function(){return[]});
     var rows=filter==="all"?skills:skills.filter(function(s){return s.status===filter});
     el.querySelector("#sk-list").innerHTML=rows.length?rows.map(card).join(""):
       "<div class=empty>"+t("(无技能——新建、从 Git 创建或上传技能包)")+"</div>";
     bind();
-    // 异步检查 git 来源技能更新
     skills.filter(function(s){return s.git_url}).forEach(async function(s){
       try{
         var u=await api("GET","/api/skills/"+s.name+"/update-check");
@@ -59,7 +58,6 @@ register("skills",{title:t("技能"),render:async function(el){
         }
       }catch(e){}
     });
-    // 市场来源技能：拉一次全市场，按指纹比对显示「有更新」
     if(skills.some(function(s){return s.market_source})){
       api("GET","/api/market").then(function(m){
         (m.skills||[]).forEach(function(k){
@@ -124,7 +122,7 @@ register("skills",{title:t("技能"),render:async function(el){
     });
   }
 
-  /* 从 Git 创建 */
+  
   function openGitInstall(){
     var w=document.createElement("div");w.className="drawer";
     w.innerHTML="<div class=drawer-body style='max-width:560px'>"+
@@ -153,7 +151,7 @@ register("skills",{title:t("技能"),render:async function(el){
     };
   }
 
-  /* 编辑器（markdown + 附件） */
+  
   function openEditor(s){
     var isNew=!s;
     s=s||{name:"",description:"",triggers:[],status:"active",body:"",files:[]};
@@ -292,7 +290,7 @@ register("skills",{title:t("技能"),render:async function(el){
     };
   }
 
-  /* 市场 */
+  
   async function loadMarket(){
     try{
       var d=await api("GET","/api/market");

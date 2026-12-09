@@ -48,14 +48,13 @@ def validate_git_url(url: object) -> str:
         if parts.scheme not in _GIT_SCHEMES:
             raise ValueError(f"仓库地址协议须为 {'/'.join(_GIT_SCHEMES)}://")
         if parts.scheme in ("http", "https"):
-            # 公网主机的明文 http 会明文外发嵌入的凭据
             problem = plain_http_problem(text)
             if problem:
                 raise ValueError(f"仓库地址不合法：{problem}")
     elif _SCP_LIKE.match(text):
         pass
     elif Path(text).expanduser().exists():
-        pass  # 本机仓库路径
+        pass
     else:
         raise ValueError(
             "仓库地址须为 https://… 、git@host:path 形式，或本机已存在的仓库路径"
@@ -91,7 +90,7 @@ def _locate_skill_dir(repo: Path, sub: str | None) -> Path:
     """定位技能目录：显式 sub > 仓库根 > 唯一顶层目录 > 最浅的 SKILL.md 所在目录。"""
     if sub:
         d = (repo / sub).resolve()
-        if not d.is_relative_to(repo.resolve()):  # git_path 不能把安装源指到仓库之外
+        if not d.is_relative_to(repo.resolve()):
             raise ValueError(f"仓库内路径 {sub} 越出仓库目录")
         if (d / "SKILL.md").exists():
             return d
@@ -113,8 +112,6 @@ def _locate_skill_dir(repo: Path, sub: str | None) -> Path:
 
 def _copy_bundle(src: Path, dst: Path) -> None:
     for f in src.rglob("*"):
-        # 不跟随符号链接：恶意仓库里放 `payload -> /etc/passwd`，跟随复制就会把
-        # 仓库之外的文件内容带进技能目录（随后可经附件接口读出）
         if not f.is_file() or f.is_symlink() or ".git" in f.parts:
             continue
         rel = f.relative_to(src)
@@ -161,7 +158,6 @@ def install_from_git(
         if existing and existing.root.parent == paths.SKILLS_DIR and not force:
             raise ValueError(f"技能 {skill_name} 已存在（更新请用「检查更新/更新」）")
 
-        # 覆盖式安装：先清旧包再写（保证删除的文件不残留）
         target = paths.SKILLS_DIR / skill_name
         if target.exists():
             shutil.rmtree(target)
@@ -216,7 +212,6 @@ def check_update(name: str) -> dict:
     latest = ""
     for line in out.splitlines():
         sha, _, r = line.partition("\t")
-        # ls-remote 报的是完整引用名（refs/heads/main），与分支名/标签名逐一比对
         if r in (ref, f"refs/heads/{ref}", f"refs/tags/{ref}") or (
             ref == "HEAD" and r.startswith("HEAD")
         ):

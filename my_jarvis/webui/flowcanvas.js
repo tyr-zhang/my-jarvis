@@ -1,4 +1,4 @@
-/* flowcanvas.js — 工作流可视化编排：拖拽节点 / 拉线连接 / 属性面板 */
+
 "use strict";
 
 var FE = {W: 176, H: 60, R: 28, GAPX: 78, GAPY: 26};
@@ -16,7 +16,7 @@ var FE_LABELS = {
 };
 var FE_TASK = ["script", "llm", "skill", "shortcut", "connector", "human"];
 
-/* ── 形状：开始=圆，结束=双圆，排他网关=菱形，其余=矩形 ── */
+
 function feShape(n) {
   return n && (n.type === "start" || n.type === "end" || n.type === "exclusive") ? n.type : "rect";
 }
@@ -25,7 +25,7 @@ function feRound(n) { return n && (n.type === "start" || n.type === "end"); }
 function feOutX(n) { return feRound(n) ? n.pos.x + FE.W / 2 + FE.R : n.pos.x + FE.W; }
 function feInX(n) { return feRound(n) ? n.pos.x + FE.W / 2 - FE.R : n.pos.x; }
 function feShort(s, max) { s = String(s || ""); return s.length > max ? s.slice(0, max - 1) + "…" : s; }
-/* JSON 文本框：合法即采用并清除告警，非法保留上一次的值（输入中途不丢数据） */
+
 function feParseJSON(input, fallback) {
   var raw = input.value.trim();
   if (!raw) { input.classList.remove("bad"); return {}; }
@@ -51,7 +51,7 @@ function feHit(n, x, y) {
   return x >= n.pos.x && x <= n.pos.x + FE.W && y >= n.pos.y && y <= n.pos.y + FE.H;
 }
 
-/* ── 位置初始化（按连线分层，缺省自动布局）── */
+
 function feLayout(nodes, startId) {
   var byId = {}; nodes.forEach(function (n) { byId[n.id] = n; });
   var adj = {};
@@ -86,7 +86,7 @@ function feLayout(nodes, startId) {
   });
 }
 
-/* ── 引用清理/改名 ── */
+
 function feRenameRefs(nodes, oldId, newId) {
   nodes.forEach(function (n) {
     if (n.next === oldId) n.next = newId;
@@ -104,7 +104,7 @@ function feDropRefs(nodes, id) {
   });
 }
 
-/* ── 主入口 ── */
+
 function openFlowEditor(wf, onSaved) {
   var isNew = !wf || !wf.id;
   var st = {
@@ -143,7 +143,7 @@ function openFlowEditor(wf, onSaved) {
   d.querySelector("#fe-close").onclick = function () { d.remove(); };
   d.querySelector("#fe-save").onclick = save;
 
-  /* 工具栏 */
+  
   var pal = d.querySelector("#fe-toolbar");
   pal.innerHTML = '<span class="fe-hint">' + esc(t("添加节点：")) + '</span>' +
     [["script", "+ " + t("脚本")], ["llm", "+ LLM"], ["skill", "+ " + t("技能")],
@@ -178,7 +178,6 @@ function openFlowEditor(wf, onSaved) {
     if (type === "exclusive") n.transitions = [];
     if (type === "parallel") { n.branches = []; n.join = null; }
     st.nodes.push(n);
-    // 自动接线，避免保存时校验不过
     var sel = nodeById(st.sel);
     if (sel && (FE_TASK.indexOf(sel.type) >= 0 || sel.type === "start")
         && (!sel.next || !nodeById(sel.next))) {
@@ -192,7 +191,7 @@ function openFlowEditor(wf, onSaved) {
     render(); renderInspector();
   }
 
-  /* ── 渲染 ── */
+  
   function edgeList() {
     var out = [];
     st.nodes.forEach(function (n) {
@@ -218,7 +217,6 @@ function openFlowEditor(wf, onSaved) {
   function render() {
     var world_html = '<rect id="fe-grid2" x="-4000" y="-4000" width="8000" height="8000" fill="transparent"/>';
     world.innerHTML = world_html;
-    // 网格
     var defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
     defs.innerHTML = '<pattern id="fe-dots" width="24" height="24" patternUnits="userSpaceOnUse">' +
       '<circle cx="1" cy="1" r="1" fill="var(--line2)" opacity=".55"/></pattern>' +
@@ -234,7 +232,6 @@ function openFlowEditor(wf, onSaved) {
 
     world.setAttribute("transform", "translate(" + st.tx + "," + st.ty + ") scale(" + st.scale + ")");
 
-    // 连线
     edgeList().forEach(function (e) {
       var a = nodeById(e.from), b = nodeById(e.to);
       if (!a || !b) return;
@@ -254,7 +251,6 @@ function openFlowEditor(wf, onSaved) {
         p.setAttribute("stroke-width", "2.4");
       }
       world.appendChild(p);
-      // 命中区
       var hit = document.createElementNS("http://www.w3.org/2000/svg", "path");
       hit.setAttribute("d", p.getAttribute("d"));
       hit.setAttribute("fill", "none");
@@ -268,7 +264,6 @@ function openFlowEditor(wf, onSaved) {
         render(); renderInspector();
       });
       world.appendChild(hit);
-      // 条件标签
       var src = nodeById(e.from);
       if (src && src.type === "exclusive" && typeof e.idx === "number") {
         var tr = (src.transitions || [])[e.idx];
@@ -286,7 +281,6 @@ function openFlowEditor(wf, onSaved) {
       }
     });
 
-    // 节点
     st.nodes.forEach(function (n) {
       var g = document.createElementNS("http://www.w3.org/2000/svg", "g");
       g.setAttribute("class", "fe-node");
@@ -364,7 +358,6 @@ function openFlowEditor(wf, onSaved) {
       t2.textContent = sub;
       g.appendChild(t2);
 
-      // 类型角标（特殊形状本身已表达类型，不再重复）
       if (!special) {
         var badge = document.createElementNS("http://www.w3.org/2000/svg", "text");
         badge.setAttribute("x", n.pos.x + FE.W - 9); badge.setAttribute("y", n.pos.y + 20);
@@ -375,7 +368,6 @@ function openFlowEditor(wf, onSaved) {
         g.appendChild(badge);
       }
 
-      // 输出端口（不连到 end 以外都可拖）
       if (n.type !== "end") {
         var port = document.createElementNS("http://www.w3.org/2000/svg", "circle");
         port.setAttribute("cx", feOutX(n)); port.setAttribute("cy", feCenterY(n));
@@ -406,7 +398,7 @@ function openFlowEditor(wf, onSaved) {
     });
   }
 
-  /* ── 拖拽 / 平移 / 缩放 ── */
+  
   svg.addEventListener("pointerdown", function (ev) {
     if (ev.target.closest(".fe-node")) return;
     st.sel = null; st.selEdge = null; render(); renderInspector();
@@ -456,7 +448,6 @@ function openFlowEditor(wf, onSaved) {
     var r = svg.getBoundingClientRect();
     var x = (clientX - r.left - st.tx) / st.scale;
     var y = (clientY - r.top - st.ty) / st.scale;
-    // 逆序遍历（后渲染的在上层）
     for (var i = st.nodes.length - 1; i >= 0; i--) {
       var n = st.nodes[i];
       if (feHit(n, x, y)) return n.id;
@@ -503,7 +494,6 @@ function openFlowEditor(wf, onSaved) {
     var mx = ev.clientX - r.left, my = ev.clientY - r.top;
     var old = st.scale;
     var next = Math.min(2.2, Math.max(0.35, old * (ev.deltaY < 0 ? 1.12 : 0.89)));
-    // 以鼠标为中心缩放
     st.tx = mx - (mx - st.tx) * (next / old);
     st.ty = my - (my - st.ty) * (next / old);
     st.scale = next;
@@ -543,7 +533,7 @@ function openFlowEditor(wf, onSaved) {
     else if (typeof e.idx === "number") from.transitions.splice(e.idx, 1);
   }
 
-  /* ── 属性面板 ── */
+  
   function renderInspector() {
     if (st.selEdge) return renderEdgeInspector();
     if (st.sel) return renderNodeInspector(nodeById(st.sel));
@@ -784,14 +774,13 @@ function openFlowEditor(wf, onSaved) {
     };
   }
 
-  /* ── 保存 ── */
+  
   async function save() {
     var nodes = st.nodes.map(function (n) {
       var c = JSON.parse(JSON.stringify(n));
       return c;
     });
     var startNode = nodes.find(function (n) { return n.type === "start"; });
-    // 保存兜底：start 未接线时，自动接到未被引用的第一个任务节点，避免流程空跑
     if (startNode && !startNode.next) {
       var incoming = {};
       nodes.forEach(function (n) {

@@ -48,8 +48,6 @@ class Verdict:
     reason: str
 
 
-# ── 平台命令分类模式库（PlatformAdapter 的内置实现）──
-# 逐段匹配：模式作用于拆分后的「简单命令」（锚点 ^ 即该段开头）。
 CMD_PATTERNS: dict[str, dict[str, list[str]]] = {
     "darwin": {
         "readonly": [
@@ -103,9 +101,7 @@ CMD_PATTERNS: dict[str, dict[str, list[str]]] = {
             r"^chmod 777",
             r"^mv\s+\S+\s+/dev/null",
             r"^(reboot|shutdown|halt|poweroff)\b",
-            # find 的 -exec/-delete 会执行任意命令 / 删除文件
             r"^find\b.*\s-(delete|exec|execdir|ok)\b",
-            # 不可逆的 git 操作
             r"^git\s+clean\b",
             r"^git\s+reset\b.*--hard\b",
             r"^git\s+restore\b(?!(?:\s\S*)*--staged\b)",
@@ -146,7 +142,6 @@ CMD_PATTERNS: dict[str, dict[str, list[str]]] = {
             r"^Select-String\b",
             r"^Write-Output\b",
             r"^Write-Host\b",
-            # PowerShell 里 ls/cat/dir/type 等是 Get-* 的别名
             r"^ls\b",
             r"^cat\b",
             r"^dir\b",
@@ -172,7 +167,6 @@ CMD_PATTERNS: dict[str, dict[str, list[str]]] = {
             r"^Format-Volume\b",
             r"^(Stop|Restart)-Computer\b",
             r"^Stop-Service\b",
-            # Remove-Item 的别名与 cmd 内建
             r"^(del|erase|rd|rmdir|ri)\b",
             r"^format\b",
             r"^diskpart\b",
@@ -202,8 +196,6 @@ CMD_PATTERNS: dict[str, dict[str, list[str]]] = {
     },
 }
 
-# 出现在命令任何位置（含引号内、替换内）都算 destructive 的记号。两套方言取并集：
-# macOS 上可能装了 pwsh，Windows 上有 Git Bash / WSL 的 rm。宁可多一次确认，不可漏判。
 ANYWHERE_DESTRUCTIVE = (
     r"\brm\b",
     r"\brmdir\b",
@@ -236,20 +228,20 @@ def split_command(cmd: str, platform: str) -> list[tuple[str, bool]]:
     抛 ValueError——调用方按「未识别」处理，而不是误判成只读。
     """
     posix = platform != "windows"
-    escape = "\\" if posix else "`"  # PowerShell 的转义符是反引号
+    escape = "\\" if posix else "`"
     segs: list[tuple[str, bool]] = []
     buf: list[str] = []
     redirect = False
     quote: str | None = None
-    stack: list[str | None] = []  # 进入括号时的引号状态（替换内引号独立计数）
-    backtick = False  # 旧式命令替换 `...` 是否开着
-    method = 0  # PowerShell：方法调用括号深度（`$x.M(...)`）
+    stack: list[str | None] = []
+    backtick = False
+    method = 0
     i, n = 0, len(cmd)
 
     def flush() -> None:
         nonlocal redirect
         text = "".join(buf).strip()
-        if text and not set(text) <= set("'\""):  # 残留的引号定界符不是命令
+        if text and not set(text) <= set("'\""):
             segs.append((text, redirect))
         buf.clear()
         redirect = False
@@ -258,7 +250,7 @@ def split_command(cmd: str, platform: str) -> list[tuple[str, bool]]:
         c = cmd[i]
         nxt = cmd[i + 1] if i + 1 < n else ""
         if quote == "'":
-            if c == "'" and not posix and nxt == "'":  # PowerShell: '' = 字面单引号
+            if c == "'" and not posix and nxt == "'":
                 buf.append("''")
                 i += 2
                 continue
@@ -273,13 +265,13 @@ def split_command(cmd: str, platform: str) -> list[tuple[str, bool]]:
                 buf.append(nxt)
                 i += 2
                 continue
-            if c == "$" and nxt == "(":  # 命令替换 / 子表达式
+            if c == "$" and nxt == "(":
                 flush()
                 stack.append(quote)
                 quote = None
                 i += 2
                 continue
-            if c == "`" and posix:  # 旧式命令替换 `...`
+            if c == "`" and posix:
                 flush()
                 stack.append(quote)
                 quote = None
@@ -291,7 +283,6 @@ def split_command(cmd: str, platform: str) -> list[tuple[str, bool]]:
             buf.append(c)
             i += 1
             continue
-        # ── 引号外 ──
         if c in "'\"":
             quote = c
             buf.append(c)
@@ -302,7 +293,7 @@ def split_command(cmd: str, platform: str) -> list[tuple[str, bool]]:
             buf.append(nxt)
             i += 2
             continue
-        if c == "$" and nxt == "{":  # ${var} 是一个词
+        if c == "$" and nxt == "{":
             buf.append(c)
             buf.append(nxt)
             i += 2
@@ -315,7 +306,7 @@ def split_command(cmd: str, platform: str) -> list[tuple[str, bool]]:
             continue
         if c == "`" and posix:
             flush()
-            if backtick:  # 替换结束：恢复外层引号状态
+            if backtick:
                 quote = stack.pop() if stack else quote
                 backtick = False
             else:
@@ -324,7 +315,7 @@ def split_command(cmd: str, platform: str) -> list[tuple[str, bool]]:
                 backtick = True
             i += 1
             continue
-        if c in "({":  # 子 shell / 脚本块
+        if c in "({":
             if (
                 not posix
                 and c == "("
@@ -334,7 +325,7 @@ def split_command(cmd: str, platform: str) -> list[tuple[str, bool]]:
                 method += 1
                 buf.append(c)
                 i += 1
-                continue  # 方法调用：$x.M(...)
+                continue
             flush()
             stack.append(quote)
             quote = None
@@ -359,14 +350,14 @@ def split_command(cmd: str, platform: str) -> list[tuple[str, bool]]:
             i += 2 if nxt == "|" else 1
             continue
         if c == "&":
-            if nxt == ">":  # &> file：重定向，见下
+            if nxt == ">":
                 i += 1
                 continue
             flush()
             i += 2 if nxt == "&" else 1
             continue
         if c == ">":
-            if nxt == "&":  # 2>&1：fd 复制，不落文件
+            if nxt == "&":
                 j = i + 2
                 while j < n and cmd[j].isdigit():
                     j += 1
@@ -375,7 +366,7 @@ def split_command(cmd: str, platform: str) -> list[tuple[str, bool]]:
             redirect = True
             i += 2 if nxt == ">" else 1
             continue
-        if c == "#" and (not buf or buf[-1].isspace()):  # 注释到行尾
+        if c == "#" and (not buf or buf[-1].isspace()):
             flush()
             while i < n and cmd[i] not in "\n\r":
                 i += 1
@@ -388,9 +379,6 @@ def split_command(cmd: str, platform: str) -> list[tuple[str, bool]]:
     return segs
 
 
-# PowerShell 纯表达式（Where-Object { $_.Name -eq "x" } 的块体）没有任何副作用：
-# 只能由变量及其属性链、运算符、数字、字符串组成——出现裸词（cmdlet）、括号
-# （方法调用）、:: 就不算。
 _PS_OPERATORS = {
     "-eq",
     "-ne",
@@ -483,10 +471,10 @@ def _ps_expression(text: str) -> bool:
     return value
 
 
-_ENV_PREFIX = re.compile(  # POSIX 的 VAR=value 前缀（LANG=C sort …）
+_ENV_PREFIX = re.compile(
     r"^(?:[A-Za-z_]\w*(?:\+=|=)(?:'[^']*'|\"[^\"]*\"|\S+)\s+)+"
 )
-_MAX_UNWRAP = 3  # 包装层（bash -c … / powershell -Command …）递归上限
+_MAX_UNWRAP = 3
 _STRIPPABLE = {
     "time",
     "nice",
@@ -619,7 +607,7 @@ def _pattern_risk(text: str, pats: dict, flags: int) -> RiskLevel:
         for pat in pats[level]:
             if re.search(pat, text, flags):
                 return RiskLevel(level)
-    return RiskLevel.write  # 未识别 → 按写操作处理
+    return RiskLevel.write
 
 
 def _classify_segment(
@@ -641,7 +629,7 @@ def _classify_segment(
         if risk == RiskLevel.write and not posix and _ps_expression(text):
             risk = RiskLevel.readonly
     if redirected and risk == RiskLevel.readonly:
-        return RiskLevel.write  # 重定向落文件不是只读
+        return RiskLevel.write
     return risk
 
 
@@ -657,7 +645,7 @@ def classify_command(
     try:
         segs = split_command(text, platform)
     except ValueError:
-        return RiskLevel.write  # 无法可靠切分 → 未识别
+        return RiskLevel.write
     risk = RiskLevel.readonly
     for seg, redirected in segs:
         risk = _higher(risk, _classify_segment(seg, redirected, platform, _depth))
@@ -691,7 +679,6 @@ class PermissionEngine:
 
     AUTO_HEADER = "# 由「始终允许」自动追加的规则，可手工删除整行\n"
     POLICIES = ("allow", "confirm", "deny")
-    # 子命令型工具：「始终允许」学到「工具 + 子命令」，而不是整个工具
     SUBCOMMAND_TOOLS: ClassVar[set[str]] = {
         "git",
         "brew",
@@ -731,7 +718,7 @@ class PermissionEngine:
         ctxs = self.cfg.get("contexts")
         self.contexts: dict = ctxs if isinstance(ctxs, dict) else {}
         self.rules: list[dict] = []
-        rules = self.cfg.get("rules") or []  # `rules:` 留空时是 None
+        rules = self.cfg.get("rules") or []
         for rule in [*rules, *self._load_auto_rules()]:
             if not self._rule_wellformed(rule):
                 log.warning("permission rule dropped (invalid): %r", rule)
@@ -742,7 +729,6 @@ class PermissionEngine:
     def check(cls, config_path: Path) -> None:
         """严格校验一份权限配置（配置页落盘前调用）：有问题抛 ValueError。"""
         raw = yaml.safe_load(Path(config_path).read_text(encoding="utf-8")) or {}
-        # 这里一律抛 ValueError：配置页据此返回 400 并回显原因（接口契约）
         if not isinstance(raw, dict):
             raise ValueError("顶层须为映射")  # noqa: TRY004
         rules = raw.get("rules") or []
@@ -794,7 +780,7 @@ class PermissionEngine:
         放行规则——直接拒绝，避免积累永远不生效的规则。
         """
         rule = self._rule_for(tool_call)
-        if rule in self.rules:  # 幂等：不重复追加
+        if rule in self.rules:
             return rule
         rules = self._load_auto_rules()
         rules.append(rule)
@@ -825,11 +811,8 @@ class PermissionEngine:
             if classify_command(text, self.platform) == RiskLevel.destructive:
                 raise ValueError("destructive 类操作始终需要确认，无法「始终允许」")
             toks = cmd.split()
-            # 命令规则匹配的是完整命令文本；复合命令按首段学习
             pattern = r"^" + re.escape(toks[0]) + r"\b"
             if toks[0] in self.SUBCOMMAND_TOOLS:
-                # 子命令型工具只学到「工具 + 子命令」；不是子命令形态（如 git --version）
-                # 就只放行这一条命令，避免 `^git\b` 连 push/clean 一起放行
                 if len(toks) > 1 and re.fullmatch(r"[a-z][\w-]*", toks[1]):
                     pattern = (
                         r"^" + re.escape(toks[0]) + r"\s+" + re.escape(toks[1]) + r"\b"
@@ -839,7 +822,6 @@ class PermissionEngine:
             return {"match": {"type": "command", "pattern": pattern}, "policy": "allow"}
         raise ValueError("该调用没有可学习的标识（无 command/shortcut/mcp/script）")
 
-    # ── 主入口 ──
     def judge(
         self, tool_call: dict[str, Any], entrance: Entrance, now: datetime | None = None
     ) -> Verdict:
@@ -857,7 +839,6 @@ class PermissionEngine:
             if v == Decision.allow and not self._allow_covers_command(
                 rule, tool_call, now
             ):
-                # 放行规则命中，但复合命令里有未被放行的部分：不能整体放行
                 continue
             return Verdict(
                 self._constrain(v, risk, night), f"rule:{why}", f"matched rule {why}"
@@ -871,7 +852,6 @@ class PermissionEngine:
             and risk == RiskLevel.write
             and self._trust_of(entrance) == "full"
         ):
-            # 受信入口：类别级 confirm 降级放行
             return Verdict(
                 self._constrain(Decision.allow, risk, night),
                 f"trust:{entrance.value}",
@@ -883,7 +863,6 @@ class PermissionEngine:
             f"category {risk.value}",
         )
 
-    # ── 内部 ──
     def _risk_of(self, tc: dict[str, Any]) -> RiskLevel:
         """一次调用的风险等级。
 
@@ -932,7 +911,6 @@ class PermissionEngine:
                 return False, ""
             return fnmatch(sid, m.get("id", "")), f"shortcut:{m.get('id')}"
         if t == "mcp":
-            # 连接器工具：server + tool 皆支持通配；缺省侧视为匹配全部
             srv, tool = tc.get("mcp_server"), tc.get("mcp_tool")
             if not srv:
                 return False, ""
@@ -952,7 +930,7 @@ class PermissionEngine:
                 else datetime.fromisoformat(str(exp))
             )
         except (TypeError, ValueError):
-            return True  # 写错了按过期处理（fail-closed）
+            return True
         if isinstance(when, datetime):
             return now >= when
         return now.date() >= when
@@ -1031,6 +1009,6 @@ class PermissionEngine:
                     and sch.get("override", {}).get("default_policy") == "confirm"
                 ):
                     return True
-            except Exception:  # noqa: BLE001, S112  # 写坏的窗口配置跳过，不影响其余策略
+            except Exception:
                 continue
         return False

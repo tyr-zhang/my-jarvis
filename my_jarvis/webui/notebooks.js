@@ -1,13 +1,9 @@
-/* notebooks.js — 笔记本（NotebookLM 式）：左笔记本列表（可展开产物会话二级菜单）；
-   主区 = 总览（来源对话 + 资料/产物面板）或产物会话视图（对话修改产物 + 预览）。
-   添加来源弹窗支持：链接（抓取正文）/ 上传文件 / 粘贴文本。
-   生成走内置技能（ppt→pptx、html_ppt→frontend-design）：编排器派发执行，
-   同步等待 + confirmWatch 就地确认；生成即会话（每个产物一个可续聊的修改对话）。 */
+
 "use strict";
 
 var NB_STATE = {current: null, session: null, list: [], expanded: {}, details: {}};
 
-/* 表单上传（FormData；api() 只支持 JSON，这里单独走 fetch） */
+
 async function nbApiForm(path, formData) {
   var r = await fetch(API_PREFIX + path, {
     method: "POST", headers: {"X-Jarvis-Token": TOKEN}, body: formData
@@ -69,7 +65,6 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
 
   async function reload() {
     NB_STATE.list = await api("GET", "/api/notebooks").catch(function () { return []; });
-    // 已展开的笔记本刷新产物明细（二级会话菜单数据源）
     for (var nid in NB_STATE.expanded) {
       if (!NB_STATE.expanded[nid]) continue;
       var d = await api("GET", "/api/notebooks/" + nid).catch(function () { return null; });
@@ -179,7 +174,7 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     renderPanel(main.querySelector("#nb-panel"), n);
   }
 
-  /* ── 来源对话窗口 ── */
+  
   function renderChat(box, n) {
     box.innerHTML =
      '<div class="nb-msgs" id="nb-msgs">' + t("加载中…") + '</div>' +
@@ -232,7 +227,7 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     load();
   }
 
-  /* ── 产物会话视图：左 = 修改对话 + 实时任务进度，右 = 产物预览/下载 ── */
+  
   function renderSession(n, art) {
     var main = el.querySelector("#nb-main");
     main.innerHTML =
@@ -321,7 +316,7 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
       msgs.forEach(function (m) { add(m.role === "user" ? "user" : "assistant", m.text); });
     }
 
-    /* 后台任务进度：轮询 status（job 状态 + 审计行增量 = 实时工具调用流水） */
+    
     function stopJobWatch() {
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       if (confirmHandle) { confirmHandle.stop(); confirmHandle = null; }
@@ -405,7 +400,7 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     if (art.job && art.job.status === "running") startJobWatch();
   }
 
-  /* ── 右侧工具条：资料来源 / 生成物 ── */
+  
   function renderPanel(panel, n) {
     panel.innerHTML =
      '<div class="nb-panel-tabs">' +
@@ -500,7 +495,7 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     render();
   }
 
-  /* ── 添加来源弹窗（链接 / 上传文件 / 粘贴文本）── */
+  
   function openAddSources(nid, name) {
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body style='max-width:600px'>" +
@@ -579,7 +574,7 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     render();
   }
 
-  /* ── 生成弹窗（走内置技能；立刻提交后台任务并跳转产物会话）── */
+  
   function openGenerate(nid, name) {
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body style='max-width:560px'>" +
@@ -609,7 +604,6 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
             instruction: w.querySelector("#gn-instruction").value.trim()
           });
           toast(t("已开始生成，产物会话已创建"));
-          // 产物会话已登记（后台执行）：立刻切换到会话视图看进度
           NB_STATE.current = nid; NB_STATE.session = r.artifact.id;
           NB_STATE.expanded[nid] = true; delete NB_STATE.details[nid];
           w.remove(); await reload(); renderMain();
@@ -625,7 +619,7 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     });
   }
 
-  /* ── 来源查看 ── */
+  
   async function openSourceViewer(nid, sid) {
     var d = await api("GET", "/api/notebooks/" + nid + "/sources/" + sid)
       .catch(function () { return null; });
@@ -639,7 +633,7 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     w.querySelector("#sv-close").onclick = function () { w.remove(); };
   }
 
-  /* ── 生成物预览 ── */
+  
   async function openPreview(nid, art) {
     if (!art) return;
     var w = document.createElement("div"); w.className = "drawer";
@@ -672,7 +666,7 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     }
   }
 
-  /* ── 新建 / 编辑 ── */
+  
   function openEditor(n) {
     var isNew = !n;
     n = n || {name: "", description: ""};

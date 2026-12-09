@@ -35,7 +35,7 @@ def is_private_host(host: object) -> bool:
     try:
         ip = ipaddress.ip_address(text.split("%", 1)[0])
     except ValueError:
-        return "." not in text  # 单标签主机名视为内网
+        return "." not in text
     return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified
 
 

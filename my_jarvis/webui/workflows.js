@@ -1,4 +1,4 @@
-/* workflows.js — 工作流：流程定义（节点+连线）编排、运行、历史 */
+
 "use strict";
 
 var WF_SKILLS=[];
@@ -87,7 +87,7 @@ register("workflows",{title:t("工作流"),render:async function(el){
     });
   }
 
-  /* ══ 自然语言创建 ══ */
+  
   function openNL(){
     var d=document.createElement("div");d.className="drawer";
     d.innerHTML="<div class=drawer-body style='max-width:660px'>"+
@@ -117,12 +117,12 @@ register("workflows",{title:t("工作流"),render:async function(el){
     };
   }
 
-  /* ══ 可视化编排 ══ */
+  
   function openEditor(w){
     openFlowEditor(w, function(){load();});
   }
 
-  /* 运行 */
+  
   function openRun(w){
     var d=document.createElement("div");d.className="drawer";
     d.innerHTML="<div class=drawer-body>"+
@@ -142,8 +142,6 @@ register("workflows",{title:t("工作流"),render:async function(el){
       var params={};
       d.querySelectorAll("[data-pk]").forEach(function(i){params[i.dataset.pk]=i.value});
       var out=d.querySelector("#wr-out");
-      // 命中 human / shortcut / connector 确认闸门时请求会挂起等批准：
-      // 就地轮询确认队列（session= workflow-<id>），把批准/拒绝按钮渲染在这里
       var watch=confirmWatch(out,"workflow-"+w.id);
       try{
         var rec=await api("POST","/api/workflows/"+w.id+"/run",{params:params,mode:mode});
@@ -164,7 +162,7 @@ register("workflows",{title:t("工作流"),render:async function(el){
     if(f)f.onclick=function(){if(confirm(t("全量运行将真实执行全部节点，继续？")))run("full")};
   }
 
-  /* 历史 */
+  
   async function openHistory(id){
     var d=document.createElement("div");d.className="drawer";
     d.innerHTML="<div class=drawer-body><div class=drawer-head><h2>"+t("运行历史")+" · "+esc(id)+"</h2>"+

@@ -1,4 +1,4 @@
-/* schedules.js — 定时任务：技能 / 脚本 / 快捷指令 / 工作流 / LLM 推理 */
+
 "use strict";
 
 register("schedules",{title:t("定时任务"),render:async function(el){

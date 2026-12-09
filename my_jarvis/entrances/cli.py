@@ -1,5 +1,6 @@
 """CLI 入口：jarvis 命令（REPL + 管理子命令）。"""
 from __future__ import annotations
+
 import argparse
 import asyncio
 import json
@@ -96,8 +97,6 @@ async def _chat_repl() -> None:
                   "请先启动：.venv/bin/python -m my_jarvis.gateway.app 或 jarvis install")
 
 
-# ── 单发 ──
-
 async def _oneoff(text: str, timeout: float = 300.0) -> None:
     async with httpx.AsyncClient() as client:
         r = await client.post(f"{_base()}/api/chat", headers=_headers(),
@@ -106,8 +105,6 @@ async def _oneoff(text: str, timeout: float = 300.0) -> None:
         data = r.json()
         print(data.get("reply", ""))
 
-
-# ── 管理命令（REST 封装）──
 
 async def _api(method: str, path: str, json_body: dict | None = None) -> object:
     async with httpx.AsyncClient() as client:
@@ -133,7 +130,7 @@ async def _zones_run_flow(args, holder: dict) -> None:
         _print(r)
         return
     holder["rid"] = r["run_id"]
-    holder["stop_default"] = True          # 自己启动的：中断跟随默认停止
+    holder["stop_default"] = True
     print(f"已启动 {r['agent']} @ {args.zone}（运行 {r['run_id']}，"
           f"超时 {r['timeout_min']} 分钟）—— 实时输出：\n")
     await _zones_follow(r["run_id"], holder)
@@ -142,7 +139,7 @@ async def _zones_run_flow(args, holder: dict) -> None:
 async def _zones_follow(rid: str, holder: dict) -> None:
     """跟随一次运行：按字节偏移增量打印日志，直到结束。"""
     holder["rid"] = rid
-    holder.setdefault("stop_default", False)  # 附加观看：默认只断开不停
+    holder.setdefault("stop_default", False)
     offset = 0
     while True:
         await asyncio.sleep(1)
@@ -164,9 +161,10 @@ async def _zones_follow(rid: str, holder: dict) -> None:
 def _show_config() -> None:
     """优先取在线 Gateway 的真实配置/key 状态（网关进程环境才是生效环境），离线则本地解析。"""
     import yaml
+
     from my_jarvis.agent.core import model_route
     ks, cfg = None, {}
-    try:  # 在线：网关进程视角（权威）
+    try:
         r = httpx.get(f"{_base()}/api/config", headers=_headers(), timeout=5)
         if r.status_code == 200:
             online = r.json()
@@ -174,7 +172,7 @@ def _show_config() -> None:
             cfg = {k: v for k, v in online.items() if k != "key_status"}
     except Exception:
         pass
-    if ks is None:  # 离线：本地进程视角
+    if ks is None:
         try:
             cfg = yaml.safe_load((CONFIG_DIR / "jarvis.yaml").read_text(encoding="utf-8")) or {}
         except Exception:
@@ -208,18 +206,15 @@ async def _cmd_status() -> None:
         print(f"  运行 {up // 3600}h{(up % 3600) // 60}m · 待确认 {data['pending']} · "
               f"WS 客户端 {data['ws_clients']}")
         print(f"  活跃脚本 {data['scripts_active']} · 定时任务 {data['schedules']}")
-    # token 片段只在本机读文件显示，API 不再回显
     from my_jarvis.gateway.paths import TOKEN_PATH
     hint = TOKEN_PATH.read_text(encoding="utf-8").strip()[:4] if TOKEN_PATH.exists() else ""
     print(f"  token: {hint}…（完整值: ~/.my-jarvis/token）")
 
 
-# 实时跟随的跨层状态：协程里记 rid，Ctrl+C 在最外层问去留
 _FOLLOW: dict = {}
 
 
 def main() -> None:
-    # 自由文本与子命令在 argparse 中互斥冲突：按首个非选项参数分派到对应解析器
     SUBCOMMANDS = {"status", "token", "config", "install", "uninstall",
                    "scripts", "skills", "workflows", "shortcuts", "connectors",
                    "zones", "agents",
@@ -229,7 +224,6 @@ def main() -> None:
     first = next((a for a in argv if not a.startswith("-")), None)
 
     if first not in SUBCOMMANDS:
-        # 单发对话 / REPL
         p = argparse.ArgumentParser(prog="jarvis")
         p.add_argument("text", nargs="*", help="单发消息（无参数时进入交互 REPL）")
         p.add_argument("--timeout", type=float, default=300, help="单发超时秒数")
@@ -243,7 +237,6 @@ def main() -> None:
             asyncio.run(_oneoff(" ".join(args.text), timeout=args.timeout))
         return
 
-    # 管理子命令
     p = argparse.ArgumentParser(prog="jarvis", description="my jarvis · 私人 AI 助手")
     sub = p.add_subparsers(dest="cmd")
 
@@ -253,7 +246,6 @@ def main() -> None:
     sub.add_parser("install", help="安装 launchd 常驻（开机自启）")
     sub.add_parser("uninstall", help="卸载 launchd 常驻")
 
-    # scripts [list|promote|disable]（技能+工作流统一视图）
     sp = sub.add_parser("scripts", help="技能/工作流统一列表")
     ssub = sp.add_subparsers(dest="action")
     ssub.add_parser("list", help="统一列表")
@@ -453,8 +445,6 @@ def main() -> None:
         if not rid:
             print()
             return
-        # run 启动的默认停（自己启动的，中断跟随大概率是不要了）；
-        # attach 附加的默认只断开（你只是在看）
         default_stop = _FOLLOW.get("stop_default", False)
         prompt = "停止该代理运行？[Y/n] " if default_stop else "停止该代理运行？[y/N] "
         ans = input(f"\n中断跟随。{prompt}").strip().lower()

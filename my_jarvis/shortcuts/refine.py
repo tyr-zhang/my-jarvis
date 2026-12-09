@@ -3,6 +3,7 @@
 在录制保存前调用：LLM 拿到原始脚本 → 返回整理结果 → 服务端验证 → 预填表单。
 """
 from __future__ import annotations
+
 import json
 import logging
 import re
@@ -48,7 +49,7 @@ async def refine_draft(script_text: str, mode: str) -> dict:
         messages=[{"role": "system", "content": _SYSTEM},
                   {"role": "user", "content": prompt}])
     raw = (resp.choices[0].message.content or "").strip()
-    raw = re.sub(r"^```[\w]*\n?|\n?```$", "", raw)  # 去 markdown 围栏
+    raw = re.sub(r"^```[\w]*\n?|\n?```$", "", raw)
     try:
         return json.loads(raw)
     except Exception:

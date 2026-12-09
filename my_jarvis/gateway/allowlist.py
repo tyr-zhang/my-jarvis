@@ -10,8 +10,6 @@ from __future__ import annotations
 
 _SESSION_ALLOW: dict[str, set[str]] = {}
 _RUN_ALLOW: set[tuple[str, str]] = set()
-# action_id → (session_id, msg_id)：「本次运行允许」授予的是发起该 pending 的
-# 那次 agent 运行；confirm 端点拿不到 msg_id，由 guard 建 pending 时登记
 _PENDING_RUN: dict[str, tuple[str, str]] = {}
 _MAX_SESSIONS = 512
 _MAX_RUNS = 512
@@ -37,7 +35,6 @@ def fingerprint(tool_call: dict) -> str:
 
 def grant_session(session_id: str, tool_call: dict) -> str:
     if len(_SESSION_ALLOW) >= _MAX_SESSIONS:
-        # 插入序逐出最旧一半（豁免缓存不该无界增长）
         for sid in list(_SESSION_ALLOW)[: _MAX_SESSIONS // 2]:
             _SESSION_ALLOW.pop(sid, None)
     fp = fingerprint(tool_call)
@@ -46,7 +43,7 @@ def grant_session(session_id: str, tool_call: dict) -> str:
 
 
 def register_pending(action_id: str, session_id: str, msg_id: str) -> None:
-    if len(_PENDING_RUN) >= _MAX_RUNS:      # 没有等待者接手的登记（如流程 human 节点）不留垃圾
+    if len(_PENDING_RUN) >= _MAX_RUNS:
         for key in list(_PENDING_RUN)[: _MAX_RUNS // 2]:
             _PENDING_RUN.pop(key, None)
     _PENDING_RUN[action_id] = (session_id, msg_id or "")

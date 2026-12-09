@@ -1,5 +1,6 @@
 """通道测试：注册器 / 机器人客户端（长连接）/ 白名单 / API / 出站路由。"""
 from __future__ import annotations
+
 import asyncio
 import importlib
 import json
@@ -70,7 +71,7 @@ def _bind(ctype="wecom", enabled=True, users=("zhangsan",), default_chatid=""):
 
 
 def _fill_creds(fake_keyring):
-    from my_jarvis.channels.registry import WECOM_CREDS, KEYRING_SERVICE
+    from my_jarvis.channels.registry import KEYRING_SERVICE, WECOM_CREDS
     for name, key in WECOM_CREDS.items():
         fake_keyring[(KEYRING_SERVICE, key)] = f"value-{name}"
 
@@ -110,8 +111,11 @@ class TestRegistry:
     def test_binding_crud(self, tmp_path, monkeypatch, fake_keyring):
         import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "CHANNELS_DIR", tmp_path / "channels")
-        from my_jarvis.channels.registry import (load_binding, save_binding,
-                                                 update_binding)
+        from my_jarvis.channels.registry import (
+            load_binding,
+            save_binding,
+            update_binding,
+        )
         assert load_binding("wecom") is None
         _bind(default_chatid="zhangsan")
         b = load_binding("wecom")
@@ -254,8 +258,9 @@ class TestWecomBot:
         吞掉 CancelledError → 双连接互踢丢消息）；被拒消息要留日志。"""
         import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "CHANNELS_DIR", tmp_path / "channels")
-        import my_jarvis.entrances.wecom as wecom_mod
         import logging
+
+        import my_jarvis.entrances.wecom as wecom_mod
         _bind(users=())
         _fill_creds(fake_keyring)
         router, handled = self._router()
@@ -462,8 +467,8 @@ class TestOutbound:
     def test_broadcast_gates_on_bound_and_uses_deliver(self, client,
                                                        fake_keyring, monkeypatch):
         c, app_mod = client
-        from my_jarvis.gateway.protocol import Entrance, OutboundMessage
         import my_jarvis.entrances.wecom as wecom_mod
+        from my_jarvis.gateway.protocol import Entrance, OutboundMessage
         calls = []
 
         async def deliver_spy(text, session_id=""):
@@ -489,8 +494,8 @@ class TestInlineConfirm:
     def test_approve_word_resolves_pending(self, client):
         """聊天里回「确认」→ 批准该工作区最旧的挂起项，不再路由给 agent。"""
         c, app_mod = client
-        from my_jarvis.gateway.protocol import InboundMessage, Entrance
         import my_jarvis.tools.confirmbus as confirmbus
+        from my_jarvis.gateway.protocol import Entrance, InboundMessage
         notified = []
         orig_notify = confirmbus.notify
 

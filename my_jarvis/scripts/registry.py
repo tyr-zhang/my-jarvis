@@ -6,16 +6,29 @@ v2.1 起：
 - 本模块只负责工作流的统一视图与 run_script 工具
 """
 from __future__ import annotations
+
 import json
 
 from agents import function_tool
 
-from my_jarvis.skills.registry import (delete_skill_doc, load_skills, set_skill_status,
-                                       skill_prompt_section, update_skill_doc,
-                                       validate_skill_doc, write_skill_doc)
-from my_jarvis.workflow.registry import (WorkflowDef, delete_workflow, get_workflow,
-                                         load_workflows, update_workflow,
-                                         validate_workflow, write_workflow)
+from my_jarvis.skills.registry import (
+    delete_skill_doc,
+    load_skills,
+    set_skill_status,
+    skill_prompt_section,
+    update_skill_doc,
+    validate_skill_doc,
+    write_skill_doc,
+)
+from my_jarvis.workflow.registry import (
+    WorkflowDef,
+    delete_workflow,
+    get_workflow,
+    load_workflows,
+    update_workflow,
+    validate_workflow,
+    write_workflow,
+)
 
 __all__ = ["load_scripts", "build_script_tools", "match_script", "promote_candidate",
            "candidate_from_session", "set_script_status", "delete_sop"]
@@ -45,6 +58,7 @@ def set_script_status(script_id: str, status: str):
     if status not in ("active", "disabled"):
         raise ValueError(f"invalid status: {status}")
     import shutil
+
     import my_jarvis.gateway.paths as paths
 
     w = get_workflow(script_id)
@@ -53,7 +67,6 @@ def set_script_status(script_id: str, status: str):
     if w.root.parent in (paths.WORKFLOWS_DIR, paths.SCRIPTS_DIR):
         merged = {**w.manifest, "status": status}
         return write_workflow(script_id, merged)
-    # 内置：整体拷贝到用户工作流目录（同 id 用户副本生效）
     target = paths.WORKFLOWS_DIR / script_id
     target.mkdir(parents=True, exist_ok=True)
     for f in w.root.iterdir():
@@ -181,6 +194,7 @@ def build_script_tools(scripts: list) -> list:
         ctx = CURRENT_CTX.get()
 
         import time as _time
+
         from my_jarvis.workflow.runner import make_runner
         runner = make_runner(
             store=ctx.store if ctx else None, send=ctx.send if ctx else None,
@@ -190,11 +204,9 @@ def build_script_tools(scripts: list) -> list:
         t0 = _time.monotonic()
         record: dict = {"status": "failed"}
         try:
-            # 流程内的每个脚本 / 快捷指令 / 连接器节点各自过权限引擎并留审计行
             record = await runner.run(s, given, mode="full")
         finally:
             if ctx is not None and row_id:
-                # 执行结束后按真实结果回填（此前在运行前就写 exit=0，失败也记成功）
                 status = record.get("status")
                 ctx.store.audit_set_result(
                     row_id, 0 if status in ("succeeded", "completed_with_errors") else 1,

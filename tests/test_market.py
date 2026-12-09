@@ -1,5 +1,6 @@
 """技能市场 / zip 上传 / 技能包附件 测试。"""
 from __future__ import annotations
+
 import io
 import json
 import zipfile
@@ -84,6 +85,7 @@ class TestMarket:
 
     def test_refresh_non_git(self, tmp_path, monkeypatch):
         import asyncio
+
         import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
         import my_jarvis.skills.market as market
@@ -194,6 +196,7 @@ class TestCuratedSeed:
         """真实 gate（pytest 进程内恒关）：零网络、零落盘。"""
         import asyncio
         import subprocess as _sp
+
         import my_jarvis.gateway.paths as paths
         import my_jarvis.skills.market as market
         monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")

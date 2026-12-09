@@ -15,6 +15,7 @@
   内容可核验为只读的步骤，其余拒绝执行（与 guard() 的 fail-closed 一致）
 """
 from __future__ import annotations
+
 import asyncio
 import logging
 import re
@@ -47,7 +48,7 @@ def render(text: str, variables: dict) -> str:
         return str(variables[key]) if key in variables else m.group(0)
 
     out = _PLACEHOLDER.sub(sub, text)
-    for k, v in variables.items():            # 含花括号的键正则够不着，逐个替换
+    for k, v in variables.items():
         if "{" in k or "}" in k:
             out = out.replace("{{" + k + "}}}", str(v))
     return out
@@ -90,14 +91,12 @@ class ProcessEngine:
         self.entrance = entrance
         self.perm_engine = engine
         self.confirm_timeout_min = confirm_timeout_min
-        # 无人值守（定时触发）时给一个短的 destructive 确认窗口；None → 用配置值
         self.destructive_timeout_min = destructive_timeout_min
         self.on_failure = on_failure
         self.wf_root = None
         self.wf_params: dict = {}
         self.workflow_id = ""
 
-    # ── 入口 ──
     async def run(self, wf, params: dict, mode: str = "dry",
                   workspace_id: str = "", trigger: str = "manual") -> dict:
         if mode == "full" and not wf.is_active():
@@ -112,7 +111,6 @@ class ProcessEngine:
         self.wf_root = wf.root
         self.wf_params, param_errs = coerce_params(wf.params, wf.fill_defaults(params))
         if param_errs:
-            # 参数会被插进脚本文本，类型不对就不往下走
             return {"error": f"参数不合法: {'; '.join(param_errs)}"}
         self.workflow_id = wf.id
 
@@ -153,7 +151,6 @@ class ProcessEngine:
                  len(record["steps"]))
         return record
 
-    # ── 图遍历 ──
     async def _walk(self, node_id: str | None, nodes: dict, mode: str,
                     sink: list) -> None:
         """顺序执行链，直到 end 或无可走连线。"""
@@ -243,7 +240,6 @@ class ProcessEngine:
                 return
             node_id = node.get("next")
 
-    # ── 单节点执行 ──
     async def _exec_task(self, node: dict, mode: str) -> dict:
         nid, t = node.get("id", "?"), node.get("type")
         base = {"id": nid, "type": t, "status": "skipped", "output": "", "duration_ms": 0}
@@ -354,7 +350,6 @@ class ProcessEngine:
         if node.get("output"):
             self.variables[f"steps.{nid}.{node['output']}"] = text
 
-    # ── 脚本节点 ──
     def _platform(self) -> str:
         return getattr(self.perm_engine, "platform", None) or current_platform()
 
@@ -405,7 +400,7 @@ class ProcessEngine:
                 return done("failed", f"entry 文件不存在或不在流程目录内: {text}")
             spec = ExecSpec(kind="shell", script_text=file_run_command(path, self.wf_params),
                             timeout=int(s.get("timeout", 300)))
-            display = f"entry {text}"      # 文件型脚本无法按内容分类：以声明为准
+            display = f"entry {text}"
         else:
             spec = ExecSpec(kind=kind, script_text=text, timeout=int(s.get("timeout", 120)))
             classify_text = text if kind == "shell" else embedded_shell_text(kind, text)
@@ -413,7 +408,6 @@ class ProcessEngine:
         content = classify_command(classify_text, self._platform()) if classify_text else None
         readonly = declared == "readonly" and content in (None, RiskLevel.readonly)
         if mode == "dry" and not readonly:
-            # 演练只真跑只读：声明 readonly 但内容不是只读的同样跳过
             note = ("" if content in (None, RiskLevel.readonly)
                     else f"，内容按 {content.value} 判定")
             return done("skipped", f"[演练跳过 risk={declared}{note}] {display[:200]}")
@@ -431,7 +425,7 @@ class ProcessEngine:
             if not readonly:
                 return done("failed", f"脚本节点 {nid} 需要权限上下文"
                                       "（无 PermissionEngine/Store，已拒绝执行）")
-            r = await run_spec(spec)      # 无处落审计：仅限内容可核验为只读的脚本
+            r = await run_spec(spec)
             return finish(done("ok" if r.ok else "failed", r.brief(limit=1500),
                                stdout=r.stdout.strip()[-2000:]))
         if mode == "dry":
@@ -462,6 +456,7 @@ class ProcessEngine:
         """工作流 connector 节点：引擎直调 MCP server，绕过了 SDK 的工具包装层，
         所以这里必须自己过一次权限判定——否则对外调用既不判定也不留审计。"""
         import json as _json
+
         from my_jarvis.connectors.guardrail import guard_mcp_call
         from my_jarvis.connectors.manager import MANAGER
         from my_jarvis.connectors.registry import get_connector
@@ -471,7 +466,6 @@ class ProcessEngine:
         out = await MANAGER.call_tool(cid, tool, args)
         return {"status": "ok", "output": out[:2000]}
 
-    # ── 外部依赖 ──
     def _tool_context(self, dry: bool = False, readonly_at_night: bool = False):
         """为需要过权限引擎的节点准备 ToolContext（与 _run_agent 同款）。"""
         from my_jarvis.tools.context import ToolContext
@@ -535,8 +529,14 @@ class ProcessEngine:
             await asyncio.sleep(0)
             return False
         from datetime import timedelta
-        from my_jarvis.gateway.protocol import (ConfirmRequest, Entrance, OutboundMessage,
-                                                OutboundType, RiskLevel)
+
+        from my_jarvis.gateway.protocol import (
+            ConfirmRequest,
+            Entrance,
+            OutboundMessage,
+            OutboundType,
+            RiskLevel,
+        )
         from my_jarvis.tools.confirmbus import wait_approved
         try:
             entrance = Entrance(self.entrance)

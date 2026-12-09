@@ -3,6 +3,7 @@
 Windows 侧给出 NSSM 服务指引（UIA 适配接入后启用）。
 """
 from __future__ import annotations
+
 import logging
 import subprocess
 import sys
@@ -49,7 +50,7 @@ def install() -> str:
     from my_jarvis.gateway.paths import LOG_DIR
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     workdir = _repo_root()
-    if workdir.name == "site-packages" or "site-packages" in str(workdir):  # pip 安装场景
+    if workdir.name == "site-packages" or "site-packages" in str(workdir):
         workdir = Path.home()
     PLIST.parent.mkdir(parents=True, exist_ok=True)
     PLIST.write_text(_PLIST_TMPL.format(
@@ -60,7 +61,7 @@ def install() -> str:
     uid = subprocess.run(["id", "-u"], capture_output=True, text=True,
                          encoding="utf-8", errors="replace").stdout.strip()
     for cmd in (["launchctl", "bootstrap", f"gui/{uid}", str(PLIST)],
-                ["launchctl", "load", "-w", str(PLIST)]):  # 旧版 macOS 兜底
+                ["launchctl", "load", "-w", str(PLIST)]):
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                            errors="replace")
         if r.returncode == 0:

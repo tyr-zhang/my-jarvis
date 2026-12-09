@@ -18,11 +18,8 @@ from my_jarvis.platform import ADAPTER, GROUP_KW
 
 log = logging.getLogger("jarvis.exec")
 
-# 网关自己的模型密钥环境变量：不传给 agent 起的子进程。否则一句只读的 `env`
-# 就能把 key 回显进工具结果（进而进模型上下文与调试日志）。
 SECRET_ENV_NAMES: set[str] = {"OPENAI_API_KEY"}
 
-# 在跑的子进程：网关停机时整组终止，避免遗留孤儿进程
 _IN_FLIGHT: set[asyncio.subprocess.Process] = set()
 
 
@@ -113,8 +110,8 @@ async def _terminate_tree(proc: asyncio.subprocess.Process) -> None:
         proc.terminate()
     except ProcessLookupError:
         pass
-    if sys.platform == "win32":  # Windows 无进程组语义：按进程树强杀
-        try:  # （子进程调用放到线程里，不阻塞事件循环）
+    if sys.platform == "win32":
+        try:
             await asyncio.to_thread(
                 subprocess.run,
                 ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
@@ -142,7 +139,7 @@ async def kill_all() -> None:
         try:
             if proc.returncode is None:
                 await _terminate_tree(proc)
-        except Exception:  # 停机路径：单个进程收不住不影响其余
+        except Exception:
             log.debug("failed to terminate subprocess on shutdown", exc_info=True)
     _IN_FLIGHT.clear()
 
@@ -151,7 +148,6 @@ async def run_spec(spec: ExecSpec) -> ExecResult:
     if spec.kind == "shell":
         cmd = ADAPTER.shell_args + [spec.script_text]
     elif spec.kind == "powershell":
-        # macOS 上 PowerShell 以 pwsh 名义安装；Windows 是 powershell.exe
         cmd = (
             ["pwsh", "-NoProfile", "-Command", spec.script_text]
             if ADAPTER.is_posix
@@ -164,7 +160,7 @@ async def run_spec(spec: ExecSpec) -> ExecResult:
     elif spec.kind == "playwright":
         cmd = ADAPTER.shell_args + [
             spec.script_text
-        ]  # playwright-cli 生成的 shell 脚本
+        ]
     else:
         raise ValueError(f"unknown kind: {spec.kind}")
 
@@ -186,7 +182,7 @@ async def run_spec(spec: ExecSpec) -> ExecResult:
             out, err = await asyncio.wait_for(
                 proc.communicate(), timeout=max(1, int(spec.timeout))
             )
-        except TimeoutError:  # asyncio.wait_for 超时
+        except TimeoutError:
             await _terminate_tree(proc)
             return ExecResult(
                 False,

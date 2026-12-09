@@ -1,5 +1,6 @@
 """v1.0 新能力测试：会话记忆 / WS 鉴权 / 同步 chat / 调度 API / 确认闭环 / 脚本状态。"""
 from __future__ import annotations
+
 import asyncio
 import importlib
 import os
@@ -151,6 +152,7 @@ class TestScriptsAPI:
 
 def _make_ctx(tmp_path):
     import permutil
+
     from my_jarvis.gateway.permission import PermissionEngine
     from my_jarvis.gateway.protocol import Entrance
     from my_jarvis.gateway.store import Store

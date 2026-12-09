@@ -19,6 +19,7 @@ Python 信号处理器不会执行（macOS 靠 runloop 分片在退出前冲缓�
 macOS 上 import 本模块不会炸（供测试与类型检查）。
 """
 from __future__ import annotations
+
 import json
 import sys
 import threading
@@ -36,14 +37,12 @@ def _ensure_com() -> None:
     try:
         from comtypes import CoInitialize
         CoInitialize()
-    except Exception:  # noqa: BLE001  # 已初始化（S_FALSE）或非 Windows
+    except Exception:
         pass
     _TLS.com_ready = True
 
-# 空闲去抖：停顿超过该值即把键入缓冲落盘（见模块 docstring）
 _IDLE_FLUSH_S = 1.2
 
-# pynput Key → 事件名：这些键不进文本缓冲，单独落成 key 步骤
 _SPECIAL_NAMES = {"enter": "return", "tab": "tab", "esc": "escape",
                   "left": "left", "right": "right", "up": "up", "down": "down"}
 
@@ -117,7 +116,6 @@ def _uia_element_at(uia, x: int, y: int) -> dict:
             out["role"] = role
         if name:
             out["name"] = name
-        # 顶层窗口：沿父链走到 WindowControl
         top, depth = c, 0
         while depth < 20:
             try:
@@ -146,8 +144,8 @@ def _uia_element_at(uia, x: int, y: int) -> dict:
 
 def main(out_path: str) -> int:
     try:
-        from pynput import keyboard, mouse
         import uiautomation as uia
+        from pynput import keyboard, mouse
     except Exception as e:  # noqa: BLE001
         from my_jarvis.platform import ADAPTER
         with open(out_path, "a", encoding="utf-8") as fh:
@@ -184,7 +182,7 @@ def main(out_path: str) -> int:
             if not pressed or button != mouse.Button.left:
                 return
             flush_keys()
-            _ensure_com()          # 见函数 docstring：COM 必须线程内初始化
+            _ensure_com()
             el = _uia_element_at(uia, int(x), int(y))
             app = el.pop("app", "")
             el.pop("top_name", None)
@@ -210,7 +208,6 @@ def main(out_path: str) -> int:
                         if not pending[-1]:
                             pending.pop()
                         return
-                # 缓冲为空：用户确实在删已有内容，落成 key 步骤
                 flush_keys()
                 _emit(fh, {"t": "key", "key": "delete", "at": time.time()})
                 return
@@ -228,7 +225,6 @@ def main(out_path: str) -> int:
             if char and ord(char) >= 0x20 and ord(char) != 0x7F:
                 with lock:
                     pending.append(char)
-            # 其余（Ctrl/Alt/Shift 等修饰键与功能键）不记录
         except Exception as e:  # noqa: BLE001
             _emit(fh, {"t": "warn", "message": f"键盘事件处理异常: {e}"})
 
@@ -240,8 +236,6 @@ def main(out_path: str) -> int:
     janitor = threading.Thread(target=debounce_loop, daemon=True)
     janitor.start()
     try:
-        # 主线程挂起等待；pynput 监听器在自己的线程里跑。Windows 上停止=
-        # 硬杀（无 finally 机会），缓冲安全靠去抖落盘保证
         while True:
             stop_ev.wait(0.5)
     except KeyboardInterrupt:

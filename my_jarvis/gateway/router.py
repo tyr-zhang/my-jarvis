@@ -6,6 +6,7 @@
 - 对话记忆按工作区隔离（SQLiteSession 以工作区 id 为键）
 """
 from __future__ import annotations
+
 import logging
 from typing import Awaitable, Callable
 
@@ -37,7 +38,6 @@ class MessageRouter:
         """转正/禁用后热加载：重建 run_script 工具（agent 每轮重新装配，无需清缓存）。"""
         self._script_tools = build_script_tools(load_scripts())
 
-    # 对话内确认关键词（命中且队列里有本工作区的待确认项才拦截）
     _APPROVE_WORDS = {"确认", "批准", "同意", "是", "yes", "y", "approve", "ok"}
     _SESSION_WORDS = {"本次允许", "会话允许", "本会话允许"}
     _ALWAYS_WORDS = {"始终允许", "总是允许", "永久允许"}
@@ -64,16 +64,14 @@ class MessageRouter:
         pendings = [a for a in self.store.pending_list()
                     if a["session_id"] == workspace_id]
         if not pendings:
-            return None                      # 无挂起 → 正常路由给 agent
-        action = pendings[0]                 # 最旧的先决（guard 按序等待）
+            return None
+        action = pendings[0]
         row = self.store.decide(action["action_id"],
                                 "approve" if decision != "reject" else "reject")
         if row is None or not row.get("applied", True):
-            # 不存在 / 已决 / 已过期：不算这次确认，也不做扩展授予
             return None
         from my_jarvis.tools.confirmbus import notify
         notify(action["action_id"], decision != "reject")
-        # 扩展授予（会话豁免 / 规则学习），与 /api/confirm 同一条路径
         from my_jarvis.gateway.app import apply_extended_decision
         apply_extended_decision(decision, row)
         summary = (action.get("summary") or action.get("tool_name") or "")[:80]
@@ -87,7 +85,6 @@ class MessageRouter:
     def resolve_workspace(self, msg: InboundMessage) -> dict:
         ws = self.store.workspace(msg.workspace_id) if msg.workspace_id else None
         if ws is None and msg.session_id:
-            # 兼容旧客户端：session_id 若恰为工作区 id，直接复用
             ws = self.store.workspace(msg.session_id)
         return ws or self.store.default_workspace(msg.entrance.value)
 
@@ -96,8 +93,6 @@ class MessageRouter:
         ws = self.resolve_workspace(msg)
         workspace_id = ws["id"]
 
-        # 对话内确认：聊天里回「确认/拒绝」→ 批准/拒绝该工作区挂起的待确认项
-        # （确认系统原本只认管理台/CLI/API；聊天通道的自然回复没有桥——这里补上）
         inline = self._try_inline_confirm(msg, workspace_id)
         if inline is not None:
             self.store.log_chat(workspace_id, "user", msg.text)
@@ -115,7 +110,6 @@ class MessageRouter:
         log.info("msg in: entrance=%s workspace=%s text=%r",
                  msg.entrance.value, workspace_id, msg.text[:80])
         try:
-            # 工具调用与确认等待都发生在 run_agent 内；结束后即可复位上下文
             reply = await run_agent(msg.text, script_tools=self._script_tools,
                                     session=self.sessions.get(workspace_id),
                                     workspace=ws)
@@ -135,11 +129,9 @@ class MessageRouter:
                     reply += f"\n\n提示：配置的 base_url（{_r.get('base_url')}）返回了地域屏蔽错误，可能中转回源到 OpenAI 被拦，请更换可用中转或检查网络。"
         finally:
             CURRENT_CTX.reset(token)
-            # 运行结束即撤销「本次运行允许」——豁免只属于这次运行
             from my_jarvis.gateway import allowlist
             allowlist.finish_run(workspace_id, msg.msg_id)
         self.store.touch_workspace(workspace_id)
-        # 对话历史落盘（重开聊天页可回放）；debug 轨迹与确认请求不入史
         self.store.log_chat(workspace_id, "user", msg.text)
         self.store.log_chat(workspace_id, "jarvis", reply)
         out = OutboundMessage(session_id=workspace_id, text=reply, entrance=msg.entrance)

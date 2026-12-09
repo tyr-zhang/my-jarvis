@@ -14,6 +14,7 @@
 不必改代码。
 """
 from __future__ import annotations
+
 import logging
 
 from agents.tool_guardrails import ToolGuardrailFunctionOutput, ToolInputGuardrail
@@ -49,7 +50,6 @@ async def guard_mcp_call(connector_id: str, connector_name: str, tool: str,
     from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, guard
     args = (args or "")[:_MAX_ARG_CHARS]
     if CURRENT_CTX.get() is None:
-        # 无 Gateway 上下文（直跑/测试）→ 收紧，不放行对外调用
         raise PermissionDenied(
             f"连接器 {connector_id} 的工具 {tool} 需要在 Gateway 上下文中调用")
     row_id = await guard(tool_call_for(connector_id, tool, args),

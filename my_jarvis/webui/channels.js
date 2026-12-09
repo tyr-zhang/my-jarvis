@@ -1,4 +1,4 @@
-/* channels.js — 通道：IM 平台接入绑定（企微自建应用，微信扫码即可对话） */
+
 "use strict";
 
 register("channels", {title: t("通道"), render: async function (el) {
@@ -27,7 +27,7 @@ register("channels", {title: t("通道"), render: async function (el) {
     });
   }
 
-  /* ── 会话查看：谁发了什么（含被拒）+ 一键加白 ── */
+  
   function openMessages(c) {
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body style='max-width:760px'>" +
@@ -104,7 +104,7 @@ register("channels", {title: t("通道"), render: async function (el) {
      "</div>";
   }
 
-  /* ── WhatsApp 绑定抽屉（扫码 + 白名单 + 状态轮询）── */
+  
   function openWaBinder(c) {
     var b = c.binding || {enabled: false, allowed_userids: [], default_chatid: "", notes: ""};
     var wa = c.whatsapp || {};
@@ -186,7 +186,7 @@ register("channels", {title: t("通道"), render: async function (el) {
     poller = setInterval(refresh, 2000);   // 扫码状态轮询
   }
 
-  /* ── 绑定抽屉（按通道类型分派）── */
+  
   function openBinder(c) {
     if (c.type === "whatsapp") { openWaBinder(c); return; }
     var b = c.binding || {enabled: false, allowed_userids: [], default_chatid: "", notes: ""};
@@ -246,7 +246,6 @@ register("channels", {title: t("通道"), render: async function (el) {
     });
     w.querySelector("#cb-save").onclick = async function () {
       try {
-        // 先写凭据（只填了值的），再存绑定
         var pend = [];
         w.querySelectorAll("[data-cred]").forEach(function (i) {
           if (i.value) pend.push(api("PUT", "/api/channels/" + c.type + "/credentials",

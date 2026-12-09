@@ -57,7 +57,6 @@ def _client_for(base_url: str | None, api_key: str | None):
 
     from my_jarvis.agent.aidebug import event_hooks
 
-    # 缓存键含 key 的指纹：只按 base_url 缓存的话，换 key 不换地址时会一直用旧 client
     key_fp = hashlib.sha256((api_key or "").encode("utf-8")).hexdigest()[:16]
     key = f"{base_url or '__official__'}|{key_fp}"
     if key not in _CLIENTS:
@@ -305,7 +304,6 @@ def build_orchestrator(
     script_tools: scripts 注册器动态生成的工具（run_script）——Orchestrator 自己不直接用，
                   经 workflow_execute 调用。
     """
-    # lang 在调用时按名解析：配置页切换语言、测试 monkeypatch sysconfig.lang 都即时生效
     from my_jarvis.gateway.sysconfig import lang
 
     _register_secret_env()
@@ -320,28 +318,11 @@ def build_orchestrator(
 
 
 _EMPTY_REPLY_NOTICE = {
-    "zh-CN": "模型连续两轮都没有给出可执行的动作或答复，本次没有执行任何操作。"
-    "请换个说法重试；若反复出现，请检查模型或中转网关（配置 → 模型）。",
-    "zh-TW": "模型連續兩輪都沒有給出可執行的動作或答覆，本次沒有執行任何操作。"
-    "請換個說法重試；若反覆出現，請檢查模型或中轉閘道（設定 → 模型）。",
     "en": "The model produced no executable action and no reply in two consecutive rounds; "
     "nothing was executed. Try rephrasing; if this keeps happening, check the model "
     "or relay gateway (Config → Model).",
 }
-# 模型偶尔把工具调用写成思考文本里的标记（如 <tool_call:…>…</tool_call:…>），而不是
-# 结构化 tool_calls：这一轮既没有动作也没有答复，直接结束的话用户收到的是一条空回复。
-# 补一轮提示，让它要么发正式工具调用、要么明确答复。{tools} 是当前可用的执行工具名。
 _NUDGE = {
-    "zh-CN": (
-        "[系统提示] 你上一条回复没有产生任何可执行的动作，也没有给用户答复——工具调用"
-        "没有生效。如果你需要调用工具或执行 agent（{tools}），现在就通过正式的工具调用"
-        "发起，不要把工具调用写进思考或正文；如果不需要调用工具，请直接给用户最终答复。"
-    ),
-    "zh-TW": (
-        "[系統提示] 你上一條回覆沒有產生任何可執行的動作，也沒有給用戶答覆——工具調用"
-        "沒有生效。如果你需要調用工具或執行 agent（{tools}），現在就通過正式的工具調用"
-        "發起，不要把工具調用寫進思考或正文；如果不需要調用工具，請直接給用戶最終答覆。"
-    ),
     "en": (
         "[System notice] Your previous reply produced no executable action and no answer to "
         "the user — the tool call did not go through. If you need a tool or an executor "
@@ -353,7 +334,7 @@ _NUDGE = {
 
 
 def _nudge(lang_code: str, tool_names: list[str]) -> str:
-    template = _NUDGE.get(lang_code, _NUDGE["zh-CN"])
+    template = _NUDGE.get(lang_code, _NUDGE["en"])
     return template.format(tools=" / ".join(tool_names))
 
 
@@ -381,12 +362,9 @@ async def run_agent(
     from my_jarvis.gateway.sysconfig import lang
 
     lang_code = lang()
-    # 归属标签清零：工作流的 llm/skill 节点会从执行 agent 的工具里再调一次 run_agent，
-    # 那里的内层 Orchestrator 是顶层编排，不应被标成某个执行 agent 发起。
     token = CURRENT_SUBAGENT.set(None)
     try:
         built = build_orchestrator(script_tools, workspace)
-        # 指令每次运行时重拼：快捷指令/工作流清单、技能清单与长期记忆在变更后立即生效
         runtime = (
             _workspace_section(workspace)
             + _shortcut_section()
@@ -399,15 +377,13 @@ async def run_agent(
         )
         instructions = (
             built.identity
-            + RUNTIME_NOTE.get(lang_code, RUNTIME_NOTE["zh-CN"])
+            + RUNTIME_NOTE.get(lang_code, RUNTIME_NOTE["en"])
             + runtime
             + RUNTIME_NOTE_END
         )
         orchestrator = built.orchestrator.clone(
             instructions=instructions, mcp_servers=_mcp_servers()
         )
-        # 旧会话历史里的 transfer_to_* 调用在发给模型前剔除；模型若凭旧习惯再点一个不存在的
-        # 工具，把"工具不存在"回给模型让它自我纠正，而不是让整轮失败。
         run_config = RunConfig(
             call_model_input_filter=strip_legacy_handoffs,
             tool_not_found_behavior="return_error_to_model",
@@ -426,8 +402,6 @@ async def run_agent(
                 "agent run returned no action and no reply; nudging once (text=%r)",
                 text[:80],
             )
-            # 只报 Orchestrator 实际挂着的工具名：executor_tools 里可能有装配了
-            # 但没挂到任何 agent 上的执行 agent，提示它调一个不存在的工具会再空一轮。
             nudge = _nudge(lang_code, [t.name for t in orchestrator.tools])
             output = (
                 await Runner.run(
@@ -440,7 +414,7 @@ async def run_agent(
             ).final_output
         if _blank(output):
             log.warning("agent run still blank after nudge (text=%r)", text[:80])
-            return _EMPTY_REPLY_NOTICE.get(lang_code, _EMPTY_REPLY_NOTICE["zh-CN"])
+            return _EMPTY_REPLY_NOTICE.get(lang_code, _EMPTY_REPLY_NOTICE["en"])
         return output
     finally:
         CURRENT_SUBAGENT.reset(token)

@@ -1,4 +1,4 @@
-/* workspaces.js — 工作区：临时会话 / 项目，多会话对话 */
+
 "use strict";
 
 var WS_STATE = {current: localStorage.getItem("jarvis-ws") || null, list: [], filter: "all"};
@@ -107,7 +107,6 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
         log.innerHTML="";loadList();renderHead()}catch(e){toast(e.message,true)}
     };
     log.innerHTML="";
-    // 回放持久化的对话历史；空历史才显示就绪提示
     api("GET","/api/workspaces/"+w.id+"/history").then(function(msgs){
       if(WS_STATE.current!==w.id)return;   // 等待期间已切换工作区
       if(!msgs||!msgs.length){readyHint(w);return}
@@ -121,8 +120,7 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
     }
   }
 
-  /* ── 会话调试抽屉（仅 debug 开启时页头出现入口）：本工作区会话的
-     模型调用记录与推理过程；渲染复用 debug.js 的共享函数，按会话过滤 ── */
+  
   function openSessionDebug(w){
     var drw=document.createElement("div");drw.className="drawer";
     drw.innerHTML="<div class=drawer-body style='max-width:960px'>"+

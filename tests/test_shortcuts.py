@@ -1,5 +1,6 @@
 """快捷指令测试：注册器 / 分类树 / 执行（权限路径）/ 录制清洗 / API / 工作流节点 / 定时。"""
 from __future__ import annotations
+
 import asyncio
 import importlib
 import importlib.util
@@ -107,9 +108,12 @@ class TestRegistry:
         assert s.manifest["version"] == 2
 
     def test_status_and_delete(self, sc_dir):
-        from my_jarvis.shortcuts import (delete_shortcut, get_shortcut,
-                                         set_shortcut_status)
-        from my_jarvis.shortcuts import create_shortcut
+        from my_jarvis.shortcuts import (
+            create_shortcut,
+            delete_shortcut,
+            get_shortcut,
+            set_shortcut_status,
+        )
         create_shortcut(_data())
         set_shortcut_status("disk-usage", "disabled")
         assert not get_shortcut("disk-usage").is_active()
@@ -117,8 +121,12 @@ class TestRegistry:
         assert get_shortcut("disk-usage") is None
 
     def test_category_tree_and_prompt(self, sc_dir):
-        from my_jarvis.shortcuts import CATEGORIES, category_tree, create_shortcut
-        from my_jarvis.shortcuts import shortcut_prompt_section
+        from my_jarvis.shortcuts import (
+            CATEGORIES,
+            category_tree,
+            create_shortcut,
+            shortcut_prompt_section,
+        )
         create_shortcut(_data())
         create_shortcut(_data(id="disk-clean", name="清理", subcategory="清理"))
         create_shortcut(_data(id="note-new", name="便签", category="办公",
@@ -145,6 +153,7 @@ class TestRegistry:
     def test_manifest_file_cannot_escape_dir(self, sc_dir):
         """手工编辑的 manifest 不得用 ../ 把脚本路径指到目录外。"""
         import yaml
+
         from my_jarvis.shortcuts import create_shortcut, get_shortcut
         s = create_shortcut(_data())
         m = yaml.safe_load((s.root / "manifest.yaml").read_text())
@@ -167,9 +176,10 @@ class TestRunner:
     def test_python_file_kind_interpolates_params(self, sc_dir, tmp_path):
         """python 文件类脚本里的 {{params.x}} 占位符必须在执行前渲染
         （录制清洗产出的就是这种脚本——回归 login-ceb-system 参数未填入的 bug）。"""
-        from my_jarvis.shortcuts import create_shortcut, run_shortcut_def
         import glob as _glob
         import tempfile
+
+        from my_jarvis.shortcuts import create_shortcut, run_shortcut_def
         before = set(_glob.glob(f"{tempfile.gettempdir()}/jarvis-run-*"))
         sc = create_shortcut(_data(
             script={"kind": "python", "risk": "readonly", "timeout": 30},
@@ -207,9 +217,9 @@ class TestRunner:
 
     def test_confirm_required_risk_is_denied_on_timeout(self, sc_dir, monkeypatch):
         """write 级默认 confirm；确认超时 → PermissionDenied（不执行）。"""
+        import my_jarvis.tools.confirmbus as confirmbus
         from my_jarvis.shortcuts import create_shortcut, run_shortcut_def
         from my_jarvis.tools.context import PermissionDenied
-        import my_jarvis.tools.confirmbus as confirmbus
 
         async def fake_wait(action_id, timeout_min):
             return False
@@ -223,6 +233,7 @@ class TestRunner:
     def test_rule_can_allow_by_shortcut_id(self, sc_dir, tmp_path):
         """permissions.yaml 的 type: shortcut 规则（含通配）可为单条指令放行。"""
         import yaml
+
         from my_jarvis.gateway.permission import PermissionEngine
         from my_jarvis.gateway.protocol import Entrance
         cfg = yaml.safe_load(PERM_YAML.read_text())
@@ -266,7 +277,9 @@ def tool_ctx(perm: "Path | None" = None):
     确认闸口的测试需要挂起语义。
     """
     import tempfile
+
     import permutil
+
     from my_jarvis.gateway.permission import PermissionEngine
     from my_jarvis.gateway.protocol import Entrance
     from my_jarvis.gateway.store import Store
@@ -346,6 +359,7 @@ class TestRecordingScrub:
         if sys.platform != "darwin" or os.environ.get("CI"):
             pytest.skip("需要本机 macOS GUI 会话（CI 无屏幕/权限）")
         import subprocess
+
         from my_jarvis.shortcuts.record_ui import events_to_jxa
         script, _warns = events_to_jxa([{"t": "click", "x": 99999, "y": 99999}])
         assert "proc().click({at:" in script and "SE.click({at:" not in script
@@ -363,6 +377,7 @@ class TestRecordingScrub:
             pytest.skip("需要本机 macOS GUI 会话（CI 无屏幕/权限）")
         import json as _json
         import subprocess
+
         from my_jarvis.shortcuts.record_ui import events_to_jxa
         script, _warns = events_to_jxa([
             {"t": "click", "role": "AXDockItem", "name": "终端", "x": 1, "y": 1}])
@@ -467,6 +482,7 @@ class TestApi:
         挂起期间 GET /api/confirm 能看到该待确认项（session= shortcut-<id>，
         抽屉就靠这个就地渲染批准/拒绝）；POST /api/confirm 批准后运行放行。"""
         import httpx
+
         import my_jarvis.tools.confirmbus as confirmbus
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
@@ -536,10 +552,10 @@ class TestApi:
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
         c.post("/api/shortcuts", headers=h, json=_data())
-        from my_jarvis.tools.shortcuts import _run_shortcut_impl
         import my_jarvis.gateway.app as app_live
         from my_jarvis.gateway.protocol import Entrance
         from my_jarvis.tools.context import CURRENT_CTX, ToolContext
+        from my_jarvis.tools.shortcuts import _run_shortcut_impl
 
         async def send(_m):
             return None

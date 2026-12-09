@@ -1,4 +1,4 @@
-/* audit.js — 审计历史：过滤 / 分页 */
+
 "use strict";
 
 register("audit",{title:t("审计"),render:function(el){

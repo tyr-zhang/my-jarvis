@@ -1,5 +1,6 @@
 """网页终端测试：PTY 会话 / WS 双向流 / 权限 / API / 开发区交互会话。"""
 from __future__ import annotations
+
 import asyncio
 import base64
 import importlib
@@ -66,7 +67,9 @@ def _allow_rules(tmp_path):
 @contextmanager
 def term_ctx(store, perm=None):
     import tempfile
+
     import permutil
+
     from my_jarvis.gateway.permission import PermissionEngine
     from my_jarvis.gateway.protocol import Entrance
     from my_jarvis.tools.context import CURRENT_CTX, ToolContext
@@ -343,6 +346,7 @@ class TestWindowsFallback:
     def test_module_imports_without_unix_modules(self, monkeypatch):
         """Win32 下 reload 不得触碰 fcntl/pty/termios。"""
         import builtins
+
         import my_jarvis.terminal.manager as tm
 
         real_import = builtins.__import__
@@ -453,6 +457,7 @@ class TestWindowsFallback:
         import sys
         import threading
         import types
+
         import my_jarvis.terminal.manager as tm
         from my_jarvis.gateway.store import Store
 

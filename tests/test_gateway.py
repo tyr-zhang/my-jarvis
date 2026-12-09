@@ -1,5 +1,6 @@
 """单元测试：权限引擎 / 确认队列 / 脚本注册器 / 执行底座。"""
 from __future__ import annotations
+
 from pathlib import Path
 
 import pytest
@@ -69,6 +70,7 @@ class TestStore:
 
     def test_expire(self, tmp_path):
         from datetime import datetime
+
         from my_jarvis.gateway.store import Store
         s = Store(tmp_path / "t.db")
         aid = s.add_pending("sess", Entrance.cli, "t", {}, RiskLevel.write, "s", 10)
@@ -147,8 +149,8 @@ class TestPromoteLoop:
 class TestModelRouting:
     def test_model_for_custom_base_url(self, monkeypatch, tmp_path):
         """自定义 base_url → 返回绑定 client 的 Model 实例。"""
-        import my_jarvis.gateway.paths as paths
         import my_jarvis.agent.core as core
+        import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
         (tmp_path / "jarvis.yaml").write_text(
             "models:\n  base_url: https://relay.example.com/v1\n"
@@ -163,8 +165,8 @@ class TestModelRouting:
         assert m is not m2
 
     def test_model_for_per_alias_override(self, monkeypatch, tmp_path):
-        import my_jarvis.gateway.paths as paths
         import my_jarvis.agent.core as core
+        import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
         (tmp_path / "jarvis.yaml").write_text(
             "models:\n  strong: { model: gpt-4.1 }\n"
@@ -180,8 +182,8 @@ class TestModelRouting:
         assert core._resolve_route("light")[0] == "hy3"
 
     def test_client_shared_per_base_url(self, monkeypatch, tmp_path):
-        import my_jarvis.gateway.paths as paths
         import my_jarvis.agent.core as core
+        import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
         (tmp_path / "jarvis.yaml").write_text(
             "models:\n  base_url: https://relay.example.com/v1\n"
@@ -193,8 +195,8 @@ class TestModelRouting:
 
     def test_single_model_config_resolves_for_all_aliases(self, monkeypatch, tmp_path):
         """单模型配置（models.model）：所有别名都解析到同一模型；旧 strong/light 被忽略。"""
-        import my_jarvis.gateway.paths as paths
         import my_jarvis.agent.core as core
+        import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
         (tmp_path / "jarvis.yaml").write_text(
             "models:\n  model: hy4\n  strong: { model: legacy-a }\n  light: { model: legacy-b }\n")

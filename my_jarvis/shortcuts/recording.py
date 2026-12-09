@@ -15,6 +15,7 @@ recover() 凭 session.json 重挂：进程还活着 → 继续 running；已退�
 后才 create_shortcut 落盘。
 """
 from __future__ import annotations
+
 import asyncio
 import json
 import logging
@@ -33,10 +34,6 @@ log = logging.getLogger("jarvis.shortcuts")
 MODES = ("browser", "ui")
 _MAX_AGE_S = 6 * 3600
 _SESSION_FILE = "session.json"
-# POSIX：录制子进程自成进程组，「停止」时整组终止——playwright 的 node 与浏览器
-# 窗口一起关掉（只杀 python 包装进程会留一个关不掉的浏览器）。
-# Windows 无进程组语义：CREATE_NEW_PROCESS_GROUP 仅为隔离 Ctrl+C；os.kill 即
-# TerminateProcess 硬杀，win_recorder 靠键入去抖落盘保证缓冲不丢（见其 docstring）。
 if hasattr(os, "setsid"):
     _GROUP_KW: dict = {"start_new_session": True}
 elif sys.platform == "win32":
@@ -57,8 +54,8 @@ class Recording:
     mode: str
     root: Path
     proc: "asyncio.subprocess.Process | None" = None
-    pid: int | None = None          # 重挂的会话没有 Process 对象，只剩 pid
-    grouped: bool = False           # 是否由本网关以独立进程组拉起（可整组终止）
+    pid: int | None = None
+    grouped: bool = False
     url: str = ""
     started_at: float = field(default_factory=time.time)
     script_text: str = ""
@@ -89,9 +86,6 @@ def list_sessions() -> list[Recording]:
     return sorted(_SESSIONS.values(), key=lambda r: r.started_at)
 
 
-# ── 进程生死：自有 Process 对象看 returncode；重挂的只有 pid，走 ps 并要求
-#    命令行含会话目录（防 pid 被系统复用后张冠李戴）──
-
 def _proc_cmdline(pid: int) -> str:
     """进程命令行。Linux 走 /proc（无宽度截断、零子进程）；其余平台用 ps。
 
@@ -102,7 +96,7 @@ def _proc_cmdline(pid: int) -> str:
     if sys.platform == "linux":
         try:
             raw = (Path("/proc") / str(pid) / "cmdline").read_bytes()
-        except OSError:  # 进程已不存在 / 无该 pid
+        except OSError:
             return ""
         return raw.replace(b"\x00", b" ").decode("utf-8", "replace").strip()
     try:
@@ -110,7 +104,7 @@ def _proc_cmdline(pid: int) -> str:
                            capture_output=True, text=True, timeout=5,
                            env={**os.environ, "COLUMNS": "10000"})
         return (r.stdout or "").strip()
-    except Exception:  # noqa: BLE001  # 无 ps（Windows）/ 进程已不存在
+    except Exception:
         return ""
 
 
@@ -129,7 +123,7 @@ def _signal_group(rec: Recording, sig: int) -> None:
         return
     if rec.grouped and hasattr(os, "killpg"):
         try:
-            os.killpg(pid, sig)          # 子进程自成组，组号 == 首进程 pid
+            os.killpg(pid, sig)
             return
         except (ProcessLookupError, PermissionError):
             return
@@ -138,8 +132,6 @@ def _signal_group(rec: Recording, sig: int) -> None:
     except (ProcessLookupError, PermissionError):
         pass
     if shutil.which("pkill"):
-        # 旧会话不在自己的组里：包装进程的直系子进程（playwright node 等）单独
-        # 带走，浏览器随 node 退出
         flag = "-KILL" if sig == signal.SIGKILL else "-TERM"
         try:
             subprocess.run(["pkill", flag, "-P", str(pid)],
@@ -325,19 +317,16 @@ def save_as_shortcut(rid: str, data: dict):
         "params": {**rec.params, **(data.get("params") or {})},
         "recorded_from": rec.mode,
     }
-    # 重录：id 已存在 → 覆盖更新（不新建副本）
     from my_jarvis.shortcuts.registry import get_shortcut, update_shortcut
     sid = str(data.get("id") or "")
     if sid and get_shortcut(sid) is not None:
-        merged.pop("id", None)     # update_shortcut 以路径参数为准
+        merged.pop("id", None)
         sc = update_shortcut(sid, merged)
     else:
         sc = create_shortcut(merged)
     discard(rid)
     return sc
 
-
-# ── 崩溃恢复（网关启动时）──
 
 async def recover() -> list[Recording]:
     """重挂磁盘上的录制会话：进程活着 → running；已退出 → 采集草稿。"""
@@ -387,11 +376,10 @@ def _recover_dir(d: Path) -> "Recording | None":
             started_at=float(meta.get("started_at") or time.time()),
             pid=(int(meta["pid"]) if meta.get("pid") else None),
             grouped=bool(meta.get("grouped")))
-    # 旧版目录（无 session.json）：按孤儿扫进程表
     mode = _mode_from_files(d)
     pid = _find_orphan_pid(d)
     if mode is None and pid is None:
-        shutil.rmtree(d, ignore_errors=True)   # 无产物无进程 → 陈旧空目录
+        shutil.rmtree(d, ignore_errors=True)
         return None
     return Recording(rid=d.name, mode=mode or "browser", root=d, pid=pid)
 

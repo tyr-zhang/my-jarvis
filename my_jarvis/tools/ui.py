@@ -6,6 +6,7 @@ macOS：run_applescript（应用字典）+ System Events（JXA）实现 ui_inspe
 Windows：tools/ui_win.py（uiautomation），同一 "role:name" 匹配语义；截图用 PIL。
 """
 from __future__ import annotations
+
 import asyncio
 import json
 import time
@@ -47,8 +48,6 @@ async def _run_win(tool_call: dict, summary: str, fn) -> str:
         ctx.store.audit_set_result(row_id, code, int((time.monotonic() - t0) * 1000))
     return out
 
-
-# ── JXA 脚本（System Events）──
 
 _INSPECT_JXA = """
 const SE = Application('System Events');
@@ -174,7 +173,6 @@ async def run_applescript(script: str) -> str:
     """
     script = str(script or "")
     try:
-        # 自报 write；内嵌 `do shell script` 的命令按内容复核，sudo/rm 等抬级为 destructive
         result = await exec_guarded(
             {"tool": "run_applescript", "kind": "applescript", "script_text": script,
              "risk": "write", "_exact": True,
@@ -205,7 +203,7 @@ async def ui_inspect(max_depth: int = 3) -> str:
         _INSPECT_JXA.replace("MAXDEPTH", str(max(1, min(max_depth, 6)))),
         {"tool": "ui_inspect", "kind": "command", "command": "ui_inspect", "risk": "readonly"},
         "读取前台应用 UI 元素树（只读）")
-    try:  # 压缩输出：解析最后表达式
+    try:
         data = json.loads(out.strip().splitlines()[-1])
         return json.dumps(data, ensure_ascii=False)[:6000]
     except Exception:
@@ -276,9 +274,8 @@ async def take_screenshot(path: str = "") -> str:
             return f"截图已保存: {t}"
         return await _run_win(
             {"tool": "take_screenshot", "kind": "command", "command": "screenshot",
-             "risk": "write"},                 # 落盘写文件：不是只读
+             "risk": "write"},
             f"截屏保存到 {target_s}", _shot)
-    # 路径来自模型：按方言引用成单个字面量，不拼进 shell 语法
     try:
         result = await exec_guarded(
             {"tool": "take_screenshot", "kind": "command",

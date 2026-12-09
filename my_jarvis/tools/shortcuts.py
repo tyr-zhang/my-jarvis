@@ -4,6 +4,7 @@
 查表在调用时进行，故无需随注册变化重建工具。
 """
 from __future__ import annotations
+
 import json
 
 from agents import function_tool
@@ -42,6 +43,4 @@ async def _run_shortcut_impl(shortcut_id: str, params_json: str = "{}") -> str:
     return f"{head} 快捷指令《{sc.name}》\n{res['output']}"
 
 
-# function_tool 包装（agent 调用面）；实现体供测试直调。
-# name_override 必须与提示词里写的工具名一致，否则模型照提示词调会找不到工具。
 run_shortcut = function_tool(_run_shortcut_impl, name_override="run_shortcut")

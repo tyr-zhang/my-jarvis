@@ -13,7 +13,7 @@ models:
 
 system:
   debug: false   # 开启后工作区对话输出工具调用轨迹，便于排查
-  lang: zh-CN    # 界面与 agent 系统提示词语言：zh-CN | zh-TW | en
+  lang: en      # UI & agent system-prompt language: en | zh-CN | zh-TW
 
 confirm:
   default_timeout_min: 10

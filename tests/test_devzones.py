@@ -1,5 +1,6 @@
 """开发区测试：注册器 / 代理运行（echo 伪造代理）/ 权限 / 推送 / 恢复 / API。"""
 from __future__ import annotations
+
 import asyncio
 import importlib
 import subprocess
@@ -66,7 +67,9 @@ def zone_dir(tmp_path, monkeypatch):
 @contextmanager
 def dz_ctx(store, perm=None, workspace_id="ws1"):
     import tempfile
+
     import permutil
+
     from my_jarvis.gateway.permission import PermissionEngine
     from my_jarvis.gateway.protocol import Entrance
     from my_jarvis.tools.context import CURRENT_CTX, ToolContext
@@ -131,8 +134,12 @@ def _zone(code_dir: Path):
 
 class TestRegistry:
     def test_zone_crud(self, zone_dir):
-        from my_jarvis.devzones.registry import (create_zone, delete_zone,
-                                                 get_zone, update_zone)
+        from my_jarvis.devzones.registry import (
+            create_zone,
+            delete_zone,
+            get_zone,
+            update_zone,
+        )
         z = create_zone({"id": "jarvis", "name": "主项目",
                          "workdir": str(zone_dir), "description": "本仓库"})
         assert z.workdir == str(zone_dir) and z.runs_dir.is_dir()
@@ -223,9 +230,9 @@ class TestRunner:
         assert "sleep 60" not in out                    # 进程组已终止
 
     def test_permission_denied_blocks_launch(self, zone_dir, tmp_path, monkeypatch):
+        import my_jarvis.tools.confirmbus as confirmbus
         from my_jarvis.gateway.store import Store
         from my_jarvis.tools.context import PermissionDenied
-        import my_jarvis.tools.confirmbus as confirmbus
 
         async def fake_wait(action_id, timeout_min):
             return False
@@ -297,9 +304,9 @@ class TestTools:
         async def fake_wait(action_id, timeout_min):
             return False
         monkeypatch.setattr(confirmbus, "wait_approved", fake_wait)
+        import my_jarvis.devzones.registry as reg
         from my_jarvis.gateway.store import Store
         from my_jarvis.tools.devagents import _run_code_agent_impl
-        import my_jarvis.devzones.registry as reg
         store = Store(tmp_path / "t.db")
         z = _zone(zone_dir)
         reg.save_profile({"name": "echo", "description": "测试代理",

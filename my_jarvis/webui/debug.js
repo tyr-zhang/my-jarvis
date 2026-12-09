@@ -1,11 +1,7 @@
-/* debug.js — 调试视图：调试模式（配置 → 系统 system.debug）开启时的排障视图。
-   入口只有工作区页头的「调试」按钮：抽屉里按当前会话查看模型调用记录与
-   推理过程（debugRenderCalls/React 按 session 过滤；详情经 /api/debug/detail
-   取完整报文）。数据来自 ai-debug.log（~/.my-jarvis/logs/，Rotating 20MB×3）尾部。 */
+
 "use strict";
 
 function _debugGuardError(e) {
-  // debug 关闭时后端 404：页面说明去哪里开
   return '<div class=warn-box>' + t("调试模式未开启（配置 → 系统）") +
     '<div class=meta style="margin-top:4px">' + esc(e.message) + '</div></div>';
 }
@@ -17,7 +13,6 @@ function _debugUsageOf(u) {
 }
 
 function _debugTextOf(content) {
-  // OpenAI content 可能是字符串，也可能是多模态/思考块列表（与 aidebug._text_of 同语义）
   if (content == null) return "";
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
@@ -46,8 +41,7 @@ function _debugMsgBlock(role, text) {
     esc(_debugClip(text, 8000)) + "</pre></div>";
 }
 
-/* 详情抽屉：按记录 id 拉完整报文，渲染真实的 messages / tools / 响应内容；
-   完整 JSON 收在「完整报文」折叠里（单条上限 128KB）。 */
+
 async function _debugDetailDrawer(r) {
   var w = document.createElement("div"); w.className = "drawer";
   w.innerHTML = "<div class=drawer-body style='max-width:960px'>" +
@@ -75,7 +69,6 @@ async function _debugDetailDrawer(r) {
   var html = "";
 
   if (p && typeof p === "object" && Array.isArray(p.messages)) {
-    // 请求：真实的 messages 与 tools
     html += "<h3>" + t("消息") + " (" + p.messages.length + ")</h3>";
     p.messages.forEach(function (m, i) {
       if (!m || typeof m !== "object") return;
@@ -104,7 +97,6 @@ async function _debugDetailDrawer(r) {
         t("完整报文") + " · tools</summary><pre class=out style='max-height:40vh'>" +
         esc(JSON.stringify(tools, null, 2)) + "</pre></details>" : "");
   } else if (p && typeof p === "object" && Array.isArray(p.choices) && p.choices.length) {
-    // 响应：真实的回复内容 / tool_calls
     var msg = (p.choices[0] || {}).message || {};
     var reasoning = msg.reasoning_content || msg.reasoning;
     if (reasoning) html += _debugMsgBlock("💭 thinking", _debugTextOf(reasoning));
@@ -125,7 +117,7 @@ async function _debugDetailDrawer(r) {
   body.innerHTML = html;
 }
 
-/* ── 模型调用记录（session 为空 = 全部会话）── */
+
 async function debugRenderCalls(body, session) {
   body.innerHTML = t("加载中…");
   var recs;
@@ -166,7 +158,7 @@ async function debugRenderCalls(body, session) {
   });
 }
 
-/* ── 推理过程（ReAct 轨迹；session 为空 = 全部会话）── */
+
 async function debugRenderReact(body, session) {
   body.innerHTML = t("加载中…");
   var recs;

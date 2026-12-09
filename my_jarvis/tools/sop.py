@@ -1,5 +1,6 @@
 """SOP/流程训练工具：agent 在多步任务成功后沉淀结构化候选（转正时分流技能/工作流）。"""
 from __future__ import annotations
+
 import json
 
 from agents import function_tool
@@ -41,7 +42,7 @@ async def _propose_sop_impl(description: str, steps_json: str, params_json: str 
     except json.JSONDecodeError as e:
         return f"JSON 解析失败: {e}"
 
-    if isinstance(steps, str):  # 宽容：单条命令文本 → 单步
+    if isinstance(steps, str):
         steps = [{"name": "step-1", "kind": "shell", "script_text": steps, "risk": "write"}]
     errs = _validate_candidate_steps(steps, params)
     if errs:
@@ -55,7 +56,6 @@ async def _propose_sop_impl(description: str, steps_json: str, params_json: str 
     ctx.store.add_candidate(
         "sop", "\n".join(s.get("script_text", "") for s in steps), description,
         created_from_session=ctx.session_id, steps=steps, params=params, kind="workflow")
-    # trigger_examples 记进描述侧（candidate 表无独立列；转正时由描述派生）
     if triggers:
         ctx.store.conn.execute(
             "UPDATE candidate_templates SET description=? WHERE id=("
@@ -67,6 +67,4 @@ async def _propose_sop_impl(description: str, steps_json: str, params_json: str 
             "等待用户在 Web 管理台审核试跑后转正。")
 
 
-# function_tool 包装（agent 调用面）；实现体 _propose_sop_impl 供测试直调。
-# name_override 对齐提示词里的 propose_sop（否则暴露给模型的是实现体名）。
 propose_sop = function_tool(_propose_sop_impl, name_override="propose_sop")

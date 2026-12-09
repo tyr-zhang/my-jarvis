@@ -11,6 +11,7 @@ JARVIS_PARAMS 注入）。
 secrets.scrub_script 清洗。
 """
 from __future__ import annotations
+
 import importlib.util
 import sys
 from pathlib import Path

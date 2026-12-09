@@ -3,9 +3,6 @@ from __future__ import annotations
 
 from agents import function_tool
 
-# 注册器的实现函数必须换名引入：本模块同名定义的 read_skill_file 经 function_tool
-# 包装后，模块名指向的是 FunctionTool 对象——工具实现里若再写 `read_skill_file(name, path)`，
-# 调到的是它自己（TypeError），SDK 只给模型回一句通用错误文案。
 from my_jarvis.skills.registry import load_skills
 from my_jarvis.skills.registry import read_skill_file as _read_skill_file_impl
 
@@ -42,5 +39,4 @@ async def _read_skill_file_tool(name: str, path: str) -> str:
     return content[:8000]
 
 
-# function_tool 包装（agent 调用面，工具名保持 read_skill_file）；实现体供测试直调
 read_skill_file = function_tool(_read_skill_file_tool, name_override="read_skill_file")
