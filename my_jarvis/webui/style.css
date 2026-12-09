@@ -352,3 +352,49 @@ input.bad,textarea.bad,select.bad{border-color:var(--bad)}
 .dz-term-box.fullscreen .xterm{padding:8px 12px;height:100vh;box-sizing:border-box}
 .dz-term-box.fullscreen .xterm-rows{height:100%!important}
 .dz-term-full-btn{font-size:14px;line-height:1;padding:4px 8px}
+
+/* ── 配置页共用设计语言：生效状态条 + 可点选卡片 + 统一底栏 ── */
+.route-strip{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  border:1px solid var(--line2);border-radius:var(--radius);
+  padding:10px 14px;margin-bottom:16px;
+  background:color-mix(in srgb, var(--accent) 5%, var(--panel))}
+.route-strip .rt-name{font:600 14px var(--mono,monospace);color:var(--bright)}
+.route-strip .rt-url{color:var(--dim);font:11.5px var(--mono,monospace);word-break:break-all}
+.route-strip .spacer{flex:1}
+
+.pick-card{border:1px solid var(--line);background:var(--panel);
+  border-radius:var(--radius);padding:12px 14px;margin:10px 0;
+  transition:border-color .12s,background .12s,box-shadow .12s}
+.pick-card.clickable{cursor:pointer}
+.pick-card.clickable:hover{border-color:var(--line2)}
+.pick-card.on{border-color:var(--accent-dim);box-shadow:var(--glow);
+  background:color-mix(in srgb, var(--accent) 7%, var(--panel))}
+.pick-card.off{opacity:.62}
+.pick-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pick-head .spacer{flex:1}
+.pick-radio{width:14px;height:14px;border-radius:50%;border:2px solid var(--dim);
+  flex:0 0 auto;position:relative;transition:border-color .12s}
+.pick-card.on .pick-radio{border-color:var(--accent)}
+.pick-card.on .pick-radio::after{content:"";position:absolute;inset:2px;
+  border-radius:50%;background:var(--accent)}
+.pick-name{font-weight:600;color:var(--bright);max-width:190px;width:auto}
+.pick-grid{display:grid;grid-template-columns:1fr 1fr;gap:2px 14px;margin-top:2px}
+.pick-grid label{margin:7px 0 3px}
+.pick-grid label.wide{grid-column:1/-1}
+.pick-test{margin-top:6px;min-height:15px}
+.pick-foot{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px}
+.pick-foot .grow{flex:1}
+.form-row .pick-card{margin:0}
+label.inline{display:inline-flex;align-items:center;gap:7px;margin:0;width:auto;letter-spacing:0}
+@media(max-width:780px){.pick-grid{grid-template-columns:1fr}}
+
+/* 启停开关（Agent/系统/心跳） */
+.switch{position:relative;width:34px;height:20px;flex:0 0 auto;cursor:pointer;
+  display:inline-block;vertical-align:middle}
+.switch input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
+.switch .tr{position:absolute;inset:0;border-radius:20px;background:var(--line2);
+  border:1px solid var(--line);transition:background .15s}
+.switch .tr::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;
+  border-radius:50%;background:var(--bright);transition:left .15s}
+.switch input:checked + .tr{background:var(--ok);border-color:transparent}
+.switch input:checked + .tr::after{left:16px}

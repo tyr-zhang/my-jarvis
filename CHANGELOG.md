@@ -90,8 +90,18 @@ All notable changes to this project are documented here. The format follows
   `{name, model, base_url, api_key_env, enabled}` — where exactly one entry is
   active (several enabled → the first wins with a warning; none → the flat
   config below still applies; malformed entries are dropped with a warning).
-  The console's Model tab lists gateways with per-gateway enable/test/delete,
-  and `POST /api/config/test-model` accepts `?gateway=<name>`. Agent
+  The console's Model tab is redesigned: a live-route strip (the currently
+  active gateway/model/endpoint at a glance) plus click-to-enable gateway
+  cards — the selected card is highlighted, a "Live" pill marks the gateway
+  the server actually uses, each card carries test/delete; the single-gateway
+  legacy config renders as the same card shape and its values carry over
+  when the first gateway is added. `POST /api/config/test-model` accepts
+  `?gateway=<name>`. The same design language (click-to-select cards, status
+  pills, switch toggles, right-aligned action footers) now covers the other
+  config tabs: agent cards show their model/gateway badges in the card head
+  and toggle enable/disable with a switch, theme/language pickers become
+  radio cards, and the scheduler/system/permission/market forms share the
+  compact grid + footer layout. Agent
   definitions can pin a custom gateway with `gateway: <name>` (even a disabled
   one; unknown names fall back to the enabled gateway with a warning) —
   default is unset, i.e. the enabled gateway. Every gateway's `api_key_env`

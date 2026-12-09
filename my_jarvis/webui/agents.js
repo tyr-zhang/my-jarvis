@@ -23,13 +23,14 @@ var _AG_TEMPLATE =
 async function renderAgentPanel(container, mode) {
   container.innerHTML =
    '<div class="page-head" style="margin-bottom:10px">' +
-   (mode === "sub" ? '<button class="btn primary" id="ag-new">' + t("新建 Agent") + '</button>' : "") +
    '<div class="sub">' +
    (mode === "main"
      ? t("主 Agent 是调度中心：理解意图、把任务分派给子 Agent 并合成答复。只允许修改（name 与 kind 不可改），不支持禁用、删除或新增第二个。")
-     : t("子 Agent 是被调度中心派发的执行 agent：内置定义随包提供，自定义定义存 ~/.my-jarvis/subagents/。内置定义可用同名 YAML 深合并覆盖；保存后下一条对话消息即生效。")) +
+     : t("子 Agent 是被调度中心派发的执行 agent：内置定义随包提供，自定义定义存 ~/.my-jarvis/subagents/。内置定义可用同名 YAML 深合并覆盖；保存后下一条对话消息即生效。开关即时落盘。")) +
    '</div></div>' +
-   '<div id="ag-errors"></div><div id="ag-list">' + t("加载中…") + '</div>';
+   '<div id="ag-errors"></div><div id="ag-list">' + t("加载中…") + '</div>' +
+   (mode === "sub" ? '<div class=pick-foot><button class="btn primary" id="ag-new">＋ ' +
+     t("新建 Agent") + '</button></div>' : "");
 
   var listing = null;
 
@@ -60,8 +61,6 @@ async function renderAgentPanel(container, mode) {
 
   function metaLine(d) {
     var bits = [];
-    if (d.model) bits.push(t("模型") + ": " + d.model);
-    if (d.gateway) bits.push(t("网关") + ": " + d.gateway);
     bits.push(t("轮数上限") + ": " + d.max_turns);
     if (d.inputs && d.inputs.length) bits.push(t("入参") + ": " + d.inputs.join(", "));
     if (d.runtime && d.runtime.length) bits.push(t("运行时注入") + ": " + d.runtime.join(", "));
@@ -76,18 +75,11 @@ async function renderAgentPanel(container, mode) {
     var subs = (d.subagents || []).map(function (x) {
       return "<span class='badge info'>" + esc(x) + "</span>";
     }).join(" ");
-    var btns = "<div class=actions>" +
-     "<button class='btn sm' data-act=edit>" + t("编辑 YAML") + "</button>";
-    if (mode === "sub") {           // 主 Agent 只有「编辑」：禁用/删除/恢复都不给
-      btns += "<button class='btn sm' data-act=toggle>" +
-        (d.status === "disabled" ? t("启用") : t("停用")) + "</button>";
-      if (d.overridden)
-        btns += "<button class='btn sm danger' data-act=restore>" + t("恢复内置") + "</button>";
-      else if (d.source === "user")
-        btns += "<button class='btn sm danger' data-act=del>" + t("删除") + "</button>";
-    }
-    btns += "</div>";
-    return "<div class=item data-name='" + esc(d.name) + "'>" +
+    // 路由徽章提到卡头：这个 agent 跑在哪个模型/网关上一眼可见
+    var routing = "";
+    if (d.model) routing += "<span class='badge info'>" + esc(t("模型") + " " + d.model) + "</span>";
+    if (d.gateway) routing += "<span class='badge info'>" + esc(t("网关") + " " + d.gateway) + "</span>";
+    var head = "<div class=pick-head>" +
      "<b>" + esc(d.title) + "</b> <span class='mono meta'>" + esc(d.name) + "</span> " +
      (orch ? "<span class='badge info'>" + t("调度中心") + "</span>"
            : "<span class='badge readonly'>" + t("执行 agent") + "</span>") + " " +
@@ -95,11 +87,30 @@ async function renderAgentPanel(container, mode) {
        ? "<span class='badge info'>" + t("内置") + "</span>"
        : "<span class='badge active'>" + t("自定义") + "</span>") +
      (d.overridden ? " <span class='badge warn'>" + t("已覆盖") + "</span>" : "") +
-     " " + statusBadge(d) +
-     "<div style='margin-top:6px'>" + esc(d.description || "") + "</div>" +
+     routing + " " + statusBadge(d) +
+     "<span class=spacer></span>";
+    // 子 Agent：卡头右侧启停开关（主 Agent 锁定，不给开关）
+    if (mode === "sub")
+      head += "<label class=switch data-act=toggle title='" +
+        esc(d.status === "disabled" ? t("启用") : t("停用")) + "'>" +
+        "<input type=checkbox data-act=toggle " + (d.status !== "disabled" ? "checked" : "") + ">" +
+        "<span class=tr></span></label>";
+    head += "</div>";
+    var btns = "<div class=pick-foot style='margin-top:8px'>" +
+     "<button class='btn sm' data-act=edit>" + t("编辑 YAML") + "</button>";
+    if (mode === "sub") {           // 主 Agent 只有「编辑」：禁用/删除/恢复都不给
+      if (d.overridden)
+        btns += "<button class='btn sm danger' data-act=restore>" + t("恢复内置") + "</button>";
+      else if (d.source === "user")
+        btns += "<button class='btn sm danger' data-act=del>" + t("删除") + "</button>";
+    }
+    btns += "<span class=grow></span>" + metaLine(d) + "</div>";
+    return "<div class='pick-card" + (d.enabled ? "" : " off") + "' data-name='" + esc(d.name) + "'>" +
+     head +
+     "<div style='margin-top:8px'>" + esc(d.description || "") + "</div>" +
      "<div style='margin-top:6px'><b class=meta>" + t("工具") + ":</b> " + tools + "</div>" +
      (subs ? "<div style='margin-top:4px'><b class=meta>" + t("子 Agent") + ":</b> " + subs + "</div>" : "") +
-     "<div style='margin-top:4px'>" + metaLine(d) + "</div>" + btns +
+     btns +
      "</div>";
   }
 
@@ -116,20 +127,20 @@ async function renderAgentPanel(container, mode) {
   }
 
   function bindCards() {
-    container.querySelectorAll(".item[data-name]").forEach(function (node) {
+    container.querySelectorAll(".pick-card[data-name]").forEach(function (node) {
       var name = node.dataset.name;
       var d = (listing.items || []).find(function (x) { return x.name === name; });
       if (!d) return;
       node.querySelectorAll("[data-act=edit]").forEach(function (b) {
         b.onclick = function () { openEditor(d.name, mode === "main"); };
       });
-      node.querySelectorAll("[data-act=toggle]").forEach(function (b) {
-        b.onclick = async function () {
-          var next = d.status === "disabled" ? "active" : "disabled";
+      node.querySelectorAll("input[data-act=toggle]").forEach(function (inp) {
+        inp.onchange = async function () {
+          var next = inp.checked ? "active" : "disabled";
           try {
             await api("POST", "/api/subagents/" + name + "/status", {status: next});
             toast(t("已保存（下一条对话消息生效）")); await reload();
-          } catch (e) { toast(e.message, true); }
+          } catch (e) { toast(e.message, true); await reload(); }
         };
       });
       node.querySelectorAll("[data-act=del]").forEach(function (b) {
