@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harness Engineering 原理与设计方案 · 以 AI 助手智能体 my-jarvis 为例</title>
+<style>
+body{margin:0;background:#0b0f14;color:#e8eaed;font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;overflow:hidden}
+#deck{position:relative;height:100vh}
+section{position:absolute;inset:0;display:none;flex-direction:column;justify-content:center;padding:5.5vh 7vw;box-sizing:border-box}
+section.on{display:flex}
+h1{font-size:2.6rem;margin:0 0 2vh;color:#fff}
+h2{font-size:1.85rem;margin:0 0 2.6vh;color:#8ab4f8}
+h3{font-size:1.2rem;margin:2vh 0 1vh;color:#c58af9}
+.sub{font-size:1.28rem;color:#8ab4f8}
+ul{font-size:1.12rem;line-height:1.8;margin:0;padding-left:1.3em}
+li{margin:.32em 0}
+.small{font-size:.93rem;color:#9aa0a6;line-height:1.6}
+code{font-family:'SF Mono',Consolas,monospace;font-size:.9em;background:#1a2029;padding:.08em .42em;border-radius:4px;color:#a8c7fa}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:2.6vw;align-items:start}
+.card{background:#121820;border:1px solid #2a3340;border-radius:10px;padding:2vh 1.5vw}
+.card h3{margin-top:0}
+.num{font-size:2.1rem;font-weight:700;color:#8ab4f8;font-family:'SF Mono',monospace}
+.numlbl{font-size:.88rem;color:#9aa0a6}
+.g{color:#34a853}.a{color:#f9ab00}.r{color:#ea4335}.b{color:#8ab4f8}
+table{border-collapse:collapse;font-size:.98rem;width:100%}
+td,th{border:1px solid #2a3340;padding:.38em .7em;text-align:left}
+th{color:#8ab4f8;font-weight:600}
+.part{font-size:.8rem;color:#5f6b7a;letter-spacing:.18em;margin-bottom:1.2vh}
+#bar{position:fixed;left:0;bottom:0;height:3px;background:#8ab4f8;transition:width .2s}
+#page{position:fixed;right:1em;bottom:.6em;color:#9aa0a6;font-size:.85rem}
+svg{max-width:100%;height:auto;display:block;margin:0 auto}
+.figlbl{font-size:.83rem;color:#9aa0a6;text-align:center;margin-top:.5vh}
+@media print{body{overflow:visible}section{display:flex;position:relative;height:100vh;page-break-after:always}#bar,#page{display:none}}
+</style></head><body>
+<div id="deck">
+
+<section id="cover" class="on">
+  <h1>Harness Engineering 原理与设计方案</h1>
+  <div class="sub">以一个 AI 助手智能体（my-jarvis）为例 —— 从设计原则到工程实现</div>
+  <div style="margin-top:5vh" class="small">Agent = Model + Harness。模型负责推理，Harness 负责让推理变成<b style="color:#e8eaed">可交付、可驾驭、可演进的执行</b>。</div>
+  <div class="small" style="margin-top:1vh">本 deck 的每个设计方案都对应仓库里的真实代码与正式实例的取证数据 · 2026-12</div>
+  <div class="small" style="margin-top:1vh">my-jarvis：78 个 Python 文件 · 18,244 行 · <span class="b">516 项测试</span> · CI 三平台 · <span class="b">298 行真实审计</span></div>
+</section>
+
+<section>
+  <div class="part">PART 01 · WHY NOW</div>
+  <h2>AI 已经能够执行任务，为什么还不能独立可靠地"交付"？</h2>
+  <div class="cols">
+    <div>
+      <ul>
+        <li><b>01 · EXECUTION</b> 执行能力 —— 跑命令、读写文件、操作浏览器，AI 已经可以承担大量具体操作。<span class="b">能力快速增强</span></li>
+        <li><b>02 · RELIABILITY</b> 可靠能力 —— 真实任务里存在上下文丢失、边界越权、错误累积与无人纠偏。<span class="a">系统性挑战</span></li>
+        <li><b>03 · DELIVERY</b> 交付能力 —— 执行成功 ≠ 用户意图正确、边界合规、结果可验证且长期可持续。<span class="r">最终业务结果</span></li>
+      </ul>
+      <div class="small" style="margin-top:1.5vh">本项目的真实失败瞬间（正式实例取证）：</div>
+      <div class="small">· 22 页 deck 生成在 25 轮上限处截停——"写完了，QA 没跑"；<br>
+      · 记忆功能上线 6 天，agent 主动保存 <b>0 次</b>——能力在，触发不在；<br>
+      · <code>npm install</code> 类操作无人批准即挂死——需要人工介入的确定性设计。</div>
+    </div>
+    <div>
+      <div class="card"><h3 class="b">结论</h3>
+      <div class="small">执行能力的跃迁不会自动带来<b>交付能力</b>的跃迁。中间缺的那一层，就是 Harness。</div></div>
+      <div class="card" style="margin-top:1.6vh"><h3 class="g">本文的例子</h3>
+      <div class="small">my-jarvis——一个跑在个人电脑上的助手智能体：四入口对话、五执行器编排、七类能力模块，全部数字可追溯到审计与 git。</div></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="part">PART 01 · DEFINITION</div>
+  <h2>Harness Engineering 是什么？</h2>
+  <div class="cols">
+    <div class="card"><h3 class="a">传统 AI 应用</h3>
+      <div class="small">以<b>单次生成</b>为中心：Prompt 驱动 · 一次性任务 · 人工全程检查 · 局部效率。生成结果的好坏就是全部。</div></div>
+    <div class="card" style="border-color:#34a853"><h3 class="g">Harness Engineering</h3>
+      <div class="small">以<b>任务交付</b>为中心：工程机制驱动 · 持续运行 · 自动验证 · 可治理 · 系统可靠性。交付的是一个"能长期安全执行的环境"。</div></div>
+  </div>
+  <div class="small" style="margin-top:2.5vh"><b>定义</b>：为 AI Agent 构建可靠的工程运行环境，使其能够在明确的边界内，持续完成复杂任务并可持续治理。<br>
+  Harness 不只是给 Agent 一个 Prompt，而是提供一整套<b>可理解、可执行、可验证、可治理</b>的运行环境。</div>
+  <div class="small" style="margin-top:1.5vh">my-jarvis 的一句话定位：把"会聊天的模型"变成"在个人电脑上被四层护栏约束、可审计、可学习执行习惯的智能体"。</div>
+</section>
+
+<section>
+  <div class="part">PART 02 · FOUR GUARDRAILS</div>
+  <h2>用四大护栏，把 Agent 能力转化为交付可靠性</h2>
+  <div class="small" style="margin-bottom:2vh">如果 Agent 是一个能力很强、但需要工程纪律的执行者，我们需要建立什么机制？</div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:2vw">
+    <div class="card"><h3 class="b">GUARDRAIL 01 · 上下文工程</h3>
+      <div class="small">让 AI 知道什么信息正确 → <b>信息可信</b></div></div>
+    <div class="card"><h3 class="g">GUARDRAIL 02 · 架构约束</h3>
+      <div class="small">让 AI 在什么边界内行动 → <b>行为可控</b></div></div>
+    <div class="card"><h3 class="a">GUARDRAIL 03 · 反馈循环</h3>
+      <div class="small">让 AI 如何判断结果 → <b>结果可信</b></div></div>
+    <div class="card"><h3 class="r">GUARDRAIL 04 · 熵管理</h3>
+      <div class="small">让系统如何长期保持健康 → <b>持续演进</b></div></div>
+  </div>
+  <div class="small" style="margin-top:2.5vh">下面四页：每一项护栏先讲<b>原理</b>，再讲 my-jarvis 的<b>设计方案</b>（对应真实代码与数据）。</div>
+</section>
+
+<section>
+  <div class="part">GUARDRAIL 01 · 上下文工程</div>
+  <h2>上下文工程：让 AI 理解它的整个世界</h2>
+  <div class="cols">
+    <div>
+      <h3>原理</h3>
+      <div class="small">不是把所有资料塞给模型，而是在正确的时机提供完成任务所需的有效信息。四类上下文：<b>项目知识 / 任务上下文 / 执行上下文 / 经验记忆</b>。</div>
+      <h3>my-jarvis 设计方案</h3>
+      <ul style="font-size:.98rem">
+        <li><b>预算化注入</b>：记忆 100 条 / 8K 字符封顶，pinned 优先→按更新时间，分 global/workspace 两段——每轮重建而非常驻</li>
+        <li><b>按需加载</b>：技能正文 use_skill 调用时才取（8000 字符截断提示溢出），不常驻上下文</li>
+        <li><b>结构定界</b>：运行时段 &lt;runtime-data&gt; 包裹 + UNTRUSTED 收尾——上下文里的内容永远是"数据"</li>
+        <li><b>回退链</b>：pick_lang lang→zh-CN→en→首个可用，用户多语言覆盖不丢</li>
+      </ul>
+    </div>
+    <div>
+      <h3>真实载体</h3>
+      <div class="small"><code>tools/memory.py::memory_prompt</code> · <code>subagents/definition.py::pick_lang</code> · <code>agent/core.py</code>（每轮重建指令）</div>
+      <h3 style="margin-top:2vh">回答参考问题：知识从哪里来？</h3>
+      <div class="small">三个来源三个生命周期：用户手工录入与 agent save_memory（长期）、技能市场与预装（版本化）、工作区说明（项目级）。到期记忆由 60 秒 sweep 归档，上下文永不腐烂堆积。</div>
+      <h3>短期 vs 长期如何分工？</h3>
+      <div class="small">会话内记忆走 SQLiteSession（跨轮对话），跨会话事实走 memories 表（预算注入）——两条通道，一个闸口。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="part">GUARDRAIL 02 · 架构约束</div>
+  <h2>架构约束：让 AI 在正确的边界内行动</h2>
+  <div class="cols">
+    <div>
+      <h3>原理</h3>
+      <div class="small">把隐性的工程约定转化为<b>显式、可执行、可检查</b>的约束：架构规范 / 编码规范 / <b>权限边界</b> / 任务边界。提示级约束是软控制——授权不能只靠"不要泄露数据"这类文字。</div>
+      <h3>my-jarvis 设计方案</h3>
+      <ul style="font-size:.98rem">
+        <li><b>权限边界 = 权限引擎</b>：每条命令先分类（readonly/write/destructive/network），YAML 规则 + trust 分级 + 夜间窗 23:00-07:00 → allow/confirm/deny；复合命令拆段、最高风险获胜</li>
+        <li><b>不可逆动作必须人工确认</b>：确认总线五决策，"始终允许"学习为放行规则（按 tool+子命令粒度）</li>
+        <li><b>任务边界</b>：工作区隔离作用域，工作流 human 节点把人工卡点编进流程</li>
+      </ul>
+    </div>
+    <div>
+      <h3>真实依据</h3>
+      <div class="small">正式实例 298 行真实判定：allow 167 / confirm 131——护栏既没关死也没放任。真实会话里 <code>npm install</code>（network 类）确认后才继续，<code>thumbnail.py</code> 只读直通。</div>
+      <h3 style="margin-top:2vh">回答参考问题：如何避免 AI 破坏整体？</h3>
+      <div class="small">边界写在<b>执行路径</b>上而不是提示词里：guard() 是唯一闸口，判定发生在工具调用的那一行代码上。声明 risk 只能上浮不能下调（内容复核兜底）。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="part">GUARDRAIL 03 · 反馈循环</div>
+  <h2>反馈循环：让 AI 在持续验证中纠正错误</h2>
+  <div class="cols">
+    <div>
+      <h3>原理</h3>
+      <div class="small">GENERATE → CHECK → TEST → OBSERVE → CORRECT。没有反馈，Agent 只能判断自己"认为完成了"；静态反馈（规范/类型）、动态反馈（运行结果）、人工反馈（验收）三类互补。</div>
+      <h3>my-jarvis 设计方案</h3>
+      <ul style="font-size:.98rem">
+        <li><b>静态</b>：office 产物 validate.py 对照 XSD 校验；命令预分类复核（声明 risk 不实即上浮）</li>
+        <li><b>动态</b>：视觉 QA——<code>read_image</code> 把渲染图回给模型逐页"看"；写完必读回对比；AI 修复自动重跑拿失败原因重写脚本</li>
+        <li><b>人工</b>：确认总线 + 工作流 human 节点 + 控制台运行抽屉就地审批</li>
+        <li><b>可观测回填</b>：audit 预写后回填 exit_code 与耗时——反馈本身也被记录</li>
+      </ul>
+    </div>
+    <div>
+      <h3>真实案例：22 页 deck 的 QA 循环</h3>
+      <div class="small">pptxgenjs 生成 → 缩略图网格 → read_image 逐页看 → 修复重渲染。曾实测 25 轮上限下"写完未自检"被截停——上限提到 40 后反馈循环才真正闭合。<br><br>
+      <span class="a">教训</span>：反馈循环是工程参数（轮数预算），不是方法论里的口号。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="part">GUARDRAIL 04 · 熵管理</div>
+  <h2>熵管理：让系统长期保持有序</h2>
+  <div class="cols">
+    <div>
+      <h3>原理</h3>
+      <div class="small">AI 持续修改系统，可能持续积累局部妥协。四类熵：<b>代码熵 / 知识熵 / 架构熵 / 流程熵</b>。治理机制：持续重构 · 文档同步 · 巡检 · 技术债治理 · 规则优化。</div>
+      <h3>my-jarvis 设计方案</h3>
+      <ul style="font-size:.98rem">
+        <li><b>对话熵</b>：chat_msgs 每工作区留 500 条自动裁剪；审计日志 20MB×3 轮转</li>
+        <li><b>知识熵</b>：技能按 frontmatter 指纹检测更新（本地手改即报"有更新"）；到期记忆 60 秒 sweep 归档；memory.json 旧格式自动迁移</li>
+        <li><b>流程熵</b>：候选工作流"转正"机制（candidate → active 才有执行权）；确认学习沉淀为规则文件而非散落内存</li>
+        <li><b>配置熵</b>：主规则文件人维护 + auto.yaml 机器学习，合并时主前辅后永不混写</li>
+      </ul>
+    </div>
+    <div>
+      <h3>诚实的自我评估</h3>
+      <div class="small">四类熵里 my-jarvis 在<b>数据熵</b>（裁剪/轮转/归档）上做得完整，在<b>代码熵</b>（重复检测/复杂度巡检）上还靠测试与 review——这是当前边界，也是下一段工程的方向。<br><br>
+      <span class="b">设计要点</span>：熵治理不能靠"记得打扫"，要做成<b>有触发器的机制</b>（sweep/轮转/指纹检测）——人不在场也会发生。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="part">GUARDRAILS · WORK TOGETHER</div>
+  <h2>四大护栏不是孤立模块，而是一套协同机制</h2>
+  <svg viewBox="0 0 920 300" width="880">
+    <defs><marker id="arrS" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#34a853"/></marker></defs>
+    <rect x="60" y="50" width="180" height="70" rx="10" fill="#121820" stroke="#8ab4f8" stroke-width="2"/><text x="150" y="80" text-anchor="middle" fill="#8ab4f8" font-size="14">01 · CONTEXT</text><text x="150" y="100" text-anchor="middle" fill="#9aa0a6" font-size="11">提供正确的信息</text>
+    <rect x="370" y="50" width="180" height="70" rx="10" fill="#121820" stroke="#34a853" stroke-width="2"/><text x="460" y="80" text-anchor="middle" fill="#34a853" font-size="14">02 · CONSTRAINTS</text><text x="460" y="100" text-anchor="middle" fill="#9aa0a6" font-size="11">定义行动边界</text>
+    <rect x="680" y="50" width="180" height="70" rx="10" fill="#121820" stroke="#f9ab00" stroke-width="2"/><text x="770" y="80" text-anchor="middle" fill="#f9ab00" font-size="14">03 · FEEDBACK</text><text x="770" y="100" text-anchor="middle" fill="#9aa0a6" font-size="11">验证执行结果</text>
+    <rect x="370" y="190" width="180" height="70" rx="10" fill="#121820" stroke="#ea4335" stroke-width="2"/><text x="460" y="220" text-anchor="middle" fill="#ea4335" font-size="14">04 · ENTROPY</text><text x="460" y="240" text-anchor="middle" fill="#9aa0a6" font-size="11">维护长期健康</text>
+    <line x1="240" y1="85" x2="365" y2="85" stroke="#34a853" stroke-width="2" marker-end="url(#arrS)"/>
+    <line x1="550" y1="85" x2="675" y2="85" stroke="#34a853" stroke-width="2" marker-end="url(#arrS)"/>
+    <path d="M770 120 C 770 230 600 250 555 228" stroke="#34a853" fill="none" stroke-width="2" marker-end="url(#arrS)"/>
+    <path d="M370 228 C 300 250 150 200 152 122" stroke="#34a853" fill="none" stroke-width="2" marker-end="url(#arrS)"/>
+    <text x="460" y="150" text-anchor="middle" fill="#9aa0a6" font-size="11">边界内执行 → 结果可验证 → 反馈沉淀为记忆与规则 → 上下文更新 → 下一轮更准</text>
+  </svg>
+  <div class="small" style="margin-top:1vh">真实协同案例（一次 22 页 deck 生成）：上下文工程给出产物契约与技能方法论 → 权限引擎拦下 npm install 要求人工批准 → 视觉 QA 反馈循环逐页修正 → 会话结束记忆沉淀循环把产物偏好写回——四层护栏在<b>同一条审计轨迹</b>上接力（246 行连续记录）。</div>
+</section>
+
+<section>
+  <div class="part">PART 03 · CORE COMPONENTS</div>
+  <h2>从设计原则到工程实现：Harness 的六大核心组件</h2>
+  <div class="small" style="margin-bottom:2vh">四大护栏回答"应该遵循什么原则"；六大组件回答"需要建设什么工程能力"。my-jarvis 的组件边界与参考架构一一对应：</div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:1.6vw">
+    <div class="card"><h3 class="b">01 Context &amp; Knowledge</h3><div class="small">知识、上下文、检索与记忆 → <b>memories + 会话 + 技能文档</b></div></div>
+    <div class="card"><h3 class="b">02 Agent Runtime</h3><div class="small">生命周期、状态与执行环境 → <b>FastAPI 网关 + 路由 + SQLiteSession</b></div></div>
+    <div class="card"><h3 class="b">03 Tools &amp; Capabilities</h3><div class="small">工具、技能、外部系统能力 → <b>工具声明 + 技能市场 + MCP 连接器</b></div></div>
+    <div class="card"><h3 class="b">04 Workflow &amp; Orchestration</h3><div class="small">任务规划、流程编排、多 Agent 协作 → <b>工作流引擎 + 定时 + 5 执行器</b></div></div>
+    <div class="card"><h3 class="b">05 Guardrails &amp; Governance</h3><div class="small">规则、权限、安全与质量门禁 → <b>权限引擎 + 确认总线 + 注入防线</b></div></div>
+    <div class="card"><h3 class="b">06 Feedback &amp; Observability</h3><div class="small">测试、监控、评估与持续反馈 → <b>审计 + runs 历史 + AI 修复</b></div></div>
+  </div>
+  <div class="small" style="margin-top:1.5vh">注：组件边界可按平台与团队实践调整——以下六页给出每个组件的<b>职责 / 能力范围 / my-jarvis 设计方案</b>，并回答参考架构列出的技术问题。</div>
+</section>
+
+<section>
+  <div class="part">CORE COMPONENT 01</div>
+  <h2>Context &amp; Knowledge —— 上下文与知识管理</h2>
+  <div class="cols">
+    <div>
+      <h3>组件职责</h3>
+      <div class="small">为 Agent 提供可信、相关、及时且可追溯的知识。</div>
+      <h3>能力范围</h3>
+      <div class="small">memories 表（scope/pinned/到期）· SQLiteSession 会话 · 技能文档与来源资料 · 工作区说明 · 预算化动态组装</div>
+      <h3>参考技术问题 → 设计方案</h3>
+      <div class="small">· 知识从哪里来？——用户录入 / agent save_memory / 技能市场 / 工作区说明；<br>
+      · 如何检索？——预算内全量注入，预算外 search_memory 关键词检索（hits 计数）；<br>
+      · 窗口与优先级？——100 条 / 8K 上限，pinned 优先→更新时间；<br>
+      · 短期 vs 长期分工？——SQLiteSession 跨轮对话 / memories 跨会话事实。</div>
+    </div>
+    <div>
+      <h3>链路图</h3>
+      <svg viewBox="0 0 460 300" width="440">
+        <defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8ab4f8"/></marker></defs>
+        <rect x="30" y="30" width="150" height="44" rx="8" fill="#121820" stroke="#3c4655"/><text x="105" y="57" text-anchor="middle" fill="#e8eaed" font-size="12">知识来源 ×3</text>
+        <rect x="30" y="130" width="150" height="44" rx="8" fill="#121820" stroke="#3c4655"/><text x="105" y="157" text-anchor="middle" fill="#9aa0a6" font-size="12">对话 / 技能 / 说明</text>
+        <rect x="250" y="80" width="150" height="44" rx="8" fill="#16202c" stroke="#8ab4f8"/><text x="325" y="107" text-anchor="middle" fill="#8ab4f8" font-size="12">memories 表（预算）</text>
+        <rect x="250" y="210" width="150" height="44" rx="8" fill="#16202c" stroke="#c58af9"/><text x="325" y="237" text-anchor="middle" fill="#c58af9" font-size="12">上下文装配（每轮）</text>
+        <line x1="180" y1="52" x2="245" y2="95" stroke="#8ab4f8" stroke-width="1.8" marker-end="url(#a1)"/>
+        <line x1="180" y1="152" x2="245" y2="125" stroke="#8ab4f8" stroke-width="1.8" marker-end="url(#a1)"/>
+        <line x1="400" y1="102" x2="430" y2="150" stroke="#8ab4f8" stroke-width="1.8" marker-end="url(#a1)"/>
+        <text x="300" y="280" text-anchor="middle" fill="#9aa0a6" font-size="11">→ Agent（UNTRUSTED 收尾）</text>
+      </svg>
+      <div class="figlbl">摄取 → 存储 → 预算装配 → Agent 的完整链路（tools/memory.py::memory_prompt）</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="part">CORE COMPONENT 02</div>
+  <h2>Agent Runtime —— 运行时</h2>
+  <div class="cols">
+    <div>
+      <h3>组件职责</h3>
+      <div class="small">提供统一、稳定、可管理的运行与执行环境。</div>
+      <h3>能力范围</h3>
+      <div class="small">生命周期（lifespan 启停钩子）· Prompt/Instructions 每轮重建 · 会话状态 SQLiteSession · 模型调用（路由/重试/降级提示）· 执行隔离（进程组 + CURRENT_CTX）</div>
+      <h3>参考技术问题 → 设计方案</h3>
+      <div class="small">· 如何启动/暂停/终止？——lifespan 统一拉起；后台任务 30 分钟硬超时；kill_all 整组终止；<br>
+      · 状态如何管理？——会话 SQLiteSession（agent_sessions.db），任务状态 workflow_runs/agent_runs 各归其表；<br>
+      · 模型调用如何容错？——单模型配置 models.model，403 地域错误自动附修复指引；<br>
+      · 执行隔离？——CURRENT_CTX 上下文变量 + 进程组 + 密钥剥离。</div>
+    </div>
+    <div>
+      <h3>一次 Agent Run 的时序</h3>
+      <svg viewBox="0 0 460 300" width="440">
+        <defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c58af9"/></marker></defs>
+        <rect x="20" y="20" width="120" height="40" rx="6" fill="#121820" stroke="#3c4655"/><text x="80" y="45" text-anchor="middle" fill="#e8eaed" font-size="12">入站消息</text>
+        <rect x="170" y="20" width="120" height="40" rx="6" fill="#121820" stroke="#3c4655"/><text x="230" y="45" text-anchor="middle" fill="#9aa0a6" font-size="12">路由/工作区</text>
+        <rect x="320" y="20" width="120" height="40" rx="6" fill="#16202c" stroke="#c58af9"/><text x="380" y="45" text-anchor="middle" fill="#c58af9" font-size="12">指令重建</text>
+        <rect x="320" y="110" width="120" height="40" rx="6" fill="#16202c" stroke="#c58af9"/><text x="380" y="135" text-anchor="middle" fill="#c58af9" font-size="12">SDK Runner</text>
+        <rect x="170" y="110" width="120" height="40" rx="6" fill="#121820" stroke="#3c4655"/><text x="230" y="135" text-anchor="middle" fill="#9aa0a6" font-size="12">执行器/工具</text>
+        <rect x="20" y="110" width="120" height="40" rx="6" fill="#121820" stroke="#3c4655"/><text x="80" y="135" text-anchor="middle" fill="#9aa0a6" font-size="12">权限/审计</text>
+        <rect x="170" y="210" width="120" height="40" rx="6" fill="#121820" stroke="#3c4655"/><text x="230" y="235" text-anchor="middle" fill="#e8eaed" font-size="12">答复/推送</text>
+        <line x1="140" y1="40" x2="165" y2="40" stroke="#c58af9" stroke-width="1.8" marker-end="url(#a2)"/>
+        <line x1="290" y1="40" x2="315" y2="40" stroke="#c58af9" stroke-width="1.8" marker-end="url(#a2)"/>
+        <line x1="380" y1="60" x2="380" y2="105" stroke="#c58af9" stroke-width="1.8" marker-end="url(#a2)"/>
+        <line x1="315" y1="130" x2="295" y2="130" stroke="#c58af9" stroke-width="1.8" marker-end="url(#a2)"/>
+        <line x1="165" y1="130" x2="145" y2="130" stroke="#c58af9" stroke-width="1.8" marker-end="url(#a2)"/>
+        <line x1="230" y1="150" x2="230" y2="205" stroke="#c58af9" stroke-width="1.8" marker-end="url(#a2)"/>
+      </svg>
+      <div class="figlbl">入站 → 路由 → 指令重建 → Runner → 执行（权限/审计）→ 答复，每轮重复</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="part">CORE COMPONENT 03</div>
+  <h2>Tools &amp; Capabilities —— 工具与能力体系</h2>
+  <div class="cols">
+    <div>
+      <h3>组件职责</h3>
+      <div class="small">把 Agent 的推理能力连接到真实的执行环境与外部系统。</div>
+      <h3>能力范围</h3>
+      <div class="small">function_tool 声明式工具（risk 自带）· 技能市场与 zip 上传 · MCP 连接器 · CLI · 文件系统 · 注册发现（TOOL_CATALOG/resolve_tools）</div>
+      <h3>参考技术问题 → 设计方案</h3>
+      <div class="small">· Tool / Skill / MCP 的边界？——Tool=原子能力带审计；Skill=方法论文档（use_skill 加载，agent 自己执行）；MCP=外部系统协议接入；<br>
+      · 如何标准化？——统一 ToolContext + ExecSpec + 声明式 risk；<br>
+      · 如何管理权限与失败？——guard() 完全仲裁；600s 命令上限；进程组整杀。</div>
+    </div>
+    <div>
+      <h3>调用链</h3>
+      <svg viewBox="0 0 460 300" width="440">
+        <defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#34a853"/></marker></defs>
+        <rect x="30" y="30" width="160" height="44" rx="8" fill="#16202c" stroke="#c58af9"/><text x="110" y="57" text-anchor="middle" fill="#c58af9" font-size="12">Agent（模型提议）</text>
+        <rect x="150" y="120" width="160" height="44" rx="8" fill="#1d2a1d" stroke="#34a853"/><text x="230" y="147" text-anchor="middle" fill="#34a853" font-size="12">guard() 完全仲裁</text>
+        <rect x="40" y="210" width="130" height="44" rx="8" fill="#121820" stroke="#3c4655"/><text x="105" y="237" text-anchor="middle" fill="#e8eaed" font-size="12">run_command</text>
+        <rect x="180" y="210" width="130" height="44" rx="8" fill="#121820" stroke="#3c4655"/><text x="245" y="237" text-anchor="middle" fill="#e8eaed" font-size="12">use_skill/MCP</text>
+        <rect x="320" y="210" width="120" height="44" rx="8" fill="#121820" stroke="#3c4655"/><text x="380" y="237" text-anchor="middle" fill="#e8eaed" font-size="12">浏览器/UI</text>
+        <line x1="110" y1="74" x2="215" y2="115" stroke="#34a853" stroke-width="1.8" marker-end="url(#a3)"/>
+        <line x1="230" y1="164" x2="110" y2="205" stroke="#34a853" stroke-width="1.8" marker-end="url(#a3)"/>
+        <line x1="230" y1="164" x2="245" y2="205" stroke="#34a853" stroke-width="1.8" marker-end="url(#a3)"/>
+        <line x1="230" y1="164" x2="375" y2="205" stroke="#34a853" stroke-width="1.8" marker-end="url(#a3)"/>
+        <text x="230" y="285" text-anchor="middle" fill="#9aa0a6" font-size="11">每次调用：判定 → 审计预写 → 执行 → 回填（完全仲裁）</text>
+      </svg>
+      <div class="figlbl">Agent → guard → 工具分派（tools/context.py::exec_guarded）</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="part">CORE COMPONENT 04</div>
+  <h2>Workflow &amp; Orchestration —— 工作流与编排</h2>
+  <div class="cols">
+    <div>
+      <h3>组件职责</h3>
+      <div class="small">把复杂目标组织成可执行、可追踪、可恢复的任务流程。</div>
+      <h3>能力范围</h3>
+      <div class="small">任务拆解（NL 草稿 + 画布）· Plan/Execute/Verify · 多执行器协作 · exclusive/parallel 状态机 · human 卡点 · runs 历史与恢复</div>
+      <h3>参考技术问题 → 设计方案</h3>
+      <div class="small">· 如何定义完成条件？——节点输出 + exclusive 表达式分支 + human 卡点；<br>
+      · 多 Agent 如何协作？——编排器 as_tool 派发，CURRENT_SUBAGENT 层级标签（task_execute&gt;shortcuts_execute）；<br>
+      · 中断失败如何恢复？——runs 全量落库 + 后台任务状态机（running/ok/failed/超时重试）+ 进程级 recover()。</div>
+    </div>
+    <div>
+      <h3>多 Agent 协作拓扑</h3>
+      <svg viewBox="0 0 460 300" width="440">
+        <defs><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c58af9"/></marker></defs>
+        <rect x="150" y="25" width="160" height="44" rx="8" fill="#16202c" stroke="#c58af9"/><text x="230" y="52" text-anchor="middle" fill="#c58af9" font-size="12">jarvis-core（调度）</text>
+        <rect x="30" y="140" width="120" height="40" rx="8" fill="#121820" stroke="#3c4655"/><text x="90" y="165" text-anchor="middle" fill="#e8eaed" font-size="11">skill_execute</text>
+        <rect x="170" y="140" width="120" height="40" rx="8" fill="#121820" stroke="#3c4655"/><text x="230" y="165" text-anchor="middle" fill="#e8eaed" font-size="11">task_execute</text>
+        <rect x="310" y="140" width="120" height="40" rx="8" fill="#121820" stroke="#3c4655"/><text x="370" y="165" text-anchor="middle" fill="#e8eaed" font-size="11">deck_execute</text>
+        <rect x="100" y="235" width="260" height="40" rx="8" fill="#121820" stroke="#3c4655"/><text x="230" y="260" text-anchor="middle" fill="#9aa0a6" font-size="11">shortcuts / workflow_execute（叶子）</text>
+        <line x1="190" y1="69" x2="100" y2="135" stroke="#c58af9" stroke-width="1.6" marker-end="url(#a4)"/>
+        <line x1="230" y1="69" x2="230" y2="135" stroke="#c58af9" stroke-width="1.6" marker-end="url(#a4)"/>
+        <line x1="270" y1="69" x2="365" y2="135" stroke="#c58af9" stroke-width="1.6" marker-end="url(#a4)"/>
+        <line x1="100" y1="180" x2="140" y2="230" stroke="#c58af9" stroke-width="1.6" marker-end="url(#a4)"/>
+        <line x1="360" y1="180" x2="320" y2="230" stroke="#c58af9" stroke-width="1.6" marker-end="url(#a4)"/>
+        <text x="230" y="292" text-anchor="middle" fill="#9aa0a6" font-size="11">可嵌套派发，层级标签随调用栈生长</text>
+      </svg>
+      <div class="figlbl">subagents/registry.py：YAML 定义 → as_tool 装配 → 层级派发</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="part">CORE COMPONENT 05</div>
+  <h2>Guardrails &amp; Governance —— 约束与治理</h2>
+  <div class="cols">
+    <div>
+      <h3>组件职责</h3>
+      <div class="small">把工程规范和安全要求落实为<b>可执行的治理机制</b>。</div>
+      <h3>能力范围</h3>
+      <div class="small">CLAUDE.md 级工程约定 · Hooks（确认/记忆关键词直通车）· 权限控制 · 审计 · Human-in-the-loop（确认总线五决策）· 注入防线</div>
+      <h3>参考技术问题 → 设计方案</h3>
+      <div class="small">· 规则如何分层？——手写 permissions.yaml（主）+ 学习 permissions.auto.yaml（辅）+ 代码内建三类硬约束，主前辅后；<br>
+      · 哪些必须拦截？——destructive 恒 confirm 且不可学习；network 不随 trust 降级；夜间窗收紧；<br>
+      · 架构约束转自动检查？——命令预分类 + 复合拆段 + 内容复核（声明 risk 不实即上浮）；<br>
+      · 审计？——pending 决策、审计行、runs 历史三份记录互证。</div>
+    </div>
+    <div>
+      <h3>治理判定点</h3>
+      <svg viewBox="0 0 460 300" width="440">
+        <defs><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#f9ab00"/></marker></defs>
+        <rect x="130" y="20" width="200" height="44" rx="8" fill="#121820" stroke="#3c4655"/><text x="230" y="47" text-anchor="middle" fill="#e8eaed" font-size="12">每次工具调用</text>
+        <rect x="80" y="110" width="120" height="44" rx="8" fill="#121820" stroke="#3c4655"/><text x="140" y="137" text-anchor="middle" fill="#9aa0a6" font-size="12">规则匹配</text>
+        <rect x="260" y="110" width="120" height="44" rx="8" fill="#121820" stroke="#3c4655"/><text x="320" y="137" text-anchor="middle" fill="#9aa0a6" font-size="12">类别策略</text>
+        <rect x="80" y="210" width="120" height="44" rx="8" fill="#1d2a1d" stroke="#34a853"/><text x="140" y="237" text-anchor="middle" fill="#34a853" font-size="12">allow</text>
+        <rect x="170" y="210" width="120" height="44" rx="8" fill="#2a1d10" stroke="#f9ab00"/><text x="230" y="237" text-anchor="middle" fill="#f9ab00" font-size="12">confirm/挂起</text>
+        <rect x="260" y="210" width="120" height="44" rx="8" fill="#2a1010" stroke="#ea4335"/><text x="320" y="237" text-anchor="middle" fill="#ea4335" font-size="12">deny</text>
+        <line x1="230" y1="64" x2="140" y2="105" stroke="#f9ab00" stroke-width="1.8" marker-end="url(#a5)"/>
+        <line x1="230" y1="64" x2="320" y2="105" stroke="#f9ab00" stroke-width="1.8" marker-end="url(#a5)"/>
+        <line x1="140" y1="154" x2="140" y2="205" stroke="#f9ab00" stroke-width="1.8" marker-end="url(#a5)"/>
+        <line x1="320" y1="154" x2="320" y2="205" stroke="#f9ab00" stroke-width="1.8" marker-end="url(#a5)"/>
+        <line x1="200" y1="154" x2="230" y2="205" stroke="#f9ab00" stroke-width="1.8" marker-end="url(#a5)"/>
+        <text x="30" y="120" fill="#9aa0a6" font-size="11">策略分层：</text><text x="30" y="138" fill="#9aa0a6" font-size="11">显式规则</text><text x="30" y="156" fill="#9aa0a6" font-size="11">优先于类别</text>
+      </svg>
+      <div class="figlbl">判定发生在执行路径上：permission.py::judge → guard → 审计行</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="part">CORE COMPONENT 06</div>
+  <h2>Feedback &amp; Observability —— 反馈与可观测性</h2>
+  <div class="cols">
+    <div>
+      <h3>组件职责</h3>
+      <div class="small">让执行过程可观察、结果可验证、质量可度量、问题可定位。</div>
+      <h3>能力范围</h3>
+      <div class="small">审计页分页过滤 · workflow_runs / agent_runs 历史 · ReAct 轨迹日志（JSONL 20MB×3）· AI 修复自动重跑 · 记忆 hits · 测试 516 项</div>
+      <h3>参考技术问题 → 设计方案</h3>
+      <div class="small">· 完整执行轨迹？——审计行（判定+退出码+耗时）+ ReAct 日志（Thought/Action/Observation）+ 会话报文；<br>
+      · 成功率与质量？——runs 状态机与任务成功率；记忆 hits 观测检索；<br>
+      · 故障定位？——Trace 按 id 取完整报文；失败带 agent 输出尾部；<br>
+      · 反馈回流？——AI 修复闭环 + 记忆沉淀循环 + 规则学习。</div>
+    </div>
+    <div>
+      <h3>观测闭环</h3>
+      <svg viewBox="0 0 460 300" width="440">
+        <defs><marker id="a6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#34a853"/></marker></defs>
+        <rect x="40" y="30" width="160" height="44" rx="8" fill="#121820" stroke="#3c4655"/><text x="120" y="57" text-anchor="middle" fill="#e8eaed" font-size="12">执行（工具/流程）</text>
+        <rect x="40" y="128" width="160" height="44" rx="8" fill="#121820" stroke="#3c4655"/><text x="120" y="155" text-anchor="middle" fill="#9aa0a6" font-size="12">观测（审计/轨迹/指标）</text>
+        <rect x="260" y="128" width="160" height="44" rx="8" fill="#121820" stroke="#3c4655"/><text x="340" y="155" text-anchor="middle" fill="#9aa0a6" font-size="12">评估（状态/成功率）</text>
+        <rect x="260" y="30" width="160" height="44" rx="8" fill="#121820" stroke="#3c4655"/><text x="340" y="57" text-anchor="middle" fill="#e8eaed" font-size="12">反馈（修复/学习/记忆）</text>
+        <line x1="200" y1="52" x2="255" y2="52" stroke="#34a853" stroke-width="1.8" marker-end="url(#a6)"/>
+        <line x1="340" y1="74" x2="340" y2="123" stroke="#34a853" stroke-width="1.8" marker-end="url(#a6)"/>
+        <line x1="260" y1="150" x2="205" y2="150" stroke="#34a853" stroke-width="1.8" marker-end="url(#a6)"/>
+        <line x1="120" y1="122" x2="120" y2="79" stroke="#34a853" stroke-width="1.8" marker-end="url(#a6)"/>
+        <text x="230" y="240" text-anchor="middle" fill="#9aa0a6" font-size="11">执行 → 观测 → 评估 → 反馈 → 下一轮执行（audit_log 298 行实证）</text>
+      </svg>
+      <div class="figlbl">每一次工具调用都有记录、有判定、有结果回填——可观测不是附加层，而是治理的数据面</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="part">PART 04 · PUT IT TOGETHER</div>
+  <h2>六大组件协同，形成完整的 Harness 系统</h2>
+  <svg viewBox="0 0 920 330" width="880">
+    <defs><marker id="a7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#34a853"/></marker></defs>
+    <rect x="60" y="25" width="800" height="44" rx="8" fill="#121820" stroke="#8ab4f8"/><text x="460" y="52" text-anchor="middle" fill="#8ab4f8" font-size="13">EXPERIENCE 任务入口 —— 四入口对话 · 笔记本 · 控制台（需求/目标/验收）</text>
+    <rect x="60" y="80" width="800" height="44" rx="8" fill="#16202c" stroke="#c58af9"/><text x="460" y="107" text-anchor="middle" fill="#c58af9" font-size="13">EXECUTION Agent 执行层 —— Runtime + Workflow + Tools + 5 执行器</text>
+    <rect x="60" y="135" width="800" height="44" rx="8" fill="#121820" stroke="#3c4655"/><text x="460" y="162" text-anchor="middle" fill="#e8eaed" font-size="13">FOUNDATION 工程基础层 —— Context · Knowledge · Memory · 模型路由</text>
+    <rect x="60" y="190" width="800" height="44" rx="8" fill="#1d2a1d" stroke="#34a853"/><text x="460" y="217" text-anchor="middle" fill="#34a853" font-size="13">GOVERNANCE 治理控制层 —— 权限引擎 · 确认总线 · 审计 · 注入防线 · 夜间窗</text>
+    <rect x="60" y="245" width="800" height="44" rx="8" fill="#121820" stroke="#3c4655"/><text x="460" y="272" text-anchor="middle" fill="#e8eaed" font-size="13">ASSURANCE 验证观测层 —— 审计页 · runs 历史 · ReAct 轨迹 · 记忆 hits · 516 测试</text>
+    <rect x="60" y="300" width="800" height="44" rx="8" fill="#121820" stroke="#f9ab00"/><text x="460" y="327" text-anchor="middle" fill="#f9ab00" font-size="13">IMPROVEMENT 持续改进层 —— AI 修复 · 规则学习 · 记忆沉淀 · 技能指纹更新</text>
+    <line x1="910" y1="47" x2="910" y2="344" stroke="#34a853" stroke-width="2" marker-end="url(#a7)"/>
+    <text x="888" y="200" fill="#34a853" font-size="11" transform="rotate(90 888,200)">每层都把反馈传给下一层</text>
+  </svg>
+  <div class="small" style="margin-top:1vh">UNDERSTAND 理解 → PLAN 规划 → EXECUTE 执行 → VERIFY 验证 → IMPROVE 改进——my-jarvis 的每一轮都在这六层里循环，且循环本身被审计。</div>
+</section>
+
+<section>
+  <h2>真实依据汇总：所有数字可复核</h2>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:2vw;margin-top:1vh">
+    <div class="card"><div class="num">516</div><div class="numlbl">pytest 用例（4 skipped），三平台 CI 近 4 连绿</div></div>
+    <div class="card"><div class="num">298</div><div class="numlbl">audit_log 真实判定行：allow 167 / confirm 131</div></div>
+    <div class="card"><div class="num">46</div><div class="numlbl">正式实例真实对话消息，跨 6 个工作区</div></div>
+    <div class="card"><div class="num">5+1</div><div class="numlbl">执行器数量（skill/task/deck/shortcuts/workflow + 调度）</div></div>
+    <div class="card"><div class="num">100/8K</div><div class="numlbl">记忆注入预算（条 / 字符），预算外 search 溢出</div></div>
+    <div class="card"><div class="num">23 分钟</div><div class="numlbl">一次真实 22 页 deck 生成的端到端耗时（含人工批准）</div></div>
+  </div>
+  <div class="small" style="margin-top:2vh">取证方式：正式实例 SQLite 只读查询（audit_log / memories / chat_msgs）+ git 历史 + CI 运行记录——本页每个数字都可追溯到具体数据源</div>
+</section>
+
+<section>
+  <h2>结语：Harness 设计方案小结</h2>
+  <div class="cols">
+    <div>
+      <h3>从 my-jarvis 抽出的可复用清单</h3>
+      <ul style="font-size:1rem">
+        <li>一个闸口（guard）管所有工具调用，判定写在执行路径上</li>
+        <li>两类反馈（自动验证 + 人工确认）都要有落点与记录</li>
+        <li>三种持久化各司其职：会话 / 事实 / 历史，各有预算与清理</li>
+        <li>确定性用 Hooks 注入（关键词直通车），判断力留给模型</li>
+        <li>熵治理做成有触发器的机制，不靠人记得打扫</li>
+      </ul>
+    </div>
+    <div>
+      <h3>给后来者的三个忠告</h3>
+      <div class="small">
+      · 轮数预算是反馈循环的工程参数——反馈跑不完等于没反馈；<br>
+      · 指标要选对：预算内全量注入时，检索次数不是使用证据，保存次数才是；<br>
+      · 让系统对用户和对自己都学习：确认学成规则、审计变成改进输入、记忆回流成上下文。</div>
+      <div class="small" style="margin-top:1.5vh">github.com/tyr-zhang/my-jarvis · 本 deck 的全部数字与代码路径可复核 · 自包含 HTML，方向键/点击翻页</div>
+    </div>
+  </div>
+</section>
+
+</div>
+<div id="bar"></div><div id="page"></div>
+<script>
+const secs=[...document.querySelectorAll("section")];let cur=0;
+function go(n){cur=Math.max(0,Math.min(secs.length-1,n));secs.forEach((s,i)=>s.classList.toggle("on",i===cur));
+document.getElementById("bar").style.width=((cur+1)/secs.length*100)+"%";
+document.getElementById("page").textContent=(cur+1)+" / "+secs.length;}
+function next(){go(cur+1)}function prev(){go(cur-1)}
+addEventListener("keydown",e=>{if(["ArrowRight","PageDown"," "].includes(e.key)){e.preventDefault();next()}
+if(["ArrowLeft","PageUp"].includes(e.key)){e.preventDefault();prev()}});
+addEventListener("click",e=>{e.clientX>innerWidth/2?next():prev()});
+go(0);
+</script></body></html>
