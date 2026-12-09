@@ -679,6 +679,40 @@ class TestConfigAPI:
         gws = c.get("/api/config", headers=h).json()["models"]["gateways"]
         assert [g["enabled"] for g in gws] == [True, False]
 
+    def test_put_gateway_api_key_to_keyring(self, client, monkeypatch):
+        """网关 api_key 写钥匙串专属条目 gateway/<name>；clear_key 删除；绝不落盘。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        saved = {}
+        monkeypatch.setattr(
+            "keyring.set_password",
+            lambda svc, k, v: saved.update({k: v}),
+            raising=False,
+        )
+        monkeypatch.setattr(
+            "keyring.delete_password", lambda svc, k: saved.pop(k, None), raising=False
+        )
+        gw = {
+            "name": "relay",
+            "model": "m",
+            "base_url": "https://r.test/v1",
+            "enabled": True,
+        }
+        r = c.put("/api/config", headers=h,
+                  json={"models": {"gateways": [dict(gw, api_key="sk-gw-1")]}})
+        assert r.status_code == 200
+        assert saved.get("gateway/relay") == "sk-gw-1"
+        import yaml as _y
+
+        disk = _y.safe_load((app_mod.CONFIG_DIR / "jarvis.yaml").read_text())["models"][
+            "gateways"
+        ]
+        assert all("api_key" not in g and "clear_key" not in g for g in disk)
+        # clear_key → 删除该网关条目
+        c.put("/api/config", headers=h,
+              json={"models": {"gateways": [dict(gw, clear_key=True)]}})
+        assert "gateway/relay" not in saved
+
     def test_permissions_roundtrip(self, client):
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}

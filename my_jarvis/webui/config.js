@@ -69,7 +69,7 @@ register("config",{title:t("配置"),render:async function(el){
         '')+
        '<div class=pick-foot>'+
        '<button class="btn sm" id=cf-gw-add>＋ '+t("添加网关")+'</button>'+
-       '<input type=password id=cf-apikey placeholder="'+t("API Key（存钥匙串，留空不改动）")+'" style="max-width:300px">'+
+       '<input type=password id=cf-apikey placeholder="'+t("兜底 API Key（网关无专属 Key 时使用，存钥匙串）")+'" style="max-width:300px">'+
        '<label class=inline><input type=checkbox id=cf-keyclear style=width:auto>'+t("清除钥匙串 Key")+'</label>'+
        '<span class=grow></span>'+
        '<button class="btn primary" id=cf-models-save>'+t("保存并热重载")+'</button>'+
@@ -96,6 +96,10 @@ register("config",{title:t("配置"),render:async function(el){
          '<label>api_key_env<input type=text data-f="api_key_env" value="'+esc(g.api_key_env||"")+'" placeholder="OPENAI_API_KEY"></label>'+
          '<label class=wide>'+t("网关 base_url（留空用官方端点）")+
          '<input type=text data-f="base_url" value="'+esc(g.base_url||"")+'" placeholder="https://…"></label>'+
+         '<label>'+t("API Key（存入该网关专属钥匙串，留空不改动）")+
+         '<input type=password data-f="api_key" placeholder="sk-…"></label>'+
+         '<label class=inline style="align-self:end;padding-bottom:5px">'+
+         '<input type=checkbox data-clear style=width:auto>'+t("清除钥匙串 Key")+'</label>'+
          '</div>'+
          '<div class="meta pick-test" data-test-out="'+i+'"></div>'+
         '</div>';
@@ -164,6 +168,10 @@ register("config",{title:t("配置"),render:async function(el){
             var g={name:name};
             ["model","base_url","api_key_env"].forEach(function(f){
               g[f]=row.querySelector('[data-f='+f+']').value.trim();});
+            var kIn=row.querySelector('[data-f=api_key]');
+            var clIn=row.querySelector('[data-clear]');
+            if(kIn&&kIn.value.trim())g.api_key=kIn.value.trim();
+            if(clIn&&clIn.checked)g.clear_key=true;
             if(i===sel)selName=name;
             if(name)newGws.push(g);
           });

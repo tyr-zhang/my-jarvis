@@ -82,12 +82,27 @@ def _gateways_cfg() -> list[dict]:
     return out
 
 
-def _api_key(api_key_env: str) -> tuple[str | None, str | None]:
-    """按环境变量名找 key：api_key_env → OPENAI_API_KEY → 钥匙串。"""
+def _api_key(
+    api_key_env: str, gateway: str | None = None
+) -> tuple[str | None, str | None]:
+    """按网关找 key：网关专属钥匙串 → api_key_env → OPENAI_API_KEY → 共享钥匙串。
+
+    每个网关的 key 存钥匙串条目 `my-jarvis/gateway/<name>`（控制台按网关写入）；
+    `api_key_env` 是可选的环境变量注入方式。多个网关各自取各自的 key，互不串用。
+    """
     import os
 
     if os.environ.get(api_key_env):
         return os.environ[api_key_env], f"env:{api_key_env}"
+    if gateway:
+        try:
+            import keyring
+
+            key = keyring.get_password("my-jarvis", f"gateway/{gateway}") or None
+            if key:
+                return key, f"keyring:{gateway}"
+        except Exception:
+            pass
     if os.environ.get("OPENAI_API_KEY"):
         return os.environ["OPENAI_API_KEY"], "env:OPENAI_API_KEY"
     try:
@@ -184,7 +199,7 @@ def _resolve_route(alias: str = "strong", gateway: str | None = None) -> tuple:
         name = target["model"] or cfg.get("model") or alias
         base_url = target["base_url"] or os.environ.get("OPENAI_BASE_URL") or None
         api_key_env = target["api_key_env"] or "OPENAI_API_KEY"
-        key, source = _api_key(api_key_env)
+        key, source = _api_key(api_key_env, target["name"])
         return name, base_url, key, source, api_key_env
 
     m = cfg.get(alias) or {}

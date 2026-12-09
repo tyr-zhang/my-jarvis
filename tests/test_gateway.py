@@ -308,6 +308,36 @@ class TestGatewayRouting:
         core._register_secret_env()
         assert {"KEY_A", "KEY_B"} <= SECRET_ENV_NAMES
 
+    def test_per_gateway_keyring_key(self, monkeypatch, tmp_path):
+        """网关专属钥匙串条目 gateway/<name>：各网关取各自的 key，互不串用。
+
+        优先级：api_key_env 环境变量 → 网关专属条目 → OPENAI_API_KEY → 旧共享条目。
+        """
+        import keyring as _kr
+
+        def fake_get(_svc, entry):
+            return {"gateway/relay-a": "sk-a", "gateway/relay-b": "sk-b",
+                    "openai_api_key": "sk-legacy"}.get(entry)
+
+        monkeypatch.setattr(_kr, "get_password", fake_get)
+        core = self._cfg(monkeypatch, tmp_path, self.GW_YAML)
+        monkeypatch.delenv("KEY_A", raising=False)
+        monkeypatch.delenv("KEY_B", raising=False)
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        r = core._resolve_route("strong")
+        assert (r[2], r[3]) == ("sk-a", "keyring:relay-a")
+        r2 = core._resolve_route("strong", gateway="relay-b")
+        assert (r2[2], r2[3]) == ("sk-b", "keyring:relay-b")
+        # 两个网关的专属条目都没有 → 回退旧共享条目
+        monkeypatch.setattr(_kr, "get_password",
+                            lambda _s, e: "sk-legacy" if e == "openai_api_key" else None)
+        r3 = core._resolve_route("strong", gateway="relay-b")
+        assert (r3[2], r3[3]) == ("sk-legacy", "keyring")
+        # api_key_env 命中时优先于网关专属条目
+        monkeypatch.setattr(_kr, "get_password", fake_get)
+        monkeypatch.setenv("KEY_A", "ka")
+        assert core._resolve_route("strong")[3] == "env:KEY_A"
+
 
 class TestExecBase:
     async def test_run_spec_shell(self):

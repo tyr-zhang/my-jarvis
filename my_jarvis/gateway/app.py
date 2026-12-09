@@ -2214,6 +2214,9 @@ def _normalize_gateways(new_gws: list, existing_gws: list) -> list[dict]:
         merged = {**old_by_name.get(name, {}), **g}
         merged["name"] = name
         merged["enabled"] = bool(merged.get("enabled"))
+        # key 只进钥匙串：落盘前剥掉任何手写进 yaml 的 key 字段
+        merged.pop("api_key", None)
+        merged.pop("clear_key", None)
         out.append(merged)
     enabled = [g for g in out if g["enabled"]]
     if out and len(enabled) > 1:
@@ -2229,7 +2232,11 @@ def _normalize_gateways(new_gws: list, existing_gws: list) -> list[dict]:
 
 
 def _apply_models_update(models: dict) -> dict:
-    """models 段落盘前处理：api_key 存钥匙串；保留别名/网关内附加键。"""
+    """models 段落盘前处理：api_key 存钥匙串；保留别名/网关内附加键。
+
+    每个网关的 `api_key` 写入钥匙串专属条目 `my-jarvis/gateway/<name>`
+    （`clear_key: true` 删除该条目）——key 永不落 jarvis.yaml。
+    """
     models = dict(models)
     api_key = models.pop("api_key", None)
     if api_key is not None:
@@ -2244,6 +2251,25 @@ def _apply_models_update(models: dict) -> dict:
                 pass
     existing = CFG.get("models") or {}
     if "gateways" in models:
+        import keyring
+
+        for g in models.get("gateways") or []:
+            if not isinstance(g, dict):
+                continue
+            gname = str(g.get("name") or "").strip()
+            if not gname:
+                continue
+            gw_key = g.pop("api_key", None)
+            clear = bool(g.pop("clear_key", None))
+            if gw_key:  # 非空字符串 → 写入该网关专属条目
+                keyring.set_password("my-jarvis", f"gateway/{gname}", str(gw_key))
+                log.info("api key saved to keyring (gateway/%s)", gname)
+            elif clear:
+                try:
+                    keyring.delete_password("my-jarvis", f"gateway/{gname}")
+                    log.info("api key removed (gateway/%s)", gname)
+                except Exception:  # noqa: BLE001
+                    pass
         models["gateways"] = _normalize_gateways(
             models.get("gateways"), existing.get("gateways")
         )

@@ -105,13 +105,19 @@ All notable changes to this project are documented here. The format follows
   definitions can pin a custom gateway with `gateway: <name>` (even a disabled
   one; unknown names fall back to the enabled gateway with a warning) —
   default is unset, i.e. the enabled gateway. Every gateway's `api_key_env`
-  is registered as a secret env name (never inherited by subprocesses). The
-  old flat config (`model` / `base_url` / `api_key_env` / `strong` / `light`)
-  keeps working unchanged; existing setups need no migration.
+  is registered as a secret env name (never inherited by subprocesses). Each
+  gateway has its **own API key**: the console card accepts a per-gateway key
+  stored in the OS keychain under `gateway/<name>` (`clear_key` removes it;
+  keys are never written to `jarvis.yaml`). Key resolution per gateway:
+  `api_key_env` env → keyring `gateway/<name>` → `OPENAI_API_KEY` env →
+  legacy shared keyring entry. The old flat config (`model` / `base_url` /
+  `api_key_env` / `strong` / `light`) keeps working unchanged.
 - **Agent definitions no longer require the `en: |` wrapper on `instructions`.**
   A plain string is accepted and used for every language; the `{lang: text}`
   map form still works (per-language with the existing zh-CN → en fallback),
   and a plain-string override of a builtin replaces all its languages at once.
+  All builtin definitions are converted to the plain-string form (prompt text
+  byte-identical); `_shared.yaml` snippets keep the per-language map shape.
 
 - **Notebook artifact generation now runs the pre-installed curated skills.**
   `ppt` is executed via the `pptx` skill (the agent writes/runs pptxgenjs or
