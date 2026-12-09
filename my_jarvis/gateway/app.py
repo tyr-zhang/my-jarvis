@@ -188,6 +188,15 @@ async def _lifespan(app: FastAPI):
             lambda t: None if t.cancelled() else t.exception())
     except Exception:
         log.warning("curated skill seed not scheduled", exc_info=True)
+    # Memory extraction loop: periodically scan for new conversations, refine preferences/conventions -> save_memory
+    # (silent under pytest / JARVIS_NO_SEED / when disabled via config; never blocks startup)
+    try:
+        from my_jarvis.tools.memory import memory_extraction_loop
+        _mem_task = asyncio.create_task(memory_extraction_loop(engine=engine))
+        _mem_task.add_done_callback(
+            lambda t: None if t.cancelled() else t.exception())
+    except Exception:
+        log.warning("memory extraction loop not scheduled", exc_info=True)
     yield
     try:
         from my_jarvis.tools.base import kill_all

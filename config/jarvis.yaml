@@ -34,6 +34,10 @@ skill_market:
   # sources:
   #   - { name: my-skills, type: git, url: "https://github.com/me/my-skills" }
 
+memory:
+  extract: true              # 会话记忆沉淀：后台周期提炼新对话里的偏好/约定
+  extract_interval_min: 10   # 扫描间隔（分钟）
+
 session:
   idle_timeout_min: 30
   retention_days: 30

@@ -34,6 +34,11 @@ def system_cfg() -> dict:
     return _section("system")
 
 
+def memory_cfg() -> dict:
+    """memory 段：extract（默认开）/ extract_interval_min / extract_min_new_msgs。"""
+    return _section("memory")
+
+
 def skill_market_cfg() -> dict:
     """skill_market 段：市场源增删改后即时生效（不依赖 gateway.app.CFG）。"""
     return _section("skill_market")

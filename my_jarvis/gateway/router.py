@@ -8,7 +8,8 @@
 from __future__ import annotations
 
 import logging
-from typing import Awaitable, Callable
+import re
+from typing import Awaitable, Callable, ClassVar
 
 from my_jarvis.agent.core import run_agent
 from my_jarvis.gateway.permission import PermissionEngine
@@ -38,6 +39,12 @@ class MessageRouter:
         """转正/禁用后热加载：重建 run_script 工具（agent 每轮重新装配，无需清缓存）。"""
         self._script_tools = build_script_tools(load_scripts())
 
+    _MEMORY_INTENT_RE: ClassVar[re.Pattern[str]] = re.compile(
+        r"^(?:帮我|请|麻烦你?|帮忙)?\s*记住(?!了|过|吗)"
+        r"|^(?:帮我|请|麻烦你?)?\s*记一下"
+        r"|^remember (?:that|this|it)\b|^note that\b",
+        re.IGNORECASE,
+    )
     _APPROVE_WORDS = {"确认", "批准", "同意", "是", "yes", "y", "approve", "ok"}
     _SESSION_WORDS = {"本次允许", "会话允许", "本会话允许"}
     _ALWAYS_WORDS = {"始终允许", "总是允许", "永久允许"}
@@ -101,6 +108,15 @@ class MessageRouter:
                                    entrance=msg.entrance)
             await self.send(out)
             return out
+        # 记忆意图直通车：用户开口要"记住/记一下"时给编排器一个确定性指令，
+        # 不依赖模型在任务态里自发想起 save_memory（与确认关键词通道对称）
+        agent_text = msg.text
+        if self._MEMORY_INTENT_RE.match(agent_text.strip()):
+            agent_text = (
+                "【用户要求把这条信息写入长期记忆】" + agent_text + "\n"
+                "——请调用 save_memory 保存（用户级偏好用 global；当前项目的约定用 "
+                "workspace），key 用简短稳定表述（如 pref/主题、path/用途、<项目>-<约定>）；"
+                "保存后一句话向用户确认即可。")
         ctx = ToolContext(
             entrance=msg.entrance, session_id=workspace_id, engine=self.engine,
             store=self.store, send=self.send,
@@ -108,9 +124,9 @@ class MessageRouter:
             workspace_id=workspace_id)
         token = CURRENT_CTX.set(ctx)
         log.info("msg in: entrance=%s workspace=%s text=%r",
-                 msg.entrance.value, workspace_id, msg.text[:80])
+                 msg.entrance.value, workspace_id, agent_text[:80])
         try:
-            reply = await run_agent(msg.text, script_tools=self._script_tools,
+            reply = await run_agent(agent_text, script_tools=self._script_tools,
                                     session=self.sessions.get(workspace_id),
                                     workspace=ws)
         except Exception as e:  # noqa: BLE001
