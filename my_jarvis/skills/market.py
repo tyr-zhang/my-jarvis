@@ -31,17 +31,71 @@ SOURCE_TYPES = ("builtin", "git", "local")
 MARKET_CACHE = None
 
 CURATED_SOURCES = (
-    {"name": "anthropic-skills", "type": "git",
-     "url": "https://github.com/anthropics/skills"},
-    {"name": "agent-browser", "type": "git",
-     "url": "https://github.com/vercel-labs/agent-browser"},
-    {"name": "diagram-design", "type": "git",
-     "url": "https://github.com/cathrynlavery/diagram-design"},
+    {
+        "name": "anthropic-skills",
+        "type": "git",
+        "url": "https://github.com/anthropics/skills",
+    },
+    {
+        "name": "agent-browser",
+        "type": "git",
+        "url": "https://github.com/vercel-labs/agent-browser",
+    },
+    {
+        "name": "diagram-design",
+        "type": "git",
+        "url": "https://github.com/cathrynlavery/diagram-design",
+    },
+    {
+        "name": "design",
+        "type": "git",
+        "url": "https://github.com/tyr-zhang/skills",
+        "path": "skills/design",
+    },
+    {
+        "name": "drawio-skill",
+        "type": "git",
+        "url": "https://github.com/Agents365-ai/drawio-skill",
+        "path": "skills",
+    },
+    {
+        "name": "fireworks-tech-graph",
+        "type": "git",
+        "url": "https://github.com/yizhiyanhua-ai/fireworks-tech-graph",
+        "path": "skills",
+    },
+    {
+        "name": "mermaid-skill",
+        "type": "git",
+        "url": "https://github.com/Agents365-ai/365-skills",
+        "path": "plugins/mermaid/skills",
+        "cache": "365-skills",
+    },
+    {
+        "name": "plantuml-skill",
+        "type": "git",
+        "url": "https://github.com/Agents365-ai/365-skills",
+        "path": "plugins/plantuml/skills",
+        "cache": "365-skills",
+    },
+    {
+        "name": "excalidraw",
+        "type": "git",
+        "url": "https://github.com/Agents365-ai/365-skills",
+        "path": "plugins/excalidraw/skills",
+        "cache": "365-skills",
+    },
 )
 CURATED_SKILLS = {
     "anthropic-skills": ("pptx", "pdf", "xlsx", "docx", "frontend-design"),
     "agent-browser": ("agent-browser",),
     "diagram-design": ("diagram-design",),
+    "design": ("html-pptx-writer", "pptx-writer"),
+    "drawio-skill": ("drawio-skill",),
+    "fireworks-tech-graph": ("fireworks-tech-graph",),
+    "mermaid-skill": ("mermaid-skill",),
+    "plantuml-skill": ("plantuml-skill",),
+    "excalidraw": ("excalidraw",),
 }
 
 
@@ -64,6 +118,14 @@ def _valid_source_name(name: object) -> bool:
     return (isinstance(name, str) and bool(name.strip()) and name not in (".", "..")
             and not any(c in name for c in ("/", "\\", ":", "\0"))
             and Path(name).name == name)
+
+
+def _valid_source_path(p: object) -> bool:
+    """git 源的 path 子目录（克隆整仓、只扫描该子树）：须为仓库内相对路径。"""
+    if not isinstance(p, str) or not p.strip() or "\\" in p:
+        return False
+    parts = Path(p).parts
+    return bool(parts) and not Path(p).is_absolute() and ".." not in parts
 
 
 def market_sources() -> list[dict]:
@@ -89,8 +151,18 @@ def market_sources() -> list[dict]:
     return out
 
 
+def _git_cache_dir(src: dict) -> Path | None:
+    """git 源的本地克隆目录：缺省以源名命名；可选 `cache` 字段让多个源共享一份
+    克隆（同一仓库的不同 path 子树只 clone 一次）。"""
+    name = src.get("cache") or src.get("name")
+    if not _valid_source_name(name):
+        return None
+    return _market_cache() / str(name)
+
+
 def _source_dir(src: dict) -> Path | None:
-    """源对应的本地目录（builtin=包内；local=配置路径；git=缓存目录）。"""
+    """源对应的本地目录（builtin=包内；local=配置路径；git=缓存目录，带 path 时
+    只取仓库内该子目录——克隆整仓但只扫描/安装该子树）。"""
     t, name = src.get("type"), src.get("name")
     if t == "builtin":
         return Path(__file__).parent.parent.parent / "skills"
@@ -100,7 +172,12 @@ def _source_dir(src: dict) -> Path | None:
     if t == "git":
         if not _valid_source_name(name):
             return None
-        d = _market_cache() / name
+        d = _git_cache_dir(src)
+        sub = src.get("path")
+        if sub:
+            if not _valid_source_path(sub):
+                return None
+            d = d / sub
         return d if d.is_dir() else None
     return None
 
@@ -120,11 +197,13 @@ async def refresh_source(source_name: str) -> dict:
         return {"ok": False, "detail": "git 源缺少 url"}
     if not _valid_source_name(source_name):
         return {"ok": False, "detail": "源名非法（不能含路径分隔符）"}
+    if src.get("cache") and not _valid_source_name(src.get("cache")):
+        return {"ok": False, "detail": "源 cache 名非法（不能含路径分隔符）"}
     try:
         url = validate_git_url(url)
     except ValueError as e:
         return {"ok": False, "detail": f"git 源地址不合法：{e}"}
-    cache = _market_cache() / source_name
+    cache = _git_cache_dir(src)
     cache.parent.mkdir(parents=True, exist_ok=True)
     is_repo = (cache / ".git").is_dir()
     if cache.exists() and not is_repo:
@@ -147,11 +226,17 @@ async def refresh_source(source_name: str) -> dict:
         return {"ok": False,
                 "detail": (f"同步 {source_name} 失败（{url}）：{err}；"
                            "请检查仓库地址、SSH key/凭据与项目权限")}
-    n = len(scan_dir(cache))
+    # 带 path 的源：克隆整仓但只统计该子树；path 非法/子目录不存在 → 0（提示里点名 path）
+    eff = _source_dir(src)
+    n = len(scan_dir(eff)) if eff else 0
     log.info("market source %s refreshed: %d skills", source_name, n)
     detail = f"已同步，{n} 个技能"
     if n == 0:
-        detail += "（未发现 SKILL.md；技能包需含 SKILL.md 且目录层级 ≤4）"
+        detail += (
+            "（未发现 SKILL.md；技能包需含 SKILL.md、目录层级 ≤4"
+            + (f"、位于源 path「{src.get('path')}」下" if src.get("path") else "")
+            + "）"
+        )
     return {"ok": True, "detail": detail}
 
 
@@ -350,7 +435,11 @@ async def seed_curated_skills() -> None:
     done = _seeded_set()
     try:
         for source_name, skills in CURATED_SKILLS.items():
-            cache = _market_cache() / source_name
+            src = next((x for x in market_sources() if x["name"] == source_name), None)
+            if src is None:
+                log.warning("seed: curated source %s missing", source_name)
+                continue
+            cache = _git_cache_dir(src)
             if not (cache / ".git").is_dir():
                 r = await refresh_source(source_name)
                 if not r.get("ok"):

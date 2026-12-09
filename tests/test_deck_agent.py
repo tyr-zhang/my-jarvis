@@ -150,6 +150,8 @@ def test_gen_task_contract_mentions_execute_deck_flow(tmp_path: Path):
     # QA 渲染中间文件进临时目录，不进产物目录
     assert "临时" in task and "不要写进本目录" in task
     assert str(_FakeSkill.root) in task
+    # 需要图示时引导用预装画图技能（use_skill）
+    assert "use_skill" in task and "drawio-skill" in task and "fireworks-tech-graph" in task
 
 
 def test_gen_prompt_dispatches_execute_deck():

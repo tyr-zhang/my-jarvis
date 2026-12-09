@@ -132,7 +132,13 @@ All notable changes to this project are documented here. The format follows
   tool call — and the permission-engine approval buttons render in the same
   view (confirm surface `notebook-<id>`). **Mind map generation is suspended** (button removed,
   generation code disabled; existing mind map artifacts stay previewable and
-  downloadable).
+  downloadable). The mapping now targets the design-source skills —
+  `ppt` → `pptx-writer`, `html_ppt` → `html-pptx-writer` — and the task
+  prompt guides the executor to the pre-installed diagram skills
+  (`drawio-skill` / `mermaid-skill` / `plantuml-skill` / `excalidraw` /
+  `fireworks-tech-graph`) via `use_skill` whenever slides need diagrams
+  (exports go to a temp dir; the single-file HTML deck inlines them as
+  base64).
 
 - **The package no longer ships builtin example skills.** The repo `skills/`
   directory is gone; the curated skill set is now imported from upstream
@@ -168,6 +174,28 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Four more curated skill sources — nine curated sources, fourteen seeded
+  skills in total.** Alongside `design` (github.com/tyr-zhang/skills, `skills/design`
+  subtree; `pptx-writer` pluggable-template .pptx authoring and
+  `html-pptx-writer` single-file HTML decks) come `drawio-skill`
+  (github.com/Agents365-ai/drawio-skill; editable draw.io/diagrams.net
+  architecture, UML/ERD/sequence and BPMN diagrams) and `fireworks-tech-graph`
+  (github.com/yizhiyanhua-ai/fireworks-tech-graph; tech-style SVG/PNG and
+  AI-agent architecture diagrams) — all seeded at startup like the other
+  curated skills. Three more diagram skills come from one repo via the new
+  optional `cache` field (sources sharing one local clone): `mermaid-skill`,
+  `plantuml-skill` and `excalidraw` (github.com/Agents365-ai/365-skills —
+  Mermaid/PlantUML/Excalidraw diagram authoring exported via the Kroki API).
+  Git sources accept an optional
+  `path` field: the repo is cloned whole but only the configured in-repo
+  subtree is scanned/installed (the design source scans `skills/design`, so
+  the repo's other skill collections stay out of the marketplace); a broken
+  path reports zero skills and names the configured path instead of silently
+  scanning the whole repo. Relative-path traversal in `path` is rejected. Note
+  the mermaid / plantuml / excalidraw upstream repos contain no user-facing
+  skill packages (mermaid's SKILL.md files are repo-dev workflow skills), so
+  they cannot be curated sources as-is — the curated mermaid / plantuml /
+  excalidraw skills come from the Agents365-ai/365-skills plugin collection.
 - **Dedicated deck-design executor (`execute_deck`).** The orchestrator gains a
   fifth executor for slide/presentation tasks — outline, style-lock and a
   per-slide visual QA pipeline (renders slides and *looks* at them). Notebook

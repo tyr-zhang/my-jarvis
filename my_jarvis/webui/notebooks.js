@@ -459,7 +459,7 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
       var arts = detail.artifacts || [];
       body.innerHTML =
        '<button class="btn primary nb-wide" id="np-gen">' + t("✨ 生成产物") + '</button>' +
-       '<div class=meta style="margin:6px 2px">' + t("生成走内置技能（PPT→pptx，HTML 幻灯片→frontend-design），需数分钟；每个产物是一条可续聊的会话") + '</div>' +
+       '<div class=meta style="margin:6px 2px">' + t("生成走预装技能（PPT→pptx-writer，HTML 幻灯片→html-pptx-writer），需数分钟；每个产物是一条可续聊的会话") + '</div>' +
        '<div class="nb-src-list">' + (arts.length ? arts.map(function (a) {
          return "<div class='nb-src-item' data-preview='" + esc(a.id) + "'>" +
           "<span class='badge info'>" + esc(kindLabel(a.kind)) + "</span>" + jobBadge(a.job) +
@@ -586,7 +586,7 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
      '<button class="btn primary" data-gen="ppt">' + t("PPT") + '</button>' +
      '<button class="btn primary" data-gen="html_ppt">' + t("HTML 幻灯片") + '</button></div>' +
      '<div class=meta id=gn-hint style="margin-top:10px">' +
-     t("走内置技能执行（PPT→pptx、HTML 幻灯片→frontend-design），需数分钟；提交后立刻打开产物会话，实时进度、确认按钮都在会话视图里。") +
+     t("走预装技能执行（PPT→pptx-writer、HTML 幻灯片→html-pptx-writer），需数分钟；提交后立刻打开产物会话，实时进度、确认按钮都在会话视图里。") +
      '</div></div>';
     document.body.appendChild(w);
     var busy = false;

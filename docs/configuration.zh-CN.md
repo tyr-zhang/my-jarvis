@@ -46,8 +46,8 @@ wecom:
   allowed_userids: []
 
 skill_market:
-  # 3 个精选 git 源（anthropic-skills / agent-browser / diagram-design）内置恒在；
-  # 启动时自动预装 7 个精选技能到用户技能目录。
+  # 9 个精选 git 源（anthropic-skills / agent-browser / diagram-design / design / drawio-skill / fireworks-tech-graph / mermaid-skill / plantuml-skill / excalidraw）内置恒在；
+  # 启动时自动预装 14 个精选技能到用户技能目录。
   seed_on_start: true
   sources: []          # 可选的额外源；与精选源同名的条目会被忽略
 

@@ -1,7 +1,7 @@
 """笔记本生成：资料来源 → PPT / HTML 幻灯片（走内置技能，agent 派发执行）。
 
 流程（后台任务模式——点生成/发修改立刻返回，产物会话随即可见）：
-1. 解析目标技能（ppt→pptx、html_ppt→frontend-design），未安装/禁用直接报错
+1. 解析目标技能（ppt→pptx-writer、html_ppt→html-pptx-writer），未安装/禁用直接报错
 2. start_generation / start_artifact_chat：立刻登记产物（带 job 状态）并创建
    持久会话（SessionManager/SQLiteSession，键 nbart-*），后台任务随即执行
 3. 任务提示词：完整技能方法论全文内联（规避 use_skill 的 8000 字符截断）
@@ -308,7 +308,16 @@ def _read_meta(path) -> tuple[str, int | None]:
     return title, None
 
 
-_GEN_SKILLS = {"ppt": "pptx", "html_ppt": "frontend-design"}
+_GEN_SKILLS = {"ppt": "pptx-writer", "html_ppt": "html-pptx-writer"}
+# 页面需要图示时引导执行 agent 用预装的画图技能（use_skill 按需取方法论）
+_DIAGRAM_SKILLS_GUIDANCE = (
+    "- 图示（按需）：当某页需要架构图/流程图/时序图/部署图/ER 图等图示时，"
+    "先用 use_skill 取用已预装的画图技能并按其方法论产出，把导出的 PNG/SVG 放系统临时目录，"
+    "再嵌入对应页（.pptx 把图片插入页面；HTML 单文件要求图片内联 base64，禁止外部文件引用）。"
+    "可选技能：drawio-skill（可编辑 .drawio 图）、mermaid-skill（流程/时序/类图，代码渲染）、"
+    "plantuml-skill（UML/组件/部署图）、excalidraw（手绘风格图）、"
+    "fireworks-tech-graph（科技风 SVG/PNG 架构图）；简单示意可用文字/列表代替，不强制配图。"
+)
 _KIND_LABELS = {"ppt": "PPT（.pptx）", "html_ppt": "HTML 幻灯片（单文件 .html）"}
 
 
@@ -346,6 +355,7 @@ def _gen_task(
     else:
         spec.append("- 产物必须是合法可打开的 .pptx。")
     spec += [
+        _DIAGRAM_SKILLS_GUIDANCE,
         (
             "- 约束：产物只写上述两个文件；QA 校验用的渲染中间文件（pdf/图片）放系统临时"
             "目录，不要写进本目录；不改其它文件、不删除已有产物；命令里路径含空格时加引号。"

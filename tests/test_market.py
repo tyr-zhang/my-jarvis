@@ -35,9 +35,23 @@ class TestMarket:
              "url": "https://github.com/anthropic/skills"}]})
         srcs = market.market_sources()
         assert [x["name"] for x in srcs] == [
-            "anthropic-skills", "agent-browser", "diagram-design", "local-mkt"]
-        assert all(x["curated"] is True and x["type"] == "git" for x in srcs[:3])
+            "anthropic-skills",
+            "agent-browser",
+            "diagram-design",
+            "design",
+            "drawio-skill",
+            "fireworks-tech-graph",
+            "mermaid-skill",
+            "plantuml-skill",
+            "excalidraw",
+            "local-mkt",
+        ]
+        assert all(x["curated"] is True and x["type"] == "git" for x in srcs[:9])
         assert srcs[0]["url"] == "https://github.com/anthropics/skills"  # 精选 URL 胜出
+        assert srcs[3]["path"] == "skills/design"  # git 源可带仓库内子目录
+        assert srcs[4]["path"] == "skills" and srcs[5]["path"] == "skills"
+        # 同仓库三个子树共享一份克隆（cache 字段）
+        assert srcs[6]["cache"] == srcs[7]["cache"] == srcs[8]["cache"] == "365-skills"
         entries = market.scan_market()
         names = {e.skill.name for e in entries}
         assert "m-skill-a" in names                  # local 源
@@ -118,16 +132,112 @@ def _fake_refresh(monkeypatch, tmp_path, market, fail_sources=()):
     async def fake(source_name):
         if source_name in fail_sources:
             return {"ok": False, "detail": "network down"}
-        cache = tmp_path / "market" / source_name
+        src = next(s for s in market.CURATED_SOURCES if s["name"] == source_name)
+        cache_name = str(src.get("cache") or source_name)
+        cache = tmp_path / "market" / cache_name
         (cache / ".git").mkdir(parents=True, exist_ok=True)
-        for skill in market.CURATED_SKILLS[source_name]:
-            d = cache / "skills" / skill
-            d.mkdir(parents=True, exist_ok=True)
-            (d / "SKILL.md").write_text(
-                f"---\nname: {skill}\ndescription: {skill} curated\n"
-                f"license: Apache-2.0\n---\n\n# {skill}\nhow to\n", encoding="utf-8")
+        # 共享缓存（cache 字段）：同一仓库的各子树都在这一份克隆里，谁先刷新谁补齐全部
+        for s2 in market.CURATED_SOURCES:
+            if str(s2.get("cache") or s2["name"]) != cache_name:
+                continue
+            sub = str(s2.get("path") or "skills")
+            for skill in market.CURATED_SKILLS.get(s2["name"], ()):
+                d = cache / sub / skill
+                d.mkdir(parents=True, exist_ok=True)
+                (d / "SKILL.md").write_text(
+                    f"---\nname: {skill}\ndescription: {skill} curated\n"
+                    f"license: Apache-2.0\n---\n\n# {skill}\nhow to\n", encoding="utf-8")
         return {"ok": True, "detail": "已同步"}
     monkeypatch.setattr(market, "refresh_source", fake)
+
+
+class TestGitSourceCache:
+    """git 源可选 cache 字段：多个源共享同一份克隆（同一仓库不同子树只 clone 一次）。"""
+
+    def test_sources_share_one_cache_dir(self, tmp_path, monkeypatch):
+        from my_jarvis.gateway import paths
+        from my_jarvis.skills import market
+        monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
+        monkeypatch.setattr(market, "MARKET_CACHE", None)
+        cache = tmp_path / "market" / "365-skills"
+        (cache / ".git").mkdir(parents=True, exist_ok=True)
+        _mk_market_skill(cache / "plugins" / "mermaid" / "skills", "mermaid-skill")
+        _mk_market_skill(cache / "plugins" / "plantuml" / "skills", "plantuml-skill")
+        srcs = [s for s in market.CURATED_SOURCES if s.get("cache") == "365-skills"]
+        assert len(srcs) == 3
+        assert all(market._git_cache_dir(s) == cache for s in srcs)
+        by_dir = {
+            market._source_dir(s): {
+                x.name for x in market.scan_dir(market._source_dir(s))
+            }
+            for s in srcs
+        }
+        assert by_dir[cache / "plugins" / "mermaid" / "skills"] == {"mermaid-skill"}
+        assert by_dir[cache / "plugins" / "plantuml" / "skills"] == {"plantuml-skill"}
+
+    def test_invalid_cache_name_rejected(self, tmp_path, monkeypatch):
+        import asyncio
+        import subprocess as _sp
+
+        from my_jarvis.skills import market
+        monkeypatch.setattr(market, "MARKET_CACHE", None)
+        src = {"name": "x", "type": "git", "url": "https://github.com/a/b",
+               "cache": "../evil"}
+        monkeypatch.setattr(market, "_cfg", lambda: {"sources": [src]})
+        monkeypatch.setattr(
+            market.subprocess, "run",
+            lambda *a, **k: _sp.CompletedProcess(a[0], 0, stdout="", stderr=""))
+        r = asyncio.run(market.refresh_source("x"))
+        assert r["ok"] is False and "cache" in r["detail"]
+        assert not (tmp_path / "market" / "evil").exists()
+
+
+class TestGitSourcePath:
+    """git 源的可选 path 字段：克隆整仓、只扫描/安装仓库内该子树。"""
+
+    def test_source_dir_scans_only_the_subtree(self, tmp_path, monkeypatch):
+        from my_jarvis.gateway import paths
+        from my_jarvis.skills import market
+        monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
+        monkeypatch.setattr(market, "MARKET_CACHE", None)
+        cache = tmp_path / "market" / "design"
+        (cache / ".git").mkdir(parents=True, exist_ok=True)
+        _mk_market_skill(cache / "skills" / "design", "html-pptx-writer")
+        _mk_market_skill(cache / "skills" / "design", "pptx-writer")
+        _mk_market_skill(cache / ".claude" / "skills", "skill-creator")  # 子树外的诱饵
+        src = {
+            "name": "design",
+            "type": "git",
+            "url": "https://github.com/tyr-zhang/skills",
+            "path": "skills/design",
+        }
+        names = {s.name for s in market.scan_dir(market._source_dir(src))}
+        assert names == {"html-pptx-writer", "pptx-writer"}
+
+    def test_invalid_path_yields_no_dir_and_refresh_counts_zero(
+        self, tmp_path, monkeypatch
+    ):
+        import asyncio
+        import subprocess as _sp
+
+        from my_jarvis.gateway import paths
+        from my_jarvis.skills import market
+        monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
+        monkeypatch.setattr(market, "MARKET_CACHE", None)
+        assert market._source_dir({"name": "x", "type": "git", "url": "u",
+                                   "path": "../escape"}) is None
+        cache = tmp_path / "market" / "x"
+        (cache / ".git").mkdir(parents=True, exist_ok=True)
+        _mk_market_skill(cache / "skills", "any")
+        monkeypatch.setattr(
+            market.subprocess, "run",
+            lambda *a, **k: _sp.CompletedProcess(a[0], 0, stdout="", stderr=""))
+        src = {"name": "x", "type": "git",
+               "url": "https://github.com/tyr-zhang/skills", "path": "../escape"}
+        monkeypatch.setattr(market, "_cfg", lambda: {"sources": [src]})
+        r = asyncio.run(market.refresh_source("x"))  # path 配错 → 0 且点名 path，不扫全仓
+        assert r["ok"] is True and "0 个技能" in r["detail"]
+        assert "escape" in r["detail"]
 
 
 class TestCuratedSeed:

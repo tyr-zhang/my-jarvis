@@ -49,8 +49,8 @@ wecom:
   allowed_userids: []
 
 skill_market:
-  # 3 curated git sources (anthropic-skills / agent-browser / diagram-design) are
-  # built in; 7 curated skills are seeded into the user skills dir at startup.
+  # 9 curated git sources (anthropic-skills / agent-browser / diagram-design / design / drawio-skill / fireworks-tech-graph / mermaid-skill / plantuml-skill / excalidraw) are
+  # built in; 14 curated skills are seeded into the user skills dir at startup.
   seed_on_start: true
   sources: []          # optional extra sources; same-name curated entries are ignored
 

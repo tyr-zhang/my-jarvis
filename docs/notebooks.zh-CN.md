@@ -33,13 +33,17 @@ NotebookLM 式的资料工作台：把**资料来源**收进笔记本，**与来
 
 在**生成物** TAB 输入可选要求（受众、页数、重点——如"面向管理层，10 页以内，
 突出结论"），点 **PPT** 或 **HTML 幻灯片**。生成由产品的原生 agent 派发执行：
-编排器把任务交给 `execute_skill`，用预装技能完成——
+编排器把任务交给 `execute_deck`，用预装技能完成——
 
-- **PPT** → `pptx` 技能（agent 按技能方法论写 pptxgenjs / 运行自带脚本、
-  按技能的 QA 循环校验），产出 `deck-<笔记本>.pptx`。
-- **HTML 幻灯片** → `frontend-design` 技能；agent 写出**单文件自包含**
+- **PPT** → `pptx-writer` 技能（可插拔模板 .pptx 创作；agent 按技能的
+  流水线与 QA 循环执行），产出 `deck-<笔记本>.pptx`。
+- **HTML 幻灯片** → `html-pptx-writer` 技能；agent 写出**单文件自包含**
   HTML（`deck-<笔记本>.html`，不引用任何外部 http(s) 资源，方向键/点击
   翻页，浏览器直接打开可离线放映）。
+- **图示** —— 页面需要架构图/流程图/时序图时，任务提示词会引导 agent 用
+  `use_skill` 取用预装的画图技能（`drawio-skill`、`mermaid-skill`、
+  `plantuml-skill`、`excalidraw`、`fireworks-tech-graph`），把导出的图放
+  临时目录再嵌入幻灯片（单文件 HTML 要求图片内联 base64）。
 
 完整技能方法论全文内联进任务提示词，资料一并附上（单篇截断 1.2 万字符，
 总量 6 万上限）——提示词要求只用资料、不编造，资料没覆盖的如实留白。提交

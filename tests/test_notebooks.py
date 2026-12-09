@@ -322,7 +322,7 @@ async def test_generate_ppt_via_agent(nb_with_source, monkeypatch):
     import my_jarvis.agent.core as core_mod
     from my_jarvis.notebooks.generate import start_generation
 
-    _fake_skill("pptx", "PPTX 方法论标记甲乙丙")
+    _fake_skill("pptx-writer", "PPTX 方法论标记甲乙丙")
     cap: dict = {}
     monkeypatch.setattr(
         core_mod, "run_agent",
@@ -337,7 +337,7 @@ async def test_generate_ppt_via_agent(nb_with_source, monkeypatch):
     assert fresh["job"]["status"] == "ok" and fresh["title"] == "季度汇报" and fresh["pages"] == 5
     assert nb_with_source.artifact_path(art["id"]).suffix == ".pptx"
     prompt = cap["prompt"]
-    assert "execute_deck" in prompt and "【技能：pptx】" in prompt
+    assert "execute_deck" in prompt and "【技能：pptx-writer】" in prompt
     assert "PPTX 方法论标记甲乙丙" in prompt  # 技能正文全文内联
     assert str(nb_with_source.artifacts_dir) in prompt and "任务开始" in prompt
     msgs = nb_with_source.artifact_chat(art["session"])
@@ -349,7 +349,7 @@ async def test_generate_html_ppt_via_agent(nb_with_source, monkeypatch):
     import my_jarvis.agent.core as core_mod
     from my_jarvis.notebooks.generate import start_generation
 
-    _fake_skill("frontend-design", "设计方法论标记甲乙丙")
+    _fake_skill("html-pptx-writer", "设计方法论标记甲乙丙")
     cap: dict = {}
     monkeypatch.setattr(
         core_mod, "run_agent",
@@ -360,7 +360,7 @@ async def test_generate_html_ppt_via_agent(nb_with_source, monkeypatch):
     fresh = nb_with_source.artifact_entry(art["id"])
     assert fresh["kind"] == "html_ppt" and fresh["pages"] == 9 and fresh["session"]
     prompt = cap["prompt"]
-    assert "frontend-design" in prompt and "设计方法论标记甲乙丙" in prompt
+    assert "html-pptx-writer" in prompt and "设计方法论标记甲乙丙" in prompt
     assert "自包含" in prompt and "方向键" in prompt  # HTML 硬性要求进了提示词
 
 
@@ -404,7 +404,7 @@ async def test_generate_no_file_fails_into_history(nb_with_source, monkeypatch):
     import my_jarvis.agent.core as core_mod
     from my_jarvis.notebooks.generate import start_generation
 
-    _fake_skill("pptx")
+    _fake_skill("pptx-writer")
     monkeypatch.setattr(core_mod, "run_agent",
                         _writer_agent(write=False, out="失败了XYZTAIL"))
     art = await start_generation(nb_with_source, "ppt", "")
@@ -422,7 +422,7 @@ async def test_generate_timeout_marks_failed(nb_with_source, monkeypatch):
     import my_jarvis.notebooks.generate as gen_mod
     from my_jarvis.notebooks.generate import start_generation
 
-    _fake_skill("pptx")
+    _fake_skill("pptx-writer")
     monkeypatch.setattr(core_mod, "run_agent", _writer_agent(delay=0.3, write=False))
     monkeypatch.setattr(gen_mod, "_JOB_TIMEOUT_SEC", 0.05)
     art = await start_generation(nb_with_source, "ppt", "")
@@ -436,7 +436,7 @@ async def test_generate_meta_missing_falls_back(nb_with_source, monkeypatch):
     import my_jarvis.agent.core as core_mod
     from my_jarvis.notebooks.generate import start_generation
 
-    _fake_skill("pptx")
+    _fake_skill("pptx-writer")
     monkeypatch.setattr(core_mod, "run_agent", _writer_agent(meta=None))
     art = await start_generation(nb_with_source, "ppt", "面向管理层")
     await _await_job(art)
@@ -451,7 +451,7 @@ async def test_generate_rejects_bad_kind_empty_sources_and_busy(nb_with_source, 
     from my_jarvis.notebooks import NotebookError, create_notebook
     from my_jarvis.notebooks.generate import start_generation
 
-    _fake_skill("pptx")
+    _fake_skill("pptx-writer")
     monkeypatch.setattr(core_mod, "run_agent", _writer_agent())
     with pytest.raises(NotebookError, match="不支持的生成类型"):
         await start_generation(nb_with_source, "video", "")
@@ -474,7 +474,7 @@ async def test_job_status_marks_stale_after_restart(nb_with_source, monkeypatch)
     import my_jarvis.notebooks.generate as gen_mod
     from my_jarvis.notebooks.generate import artifact_job_status, start_generation
 
-    _fake_skill("pptx")
+    _fake_skill("pptx-writer")
     monkeypatch.setattr(core_mod, "run_agent", _writer_agent(meta={"title": "季度汇报", "pages": 5}))
     art = await start_generation(nb_with_source, "ppt", "")
     await _await_job(art)
@@ -495,7 +495,7 @@ async def test_modify_artifact_updates_file_meta_and_history(nb_with_source, mon
     import my_jarvis.agent.core as core_mod
     from my_jarvis.notebooks.generate import start_artifact_chat, start_generation
 
-    _fake_skill("pptx")
+    _fake_skill("pptx-writer")
     monkeypatch.setattr(core_mod, "run_agent",
                         _writer_agent(meta={"title": "季度汇报", "pages": 5}))
     art = await start_generation(nb_with_source, "ppt", "")
@@ -541,7 +541,7 @@ async def test_modify_rejections_and_lost_file(nb_with_source, monkeypatch):
     with pytest.raises(NotebookError, match="消息不能为空"):
         await start_artifact_chat(nb_with_source, art["id"], "  ")
     # agent 跑完但产物文件丢了 → 任务失败，原因落会话历史
-    _fake_skill("pptx")
+    _fake_skill("pptx-writer")
 
     async def ghost(text, script_tools=None, session=None, workspace=None):
         return "跑完了LOSTTAIL"
@@ -629,7 +629,7 @@ class TestNotebooksAPI:
             raise AssertionError("job did not finish")
 
         # 建技能 + 写产物的假 agent → 立即 200（job running，产物/会话已登记）
-        _fake_skill("pptx")
+        _fake_skill("pptx-writer")
         cap: dict = {}
         monkeypatch.setattr(
             core_mod, "run_agent",

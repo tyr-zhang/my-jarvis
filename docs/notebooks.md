@@ -43,13 +43,18 @@ conclusions") and press **PPT** or **HTML slides**. Generation is executed by
 the product's native agent dispatch: the orchestrator hands the task to
 `execute_skill` with the curated skill —
 
-- **PPT** → the `pptx` skill (the agent writes/runs its pptxgenjs or bundled
-  scripts, verifies the deck per the skill's QA loop) and produces
+- **PPT** → the `pptx-writer` skill (pluggable-template .pptx authoring; the
+  agent follows the skill's pipeline and QA loop) and produces
   `deck-<notebook>.pptx`.
-- **HTML slides** → the `frontend-design` skill; the agent writes one
+- **HTML slides** → the `html-pptx-writer` skill; the agent writes one
   **self-contained** HTML file (`deck-<notebook>.html`, no external
   http(s) assets, keyboard/click navigation) that opens offline in any
   browser.
+- **Diagrams** — when slides need architecture/flow/sequence diagrams, the
+  task prompt tells the agent to reach for the pre-installed diagram skills
+  via `use_skill` (`drawio-skill`, `mermaid-skill`, `plantuml-skill`,
+  `excalidraw`, `fireworks-tech-graph`), export images to a temp dir and
+  embed them in the slides (base64-inlined for the single-file HTML deck).
 
 The full skill playbook is inlined into the task prompt, and the sources are
 included (per-source truncation at 12k chars, total cap 60k) — the model is

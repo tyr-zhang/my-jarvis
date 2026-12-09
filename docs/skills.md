@@ -139,12 +139,18 @@ per name.
 
 ## Marketplace
 
-Three **curated sources** are built in and need no configuration —
-`anthropic-skills` (github.com/anthropics/skills), `agent-browser`
-(github.com/vercel-labs/agent-browser) and `diagram-design`
-(github.com/cathrynlavery/diagram-design). On
-gateway startup the seven curated skills (`pptx`, `pdf`, `xlsx`, `docx`,
-`frontend-design`, `agent-browser`, `diagram-design`) are installed
+Nine **curated sources** are built in and need no configuration —
+`anthropic-skills`, `agent-browser`, `diagram-design`, `design`
+(github.com/tyr-zhang/skills, `skills/design` subtree), `drawio-skill`,
+`fireworks-tech-graph` and `mermaid-skill` / `plantuml-skill` / `excalidraw`
+(all three from github.com/Agents365-ai/365-skills, whose plugins share one
+clone via the optional `cache` field) — git sources accept optional `path`
+(only that in-repo subtree is scanned) and `cache` (sources sharing one
+clone) fields. On
+gateway startup the fourteen curated skills (`pptx`, `pdf`, `xlsx`, `docx`,
+`frontend-design`, `agent-browser`, `diagram-design`, `html-pptx-writer`,
+`pptx-writer`, `drawio-skill`, `fireworks-tech-graph`, `mermaid-skill`,
+`plantuml-skill`, `excalidraw`) are installed
 automatically into the user skills dir (`seed_on_start: true` in
 `config/jarvis.yaml`); first run needs network, failures are retried on the
 next start, and a skill you deliberately uninstalled is never reinstalled.
