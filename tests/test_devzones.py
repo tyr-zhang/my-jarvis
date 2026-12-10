@@ -608,7 +608,7 @@ class TestGoals:
             manifest={
                 "name": "claude",
                 "description": "d",
-                "command": ["claude", "-p", "{prompt}", "--output-format", "text"],
+                "command": ["tclaude", "-p", "{prompt}", "--output-format", "text"],
                 "detect": "echo",  # 测试环境无 claude CLI：用 echo 顶替探测
                 "timeout_min": 1,
                 "risk": "write",
@@ -618,7 +618,8 @@ class TestGoals:
         )
         monkeypatch.setattr(dz, "get_profile", lambda name: prof)
         monkeypatch.setattr(dz, "load_profiles", lambda: [prof])
-        monkeypatch.setattr(goals, "_ralph_loop_installed", lambda: True)
+        monkeypatch.setattr(goals, "_ralph_loop_installed", lambda p: True)
+        assert goals._is_claude_profile(prof)  # tclaude 也命中 claude 系检测
 
         class FakeStore:
             def __init__(self):
@@ -665,7 +666,7 @@ class TestGoals:
         monkeypatch.setattr(dz, "get_profile", lambda name: prof)
         monkeypatch.setattr(dz, "load_profiles", lambda: [prof])
         state = {"installed": False}
-        monkeypatch.setattr(goals, "_ralph_loop_installed", lambda: state["installed"])
+        monkeypatch.setattr(goals, "_ralph_loop_installed", lambda p: state["installed"])
         calls = []
 
         def fake_run(cmd, **k):

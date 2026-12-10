@@ -199,9 +199,11 @@ All notable changes to this project are documented here. The format follows
   For `claude` agents the goal is dispatched as a single
   `/ralph-loop:ralph-loop "<goal>" --completion-promise DONE
   --max-iterations <n>` command — the plugin drives the loop inside the
-  session — and a missing ralph-loop plugin is auto-installed first
-  (`claude plugin install ralph-loop@claude-plugins-official`; install
-  failure surfaces the manual command). The tasks tab's timeout input and
+  session — and a missing ralph-loop plugin is auto-installed first (using
+  the profile's own CLI binary — tclaude-style wrappers are detected by a
+  substring match and the wrapper's config dir ~/.tclaude is checked for
+  the plugin too; install failure surfaces the manual command). The tasks
+  tab's timeout input and
   the goal form's rounds input carry labels now. Round launches pass the
   permission engine with confirm surface `goal-<id>` rendered on the goal
   card itself (an 始终允许 rule frees later rounds); cancel stops the loop and

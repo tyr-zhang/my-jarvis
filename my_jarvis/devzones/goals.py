@@ -33,37 +33,54 @@ RALPH_LOOP_PLUGIN = "ralph-loop"
 
 
 def _is_claude_profile(profile) -> bool:
-    """claude 代理档案：目标派发走 /ralph-loop 命令（插件在会话内驱动循环）。"""
+    """claude 系代理档案（claude/tclaude 等包装器）：目标派发走 /ralph-loop 命令。"""
     argv = getattr(profile, "command", None) or []
-    return bool(argv) and Path(str(argv[0])).name.lower().startswith("claude")
+    return bool(argv) and "claude" in Path(str(argv[0])).name.lower()
 
 
-def _ralph_loop_installed() -> bool:
-    import glob
+def _claude_config_dirs(profile) -> list[str]:
+    """claude 系 CLI 的配置目录候选：~/.claude 与包装器的 ~/.<binary>（tclaude→.tclaude）。
+    环境变量 CLAUDE_CONFIG_DIR 优先。"""
     import os
 
-    pattern = os.path.expanduser("~/.claude/plugins/marketplaces/*/plugins/ralph-loop")
-    return bool(glob.glob(pattern))
+    dirs = []
+    env_dir = os.environ.get("CLAUDE_CONFIG_DIR")
+    if env_dir:
+        dirs.append(env_dir)
+    dirs.append(os.path.expanduser("~/.claude"))
+    argv = getattr(profile, "command", None) or []
+    if argv:
+        name = Path(str(argv[0])).name.lower()
+        if "claude" in name and not name.startswith("claude"):
+            dirs.append(os.path.expanduser(f"~/.{name}"))
+    return dirs
 
 
-def _install_ralph_loop() -> None:
-    """ralph-loop 插件缺失时自动安装（官方市场，claude CLI）。失败即报错并给手动命令。"""
-    cmd = [
-        "claude",
-        "plugin",
-        "install",
-        f"{RALPH_LOOP_PLUGIN}@claude-plugins-official",
-    ]
-    hint = f"claude plugin install {RALPH_LOOP_PLUGIN}@claude-plugins-official"
+def _ralph_loop_installed(profile) -> bool:
+    import glob
+
+    for d in _claude_config_dirs(profile):
+        pattern = f"{d}/plugins/marketplaces/*/plugins/ralph-loop"
+        if glob.glob(pattern):
+            return True
+    return False
+
+
+def _install_ralph_loop(profile) -> None:
+    """ralph-loop 插件缺失时自动安装（官方市场，用档案自己的 CLI 二进制）。"""
+    argv = getattr(profile, "command", None) or ["claude"]
+    cli = str(argv[0])
+    cmd = [cli, "plugin", "install", f"{RALPH_LOOP_PLUGIN}@claude-plugins-official"]
+    hint = f"{cli} plugin install {RALPH_LOOP_PLUGIN}@claude-plugins-official"
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)  # noqa: S603
     except FileNotFoundError:
         raise ValueError(
-            f"未找到 claude CLI，无法自动安装 ralph-loop 插件；请手动执行：{hint}"
+            f"未找到 {cli} CLI，无法自动安装 ralph-loop 插件；请手动执行：{hint}"
         )
     except subprocess.TimeoutExpired:
         raise ValueError(f"ralph-loop 插件自动安装超时（180s）；请手动执行：{hint}")
-    if r.returncode != 0 or not _ralph_loop_installed():
+    if r.returncode != 0 or not _ralph_loop_installed(profile):
         err = (r.stderr or r.stdout or "未知原因").strip()[:200]
         raise ValueError(f"ralph-loop 插件自动安装失败：{err}；请手动执行：{hint}")
     log.info("ralph-loop plugin installed for goals")
@@ -107,8 +124,9 @@ def create_goal(
         raise ValueError("没有已安装的代理档案（先到「代理档案」安装一个）")
     if not prompt.strip():
         raise ValueError("目标不能为空")
-    if _is_claude_profile(profile) and not _ralph_loop_installed():
-        _install_ralph_loop()  # claude 目标走 /ralph-loop 命令：插件缺失先自动安装
+    if _is_claude_profile(profile) and not _ralph_loop_installed(profile):
+        # claude 目标走 /ralph-loop 命令：插件缺失先自动安装
+        _install_ralph_loop(profile)
     promise = PROMISE  # 结束标志内置，不随输入变化
     try:
         max_rounds = int(max_rounds or 5)
