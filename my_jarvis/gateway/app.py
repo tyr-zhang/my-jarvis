@@ -1215,8 +1215,6 @@ async def shortcut_chat_post(sc_id: str, body: _ChatIn,
     s = get_shortcut(sc_id)
     if s is None:
         raise HTTPException(404, "shortcut not found")
-    if s.script_kind != "prompt":
-        raise HTTPException(400, "仅提示词类型快捷指令支持对话模式")
     if not body.message.strip():
         raise HTTPException(400, "消息不能为空")
     ctx = ToolContext(
@@ -1235,7 +1233,14 @@ async def shortcut_chat_post(sc_id: str, body: _ChatIn,
         append_chat(ctx, sc_id, "user", body.message.strip())
         _record_run_start(ctx, run_id, s, "prompt", {"message": body.message.strip()})
         session = _sessions().get(f"shortcut-{sc_id}")
-        out = await run_agent(body.message.strip(), session=session)
+        chat_text = body.message.strip()
+        if s.script_kind != "prompt":
+            # script 类：把最近一次运行输出作为上下文带入对话
+            runs = store.list_shortcut_runs(sc_id, limit=1)
+            last_out = runs[0].get("output", "")[:2000] if runs else ""
+            chat_text = (f"快捷指令《{s.name}》（{s.script_kind} 类型）最近一次执行输出：\n"
+                         f"{last_out or '(无输出)'}\n\n用户说：{chat_text}")
+        out = await run_agent(chat_text, session=session)
         append_chat(ctx, sc_id, "assistant", out)
         _record_run_end(ctx, run_id, "ok", out, "",
                         int((_time.monotonic() - t0) * 1000))

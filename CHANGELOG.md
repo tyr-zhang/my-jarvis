@@ -519,6 +519,15 @@ All notable changes to this project are documented here. The format follows
   raw 500s. The 🔧 AI 修复 button moves into the drawer head, left of 保存.
 
 
+- **Shortcut run rewritten as chat mode + run history drawer.** After the
+  user fills in params and clicks 执行, the params area collapses and a
+  chat interface appears — the execution result is the first AI message,
+  and the user can keep sending messages to converse with the agent about
+  follow-up operations, questions, and corrections (for script kinds the
+  last run's output is included as context). The 执行记录 section moved
+  out of the run drawer: a 执行记录 button on each shortcut card opens a
+  dedicated history drawer listing every execution (status / kind /
+  duration / output tail), with 🔧 AI 修复 buttons on failed script runs.
 - **Shortcut re-record (重录) removed; one-click AI fix on run failure.**
   The 重录 button on recorded shortcuts and the overwrite-recording mode are
   gone (new recordings still start from the page-head buttons). The run
