@@ -473,6 +473,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **The edit drawer's 🔧 AI 修复 is conversational now.** First click
+  auto-runs the script and shows the AI proposal; a chat input then lets
+  the user correct the AI over multiple turns (each message re-runs the
+  LLM with the full history via the stateless `fix-turn` endpoint — the
+  frontend holds the conversation). The updated script writes back to the
+  editor textarea on 应用; the user then clicks 保存 as usual.
+
+
 - **AI fix upgraded to a conversational drawer.** The run drawer's failure
   button now opens an interactive fix dialog instead of the one-shot apply:
   the failure screenshot is shown inline, the LLM proposal renders with its

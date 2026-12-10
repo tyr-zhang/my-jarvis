@@ -2074,6 +2074,48 @@ class _FixIn(BaseModel):
     apply: bool = False  # 一键修复：拿到修复建议后直接写回快捷指令
 
 
+class _FixTurnIn(BaseModel):
+    messages: list[dict] = []     # 完整对话历史（前端持有）[{role, content:[{type,text/image_url...}]}]
+    script_text: str = ""         # 当前脚本
+    kind: str = "shell"
+
+
+@app.post("/api/shortcuts/{sc_id}/fix-turn")
+async def shortcut_fix_turn(sc_id: str, body: _FixTurnIn,
+                            _: None = Depends(auth)) -> dict:
+    """编辑抽屉的多轮对话修复：前端传完整消息历史（含人工纠正），LLM 出新提案。
+
+    无状态：会话历史由前端持有，服务端只做 LLM 调用。消息支持 vision parts。
+    """
+    from my_jarvis.agent.core import _client_for, _resolve_route
+
+    s = get_shortcut(sc_id)
+    if s is None:
+        raise HTTPException(404, "shortcut not found")
+    try:
+        name, base_url, api_key, _, _env = _resolve_route("light")
+        if not api_key:
+            return {"ok": False, "error": "未找到 API key（环境变量与钥匙串均无）"}
+        client = _client_for(base_url, api_key)
+        resp = await client.chat.completions.create(
+            model=name, temperature=0.1, messages=body.messages)
+    except Exception as e:
+        return {"ok": False, "error": f"LLM 调用失败：{str(e)[:200]}"}
+    content = (resp.choices[0].message.content or "").strip()
+    import re as _re
+    content = _re.sub(r"^```[\w]*\n?|\n?```$", "", content)
+    try:
+        proposal = json.loads(content)
+        if "fixed_script" not in proposal:
+            raise ValueError("missing fixed_script")
+        return {"ok": True, "proposal": proposal,
+                "reply": content}
+    except Exception:
+        # LLM 没按 JSON 格式回——把原文当 explanation 返回，前端展示
+        return {"ok": True, "proposal": {"explanation": content[:500],
+                "fixed_script": ""}, "reply": content}
+
+
 @app.post("/api/shortcuts/{sc_id}/fix")
 async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
                       _: None = Depends(auth)) -> dict:

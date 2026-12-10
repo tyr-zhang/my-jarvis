@@ -173,33 +173,88 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
      "</div>";
     document.body.appendChild(w);
     w.querySelector("#sce-close").onclick = function () { w.remove(); };
+    // ── AI 修复：多轮对话面板（人工 + AI 共同纠正） ──
+    var fixMessages = [];   // LLM 对话历史（前端持有）
     var fixBtn = w.querySelector("#sce-fix");
     if (fixBtn) {
       fixBtn.onclick = async function () {
-        var fo = w.querySelector("#sce-fix-out");
-        fo.textContent = t("AI 分析中（先自动执行一遍）…");
+        var panel = w.querySelector("#sce-fix-panel");
+        var st = panel.querySelector("#sce-fix-out") ||
+          (() => { var s2 = document.createElement("span");
+                   s2.className = "meta"; s2.id = "sce-fix-out";
+                   panel.prepend(s2); return s2; })();
+        st.textContent = t("AI 分析中（先自动执行一遍）…"); st.style.color = "";
         try {
+          // 首轮：自动试跑捕获失败 → LLM 分析
           var fr = await api("POST", "/api/shortcuts/" + s.id + "/fix");
-          fo.textContent = "";
-          if (fr.ok === false) { toast(fr.error, true); return; }
-          if (fr.message) { toast(fr.message); return; }
-          w.querySelector("#sce-fix-panel").innerHTML =
-            "<div class=panel style='margin-top:14px'>" +
-            "<h3>" + t("🔧 AI 修复建议") + "</h3>" +
-            "<div class=meta style='margin:8px 0'>" + esc(fr.explanation) + "</div>" +
-            "<div class=form-row>" +
-            "<div><label>" + t("原始脚本") + "</label>" +
-            "<textarea rows=10 readonly style='opacity:.6'>" + esc(fr.original) + "</textarea></div>" +
-            "<div><label>" + t("修复后") + "</label>" +
-            "<textarea id=sce-fixed rows=10>" + esc(fr.fixed) + "</textarea></div></div>" +
-            "<div class=actions style='margin-top:10px'>" +
-            "<button class='btn primary' id=sce-apply>" + t("应用修复") + "</button></div></div>";
-          w.querySelector("#sce-apply").onclick = function () {
-            w.querySelector("#sce-text").value = w.querySelector("#sce-fixed").value;
-            w.querySelector("#sce-fix-panel").innerHTML = "";
-            toast(t("已应用——确认无误后点「保存」"));
-          };
-        } catch (e) { fo.textContent = ""; toast(e.message, true); }
+          if (fr.ok === false) { st.innerHTML = "<span style='color:var(--bad)'>" + esc(fr.error) + "</span>"; return; }
+          if (fr.message) { st.textContent = fr.message; return; }
+          // 初始化对话历史
+          fixMessages = [
+            {role: "user", content: [
+              {type: "text", text: "这是一个 " + s.script_kind + " 自动化脚本，执行失败了。\n\n当前脚本：\n```\n" + fr.original + "\n```\n\n失败输出：\n```\n" + (fr.error || fr.explanation || "") + "\n```\n\n请修复脚本。只输出 JSON：{\"explanation\": \"修复思路（中文）\", \"fixed_script\": \"修复后的完整脚本\"}"},
+            ]},
+          ];
+          if (fr.explanation) {
+            fixMessages.push({role: "assistant", content: fr.explanation});
+          }
+          renderFixPanel(fr.explanation, fr.fixed, []);
+        } catch (e) { st.textContent = ""; toast(e.message, true); }
+      };
+    }
+    function renderFixPanel(explanation, fixedScript, corrections) {
+      var panel = w.querySelector("#sce-fix-panel");
+      var corrHtml = corrections.map(function (c) {
+        return "<div style='margin:4px 0'><span class='badge info'>" + t("我的纠正") + "</span> " +
+          "<span class=meta>" + esc(c) + "</span></div>";
+      }).join("");
+      panel.innerHTML =
+       "<div class=panel style='margin-top:14px'>" +
+       "<h3>" + t("🔧 AI 修复（对话纠正）") + "</h3>" +
+       "<div class=meta style='margin:8px 0'>" + esc(explanation) + "</div>" +
+       corrHtml +
+       "<div><label>" + t("修复后脚本（可手改，也可对话纠正后更新）") + "</label>" +
+       "<textarea id=sce-fixed rows=12 class=mono spellcheck=false>" + esc(fixedScript) + "</textarea></div>" +
+       "<div class=nb-chat-form style='margin-top:10px;display:flex;gap:8px'>" +
+       '<input id=sce-corr-inp style="flex:1" placeholder="' + t("对话纠正：告诉 AI 哪里不对、该怎么改") + '" autocomplete="off">' +
+       '<button class="btn sm primary" id=sce-corr-send>' + t("发送") + '</button></div>' +
+       "<div class=actions style='margin-top:10px'>" +
+       "<button class='btn primary' id=sce-apply>" + t("应用到编辑器") + "</button></div></div>";
+      var corrInp = panel.querySelector("#sce-corr-inp");
+      var corrSend = panel.querySelector("#sce-corr-send");
+      var corrList = [];
+      var pending = false;
+      corrSend.onclick = async function () {
+        var msg = corrInp.value.trim();
+        if (!msg || pending) return;
+        corrInp.value = "";
+        corrList.push(msg);
+        pending = true;
+        corrSend.textContent = t("AI 纠正中…"); corrSend.disabled = true;
+        try {
+          fixMessages.push({role: "user", content: "人工纠正：" + msg + "\n\n请基于纠正内容更新修复脚本。只输出 JSON：{\"explanation\": \"调整思路\", \"fixed_script\": \"更新后的完整脚本\"}"});
+          var r = await api("POST", "/api/shortcuts/" + s.id + "/fix-turn",
+                            {messages: fixMessages, script_text: w.querySelector("#sce-text").value, kind: s.script_kind});
+          if (!r.ok) { toast(r.error, true); return; }
+          fixMessages.push({role: "assistant", content: r.reply});
+          var fixed = r.proposal.fixed_script || "";
+          var expl = r.proposal.explanation || "";
+          var expEl = panel.querySelector(".meta");
+          if (expEl) expEl.textContent = expl;
+          var fixedEl = panel.querySelector("#sce-fixed");
+          if (fixedEl) fixedEl.value = fixed;
+          corrSend.textContent = t("发送"); corrSend.disabled = false;
+        } catch (e) { toast(e.message, true); }
+        pending = false; corrSend.disabled = false; corrSend.textContent = t("发送");
+      };
+      corrInp.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") corrSend.click();
+      });
+      panel.querySelector("#sce-apply").onclick = function () {
+        var fixed = panel.querySelector("#sce-fixed");
+        if (fixed) w.querySelector("#sce-text").value = fixed.value;
+        panel.innerHTML = "";
+        toast(t("已应用——确认无误后点「保存」"));
       };
     }
     w.querySelector("#sce-save").onclick = async function () {
