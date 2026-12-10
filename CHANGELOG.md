@@ -174,6 +174,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Shortcut script kind `prompt` (提示词类型).** A shortcut whose body is a
+  prompt template ({{params.x}} interpolation) — executing it dispatches the
+  agent: guard judges the dispatch (default risk readonly; the agent's own
+  tool calls pass the permission engine individually), `run_agent` runs the
+  interpolated prompt and its final reply is the shortcut's output. This is
+  the natural home for methodology commands like clear-param-cache (agent
+  resolves connections, follows a redis-cli skill, reports). Dry run returns
+  the rendered prompt as a preview; the debug-run endpoint reports that
+  prompt shortcuts have no script to debug. Works from chat (run_shortcut
+  tool), the console run button and schedules — all of which run with a
+  permission context.
 - **Model definitions replace gateways in the model config page.** A model
   entry is five fields — `provider` (dropdown of built-in mainstream
   providers: OpenAI, DeepSeek, Moonshot Kimi, 智谱 GLM, 阿里通义 Qwen, 字节豆包
@@ -202,9 +213,16 @@ All notable changes to this project are documented here. The format follows
   session — and a missing ralph-loop plugin is auto-installed first (using
   the profile's own CLI binary — tclaude-style wrappers are detected by a
   substring match and the wrapper's config dir ~/.tclaude is checked for
-  the plugin too; install failure surfaces the manual command). The tasks
-  tab's timeout input and
-  the goal form's rounds input carry labels now. Round launches pass the
+  the plugin too; install failure surfaces the manual command). The goal
+  records its engine (ralph-loop vs round-loop) and rounds shows the real
+  dispatch count — a claude goal is one dispatch, with the configured rounds
+  displayed as the plugin's iteration limit. Verified against a real
+  tclaude goal: the /ralph-loop command was expanded but the plugin's
+  headless setup was blocked by permissions (no state file), so the loop
+  silently never iterated — goals now detect that (workdir
+  .claude/ralph-loop.local.md missing after round 1) and fall back to the
+  built-in round loop for the remaining budget, re-engaging nothing. The tasks tab's timeout input
+  and the goal form's rounds input carry labels now. Round launches pass the
   permission engine with confirm surface `goal-<id>` rendered on the goal
   card itself (an 始终允许 rule frees later rounds); cancel stops the loop and
   the running round; goals persist in `<zone>/runs/goals.json` and a gateway

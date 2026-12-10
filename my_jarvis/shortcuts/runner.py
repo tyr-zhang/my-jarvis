@@ -10,6 +10,10 @@
 
 风险等级：manifest 声明的 risk 不得低于脚本内容的实际等级（`_exact`）——
 声明 readonly 的脚本如果内容是 `sudo …` / `rm …`，按 destructive 强制确认。
+
+prompt 类型：脚本体是提示词模板（{{params.x}} 插值），执行 = guard 派发
+run_agent（编排器按提示词自行调用工具，工具调用各自过权限引擎）；缺省
+readonly。演练返回渲染后的提示词预览。
 """
 from __future__ import annotations
 
@@ -32,6 +36,10 @@ def prepared_spec(sc: ShortcutDef, params: dict) -> tuple[ExecSpec, str | None, 
     文件类脚本的 {{params.x}} 渲染与临时文件语义见模块 docstring。
     """
     kind = sc.script_kind
+    if kind == "prompt":
+        raise ValueError(
+            "prompt 类型快捷指令不经 ExecSpec 执行（见 run_shortcut_def 分支）"
+        )
     variables = {f"params.{k}": v for k, v in params.items()}
     text = sc.script_text()
     rendered = render(text, variables)
@@ -98,6 +106,24 @@ async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
     if missing:
         return {"ok": False, "output": f"缺少必填参数: {', '.join(missing)}",
                 "exit_code": -1, "duration_ms": 0}
+    if sc.script_kind == "prompt":
+        # 提示词类型：插值后派发给 agent 执行（编排器按提示词自行调用工具，
+        # 每个工具调用各自过权限引擎）。guard 只判定"派发这一次"。
+        from my_jarvis.tools.context import guard
+
+        variables = {f"params.{k}": v for k, v in given.items()}
+        prompt_text = render(sc.script_text(), variables)
+        if dry:
+            return {"ok": True,
+                    "output": f"[演练预览提示词]\n{prompt_text}",
+                    "exit_code": 0, "duration_ms": 0}
+        await guard(tool_call_for(sc, given),
+                    f"执行提示词快捷指令《{sc.name}》")
+        from my_jarvis.agent.core import run_agent
+
+        out = await run_agent(prompt_text)
+        return {"ok": True, "output": out, "exit_code": 0, "duration_ms": 0}
+
     if dry and sc.risk != "readonly":
         return {"ok": True, "output": f"[演练跳过 risk={sc.risk}] {sc.id}",
                 "exit_code": 0, "duration_ms": 0}

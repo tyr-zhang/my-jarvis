@@ -1900,6 +1900,9 @@ async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
         given, errs = coerce_params(s.params, s.fill_defaults({}))
         if errs:
             return {"ok": False, "error": "; ".join(errs)}
+        if s.script_kind == "prompt":
+            return {"ok": False,
+                    "error": "提示词类型快捷指令无脚本可调试——在对话或「运行」里直接执行"}
         spec, tmp, classify_text = prepared_spec(s, given)
         ctx = ToolContext(
             entrance=Entrance.web, session_id=f"shortcut-{sc_id}", engine=engine,

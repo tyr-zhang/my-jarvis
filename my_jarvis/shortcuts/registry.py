@@ -32,7 +32,7 @@ from typing import Any
 import yaml
 
 CATEGORIES = ("办公", "文件", "系统", "网页", "开发", "其他")
-SCRIPT_KINDS = ("shell", "applescript", "jxa", "python", "playwright")
+SCRIPT_KINDS = ("shell", "applescript", "jxa", "python", "playwright", "prompt")
 RISK_LEVELS = ("readonly", "write", "destructive", "network")
 STATUSES = ("active", "disabled")
 RECORDED_FROM = ("manual", "browser", "ui")
@@ -43,6 +43,7 @@ _EXT = {
     "jxa": ".js",
     "python": ".py",
     "playwright": ".sh",
+    "prompt": ".md",
 }
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,63}$")
 
@@ -82,7 +83,11 @@ class ShortcutDef:
 
     @property
     def risk(self) -> str:
-        return self.script.get("risk") or "write"
+        # prompt 类型：派发本身无直接副作用（agent 的工具调用各自过权限引擎），
+        # 缺省 readonly；manifest 显式声明的等级优先
+        return self.script.get("risk") or (
+            "readonly" if self.script_kind == "prompt" else "write"
+        )
 
     @property
     def timeout(self) -> int:

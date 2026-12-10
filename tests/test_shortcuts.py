@@ -834,3 +834,132 @@ class TestRecordingRecover:
         assert 'pressKey("left")' in script
         assert "delete: 51" in script and "escape: 53" in script
         assert "left: 123" in script
+
+
+# ── prompt 类型快捷指令 ──
+
+
+def _prompt_shortcut(tmp_path, monkeypatch, body="清理 {{params.env}} 的参数缓存 {{params.key}}"):
+    """隔离的 prompt 快捷指令环境，返回 (goals 式 registry 模块, sc, run 记录)。"""
+    import my_jarvis.gateway.paths as paths
+    monkeypatch.setattr(paths, "SHORTCUTS_DIR", tmp_path / "shortcuts")
+    import my_jarvis.shortcuts.registry as reg
+    importlib.reload(reg)
+    data = {
+        "id": "clear-cache", "name": "清理参数缓存", "category": "办公",
+        "description": "清理 Redis 参数缓存",
+        "triggers": ["清理参数缓存"],
+        "params": {"env": {"type": "string", "required": True},
+                   "key": {"type": "string", "required": False}},
+        "script": {"kind": "prompt", "risk": "readonly", "timeout": 120},
+        "script_text": body,
+    }
+    errs = reg.validate_shortcut(data)
+    assert errs == [], errs
+    reg.create_shortcut(data)
+    return reg, reg.get_shortcut("clear-cache")
+
+
+class TestPromptShortcut:
+    def test_registry_prompt_kind(self, tmp_path, monkeypatch):
+        import my_jarvis.shortcuts.registry as reg
+        assert "prompt" in reg.SCRIPT_KINDS
+        reg, sc = _prompt_shortcut(tmp_path, monkeypatch)
+        assert sc.script_kind == "prompt"
+        assert sc.risk == "readonly"          # 缺省 readonly
+        assert sc.script_path.suffix == ".md"
+        assert sc.script_text().startswith("清理")
+
+    def test_prompt_run_dispatches_agent_with_interpolation(self, tmp_path, monkeypatch):
+        import asyncio
+        import yaml
+        import my_jarvis.devzones  # noqa: F401
+        reg, sc = _prompt_shortcut(tmp_path, monkeypatch)
+        captured = {}
+
+        async def fake_run_agent(text, script_tools=None, session=None, workspace=None):
+            captured["prompt"] = text
+            return "已清理 1 个键"
+
+        from my_jarvis.agent import core as core_mod
+        monkeypatch.setattr(core_mod, "run_agent", fake_run_agent)
+        # 挂 allow 规则的 ctx：guard 需要权限上下文
+        from my_jarvis.gateway.permission import PermissionEngine
+        from my_jarvis.gateway.protocol import Entrance
+        from my_jarvis.tools.context import CURRENT_CTX, ToolContext
+        from tests.test_devzones import PERM_YAML
+        cfg = yaml.safe_load(PERM_YAML.read_text(encoding="utf-8"))
+        cfg["rules"] = [{"match": {"type": "shortcut", "id": "clear-cache"},
+                         "policy": "allow"}]
+        cfg["contexts"] = {}
+        perm_file = tmp_path / "perm.yaml"
+        perm_file.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+        from my_jarvis.gateway.store import Store
+        ctx = ToolContext(entrance=Entrance.web, session_id="t",
+                          engine=PermissionEngine(str(perm_file), cfg),
+                          store=Store(tmp_path / "t.db"), send=None,
+                          confirm_timeout_min=1, workspace_id="")
+        token = CURRENT_CTX.set(ctx)
+        from my_jarvis.shortcuts.runner import run_shortcut_def
+        try:
+            res = asyncio.run(run_shortcut_def(
+                sc, {"env": "sit1", "key": "bp01"}))
+        finally:
+            CURRENT_CTX.reset(token)
+        assert res["ok"] is True and "已清理 1 个键" in res["output"]
+        assert captured["prompt"] == "清理 sit1 的参数缓存 bp01"
+
+    def test_prompt_dry_returns_preview(self, tmp_path, monkeypatch):
+        import asyncio
+        reg, sc = _prompt_shortcut(tmp_path, monkeypatch)
+        called = {}
+
+        async def fake_run_agent(text, **k):
+            called["ran"] = True
+            return "不应执行"
+
+        from my_jarvis.agent import core as core_mod
+        monkeypatch.setattr(core_mod, "run_agent", fake_run_agent)
+        from my_jarvis.shortcuts.runner import run_shortcut_def
+        res = asyncio.run(run_shortcut_def(
+            sc, {"env": "dev", "key": "k1"}, dry=True))
+        assert res["ok"] is True and "演练预览提示词" in res["output"]
+        assert "dev" in res["output"] and "k1" in res["output"]
+        assert "ran" not in called  # 演练不派发
+
+    def test_prompt_guard_blocks_on_deny(self, tmp_path, monkeypatch):
+        import asyncio
+        reg, sc = _prompt_shortcut(tmp_path, monkeypatch)
+        # 挂 ctx：deny 规则命中 → guard 拒绝 → 不派发
+        from my_jarvis.gateway.permission import PermissionEngine
+        from my_jarvis.gateway.protocol import Entrance
+        from my_jarvis.tools.context import CURRENT_CTX, ToolContext
+        import yaml
+        from tests.test_devzones import PERM_YAML
+        cfg = yaml.safe_load(PERM_YAML.read_text(encoding="utf-8"))
+        cfg["rules"] = [{"match": {"type": "shortcut", "id": "clear-cache"},
+                         "policy": "deny"}]
+        cfg["contexts"] = {}
+        perm_file = tmp_path / "perm.yaml"
+        perm_file.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+        engine = PermissionEngine(str(perm_file), cfg)
+        from my_jarvis.gateway.store import Store
+        ctx = ToolContext(entrance=Entrance.web, session_id="t", engine=engine,
+                          store=Store(tmp_path / "t.db"), send=None,
+                          confirm_timeout_min=1, workspace_id="")
+        token = CURRENT_CTX.set(ctx)
+        ran = {}
+
+        async def fake_run_agent(text, **k):
+            ran["yes"] = True
+            return "x"
+
+        from my_jarvis.agent import core as core_mod
+        monkeypatch.setattr(core_mod, "run_agent", fake_run_agent)
+        from my_jarvis.shortcuts.runner import run_shortcut_def
+        from my_jarvis.tools.context import PermissionDenied as _PD
+        with pytest.raises(_PD, match="denied"):
+            asyncio.run(run_shortcut_def(
+                sc, {"env": "dev", "key": "k1"}))
+        CURRENT_CTX.reset(token)
+        assert "yes" not in ran  # 被拒绝：不派发
