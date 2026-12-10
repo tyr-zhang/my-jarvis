@@ -191,11 +191,18 @@ All notable changes to this project are documented here. The format follows
   `gateway:` field name is still accepted); the providers list is exposed at
   `GET /api/config/providers`. All 网关 wording is gone from the console.
 - **Dev-zone goals: a background ralph-loop for the coding agent.** Each zone
-  gains a 目标 (Goals) tab — fill in just the goal, a stop token (default
-  `DONE`) and the max rounds (default 5); each round dispatches the zone's
-  agent one-shot with the goal plus the previous round's output tail, and the
-  log tail is checked for the stop token after every round (found → done,
-  otherwise loop until the rounds are exhausted). Round launches pass the
+  gains a 目标 (Goals) tab — fill in just the goal and the max rounds
+  (default 5; the stop token is built in as `DONE` and not user-set). Each
+  round dispatches the zone's agent one-shot with the goal plus the previous
+  round's output tail, and the log tail is checked for the stop token after
+  every round (found → done, otherwise loop until the rounds are exhausted).
+  For `claude` agents the goal is dispatched as a single
+  `/ralph-loop:ralph-loop "<goal>" --completion-promise DONE
+  --max-iterations <n>` command — the plugin drives the loop inside the
+  session — and a missing ralph-loop plugin is auto-installed first
+  (`claude plugin install ralph-loop@claude-plugins-official`; install
+  failure surfaces the manual command). The tasks tab's timeout input and
+  the goal form's rounds input carry labels now. Round launches pass the
   permission engine with confirm surface `goal-<id>` rendered on the goal
   card itself (an 始终允许 rule frees later rounds); cancel stops the loop and
   the running round; goals persist in `<zone>/runs/goals.json` and a gateway

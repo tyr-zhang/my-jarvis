@@ -539,8 +539,6 @@ class TestGoals:
         goals, _store, z, _launched = self._mk_env(zone_dir, monkeypatch)
         with pytest.raises(ValueError, match="目标"):
             goals.create_goal(z, "", "DONE", 5)
-        with pytest.raises(ValueError, match="结束标志"):
-            goals.create_goal(z, "目标", "  ", 5)
         g = goals.create_goal(z, "目标", "DONE", 999)
         assert g["max_rounds"] == 50
 
@@ -593,3 +591,99 @@ class TestGoals:
                         headers=h).status_code == 200
         assert c.post("/api/devzones/nope/goals", headers=h, json={
             "prompt": "x", "promise": "D"}).status_code == 404
+
+
+    def test_goal_claude_dispatches_ralph_loop_command(self, zone_dir, tmp_path, monkeypatch):
+        z = _zone(zone_dir)
+        """claude 代理：单轮派发 /ralph-loop 命令（循环由插件驱动，轮数映射 --max-iterations）。"""
+        import asyncio
+        from my_jarvis.devzones.registry import AgentProfile
+        import my_jarvis.devzones as dz
+        import my_jarvis.devzones.goals as goals
+        import my_jarvis.devzones.runner as runner_mod
+        goals._GOALS.clear()
+        goals._TASKS.clear()
+        goals.POLL_SEC = 0
+        prof = AgentProfile(
+            manifest={
+                "name": "claude",
+                "description": "d",
+                "command": ["claude", "-p", "{prompt}", "--output-format", "text"],
+                "detect": "echo",  # 测试环境无 claude CLI：用 echo 顶替探测
+                "timeout_min": 1,
+                "risk": "write",
+            },
+            path=Path("/dev/null"),
+            builtin=False,
+        )
+        monkeypatch.setattr(dz, "get_profile", lambda name: prof)
+        monkeypatch.setattr(dz, "load_profiles", lambda: [prof])
+        monkeypatch.setattr(goals, "_ralph_loop_installed", lambda: True)
+
+        class FakeStore:
+            def __init__(self):
+                self.runs = {}
+
+            def get_agent_run(self, rid):
+                return self.runs.get(rid)
+
+        store = FakeStore()
+        launched: list[str] = []
+
+        async def fake_launch(zone, profile, prompt, ctx, timeout_min=None):
+            launched.append(prompt)
+            log = Path(zone.runs_dir) / "claude-run.log"
+            log.write_text("目标已达成 DONE", encoding="utf-8")
+            store.runs["c1"] = {"run_id": "c1", "status": "done",
+                                "log_path": str(log)}
+            return {"run_id": "c1"}
+
+        monkeypatch.setattr(runner_mod.RUNNER, "launch", fake_launch)
+        goal = goals.create_goal(z, "修复登录 bug", max_rounds=5)
+        asyncio.run(goals.run_goal(goal["gid"], z, store, dict))
+        g = goals.get_goal(goal["gid"])
+        assert g["status"] == "done" and g["rounds"] == 5  # 显示为插件的迭代上限
+        assert launched[0].startswith('/ralph-loop:ralph-loop "修复登录 bug"')
+        assert "--completion-promise DONE" in launched[0]
+        assert "--max-iterations 5" in launched[0]
+        assert len(launched) == 1  # 单轮派发：循环在插件内
+
+    def test_goal_claude_plugin_missing_auto_installs(self, zone_dir, tmp_path, monkeypatch):
+        """claude 代理 + ralph-loop 未安装 → create_goal 自动安装（失败则报手动命令）。"""
+        import subprocess as _sp
+
+        z = _zone(zone_dir)
+        from my_jarvis.devzones.registry import AgentProfile
+        import my_jarvis.devzones as dz
+        import my_jarvis.devzones.goals as goals
+        prof = AgentProfile(
+            manifest={"name": "claude", "description": "d",
+                      "command": ["claude", "-p", "{prompt}"],
+                      "detect": "echo",  # 测试环境无 claude CLI：用 echo 顶替探测
+                      "timeout_min": 1, "risk": "write"},
+            path=Path("/dev/null"), builtin=False)
+        monkeypatch.setattr(dz, "get_profile", lambda name: prof)
+        monkeypatch.setattr(dz, "load_profiles", lambda: [prof])
+        state = {"installed": False}
+        monkeypatch.setattr(goals, "_ralph_loop_installed", lambda: state["installed"])
+        calls = []
+
+        def fake_run(cmd, **k):
+            calls.append(cmd)
+            state["installed"] = True
+            return _sp.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        monkeypatch.setattr(goals.subprocess, "run", fake_run, raising=False)
+        g = goals.create_goal(z, "目标", max_rounds=3)
+        assert g["promise"] == "DONE"
+        assert calls and calls[0][:4] == ["claude", "plugin", "install",
+                                          "ralph-loop@claude-plugins-official"]
+        # 安装失败 → 明确报错并给出手动命令
+        state["installed"] = False
+
+        def fail_run(cmd, **k):
+            return _sp.CompletedProcess(cmd, 1, stdout="", stderr="boom")
+
+        monkeypatch.setattr(goals.subprocess, "run", fail_run, raising=False)
+        with pytest.raises(ValueError, match="claude plugin install"):
+            goals.create_goal(z, "目标", max_rounds=3)

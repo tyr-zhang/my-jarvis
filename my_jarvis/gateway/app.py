@@ -1381,9 +1381,9 @@ async def agent_run_stop(run_id: str, _: None = Depends(auth)) -> dict:
 
 class GoalIn(BaseModel):
     prompt: str
-    promise: str
     max_rounds: int = 5
     agent: str | None = None
+    promise: str = "DONE"  # 结束标志内置 DONE；字段保留仅为 API 兼容，不再使用输入值
 
 
 @app.post("/api/devzones/{zid}/goals")
@@ -1398,8 +1398,8 @@ async def devzone_goal_create(zid: str, body: GoalIn,
     if z is None:
         raise HTTPException(404, "devzone not found")
     try:
-        goal = goals.create_goal(z, body.prompt, body.promise,
-                                 body.max_rounds, body.agent)
+        goal = goals.create_goal(z, body.prompt, max_rounds=body.max_rounds,
+                                 agent=body.agent)
     except ValueError as e:
         raise HTTPException(400, str(e))
     gid = goal["gid"]

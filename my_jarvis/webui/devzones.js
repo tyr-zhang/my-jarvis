@@ -89,13 +89,11 @@ register("devzones", {title: t("开发区"), render: async function (el) {
   async function renderGoals(body, z) {
     body.innerHTML =
      '<div class=dz-task-bar>' +
-     '<input type=text id=dzgl-promise class=dz-input style="width:130px" placeholder="' +
-       t("结束标志") + '" value="DONE">' +
-     '<input type=number id=dzgl-rounds class=dz-input style="width:80px" value=5 ' +
-       'title="' + t("循环次数") + '">' +
+     '<label class=inline>' + t("循环次数（默认 5）") +
+       '<input type=number id=dzgl-rounds class=dz-input style="width:90px" value=5 min=1 max=50></label>' +
      '<button class="btn sm primary" id=dzgl-run>' + t("启动目标") + '</button></div>' +
      '<div><textarea id=dzgl-prompt rows=3 class=dz-wide ' +
-     'placeholder="' + t("目标（要达成什么；结束标志出现在代理输出里即视为完成）") + '"></textarea></div>' +
+     'placeholder="' + t("目标（要达成什么；结束标志 DONE 出现在代理输出里即视为完成）") + '"></textarea></div>' +
      '<div id=dzgl-confirms></div>' +
      '<div id=dzgl-list>' + t("加载中…") + '</div>';
     var timer = null;
@@ -128,7 +126,7 @@ register("devzones", {title: t("开发区"), render: async function (el) {
            esc(String(g.last_output).slice(-600)) + "</pre>" : "") +
          "<div data-glcw='" + esc(g.gid) + "'></div>" +
          "</div>";
-      }).join("") : "<div class=empty>" + t("(暂无目标——填目标、结束标志和轮数后点「启动目标」)") + "</div>";
+      }).join("") : "<div class=empty>" + t("(暂无目标——填目标和循环次数后点「启动目标」)") + "</div>";
 
       // 上一轮的 watcher 全停（列表重渲染了），只为 running 的目标重挂
       _goalWatchers.forEach(function (w) { w.stop(); });
@@ -156,13 +154,11 @@ register("devzones", {title: t("开发区"), render: async function (el) {
 
     body.querySelector("#dzgl-run").onclick = async function () {
       var prompt = body.querySelector("#dzgl-prompt").value.trim();
-      var promise = body.querySelector("#dzgl-promise").value.trim();
       var rounds = parseInt(body.querySelector("#dzgl-rounds").value || 5, 10);
       if (!prompt) { toast(t("目标不能为空"), true); return; }
-      if (!promise) { toast(t("结束标志不能为空"), true); return; }
       try {
         await api("POST", "/api/devzones/" + z.id + "/goals",
-                  {prompt: prompt, promise: promise, max_rounds: rounds});
+                  {prompt: prompt, max_rounds: rounds});
         toast(t("目标已启动：每轮完成后自动检查结束标志，轮数用尽即停"));
         body.querySelector("#dzgl-prompt").value = "";
         loadGoals();
@@ -186,7 +182,8 @@ register("devzones", {title: t("开发区"), render: async function (el) {
        _dz_agents.map(function (a) {
          return "<option value='" + esc(a.name) + "'>" + esc(a.name) + "</option>";
        }).join("") + '</select>' +
-     '<input type=number id=dzrk-to class=dz-input style="width:90px" placeholder="' + t("超时分") + '" value=0>' +
+     '<label class=inline>' + t("超时（分钟，0=默认）") +
+       '<input type=number id=dzrk-to class=dz-input style="width:90px" value=0></label>' +
      '<button class="btn sm primary" id=dzrk-run>' + t("启动任务") + '</button></div>' +
      '<div><textarea id=dzrk-prompt rows=3 class=dz-wide ' +
      'placeholder="' + t("给代理的任务（目标、验收、约束）") + '"></textarea></div>' +

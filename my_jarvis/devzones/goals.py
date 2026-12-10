@@ -1,8 +1,10 @@
 """开发区目标（goal）：后台多轮循环跑一个目标，直到输出结束标志或轮数用尽。
 
-语义对齐 Claude Code 的 ralph-loop：用户只填目标、结束标志（promise）、最大轮数
-（默认 5）。每轮把目标（+ 上一轮输出尾部）交给开发区代理 one-shot 执行，轮结束后
-读运行日志尾部检查结束标志——出现即完成，否则带着上一轮进展继续，直到轮数用尽。
+语义对齐 Claude Code 的 ralph-loop：用户只填目标、循环次数（默认 5）——结束标志
+内置为 DONE，不要求用户设置。每轮把目标（+ 上一轮输出尾部）交给开发区代理
+one-shot 执行，轮结束后读运行日志尾部检查结束标志——出现即完成，否则带着
+上一轮进展继续，直到轮数用尽。claude 代理例外：单轮派发 /ralph-loop 命令，
+循环由插件在会话内驱动（插件缺失时自动安装）。
 
 确认：每轮 launch 走 guard（confirm surface = goal-<gid>），开发区页的目标卡片
 用 confirmWatch 就地渲染批准按钮（「始终允许」学到的规则会让后续轮次免确认）。
@@ -14,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import subprocess
 import time
 import uuid
 from pathlib import Path
@@ -25,6 +28,45 @@ _TASKS: dict[str, asyncio.Task] = {}
 POLL_SEC = 3.0
 MAX_TAIL = 4000  # 带入下一轮 / 展示的日志尾部上限
 ROUND_MAX_WAIT_MIN = 45  # 单轮等待的外部兜底时限（RUNNER 自身也有超时）
+PROMISE = "DONE"  # 结束标志内置：DONE（不要求用户设置）
+RALPH_LOOP_PLUGIN = "ralph-loop"
+
+
+def _is_claude_profile(profile) -> bool:
+    """claude 代理档案：目标派发走 /ralph-loop 命令（插件在会话内驱动循环）。"""
+    argv = getattr(profile, "command", None) or []
+    return bool(argv) and Path(str(argv[0])).name.lower().startswith("claude")
+
+
+def _ralph_loop_installed() -> bool:
+    import glob
+    import os
+
+    pattern = os.path.expanduser("~/.claude/plugins/marketplaces/*/plugins/ralph-loop")
+    return bool(glob.glob(pattern))
+
+
+def _install_ralph_loop() -> None:
+    """ralph-loop 插件缺失时自动安装（官方市场，claude CLI）。失败即报错并给手动命令。"""
+    cmd = [
+        "claude",
+        "plugin",
+        "install",
+        f"{RALPH_LOOP_PLUGIN}@claude-plugins-official",
+    ]
+    hint = f"claude plugin install {RALPH_LOOP_PLUGIN}@claude-plugins-official"
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)  # noqa: S603
+    except FileNotFoundError:
+        raise ValueError(
+            f"未找到 claude CLI，无法自动安装 ralph-loop 插件；请手动执行：{hint}"
+        )
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"ralph-loop 插件自动安装超时（180s）；请手动执行：{hint}")
+    if r.returncode != 0 or not _ralph_loop_installed():
+        err = (r.stderr or r.stdout or "未知原因").strip()[:200]
+        raise ValueError(f"ralph-loop 插件自动安装失败：{err}；请手动执行：{hint}")
+    log.info("ralph-loop plugin installed for goals")
 
 
 def _goals_path(zone) -> Path:
@@ -51,7 +93,11 @@ def _default_agent() -> str | None:
 
 
 def create_goal(
-    zone, prompt: str, promise: str, max_rounds: int = 5, agent: str | None = None
+    zone,
+    prompt: str,
+    promise: str = PROMISE,
+    max_rounds: int = 5,
+    agent: str | None = None,
 ) -> dict:
     from my_jarvis.devzones import get_profile
 
@@ -61,8 +107,9 @@ def create_goal(
         raise ValueError("没有已安装的代理档案（先到「代理档案」安装一个）")
     if not prompt.strip():
         raise ValueError("目标不能为空")
-    if not promise.strip():
-        raise ValueError("结束标志不能为空")
+    if _is_claude_profile(profile) and not _ralph_loop_installed():
+        _install_ralph_loop()  # claude 目标走 /ralph-loop 命令：插件缺失先自动安装
+    promise = PROMISE  # 结束标志内置，不随输入变化
     try:
         max_rounds = int(max_rounds or 5)
     except (TypeError, ValueError):
@@ -120,6 +167,16 @@ def list_goals(zone) -> list[dict]:
     )
 
 
+def _ralph_loop_prompt(goal: dict) -> str:
+    """claude 代理的派发文本：/ralph-loop 命令，循环与结束标志由插件在会话内处理。"""
+    goal_text = " ".join(str(goal["prompt"]).split()).replace('"', "'")
+    return (
+        f'/ralph-loop:ralph-loop "{goal_text}" '
+        f"--completion-promise {goal['promise']} "
+        f"--max-iterations {goal['max_rounds']}"
+    )
+
+
 def _round_prompt(goal: dict, round_no: int) -> str:
     parts = [f"【目标】{goal['prompt']}"]
     if goal["last_output"]:
@@ -166,16 +223,22 @@ async def run_goal(gid: str, zone, store, ctx_factory) -> None:
     from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied
 
     profile = get_profile(goal["agent"])
+    claude_mode = _is_claude_profile(profile)
     try:
-        for round_no in range(1, goal["max_rounds"] + 1):
+        # claude 档案：单轮派发 /ralph-loop 命令，循环由插件在会话内驱动
+        round_range = range(1, 2) if claude_mode else range(1, goal["max_rounds"] + 1)
+        for round_no in round_range:
             if goal["status"] != "running":
                 return
             ctx = ctx_factory()
             token = CURRENT_CTX.set(ctx)
+            round_text = (
+                _ralph_loop_prompt(goal)
+                if claude_mode
+                else _round_prompt(goal, round_no)
+            )
             try:
-                info = await RUNNER.launch(
-                    zone, profile, _round_prompt(goal, round_no), ctx
-                )
+                info = await RUNNER.launch(zone, profile, round_text, ctx)
             except PermissionDenied as e:
                 if goal["status"] == "running":
                     goal["status"] = "failed"
@@ -196,11 +259,15 @@ async def run_goal(gid: str, zone, store, ctx_factory) -> None:
                 goal["status"] = "failed"
                 goal["error"] = f"第 {round_no} 轮代理运行未正常结束"
                 return
-            goal["rounds"] = round_no
+            goal["rounds"] = round_no if not claude_mode else goal["max_rounds"]
             goal["last_output"] = output
             _persist(zone)
             if goal["promise"] in output:
                 goal["status"] = "done"
+                return
+            if claude_mode:
+                # 插件已按 --max-iterations 跑完仍未出现结束标志
+                goal["status"] = "exhausted"
                 return
         goal["status"] = "exhausted"  # 轮数用尽仍未出现结束标志
     except Exception as e:

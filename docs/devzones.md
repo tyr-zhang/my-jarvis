@@ -57,16 +57,19 @@ page); the selected zone has two tabs — agent profiles live behind a page-head
   task description, running in the background with completion push, full run
   history below.
 - **目标 (Goals)** — a background loop in the spirit of Claude Code's
-  ralph-loop: fill in just the **goal**, a **stop token** (default `DONE`)
-  and the **max rounds** (default 5). Each round dispatches the agent
+  ralph-loop: fill in just the **goal** and the **max rounds** (default 5);
+  the stop token is built in (`DONE`). Each round dispatches the agent
   one-shot with the goal plus the previous round's output tail; after every
   round the log tail is checked for the stop token — found → the goal is
   **done**, otherwise the loop continues until the rounds are exhausted
-  (**轮数用尽**). Round launches go through the permission engine with the
-  confirm surface `goal-<id>` rendered right on the goal card (an
-  始终允许 rule learned once frees the later rounds); cancel stops the loop
-  and the running round. Goals live in `<zone>/runs/goals.json`; a gateway
-  restart marks running goals 中断.
+  (**轮数用尽**). For `claude` agents the goal dispatches as a single
+  `/ralph-loop:ralph-loop` command with `--completion-promise DONE
+  --max-iterations <n>` — the plugin drives the loop inside the session —
+  and a missing plugin is auto-installed first. Round launches go through
+  the permission engine with the confirm surface `goal-<id>` rendered right
+  on the goal card (an 始终允许 rule learned once frees the later rounds);
+  cancel stops the loop and the running round. Goals live in
+  `<zone>/runs/goals.json`; a gateway restart marks running goals 中断.
 
 From chat or the CLI:
 
