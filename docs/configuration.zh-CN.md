@@ -68,52 +68,44 @@ log:
 
 ### `models`
 
-所有用途共用一个模型：调度中心、各执行 agent、工作流 `llm` / `skill` 节点与辅助调用。
+模型定义放在 `models.items` —— 每条是一个 OpenAI 兼容端点，五个字段：
 
 ```yaml
 models:
-  model: "deepseek-chat"
-  base_url: "https://api.deepseek.com/v1"
-  api_key_env: DEEPSEEK_KEY
-```
-
-**多网关配置。** `gateways` 列表可预置多个端点，**恰有一个**（`enabled: true`）生效：
-
-```yaml
-models:
-  gateways:
-    - name: relay               # agent 定义用 gateway: relay 引用
-      model: "deepseek-chat"
+  items:
+    - id: deepseek-chat          # 缺省自动生成（provider-model）
+      provider: deepseek         # 内置服务商 key（见下）
       base_url: "https://api.deepseek.com/v1"
-      api_key_env: DEEPSEEK_KEY
-      enabled: true
-    - name: official
-      model: "gpt-4.1"
-      base_url: ""              # 空则用官方端点
-      api_key_env: OPENAI_API_KEY
-      enabled: false
+      model: "deepseek-chat"
+      is_default: true           # 恰有一个条目是当前生效模型
+    - id: kimi
+      provider: moonshot
+      base_url: "https://api.moonshot.cn/v1"
+      model: "moonshot-v1-8k"
+      is_default: false
 ```
 
-- 多个条目同时 `enabled` 时用第一个（记录告警）；一个都没有时回退下方旧配置。
-  畸形条目（缺 `name` / 重名）丢弃并告警。
-- agent 定义可用 `gateway: relay` 指定自己的网关（哪怕未启用）；不写就用启用网关
-  ——见[子 Agent](subagents.zh-CN.md#字段参考)。
-- 控制台编辑网关列表时，保存前会强制"恰有一个启用"。
+- **服务商（provider）** —— 内置主流厂商下拉（`GET /api/config/providers`）：
+  OpenAI、DeepSeek、Moonshot Kimi、智谱 GLM、阿里通义 Qwen、字节豆包（方舟）、
+  OpenRouter、硅基流动、Ollama（本地）、LM Studio（本地），以及通用
+  OpenAI 兼容的**自定义**条目。选中自动填 `base_url`（可改——自建端点可用）。
+- **API Key** —— 按模型存系统钥匙串（`model/<id>`），在控制台卡片里填；
+  永不写进 `jarvis.yaml`。兼容回退：`api_key_env` 环境变量 →
+  `OPENAI_API_KEY` 环境变量 → 钥匙串 `my-jarvis/openai_api_key`。
+- **模型（model）** —— 填好 base_url 与 key 后，控制台点「获取模型列表」：
+  网关代理 `GET {base_url}/models`，字段变成下拉选择（也保留手动输入）。
+- **is_default** —— 恰有一个条目生效；控制台强制（点卡片设为默认）。
+  agent 定义可用 `model_id: <id>` 指定模型（旧字段名 `gateway:` 仍兼容）；
+  不指定就走默认模型。
 
-**路由解析。** 配了 `gateways` 时按启用网关（或 agent 自己指定的）取 model /
-`base_url` / `api_key_env`，网关没写 `model` 时回退 `models.model`；没配
-`gateways` 时按上方旧格式解析：`base_url`：`models.base_url` → `OPENAI_BASE_URL`。
-**Key（按网关独立）**：钥匙串条目 `my-jarvis/gateway/<name>`（每个网关
-自己的 key，在控制台网关卡片里填）→ `api_key_env` 环境变量（旧 yaml 字段，
-控制台已不提供输入）→ `OPENAI_API_KEY` 环境变量 → 钥匙串条目
-`my-jarvis/openai_api_key`（旧版共享兜底）。key 不会跨网关串用。
+**路由解析**：`is_default` 条目（或 agent 指定的）提供 model / `base_url` /
+key；`OPENAI_BASE_URL` 是 base_url 的兜底。旧配置无需迁移即可工作——
+`models.gateways` 条目与扁平 `models.model` / `base_url` 会在加载时合成
+为模型条目（扁平配置变成一个 `default` 条目）。
 
-旧版双别名配置（`strong:` / `light:`）仍然有效：`models.model` 缺省时回退使用
-`strong` 别名的模型，无需手工迁移。
-
-**Key 永远不会写进 `jarvis.yaml`、数据库或日志。** 在控制台按网关填写（存入系统钥匙串 `gateway/<name>` 条目），或在网关进程的环境变量中导出。控制台只显示*是否有 key* 与*来源*。
-
-`POST /api/config/test-model` 会做一次真实的一 token 调用并返回耗时或错误——在怀疑 agent 之前先测它。
+**Key 永远不会写进 `jarvis.yaml`、数据库或日志。** 控制台只显示每个模型
+*是否有 key* 与*来源*；`POST /api/config/test-model?id=<id>` 做一次真实
+一 token 调用；`POST /api/config/list-models` 代理模型列表。
 
 ### `system`
 

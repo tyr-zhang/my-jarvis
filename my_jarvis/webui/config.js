@@ -20,6 +20,7 @@ register("config",{title:t("配置"),render:async function(el){
 
   var cfg=await api("GET","/api/config").catch(function(){return{}});
   var perm=await api("GET","/api/permissions").catch(function(){return{yaml:""}});
+  var _providers=await api("GET","/api/config/providers").catch(function(){return[]});
   var tab="model";
   el.querySelectorAll("#cf-tabs button").forEach(function(b){
     b.onclick=function(){tab=b.dataset.t;el.querySelectorAll("#cf-tabs button").forEach(function(x){
@@ -34,17 +35,19 @@ register("config",{title:t("配置"),render:async function(el){
     var cf=cfg.confirm||{};
 
     if(tab==="model"){
-      var gws=(m.gateways||[]).filter(function(g){return g&&g.name});
-      if(!gws.length){
-        // 旧扁平配置（models.model/base_url）即默认网关：作为列表里的一张普通卡
-        gws=[{name:"default",model:curModel,base_url:m.base_url||"",enabled:true}];
+      var items=(cfg.model_routes||[]).map(function(r){return {
+        id:r.id||"",provider:r.provider||"custom",base_url:r.base_url||"",
+        model:r.model||"",is_default:!!r.is_default,
+        has_key:!!r.has_key,key_source:r.key_source||""};});
+      if(!items.length){
+        items=[{id:"",provider:"openai",base_url:"https://api.openai.com/v1",
+          model:"",is_default:true,has_key:false,key_source:""}];
       }
-      var groutes=cfg.gateway_routes||[];
-      var routeOf=function(n){for(var i=0;i<groutes.length;i++)if(groutes[i].name===n)return groutes[i];return{}};
       var sel=0;
-      for(var gi=0;gi<gws.length;gi++)if(gws[gi].enabled)sel=gi;
+      for(var gi=0;gi<items.length;gi++)if(items[gi].is_default)sel=gi;
 
-      // 顶部「当前生效」状态条：现在真正在用的路由
+      var provOptions=_providers.map(function(p){
+        return '<option value="'+esc(p.key)+'">'+esc(p.label)+'</option>';}).join("");
       var html=
        '<div class="panel"><h3>'+t("模型路由")+'</h3>'+
        '<div class=route-strip>'+
@@ -56,35 +59,42 @@ register("config",{title:t("配置"),render:async function(el){
        '<button class="btn sm" id=cf-test>'+t("测试连接")+'</button>'+
        '<span class="meta" id=cf-test-out></span>'+
        '</div>'+
-       '<h3>'+t("网关（点击卡片设为启用）")+'</h3>'+
+       '<h3>'+t("模型（点击卡片设为默认）")+'</h3>'+
        '<div id=cf-gw-body></div>'+
        '<div class=pick-foot>'+
-       '<button class="btn sm" id=cf-gw-add>＋ '+t("添加网关")+'</button>'+
+       '<button class="btn sm" id=cf-gw-add>＋ '+t("添加模型")+'</button>'+
        '<span class=grow></span>'+
        '<button class="btn primary" id=cf-models-save>'+t("保存并热重载")+'</button>'+
        '</div>'+
        '</div>';
       el.querySelector("#cf-body").innerHTML=html;
 
-      function gwRow(g,i){
-        var rt=routeOf(g.name);
+      function providerLabel(key){
+        for(var i=0;i<_providers.length;i++)if(_providers[i].key===key)return _providers[i].label;
+        return key||"custom";
+      }
+      function modelRow(g,i){
         var on=sel===i;
         return '<div class="pick-card'+(on?" on":"")+'" data-gw="'+i+'">'+
          '<div class=pick-head>'+
          '<span class="pick-radio'+(on?" on":"")+'"></span>'+
-         '<input type=text class=pick-name data-f="name" value="'+esc(g.name||"")+'" placeholder="'+t("网关名")+'">'+
-         (rt.enabled?'<span class="badge info">'+t("生效中")+'</span>':'')+
-         '<span class="badge '+(rt.has_key?"active":"destructive")+'">'+
-         (rt.has_key?t("有 Key")+" · "+esc(rt.key_source||""):t("缺 Key"))+'</span>'+
+         (g.id?'<span class="mono meta">'+esc(g.id)+'</span>':'')+
+         '<span class="badge info">'+esc(providerLabel(g.provider))+'</span>'+
+         '<span class="badge '+(g.has_key?"active":"destructive")+'">'+
+         (g.has_key?t("有 Key")+" · "+esc(g.key_source||""):t("缺 Key"))+'</span>'+
          '<span class=spacer></span>'+
          '<button class="btn sm" data-test-gw="'+i+'">'+t("测试")+'</button>'+
          '<button class="btn sm danger" data-del-gw="'+i+'">'+t("删除")+'</button>'+
          '</div>'+
          '<div class=pick-grid>'+
-         '<label>'+t("模型")+'<input type=text data-f="model" value="'+esc(g.model||"")+'" placeholder="hy4"></label>'+
-         '<label class=wide>'+t("网关 base_url（留空用官方端点）")+
-         '<input type=text data-f="base_url" value="'+esc(g.base_url||"")+'" placeholder="https://…"></label>'+
-         '<label>'+t("API Key（存入该网关专属钥匙串，留空不改动）")+
+         '<label>'+t("服务商")+'<select data-f="provider">'+provOptions+'</select></label>'+
+         '<label>'+t("Base URL")+'<input type=text data-f="base_url" value="'+esc(g.base_url||"")+'" placeholder="https://…/v1"></label>'+
+         '<label class=wide>'+t("模型（填好 URL/Key 后点「获取模型列表」下拉选择）")+
+         '<input type=text data-f="model" list="dl-models-'+i+'" value="'+esc(g.model||"")+'" placeholder="deepseek-chat"></label>'+
+         '<datalist id="dl-models-'+i+'"></datalist>'+
+         '<label class=inline style="align-self:end;padding-bottom:5px">'+
+         '<button class="btn sm" data-fetch-models="'+i+'">'+t("获取模型列表")+'</button></label>'+
+         '<label>'+t("API Key（存入该模型专属钥匙串，留空不改动）")+
          '<input type=password data-f="api_key" placeholder="sk-…"></label>'+
          '<label class=inline style="align-self:end;padding-bottom:5px">'+
          '<input type=checkbox data-clear style=width:auto>'+t("清除钥匙串 Key")+'</label>'+
@@ -92,47 +102,79 @@ register("config",{title:t("配置"),render:async function(el){
          '<div class="meta pick-test" data-test-out="'+i+'"></div>'+
         '</div>';
       }
-      function renderGws(){
+      function renderModels(){
         var body=el.querySelector("#cf-gw-body");
-        body.innerHTML=gws.map(gwRow).join("")||
-          '<div class="meta">'+t("尚无网关")+'</div>';
+        body.innerHTML=items.map(modelRow).join("");
         body.querySelectorAll(".pick-card").forEach(function(card){
-          // 点卡片（非输入/按钮）即设为启用——替代隐蔽的小单选钮
+          // 点卡片（非输入/按钮）即设为默认——is_default 的模型才是生效路由
           card.onclick=function(e){
-            if(e.target.closest("input,button,label"))return;
-            sel=+card.dataset.gw;renderGws();
+            if(e.target.closest("input,button,label,select"))return;
+            sel=+card.dataset.gw;renderModels();
+          };
+        });
+        body.querySelectorAll("[data-f=provider]").forEach(function(selEl,i){
+          selEl.value=items[i].provider||"custom";
+          selEl.onchange=function(){
+            items[i].provider=selEl.value;
+            var p=null;
+            for(var k=0;k<_providers.length;k++)if(_providers[k].key===selEl.value)p=_providers[k];
+            var row=body.querySelector('.pick-card[data-gw="'+i+'"]');
+            if(p&&p.base_url)row.querySelector('[data-f=base_url]').value=p.base_url;
           };
         });
         body.querySelectorAll("[data-del-gw]").forEach(function(b){
           b.onclick=function(){
             var i=+b.dataset.delGw;
-            gws.splice(i,1);
-            if(sel>=gws.length)sel=gws.length-1;
+            items.splice(i,1);
+            if(sel>=items.length)sel=items.length-1;
             if(sel<0)sel=0;
-            renderGws();
+            renderModels();
+          };
+        });
+        body.querySelectorAll("[data-fetch-models]").forEach(function(b){
+          b.onclick=async function(ev){
+            ev.stopPropagation();
+            var i=+b.dataset.fetchModels;
+            var row=body.querySelector('.pick-card[data-gw="'+i+'"]');
+            var base=row.querySelector('[data-f=base_url]').value.trim();
+            var key=row.querySelector('[data-f=api_key]').value.trim();
+            var out=row.querySelector('[data-test-out="'+i+'"]');
+            out.textContent=t("获取中…");out.style.color="";
+            try{
+              var d=await api("POST","/api/config/list-models",
+                {base_url:base,api_key:key||null,id:items[i].id||null});
+              if(!d.ok){out.textContent="✘ "+(d.error||t("失败")).slice(0,140);out.style.color="var(--bad)";return}
+              var dl=row.querySelector('#dl-models-'+i);
+              dl.innerHTML=d.models.map(function(m){return '<option value="'+esc(m)+'">';}).join("");
+              out.textContent="✔ "+d.models.length+" "+t("个模型");
+              out.style.color="var(--ok)";
+            }catch(e){out.textContent="✘ "+e.message;out.style.color="var(--bad)"}
           };
         });
         body.querySelectorAll("[data-test-gw]").forEach(function(b){
           b.onclick=async function(){
             var i=+b.dataset.testGw,out=body.querySelector('[data-test-out="'+i+'"]');
-            out.textContent=t("测试中…");
-            try{var d=await api("POST","/api/config/test-model?gateway="+encodeURIComponent(gws[i].name||""));
+            out.textContent=t("测试中…");out.style.color="";
+            try{
+              var d=await api("POST","/api/config/test-model?id="+encodeURIComponent(items[i].id||""));
               if(d.ok){out.textContent="✔ "+d.latency_ms+"ms（"+d.route.model+"）";out.style.color="var(--ok)"}
               else{out.textContent="✘ "+(d.error||t("失败")).slice(0,120);out.style.color="var(--bad)"}
             }catch(e){out.textContent="✘ "+e.message;out.style.color="var(--bad)"}
           };
         });
       }
-      renderGws();
+      renderModels();
       el.querySelector("#cf-gw-add").onclick=function(){
-        gws.push({name:"gw-"+(gws.length+1),model:"",base_url:""});
-        sel=gws.length-1;
-        renderGws();
-        var nameIn=el.querySelector('#cf-gw-body .pick-card[data-gw="'+sel+'"] [data-f=name]');
-        if(nameIn)nameIn.focus();
+        items.push({id:"",provider:"openai",
+          base_url:"https://api.openai.com/v1",model:"",is_default:false,
+          has_key:false,key_source:""});
+        sel=items.length-1;
+        renderModels();
+        var row=el.querySelector('#cf-gw-body .pick-card[data-gw="'+sel+'"]');
+        if(row)row.querySelector('[data-f=base_url]').focus();
       };
       el.querySelector("#cf-test").onclick=async function(){
-        var o=el.querySelector("#cf-test-out");o.textContent=t("测试中…");
+        var o=el.querySelector("#cf-test-out");o.textContent=t("测试中…");o.style.color="";
         try{var d=await api("POST","/api/config/test-model");
           if(d.ok){o.textContent="✔ "+d.latency_ms+"ms（"+d.route.model+"）";o.style.color="var(--ok)"}
           else{o.textContent="✘ "+(d.error||t("失败")).slice(0,120);o.style.color="var(--bad)"}
@@ -141,30 +183,27 @@ register("config",{title:t("配置"),render:async function(el){
       el.querySelector("#cf-models-save").onclick=async function(){
         var models={};
         var body=el.querySelector("#cf-gw-body");
-        var newGws=[],selName=null;
+        var newItems=[];
         body.querySelectorAll("[data-gw]").forEach(function(row,i){
-          var name=row.querySelector('[data-f=name]').value.trim();
-          var g={name:name};
-          ["model","base_url"].forEach(function(f){
-            g[f]=row.querySelector('[data-f='+f+']').value.trim();});
+          var g=items[i]||{};
+          var it={};
+          if(g.id)it.id=g.id;
+          it.provider=row.querySelector('[data-f=provider]').value;
+          it.base_url=row.querySelector('[data-f=base_url]').value.trim();
+          it.model=row.querySelector('[data-f=model]').value.trim();
           var kIn=row.querySelector('[data-f=api_key]');
           var clIn=row.querySelector('[data-clear]');
-          if(kIn&&kIn.value.trim())g.api_key=kIn.value.trim();
-          if(clIn&&clIn.checked)g.clear_key=true;
-          if(i===sel)selName=name;
-          if(name)newGws.push(g);
+          if(kIn&&kIn.value.trim())it.api_key=kIn.value.trim();
+          if(clIn&&clIn.checked)it.clear_key=true;
+          it.is_default=(i===sel);          // 选中的卡即默认模型
+          if(it.model)newItems.push(it);
         });
-        if(newGws.length){
-          // 恰有一个启用：选中卡的网关生效；它被删/空名 → 第一个
-          var anyOn=false;
-          newGws.forEach(function(g){
-            g.enabled=!!selName&&g.name===selName;
-            anyOn=anyOn||g.enabled;
-          });
-          if(!anyOn)newGws[0].enabled=true;
-          models.gateways=newGws;
+        if(newItems.length){
+          // 恰有一个 is_default：选中的生效；它被删/无 model → 第一个
+          if(!newItems.some(function(it){return it.is_default}))newItems[0].is_default=true;
+          models.items=newItems;
         }else{
-          models.gateways=[];   // 网关被删光：显式清空，后端回退旧扁平配置
+          models.items=[];   // 模型被删光：显式清空（后端回退旧扁平配置/环境变量）
         }
         try{await api("PUT","/api/config",{models:models});await api("POST","/api/reload");
           toast(t("已保存并热重载"));cfg=await api("GET","/api/config");render();}

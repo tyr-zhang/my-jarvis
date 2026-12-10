@@ -71,59 +71,51 @@ log:
 
 ### `models`
 
-One model for everything: the orchestrator, every executor, workflow `llm` / `skill`
-nodes and utility calls.
+Model definitions live in `models.items` — each entry is one OpenAI-compatible
+provider endpoint with five fields:
 
 ```yaml
 models:
-  model: "deepseek-chat"
-  base_url: "https://api.deepseek.com/v1"
-  api_key_env: DEEPSEEK_KEY
-```
-
-**Multiple gateways.** A `gateways` list supports several pre-configured
-endpoints while exactly **one** (`enabled: true`) is active:
-
-```yaml
-models:
-  gateways:
-    - name: relay                 # referenced by agent definitions (gateway: relay)
-      model: "deepseek-chat"
+  items:
+    - id: deepseek-chat          # auto-generated (provider-model) when omitted
+      provider: deepseek         # built-in provider key (see below)
       base_url: "https://api.deepseek.com/v1"
-      api_key_env: DEEPSEEK_KEY
-      enabled: true
-    - name: official
-      model: "gpt-4.1"
-      base_url: ""                # empty = official endpoint
-      api_key_env: OPENAI_API_KEY
-      enabled: false
+      model: "deepseek-chat"
+      is_default: true           # exactly one entry is the active model
+    - id: kimi
+      provider: moonshot
+      base_url: "https://api.moonshot.cn/v1"
+      model: "moonshot-v1-8k"
+      is_default: false
 ```
 
-- If several entries are `enabled`, the first one wins (a warning is logged);
-  if none is, the fallback below applies. Malformed entries (missing/duplicate
-  `name`) are dropped with a warning.
-- An agent definition can pin its own gateway with `gateway: relay`
-  (even a disabled one); without that field it uses the enabled gateway —
-  see [sub-agents](subagents.md#reference).
-- Editing the list in the console enforces the single-enabled rule before saving.
+- **Provider** — a dropdown of built-in mainstream providers
+  (`GET /api/config/providers`): OpenAI, DeepSeek, Moonshot Kimi, 智谱 GLM,
+  阿里通义 Qwen, 字节豆包（方舟）, OpenRouter, SiliconFlow, Ollama (local),
+  LM Studio (local), and a generic OpenAI-compatible **custom** entry.
+  Selecting one prefills `base_url` (editable — self-hosted endpoints work).
+- **API key** — stored per model in the OS keychain (`model/<id>`), entered in
+  the console card; never written to `jarvis.yaml`. Legacy fallbacks:
+  `api_key_env` env var → `OPENAI_API_KEY` env → keyring
+  `my-jarvis/openai_api_key`.
+- **Model** — fill `base_url` + key, then click 获取模型列表 in the console:
+  the gateway proxies `GET {base_url}/models` and the field becomes a
+  dropdown (free text still works).
+- **is_default** — exactly one entry is active; the console enforces it
+  (click a card to make it default). Agent definitions can pin a model with
+  `model_id: <id>` (legacy field name `gateway:` still accepted); without it
+  they run on the default model.
 
-**Route resolution.** With `gateways`, the enabled entry (or the agent's own)
-supplies model / `base_url` / `api_key_env`; a gateway without `model` falls
-back to `models.model`. Without `gateways`, the flat config above applies:
-`base_url`: `models.base_url` → `OPENAI_BASE_URL`.
-**Key** (per gateway): keyring entry `my-jarvis/gateway/<name>` (each
-gateway's own key, pasted in the console card) → `api_key_env` env var
-(legacy yaml field; the console no longer offers it) → `OPENAI_API_KEY` env →
-keyring entry `my-jarvis/openai_api_key` (legacy shared fallback). Keys never
-mix across gateways.
+**Route resolution**: the `is_default` item (or the agent's pinned one)
+supplies model / `base_url` / key; `OPENAI_BASE_URL` is the base-url fallback.
+Old configs keep working without migration — `models.gateways` entries and
+the flat `models.model` / `base_url` config are synthesized into items at
+load time (the flat config becomes a `default` item).
 
-Legacy dual-alias configs (`strong:` / `light:`) keep working: when
-`models.model` is absent, the `strong` alias is used.
-
-**Keys are never written to `jarvis.yaml`, the database or the logs.** Enter
-one per gateway in the console (stored in the OS keychain under
-`gateway/<name>`) or export it in the environment of the gateway process. The
-console shows only *has key* and *key source*.
+**Keys are never written to `jarvis.yaml`, the database or the logs.** The
+console shows only *has key* and *key source* per model;
+`POST /api/config/test-model?id=<id>` makes a real one-token call;
+`POST /api/config/list-models` proxies the model listing.
 
 ### `system`
 

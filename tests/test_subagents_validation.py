@@ -149,16 +149,19 @@ def test_invalid_instructions_still_rejected(bad):
 # ── gateway 字段（agent 自定义模型网关，缺省不配置）──
 
 
-def test_gateway_field_roundtrip_and_default():
-    d = parse_def({**VALID, "gateway": "relay-b"}, source="user")
-    assert d.gateway == "relay-b"
+def test_model_id_field_roundtrip_and_default():
+    d = parse_def({**VALID, "model_id": "relay-b"}, source="user")
+    assert d.gateway == "relay-b"  # 内部槽位沿用；brief 以 model_id 暴露
     assert parse_def(VALID, source="user").gateway is None
-    assert "gateway" in parse_def(VALID, source="user").brief()
+    b = parse_def(VALID, source="user").brief()
+    assert "model_id" in b and "gateway" not in b
+    # 旧字段名 gateway 仍作为别名被接受
+    assert parse_def({**VALID, "gateway": "old-name"}, source="user").gateway == "old-name"
 
 
 @pytest.mark.parametrize(
     "bad", [123, "", "-gw", "_gw", "gw has space", "g" * 65, {"name": "gw"}]
 )
-def test_invalid_gateway_rejected(bad):
-    with pytest.raises(DefError, match="gateway"):
-        parse_def({**VALID, "gateway": bad}, source="user")
+def test_invalid_model_id_rejected(bad):
+    with pytest.raises(DefError, match="model_id"):
+        parse_def({**VALID, "model_id": bad}, source="user")

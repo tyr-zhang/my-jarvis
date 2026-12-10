@@ -17,7 +17,7 @@ if __name__ == "__main__":
 
 
 def _config_base_urls(m: dict) -> list[str]:
-    """models 段里所有网关/别名的 base_url（含旧扁平配置）——非官方端点判定用。"""
+    """models 段里所有模型/网关/别名的 base_url（含旧扁平配置）——非官方端点判定用。"""
     urls = [m.get("base_url") or ""]
     for _a in ("strong", "light"):
         _aa = m.get(_a)
@@ -26,6 +26,9 @@ def _config_base_urls(m: dict) -> list[str]:
     for _g in m.get("gateways") or []:
         if isinstance(_g, dict):
             urls.append(_g.get("base_url") or "")
+    for _it in m.get("items") or []:
+        if isinstance(_it, dict):
+            urls.append(_it.get("base_url") or "")
     return urls
 
 
@@ -2255,11 +2258,11 @@ _CONFIG_KEYS = ("server", "confirm", "heartbeat", "models", "wecom", "session",
 
 @app.get("/api/config")
 async def config_get(_: None = Depends(auth)) -> dict:
-    from my_jarvis.agent.core import gateway_routes, model_route
+    from my_jarvis.agent.core import model_route, model_routes
 
     out = {k: CFG.get(k) for k in _CONFIG_KEYS if CFG.get(k) is not None}
     out["key_status"] = model_route("strong")
-    out["gateway_routes"] = gateway_routes()
+    out["model_routes"] = model_routes()
     return out
 
 
@@ -2314,6 +2317,65 @@ def _normalize_gateways(new_gws: list, existing_gws: list) -> list[dict]:
     return out
 
 
+def _normalize_model_items(new_items: list, existing_items: list) -> list[dict]:
+    """models.items 落盘前规范化：按 id 合并旧字段；强制恰有一个 is_default。
+
+    key 字段（api_key/clear_key）在调用方写入钥匙串（model/<id>）后剥掉；
+    这里再防御性剥一次，key 永不落 jarvis.yaml。缺 id 的条目自动生成
+    （provider-model 去重）；model 缺失的条目丢弃。
+    """
+    import re
+
+    def _slug(prov: str, model: str) -> str:
+        base = re.sub(r"[^A-Za-z0-9_-]+", "-", f"{prov}-{model}".strip("-")).strip("-")
+        return (base or "model").lower()[:60]
+
+    old_by_id = {
+        str(it.get("id") or ""): it
+        for it in (existing_items or [])
+        if isinstance(it, dict) and it.get("id")
+    }
+    out: list[dict] = []
+    key_ops: list[tuple[str, str | None, bool]] = []  # (id, api_key|None, clear)
+    seen: set[str] = set()
+    for it in new_items or []:
+        if not isinstance(it, dict):
+            continue
+        iid = str(it.get("id") or "").strip()
+        model = str(it.get("model") or "").strip()
+        if not model:
+            log.warning("models.items: 丢弃缺 model 的条目")
+            continue
+        if not iid or iid in seen:
+            base = _slug(str(it.get("provider") or ""), model)
+            iid, n = base, 2
+            while iid in seen:
+                iid = f"{base}-{n}"
+                n += 1
+        seen.add(iid)
+        it_key = it.pop("api_key", None)
+        clear = bool(it.pop("clear_key", None))
+        if it_key or clear:
+            key_ops.append((iid, str(it_key) if it_key else None, clear))
+        merged = {**old_by_id.get(iid, {}), **it}
+        merged["id"] = iid
+        merged["model"] = model
+        merged["provider"] = str(merged.get("provider") or "").strip()
+        merged["base_url"] = str(merged.get("base_url") or "").strip()
+        merged["is_default"] = bool(merged.get("is_default"))
+        merged.pop("api_key", None)
+        merged.pop("clear_key", None)
+        out.append(merged)
+    defaults = [it for it in out if it["is_default"]]
+    if out and len(defaults) > 1:
+        log.warning("models.items: 多个 is_default，保留第一个 %s", defaults[0]["id"])
+        for it in out:
+            it["is_default"] = it is defaults[0]
+    elif out and not defaults:
+        out[0]["is_default"] = True
+    return out, key_ops
+
+
 def _apply_models_update(models: dict) -> dict:
     """models 段落盘前处理：api_key 存钥匙串；保留别名/网关内附加键。
 
@@ -2333,6 +2395,23 @@ def _apply_models_update(models: dict) -> dict:
             except Exception:  # noqa: BLE001
                 pass
     existing = CFG.get("models") or {}
+    if "items" in models:
+        import keyring
+
+        # 先规范化（缺 id 的条目在此分配 id），再按 id 写/删钥匙串里的模型专属 key
+        models["items"], key_ops = _normalize_model_items(
+            models.get("items"), existing.get("items")
+        )
+        for iid, it_key, clear in key_ops:
+            if it_key:  # 模型专属 key → 钥匙串条目 model/<id>
+                keyring.set_password("my-jarvis", f"model/{iid}", it_key)
+                log.info("api key saved to keyring (model/%s)", iid)
+            elif clear:
+                try:
+                    keyring.delete_password("my-jarvis", f"model/{iid}")
+                    log.info("api key removed (model/%s)", iid)
+                except Exception:  # noqa: BLE001
+                    pass
     if "gateways" in models:
         import keyring
 
@@ -2404,15 +2483,66 @@ async def config_put(body: ConfigIn, _: None = Depends(auth)) -> dict:
 
 @app.post("/api/config/test-model")
 async def config_test_model(
-    alias: str = "strong", gateway: str | None = None, _: None = Depends(auth)
+    alias: str = "strong",
+    id: str | None = None,
+    gateway: str | None = None,
+    _: None = Depends(auth),
 ) -> dict:
-    if gateway is None and alias not in ("strong", "light"):
-        raise HTTPException(400, "alias 须为 strong|light，或用 gateway 指定网关名")
+    """id / gateway（旧参数名）＝模型定义 id；缺省测当前默认模型。"""
+    model_id = id or gateway
+    if model_id is None and alias not in ("strong", "light"):
+        raise HTTPException(400, "alias 须为 strong|light，或用 id 指定模型")
     from my_jarvis.agent.core import test_model_route
-    result = await test_model_route(alias, gateway=gateway)
+    result = await test_model_route(alias, gateway=model_id)
     result["route"]["base_url"] = str(result["route"]["base_url"])[:80]
-    log.info("model route test (%s|%s): ok=%s", gateway, alias, result.get("ok"))
+    log.info("model route test (%s|%s): ok=%s", model_id, alias, result.get("ok"))
     return result
+
+
+class ListModelsIn(BaseModel):
+    base_url: str
+    api_key: str | None = None
+    id: str | None = None  # 已有模型条目：key 从钥匙串取（不回传前端）
+
+
+@app.post("/api/config/list-models")
+async def config_list_models(body: ListModelsIn, _: None = Depends(auth)) -> dict:
+    """拉取 provider 的模型列表（OpenAI 兼容 GET {base_url}/models）——
+    填好 base_url + api_key 后，model 字段变成下拉选择。"""
+    import httpx as _httpx
+
+    from my_jarvis.agent.core import _api_key
+    base = body.base_url.strip().rstrip("/")
+    if not base:
+        raise HTTPException(400, "base_url 必填")
+    key = body.api_key or None
+    source = "request"
+    if not key and body.id:
+        key, source = _api_key("OPENAI_API_KEY", body.id)
+    if not key:
+        key, source = _api_key("OPENAI_API_KEY")
+    if not key:
+        return {"ok": False, "error": "未找到 API key（请先填写）"}
+    try:
+        async with _httpx.AsyncClient(timeout=15) as client:
+            resp = await client.get(
+                f"{base}/models", headers={"Authorization": f"Bearer {key}"}
+            )
+        resp.raise_for_status()
+        data = resp.json()
+        ids = sorted(
+            {str(m.get("id")) for m in data.get("data") or [] if m.get("id")}
+        )
+        return {"ok": True, "models": ids, "key_source": source}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:300]}
+
+
+@app.get("/api/config/providers")
+async def config_providers(_: None = Depends(auth)) -> list:
+    """内置服务提供商（控制台"添加模型"的下拉选项）。"""
+    from my_jarvis.agent.providers import PROVIDERS
+    return [dict(p) for p in PROVIDERS]
 
 
 @app.get("/api/subagents")

@@ -192,7 +192,7 @@ class SubAgentDef:
             "inputs": [x.get("name") for x in (self.inputs or DEFAULT_INPUT)],
             "max_turns": self.max_turns,
             "model": self.model,
-            "gateway": self.gateway,
+            "model_id": self.gateway,
             "platforms": self.platforms,
             "runtime": list(self.runtime),
         }
@@ -326,13 +326,16 @@ def parse_def(
     if model is not None and model not in MODEL_ALIASES:
         raise DefError(f"model 须为 {'/'.join(MODEL_ALIASES)}")
 
-    gateway = data.get("gateway")
+    # 模型定义 id（models.items 的 id）：新字段名 model_id，gateway 为旧别名（兼容）
+    gateway = data.get("model_id")
+    if gateway is None:
+        gateway = data.get("gateway")
     if gateway is not None and (
         not isinstance(gateway, str) or not GATEWAY_NAME_RE.fullmatch(gateway)
     ):
         raise DefError(
-            "gateway 须为 models.gateways 里的网关名（字母/数字/下划线/连字符，"
-            "字母或数字开头，≤64 位）；缺省不配置，走当前启用的网关"
+            "model_id 须为 models.items 里的模型 id（字母/数字/下划线/连字符，"
+            "字母或数字开头，≤64 位）；缺省不配置，走 is_default 的模型"
         )
 
     settings = data.get("model_settings") or {}

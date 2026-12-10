@@ -174,6 +174,22 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Model definitions replace gateways in the model config page.** A model
+  entry is five fields — `provider` (dropdown of built-in mainstream
+  providers: OpenAI, DeepSeek, Moonshot Kimi, 智谱 GLM, 阿里通义 Qwen, 字节豆包
+  （方舟）, OpenRouter, SiliconFlow, Ollama, LM Studio, and a generic
+  OpenAI-compatible custom entry; selecting one prefills the base URL),
+  `base_url`, `api_key` (per-model, OS keychain `model/<id>`, never in
+  yaml), `model`, and `is_default` (exactly one active; click a card to make
+  it default). After URL+key are filled, the model field becomes a dropdown —
+  `POST /api/config/list-models` proxies `GET {base_url}/models` (key from
+  the request or the entry's keychain slot; never echoed back). Storage moves
+  to `models.items`; legacy `models.gateways` and the flat
+  `model`/`base_url` config are synthesized into items at load time (the
+  flat config becomes a `default` item), so old setups keep working without
+  migration. Agent definitions pin a model with `model_id: <id>` (the old
+  `gateway:` field name is still accepted); the providers list is exposed at
+  `GET /api/config/providers`. All 网关 wording is gone from the console.
 - **Dev-zone goals: a background ralph-loop for the coding agent.** Each zone
   gains a 目标 (Goals) tab — fill in just the goal, a stop token (default
   `DONE`) and the max rounds (default 5); each round dispatches the zone's

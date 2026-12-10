@@ -7,23 +7,13 @@ server:
   port: 8080
 
 models:
-  # 多网关配置（可选）：gateways 列表里恰有一个 enabled: true 的网关生效；
-  # agent 定义可用 gateway: <name> 指定自己的网关（缺省走启用的网关）。
-  # 不写 gateways 时按下方单网关配置解析（两种格式并存，旧配置无需迁移）。
-  # gateways:
-  #   - name: relay
-  #     model: "hy4"
-  #     base_url: "https://relay.example.com/v1"
-  #     api_key_env: OPENAI_API_KEY
-  #     enabled: true
-  #   - name: official
-  #     model: "gpt-4.1"
-  #     base_url: ""
-  #     api_key_env: OPENAI_API_KEY
-  #     enabled: false
-  base_url: ""
-  api_key_env: OPENAI_API_KEY
-  model: "hy4"
+  # 模型定义（models.items）：provider / base_url / api_key / model / is_default 五字段；
+  # provider 从内置服务商下拉选择（openai / deepseek / moonshot / zhipu / qwen / doubao /
+  # openrouter / siliconflow / ollama / lmstudio / custom），base_url 自动带出可改；
+  # api_key 存系统钥匙串（model/<id>），不落配置文件；model 填好 URL/Key 后可在控制台
+  # 获取模型列表下拉选择；恰有一个 is_default 生效。agent 定义可用 model_id: <id> 指定。
+  # 旧格式（gateways / 扁平 model+base_url）无需迁移，加载时自动合成为模型条目。
+  items: []
 
 system:
   debug: false   # 开启后工作区对话输出工具调用轨迹，便于排查

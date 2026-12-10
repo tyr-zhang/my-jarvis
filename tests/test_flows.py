@@ -672,7 +672,7 @@ class TestConfigAPI:
         gws = c.get("/api/config", headers=h).json()["models"]["gateways"]
         assert [g["name"] for g in gws] == ["a", "b"]
         assert [g["enabled"] for g in gws] == [True, False]
-        assert c.get("/api/config", headers=h).json()["gateway_routes"][0]["model"] == "ma"
+        assert c.get("/api/config", headers=h).json()["model_routes"][0]["model"] == "ma"
         # 无启用 → 自动启用第一个
         c.put("/api/config", headers=h, json={"models": {"gateways": [
             {"name": "a", "model": "ma"}, {"name": "b", "model": "mb"}]}})
@@ -737,3 +737,104 @@ class TestAuditFilters:
         assert all(a["tool_name"] == "run_command" for a in d["items"])
         d = c.get("/api/audit?entrance=web&session_id=f2", headers=h).json()
         assert d["total"] == 1 and d["items"][0]["tool_name"] == "run_script"
+
+
+    def test_providers_and_list_models_endpoints(self, client, monkeypatch):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        # 内置服务商清单（deepseek 等主流厂商在内）
+        provs = c.get("/api/config/providers", headers=h).json()
+        keys = {p["key"] for p in provs}
+        assert {"openai", "deepseek", "moonshot", "custom"} <= keys
+        assert all("base_url" in p and "label" in p for p in provs)
+        # list-models：代理 GET {base_url}/models
+        captured = {}
+
+        class FakeResp:
+            status_code = 200
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"data": [{"id": "deepseek-chat"}, {"id": "deepseek-reasoner"},
+                                 {"id": "deepseek-chat"}]}
+
+        class FakeClient:
+            def __init__(self, *a, **k):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                pass
+
+            async def get(self, url, headers=None):
+                captured["url"] = url
+                captured["auth"] = (headers or {}).get("Authorization")
+                return FakeResp()
+
+        monkeypatch.setattr("my_jarvis.notebooks.generate.httpx", None, raising=False)
+        import my_jarvis.gateway.app as app_mod
+        monkeypatch.setattr(app_mod, "_LIST_MODELS_HTTPX", FakeClient, raising=False)
+        # 端点内部 import httpx —— 打桩 httpx.AsyncClient
+        import httpx as _httpx
+        monkeypatch.setattr(_httpx, "AsyncClient", FakeClient)
+        r = c.post("/api/config/list-models", headers=h, json={
+            "base_url": "https://api.deepseek.com/v1", "api_key": "sk-live"}).json()
+        assert r["ok"] is True and r["models"] == ["deepseek-chat", "deepseek-reasoner"]
+        assert captured["url"] == "https://api.deepseek.com/v1/models"
+        assert captured["auth"] == "Bearer sk-live"
+        # 无 key → 明确报错
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        monkeypatch.setattr("keyring.get_password", lambda *a: None, raising=False)
+        r2 = c.post("/api/config/list-models", headers=h, json={
+            "base_url": "https://api.deepseek.com/v1"}).json()
+        assert r2["ok"] is False and "key" in r2["error"]
+
+    def test_put_items_normalizes_and_stores_keys(self, client, monkeypatch):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        saved = {}
+        monkeypatch.setattr("keyring.set_password",
+                            lambda svc, k, v: saved.update({k: v}), raising=False)
+        monkeypatch.setattr("keyring.delete_password",
+                            lambda svc, k: saved.pop(k, None), raising=False)
+        r = c.put("/api/config", headers=h, json={"models": {"items": [
+            {"provider": "deepseek", "model": "deepseek-chat",
+             "base_url": "https://api.deepseek.com/v1", "is_default": True,
+             "api_key": "sk-ds"},
+            {"provider": "moonshot", "model": "moonshot-v1-8k",
+             "base_url": "https://api.moonshot.cn/v1", "is_default": True},
+        ]}})
+        assert r.status_code == 200
+        items = c.get("/api/config", headers=h).json()["models"]["items"]
+        # id 自动生成（provider-model），恰有一个 is_default
+        assert [it["id"] for it in items] == ["deepseek-deepseek-chat", "moonshot-moonshot-v1-8k"]
+        assert [it["is_default"] for it in items] == [True, False]
+        assert saved.get("model/deepseek-deepseek-chat") == "sk-ds"
+        import yaml as _y
+        disk = _y.safe_load((app_mod.CONFIG_DIR / "jarvis.yaml").read_text())
+        assert all("api_key" not in it and "clear_key" not in it
+                   for it in disk["models"]["items"])
+        # clear_key 删除
+        c.put("/api/config", headers=h, json={"models": {"items": [
+            {"id": "deepseek-deepseek-chat", "provider": "deepseek",
+             "model": "deepseek-chat", "base_url": "https://api.deepseek.com/v1",
+             "is_default": True, "clear_key": True}]}})
+        assert "model/deepseek-deepseek-chat" not in saved
+
+    def test_test_model_endpoint_accepts_id(self, client, monkeypatch):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        import my_jarvis.agent.core as core_mod
+
+        async def fake_test(alias="strong", gateway=None):
+            return {"ok": True, "latency_ms": 5,
+                    "route": {"alias": alias, "gateway": gateway,
+                              "base_url": "https://x.test/v1", "model": "m",
+                              "has_key": True, "key_source": "env:OPENAI_API_KEY"}}
+        monkeypatch.setattr(core_mod, "test_model_route", fake_test)
+        d = c.post("/api/config/test-model?id=ds", headers=h).json()
+        assert d["route"]["gateway"] == "ds"

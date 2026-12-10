@@ -349,3 +349,75 @@ class TestExecBase:
         from my_jarvis.tools.base import ExecSpec, run_spec
         r = await run_spec(ExecSpec(kind="shell", script_text="sleep 5", timeout=1))
         assert not r.ok and "timeout" in r.stderr
+
+
+class TestModelItems:
+    """models.items（模型定义五字段）+ 三级回退合成 + is_default 解析。"""
+
+    def _cfg(self, monkeypatch, tmp_path, text):
+        from my_jarvis.agent import core
+        from my_jarvis.gateway import paths
+
+        monkeypatch.setattr(paths, "CONFIG_DIR", tmp_path)
+        (tmp_path / "jarvis.yaml").write_text(text, encoding="utf-8")
+        monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+        return core
+
+    ITEMS_YAML = (
+        "models:\n"
+        "  items:\n"
+        "    - { id: ds, provider: deepseek, model: deepseek-chat,"
+        " base_url: 'https://api.deepseek.com/v1', is_default: true }\n"
+        "    - { id: kimi, provider: moonshot, model: moonshot-v1-8k,"
+        " base_url: 'https://api.moonshot.cn/v1', is_default: false }\n"
+    )
+
+    def test_items_are_the_primary_source(self, monkeypatch, tmp_path):
+        core = self._cfg(monkeypatch, tmp_path, self.ITEMS_YAML)
+        items = core._model_items()
+        assert [it["id"] for it in items] == ["ds", "kimi"]
+        assert items[0]["is_default"] is True and items[1]["is_default"] is False
+        assert all(it["explicit"] for it in items)
+        # 默认模型生效；agent 可用 model_id 指定另一个
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-x")
+        assert core._resolve_route("strong")[0] == "deepseek-chat"
+        r2 = core._resolve_route("strong", gateway="kimi")
+        assert r2[0] == "moonshot-v1-8k" and r2[1] == "https://api.moonshot.cn/v1"
+        # 未知 id → 回退默认
+        assert core._resolve_route("strong", gateway="nope")[0] == "deepseek-chat"
+
+    def test_legacy_gateways_synthesize_items(self, monkeypatch, tmp_path):
+        core = self._cfg(monkeypatch, tmp_path, TestGatewayRouting.GW_YAML)
+        items = core._model_items()
+        assert [it["id"] for it in items] == ["relay-a", "relay-b"]
+        assert items[0]["is_default"] and not items[1]["is_default"]
+        assert all(it["explicit"] for it in items)
+
+    def test_legacy_flat_synthesizes_single_default(self, monkeypatch, tmp_path):
+        core = self._cfg(
+            monkeypatch, tmp_path,
+            "models:\n  model: hy4\n  base_url: 'https://flat.example.com/v1'\n",
+        )
+        items = core._model_items()
+        assert len(items) == 1 and items[0]["id"] == "default"
+        assert items[0]["is_default"] and items[0]["explicit"] is False
+
+    def test_model_routes_expose_provider_labels(self, monkeypatch, tmp_path):
+        import keyring as _kr
+        core = self._cfg(monkeypatch, tmp_path, self.ITEMS_YAML)
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-x")
+        monkeypatch.setattr(_kr, "get_password", lambda *a, **k: None)
+        routes = core.model_routes()
+        assert routes[0]["provider"] == "deepseek"
+        assert routes[0]["provider_label"] == "DeepSeek"
+        assert routes[0]["is_default"] is True
+        assert "name" in routes[0] and "enabled" in routes[0]  # 兼容字段
+
+    def test_no_default_falls_back_to_flat(self, monkeypatch, tmp_path):
+        core = self._cfg(
+            monkeypatch, tmp_path,
+            "models:\n  base_url: 'https://flat.example.com/v1'\n  model: mf\n"
+            "  gateways:\n    - { name: g1, enabled: false }\n",
+        )
+        name, base_url, *_ = core._resolve_route("strong")
+        assert (name, base_url) == ("mf", "https://flat.example.com/v1")

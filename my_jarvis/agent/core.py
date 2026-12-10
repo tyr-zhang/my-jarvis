@@ -98,7 +98,9 @@ def _api_key(
         try:
             import keyring
 
-            key = keyring.get_password("my-jarvis", f"gateway/{gateway}") or None
+            # 新命名空间 model/<id>；兼容读旧网关时代的 gateway/<id>
+            key = (keyring.get_password("my-jarvis", f"model/{gateway}")
+                   or keyring.get_password("my-jarvis", f"gateway/{gateway}"))
             if key:
                 return key, f"keyring:{gateway}"
         except Exception:
@@ -184,22 +186,110 @@ def _pick_gateway(gateway: str | None) -> dict | None:
     return enabled[0] if enabled else None
 
 
+def _model_items() -> list[dict]:
+    """模型定义列表（新格式 models.items，五字段：provider/base_url/model/api_key/is_default）。
+
+    三级回退：items → 旧 gateways（name→id、enabled→is_default）→ 旧扁平配置
+    （单条 default 项）。UI 与解析统一走这里；旧配置无需迁移即可继续工作。
+    """
+    cfg = _models_cfg()
+    raw = cfg.get("items")
+    if isinstance(raw, list) and raw:
+        out: list[dict] = []
+        seen: set[str] = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            iid = str(item.get("id") or "").strip()
+            if not iid or iid in seen:
+                log.warning("models.items: 丢弃缺 id 或重名的模型条目")
+                continue
+            seen.add(iid)
+            out.append(
+                {
+                    "id": iid,
+                    "provider": str(item.get("provider") or "").strip(),
+                    "model": str(item.get("model") or "").strip(),
+                    "base_url": str(item.get("base_url") or "").strip(),
+                    "api_key_env": str(item.get("api_key_env") or "").strip(),
+                    "is_default": bool(item.get("is_default")),
+                    "explicit": True,
+                }
+            )
+        return out
+    gateways = _gateways_cfg()
+    if gateways:
+        return [
+            {
+                "id": g["name"],
+                "provider": "",
+                "model": g["model"],
+                "base_url": g["base_url"],
+                "api_key_env": g["api_key_env"],
+                "is_default": g["enabled"],
+                "explicit": True,
+            }
+            for g in gateways
+        ]
+    if cfg.get("model"):
+        return [
+            {
+                "id": "default",
+                "provider": "",
+                "model": str(cfg.get("model") or ""),
+                "base_url": str(cfg.get("base_url") or ""),
+                "api_key_env": str(cfg.get("api_key_env") or ""),
+                "is_default": True,
+                "explicit": False,   # 扁平合成项：key 走旧链（env → 共享钥匙串）
+            }
+        ]
+    return []
+
+
+def _pick_model(model_id: str | None) -> dict | None:
+    """模型选择：agent 指定 id → is_default 的模型。
+
+    没有任何 is_default（手改的旧配置）→ None → 回退旧扁平/环境变量解析；
+    UI 保存路径会强制恰有一个 is_default，不依赖本回退。
+    """
+    items = _model_items()
+    if not items:
+        return None
+    if model_id:
+        target = next((m for m in items if m["id"] == model_id), None)
+        if target is None:
+            log.warning("models.items 无 id 为 %r 的模型，回退默认模型", model_id)
+        else:
+            return target
+    defaults = [m for m in items if m["is_default"]]
+    if len(defaults) > 1:
+        log.warning(
+            "多个模型同时 is_default（%s…），使用第一个 %s",
+            ", ".join(m["id"] for m in defaults[:3]),
+            defaults[0]["id"],
+        )
+    return defaults[0] if defaults else None
+
+
 def _resolve_route(alias: str = "strong", gateway: str | None = None) -> tuple:
     """别名（+ 可选网关名）→ (model, base_url|None, api_key|None, key_source|None, api_key_env)。
 
-    `models.gateways` 存在时按网关解析（gateway 指定名字 / 缺省用启用网关），
-    网关缺 model 时回退 `models.model` 再回退别名；没有 `gateways` 段时按旧版
-    扁平配置解析（单模型优先，旧 strong/light 双别名自动回退），无需迁移。
+    `models.items`（或旧 gateways/扁平配置合成的等价列表）存在时按模型解析：
+    gateway 参数即模型 id（旧 YAML 字段名保留兼容），缺省用 is_default 的模型。
+    没有 items 时按旧版扁平配置解析（单模型优先，旧 strong/light 双别名自动回退），
+    无需迁移。
     """
     import os
 
     cfg = _models_cfg()
-    target = _pick_gateway(gateway)
+    target = _pick_model(gateway)
     if target is not None:
         name = target["model"] or cfg.get("model") or alias
         base_url = target["base_url"] or os.environ.get("OPENAI_BASE_URL") or None
         api_key_env = target["api_key_env"] or "OPENAI_API_KEY"
-        key, source = _api_key(api_key_env, target["name"])
+        key, source = _api_key(
+            api_key_env, target["id"] if target.get("explicit") else None
+        )
         return name, base_url, key, source, api_key_env
 
     m = cfg.get(alias) or {}
@@ -231,15 +321,21 @@ def model_route(alias: str = "strong", gateway: str | None = None) -> dict:
     }
 
 
-def gateway_routes() -> list[dict]:
-    """每个已配置网关的路由概要（配置页网关列表用）。不含 key 本体。"""
+def model_routes() -> list[dict]:
+    """每个模型定义的路由概要（配置页模型列表用）。不含 key 本体。"""
+    from my_jarvis.agent.providers import provider_label
+
     routes: list[dict] = []
-    for g in _gateways_cfg():
-        name, base_url, key, source, env = _resolve_route("strong", g["name"])
+    for m in _model_items():
+        name, base_url, key, source, env = _resolve_route("strong", m["id"])
         routes.append(
             {
-                "name": g["name"],
-                "enabled": g["enabled"],
+                "id": m["id"],
+                "name": m["id"],  # 兼容旧 UI 字段名
+                "provider": m["provider"],
+                "provider_label": provider_label(m["provider"]),
+                "is_default": m["is_default"],
+                "enabled": m["is_default"],  # 兼容旧 UI 字段名
                 "base_url": base_url,
                 "api_key_env": env,
                 "model": name,
@@ -248,6 +344,10 @@ def gateway_routes() -> list[dict]:
             }
         )
     return routes
+
+
+# 兼容旧调用名
+gateway_routes = model_routes
 
 
 async def test_model_route(alias: str = "strong", gateway: str | None = None) -> dict:
@@ -366,6 +466,9 @@ def _register_secret_env() -> None:
     for gw in _gateways_cfg():
         if gw["api_key_env"]:
             names.append(gw["api_key_env"])
+    for it in _model_items():
+        if it.get("api_key_env"):
+            names.append(it["api_key_env"])
     SECRET_ENV_NAMES.update(n for n in names if n)
 
 

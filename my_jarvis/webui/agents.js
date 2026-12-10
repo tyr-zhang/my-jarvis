@@ -78,7 +78,7 @@ async function renderAgentPanel(container, mode) {
     // 路由徽章提到卡头：这个 agent 跑在哪个模型/网关上一眼可见
     var routing = "";
     if (d.model) routing += "<span class='badge info'>" + esc(t("模型") + " " + d.model) + "</span>";
-    if (d.gateway) routing += "<span class='badge info'>" + esc(t("网关") + " " + d.gateway) + "</span>";
+    if (d.model_id) routing += "<span class='badge info'>" + esc(t("指定模型") + " " + d.model_id) + "</span>";
     var head = "<div class=pick-head>" +
      "<b>" + esc(d.title) + "</b> <span class='mono meta'>" + esc(d.name) + "</span> " +
      (orch ? "<span class='badge info'>" + t("调度中心") + "</span>"
