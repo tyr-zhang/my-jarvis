@@ -426,6 +426,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Notebook artifact "chat to modify" broke with a 422 on every send.**
+  FastAPI 0.165 no longer resolves request models that are defined *after*
+  the endpoint that uses them (`from __future__ import annotations` makes the
+  annotation a string; at decoration time the name doesn't exist yet, so the
+  `body: NotebookChatIn` parameter silently degraded to a required query
+  parameter and every POST failed validation). The same latent issue existed
+  for `candidates/from-session` (`SessionIn2`). Both request models now sit
+  above their first use; a scan found no other request models defined after
+  their endpoints.
+
+
 - **Deck executor realigned to the engine-driven skills and given a
   continuation path.** `deck_execute`'s five-phase instructions still
   described the old hand-written flow (frontend-design + pptxgenjs,

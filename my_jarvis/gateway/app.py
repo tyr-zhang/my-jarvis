@@ -506,6 +506,10 @@ async def candidates(status: str | None = None, _: None = Depends(auth)) -> list
     return store.candidates(status)
 
 
+class SessionIn2(BaseModel):
+    session_id: str
+
+
 @app.post("/api/candidates/from-session")
 async def candidates_from_session(body: SessionIn2, _: None = Depends(auth)) -> dict:
     """从历史会话提炼候选：审计库中执行成功的命令 → 多步候选（转正为工作流）。"""
@@ -538,10 +542,6 @@ async def delete_candidate(cid: str, _: None = Depends(auth)) -> dict:
     if not store.delete_candidate(cid):
         raise HTTPException(404, "candidate not found (或已转正不可删)")
     return {"ok": True}
-
-
-class SessionIn2(BaseModel):
-    session_id: str
 
 
 def _flow_brief(s) -> dict:
@@ -2830,6 +2830,10 @@ async def notebook_generate(nid: str, body: NotebookGenerateIn,
     return {"ok": True, "artifact": art}
 
 
+class NotebookChatIn(BaseModel):
+    message: str
+
+
 @app.get("/api/notebooks/{nid}/artifacts/{aid}/chat")
 async def notebook_artifact_chat_get(nid: str, aid: str,
                                      _: None = Depends(auth)) -> dict:
@@ -2893,10 +2897,6 @@ async def notebook_artifact_status(nid: str, aid: str,
             (f"notebook-{nid}", base)).fetchall()
         progress = [dict(r) for r in rows]
     return {"artifact": art, "progress": progress}
-
-
-class NotebookChatIn(BaseModel):
-    message: str
 
 
 @app.post("/api/notebooks/{nid}/chat")
