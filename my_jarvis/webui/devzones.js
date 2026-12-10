@@ -116,6 +116,7 @@ register("devzones", {title: t("开发区"), render: async function (el) {
          "<span class=meta>" + esc(g.rounds) + "/" + g.max_rounds + " " + t("轮") +
          " · " + t("结束标志") + " <b class=mono>" + esc(g.promise) + "</b></span>" +
          "<span class=spacer></span>" +
+         "<button class='btn sm' data-glout='" + esc(g.gid) + "'>" + t("输出") + "</button> " +
          (g.status === "running"
            ? "<button class='btn sm danger' data-glcancel='" + esc(g.gid) + "'>" + t("取消") + "</button>"
            : "<button class='btn sm danger' data-gldel='" + esc(g.gid) + "'>" + t("删除") + "</button>") +
@@ -134,6 +135,9 @@ register("devzones", {title: t("开发区"), render: async function (el) {
       goals.filter(function (g) { return g.status === "running"; }).forEach(function (g) {
         var cw = list.querySelector("[data-glcw='" + g.gid + "']");
         if (cw) _goalWatchers.push(confirmWatch(cw, "goal-" + g.gid));
+      });
+      body.querySelectorAll("[data-glout]").forEach(function (b) {
+        b.onclick = function () { openGoalOutput(z, b.dataset.glout); };
       });
       body.querySelectorAll("[data-glcancel]").forEach(function (b) {
         b.onclick = async function () {
@@ -375,6 +379,64 @@ register("devzones", {title: t("开发区"), render: async function (el) {
   }
 
   
+  async function openGoalOutput(z, gid) {
+    var w = document.createElement("div"); w.className = "drawer";
+    w.innerHTML = "<div class=drawer-body style='max-width:900px'>" +
+     "<div class=drawer-head><h2>" + t("目标 ") + esc(gid) + "</h2>" +
+     "<button class='btn' id=go-close>" + t("关闭") + "</button>" +
+     "<span id=go-state class=meta></span></div>" +
+     "<div id=go-out>" + t("加载中…") + "</div></div>";
+    document.body.appendChild(w);
+    var timer = null;
+    var live = false;
+    w.querySelector("#go-close").onclick = function () {
+      if (timer) clearInterval(timer);
+      w.remove();
+    };
+    async function load() {
+      var goals = await api("GET", "/api/devzones/" + z.id + "/goals")
+        .catch(function () { return []; });
+      var g = goals.find(function (x) { return x.gid === gid; });
+      var out = w.querySelector("#go-out");
+      if (!g) { out.textContent = t("(目标不存在)"); if (timer) clearInterval(timer); return; }
+      live = g.status === "running";
+      w.querySelector("#go-state").textContent =
+        g.status + " · " + g.rounds + "/" + g.max_rounds + " " + t("轮") +
+        " · " + t("结束标志") + " " + g.promise;
+      var roundsHtml = "";
+      for (var i = 0; i < (g.run_ids || []).length; i++) {
+        var rid = g.run_ids[i];
+        var r = await api("GET", "/api/agent-runs/" + rid).catch(function () { return null; });
+        var stat = r ? r.status : "?";
+        var tail = r && r.tail ? String(r.tail).slice(-300) : "";
+        roundsHtml += "<div class=item style='margin:6px 0'>" +
+         "<div class=pick-head><b>" + t("轮") + " " + (i + 1) + "</b> " +
+         "<span class='badge " + (stat === "done" ? "active" : stat === "running" ? "info" : "destructive") + "'>" +
+         esc(stat) + "</span> " +
+         (r && r.exit_code != null ? "<span class=meta>exit " + esc(r.exit_code) + "</span>" : "") +
+         "<span class=spacer></span>" +
+         "<button class='btn sm' data-rv='" + esc(rid) + "'>" + t("查看完整日志") + "</button></div>" +
+         (tail ? "<pre class='mono' style='margin:6px 0 0;font-size:11px;white-space:pre-wrap;max-height:100px;overflow:auto'>" +
+           esc(tail) + "</pre>" : "") +
+         "</div>";
+      }
+      out.innerHTML =
+       "<div class=meta>" + esc(String(g.prompt).slice(0, 200)) + "</div>" +
+       (g.error ? "<div class=warn-box style='margin-top:8px'>" + esc(g.error) + "</div>" : "") +
+       "<h3 style='margin-top:10px'>" + t("最新输出") + "</h3>" +
+       "<pre class='mono' style='white-space:pre-wrap;max-height:40vh;overflow:auto;border:1px solid var(--line);padding:8px;border-radius:6px'>" +
+       esc(g.last_output || t("(暂无输出)")) + "</pre>" +
+       "<h3 style='margin-top:12px'>" + t("各轮运行") + "</h3>" +
+       (roundsHtml || "<div class=empty>" + t("(无)") + "</div>");
+      out.querySelectorAll("[data-rv]").forEach(function (b) {
+        b.onclick = function () { openRunViewer(b.dataset.rv); };
+      });
+      if (timer) clearInterval(timer);
+      if (live) timer = setInterval(load, 3000);
+    }
+    await load();
+  }
+
   async function openRunViewer(runId) {
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body style='max-width:900px'>" +

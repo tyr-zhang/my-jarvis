@@ -206,7 +206,10 @@ All notable changes to this project are documented here. The format follows
   permission engine with confirm surface `goal-<id>` rendered on the goal
   card itself (an 始终允许 rule frees later rounds); cancel stops the loop and
   the running round; goals persist in `<zone>/runs/goals.json` and a gateway
-  restart marks running goals interrupted. Endpoints: `POST/GET
+  restart marks running goals interrupted. Every goal card has an 输出
+  (output) viewer — a drawer with the full latest output, the goal's error
+  (if any) and per-round run rows (status / exit / tail preview) linking to
+  the full run log; it polls while the goal is running. Endpoints: `POST/GET
   /api/devzones/{zid}/goals`, `POST .../goals/{gid}/cancel`, `DELETE
   .../goals/{gid}`.
 - **Four more curated skill sources — nine curated sources, fourteen seeded

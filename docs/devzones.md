@@ -65,7 +65,10 @@ page); the selected zone has two tabs — agent profiles live behind a page-head
   (**轮数用尽**). For `claude` agents the goal dispatches as a single
   `/ralph-loop:ralph-loop` command with `--completion-promise DONE
   --max-iterations <n>` — the plugin drives the loop inside the session —
-  and a missing plugin is auto-installed first. Round launches go through
+  and a missing plugin is auto-installed first. Each goal card has an 输出
+  viewer: the full latest output plus per-round run rows (status, exit,
+  tail) linking to the complete run log — it live-polls while the goal is
+  running. Round launches go through
   the permission engine with the confirm surface `goal-<id>` rendered right
   on the goal card (an 始终允许 rule learned once frees the later rounds);
   cancel stops the loop and the running round. Goals live in
