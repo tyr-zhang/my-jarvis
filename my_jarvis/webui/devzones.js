@@ -52,8 +52,7 @@ register("devzones", {title: t("开发区"), render: async function (el) {
      '<button class="btn sm danger" id=dz-del>' + t("删除") + '</button></div>' +
      '<div class="tabs" id="dz-tabs">' +
      '<button data-t="term" class="on">' + t("终端") + '</button>' +
-     '<button data-t="tasks">' + t("任务") + '</button>' +
-     '<button data-t="goals">' + t("目标") + '</button></div>' +
+     '<button data-t="tasks">' + t("任务") + '</button></div>' +
      '<div id="dz-body"></div>';
     main.querySelector("#dz-edit").onclick = async function () {
       openZoneEditor(await api("GET", "/api/devzones/" + z.id));
@@ -79,24 +78,81 @@ register("devzones", {title: t("开发区"), render: async function (el) {
       _goalWatchers.forEach(function (w) { w.stop(); });
       _goalWatchers = [];
       if (tab === "term") { renderTerm(body, z); }
-      else if (tab === "goals") { renderGoals(body, z); }
       else { renderTasks(body, z); }
     }
     renderTab();
   }
 
   
-  async function renderGoals(body, z) {
+  function renderTerm(body, z) {
+    body.innerHTML = '<div id="dz-term"></div>';
+    mountTermPanel(body.querySelector("#dz-term"), {
+      zoneId: z.id, zoneName: z.name, workdir: z.workdir, agents: _dz_agents
+    });
+  }
+
+  async function renderTasks(body, z) {
+    // 任务 Tab：创建任务 / 设立目标 两个入口（弹窗填内容）+ 运行列表（带类型列）+ 目标列表
     body.innerHTML =
      '<div class=dz-task-bar>' +
-     '<label class=inline>' + t("循环次数（默认 5）") +
-       '<input type=number id=dzgl-rounds class=dz-input style="width:90px" value=5 min=1 max=50></label>' +
-     '<button class="btn sm primary" id=dzgl-run>' + t("启动目标") + '</button></div>' +
-     '<div><textarea id=dzgl-prompt rows=3 class=dz-wide ' +
-     'placeholder="' + t("目标（要达成什么；结束标志 DONE 出现在代理输出里即视为完成）") + '"></textarea></div>' +
-     '<div id=dzgl-confirms></div>' +
+     '<button class="btn primary" id=dzrk-new>' + t("创建任务") + '</button>' +
+     '<button class="btn" id=dzgl-new>' + t("设立目标") + '</button>' +
+     '<span class=meta style="margin-left:8px">' +
+     t("创建任务=一次性派发；设立目标=后台循环直到输出结束标志 DONE") + '</span></div>' +
+     '<div id=dzrk-out></div>' +
+     '<h3 style="margin-top:6px">' + t("运行列表") + '</h3>' +
+     '<div id=dzrk-list>' + t("加载中…") + '</div>' +
+     '<h3 style="margin-top:14px">' + t("目标") + '</h3>' +
      '<div id=dzgl-list>' + t("加载中…") + '</div>';
-    var timer = null;
+    var runTimer = null, goalTimer = null;
+
+    async function loadRuns() {
+      var runs = await api("GET", "/api/devzones/" + z.id + "/runs?limit=50")
+        .catch(function () { return []; });
+      var live = runs.some(function (r) { return r.status === "running"; });
+      var list = body.querySelector("#dzrk-list");
+      if (!list) return;
+      list.innerHTML = runs.length ?
+       "<table><tr><th>" + t("运行") + "</th><th>" + t("类型") + "</th><th>" + t("代理") + "</th><th>" + t("任务") + "</th><th>" + t("状态") + "</th><th>exit</th><th>" + t("开始") + "</th><th>" + t("耗时") + "</th><th></th></tr>" +
+       runs.map(function (r) {
+         var cls = r.status === "done" ? "active" :
+           (r.status === "running" ? "info" : "destructive");
+         var dur = r.duration_ms != null ? Math.round(r.duration_ms / 1000) + "s" : "—";
+         var isGoal = r.kind === "goal";
+         return "<tr><td class=mono>" + esc(r.run_id) + "</td>" +
+          "<td><span class='badge " + (isGoal ? "info" : "readonly") + "'>" +
+          (isGoal ? t("目标任务") : t("简单任务")) + "</span></td>" +
+          "<td class=mono>" + esc(r.agent) + "</td>" +
+          "<td><span class=meta>" + esc(String(r.prompt).slice(0, 40)) + "</span></td>" +
+          "<td><span class='badge " + cls + "'>" + esc(r.status) + "</span></td>" +
+          "<td class=mono>" + (r.exit_code == null ? "—" : r.exit_code) + "</td>" +
+          "<td class=mono>" + esc(fmtTime(r.started_at).slice(5, 16)) + "</td>" +
+          "<td class=mono>" + dur + "</td>" +
+          "<td style='white-space:nowrap'>" +
+          "<button class='btn sm' data-view='" + esc(r.run_id) + "'>" + t("输出") + "</button> " +
+          (r.status === "running" && !isGoal
+            ? "<button class='btn sm danger' data-stop='" + esc(r.run_id) + "'>" + t("停止") + "</button>" : "") +
+          "</td></tr>";
+       }).join("") + "</table>" : "<div class=empty>" + t("(无运行记录)") + "</div>";
+      body.querySelectorAll("[data-view]").forEach(function (b) {
+        b.onclick = function () { openRunViewer(b.dataset.view); };
+      });
+      body.querySelectorAll("[data-stop]").forEach(function (b) {
+        b.onclick = async function () {
+          try { await api("POST", "/api/agent-runs/" + b.dataset.stop + "/stop"); loadRuns(); }
+          catch (e) { toast(e.message, true); }
+        };
+      });
+      if (runTimer) clearInterval(runTimer);
+      if (live) runTimer = setInterval(loadRuns, 3000);
+    }
+
+    function metaRounds(g) {
+      if (g.engine === "ralph-loop")
+        return t("派发") + " " + g.rounds + " " + t("轮") + " · " +
+          t("插件迭代上限") + " " + g.max_rounds;
+      return g.rounds + "/" + g.max_rounds + " " + t("轮");
+    }
 
     async function loadGoals() {
       var goals = await api("GET", "/api/devzones/" + z.id + "/goals")
@@ -127,7 +183,7 @@ register("devzones", {title: t("开发区"), render: async function (el) {
            esc(String(g.last_output).slice(-600)) + "</pre>" : "") +
          "<div data-glcw='" + esc(g.gid) + "'></div>" +
          "</div>";
-      }).join("") : "<div class=empty>" + t("(暂无目标——填目标和循环次数后点「启动目标」)") + "</div>";
+      }).join("") : "<div class=empty>" + t("(暂无目标——点「设立目标」创建)") + "</div>";
 
       // 上一轮的 watcher 全停（列表重渲染了），只为 running 的目标重挂
       _goalWatchers.forEach(function (w) { w.stop(); });
@@ -136,12 +192,6 @@ register("devzones", {title: t("开发区"), render: async function (el) {
         var cw = list.querySelector("[data-glcw='" + g.gid + "']");
         if (cw) _goalWatchers.push(confirmWatch(cw, "goal-" + g.gid));
       });
-      function metaRounds(g) {
-        if (g.engine === "ralph-loop")
-          return t("派发") + " " + g.rounds + " " + t("轮") + " · " +
-            t("插件迭代上限") + " " + g.max_rounds;
-        return g.rounds + "/" + g.max_rounds + " " + t("轮");
-      }
       body.querySelectorAll("[data-glout]").forEach(function (b) {
         b.onclick = function () { openGoalOutput(z, b.dataset.glout); };
       });
@@ -158,103 +208,85 @@ register("devzones", {title: t("开发区"), render: async function (el) {
           catch (e) { toast(e.message, true); }
         };
       });
-      if (timer) clearInterval(timer);
-      if (live) timer = setInterval(loadGoals, 3000);
+      if (goalTimer) clearInterval(goalTimer);
+      if (live) goalTimer = setInterval(loadGoals, 3000);
     }
 
-    body.querySelector("#dzgl-run").onclick = async function () {
-      var prompt = body.querySelector("#dzgl-prompt").value.trim();
-      var rounds = parseInt(body.querySelector("#dzgl-rounds").value || 5, 10);
-      if (!prompt) { toast(t("目标不能为空"), true); return; }
-      try {
-        await api("POST", "/api/devzones/" + z.id + "/goals",
-                  {prompt: prompt, max_rounds: rounds});
-        toast(t("目标已启动：每轮完成后自动检查结束标志，轮数用尽即停"));
-        body.querySelector("#dzgl-prompt").value = "";
-        loadGoals();
-      } catch (e) { toast(e.message, true); }
+    // ── 创建任务弹窗 ──
+    body.querySelector("#dzrk-new").onclick = function () {
+      var w = document.createElement("div"); w.className = "drawer";
+      w.innerHTML = "<div class=drawer-body style='max-width:680px'>" +
+       "<div class=drawer-head><h2>" + t("创建任务") + "</h2>" +
+       "<button class='btn' id=tk-close>" + t("关闭") + "</button></div>" +
+       '<div class=dz-task-bar>' +
+       '<select id=tk-agent class=dz-input>' +
+         _dz_agents.map(function (a) {
+           return "<option value='" + esc(a.name) + "'>" + esc(a.name) + "</option>";
+         }).join("") + '</select>' +
+       '<label class=inline>' + t("超时（分钟，0=默认）") +
+         '<input type=number id=tk-to class=dz-input style="width:90px" value=0></label></div>' +
+       '<div><textarea id=tk-prompt rows=5 class=dz-wide ' +
+       'placeholder="' + t("给代理的任务（目标、验收、约束）") + '"></textarea></div>' +
+       '<div class=actions style="margin-top:12px">' +
+       '<button class="btn primary" id=tk-go>' + t("启动") + '</button>' +
+       '<span class=meta id=tk-out style="margin-left:10px">' + t("确认请求会出现在这里") + '</span></div>' +
+       '<div id=tk-confirms></div></div>';
+      document.body.appendChild(w);
+      w.querySelector("#tk-close").onclick = function () { w.remove(); loadRuns(); };
+      w.querySelector("#tk-prompt").focus();
+      w.querySelector("#tk-go").onclick = async function () {
+        var out = w.querySelector("#tk-out");
+        var prompt = w.querySelector("#tk-prompt").value.trim();
+        if (!prompt) { toast(t("任务内容不能为空"), true); return; }
+        var nonce = Math.random().toString(36).slice(2, 8);
+        var watch = confirmWatch(w.querySelector("#tk-confirms"),
+                                 "devzone-" + z.id + "-" + nonce);
+        try {
+          var r = await api("POST", "/api/devzones/" + z.id + "/run", {
+            agent: w.querySelector("#tk-agent").value, prompt: prompt,
+            launch_id: nonce,
+            timeout_min: parseInt(w.querySelector("#tk-to").value || 0)});
+          watch.stop();
+          if (r.ok === false) { out.innerHTML = "<div class=warn-box>" + esc(r.error) + "</div>"; return; }
+          toast(t("已启动任务（运行 ") + r.run_id + t("），完成推送结果"));
+          w.remove(); loadRuns();
+        } catch (e) { watch.stop(); out.innerHTML = "<div class=warn-box>" + esc(e.message) + "</div>"; }
+      };
     };
-    loadGoals();
-  }
 
-  function renderTerm(body, z) {
-    body.innerHTML = '<div id="dz-term"></div>';
-    mountTermPanel(body.querySelector("#dz-term"), {
-      zoneId: z.id, zoneName: z.name, workdir: z.workdir, agents: _dz_agents
-    });
-  }
-
-  
-  async function renderTasks(body, z) {
-    body.innerHTML =
-     '<div class=dz-task-bar>' +
-     '<select id=dzrk-agent class=dz-input>' +
-       _dz_agents.map(function (a) {
-         return "<option value='" + esc(a.name) + "'>" + esc(a.name) + "</option>";
-       }).join("") + '</select>' +
-     '<label class=inline>' + t("超时（分钟，0=默认）") +
-       '<input type=number id=dzrk-to class=dz-input style="width:90px" value=0></label>' +
-     '<button class="btn sm primary" id=dzrk-run>' + t("启动任务") + '</button></div>' +
-     '<div><textarea id=dzrk-prompt rows=3 class=dz-wide ' +
-     'placeholder="' + t("给代理的任务（目标、验收、约束）") + '"></textarea></div>' +
-     '<div id=dzrk-out></div>' +
-     '<div id=dzrk-list>' + t("加载中…") + '</div>';
-    var timer = null;
-    async function loadRuns() {
-      var runs = await api("GET", "/api/devzones/" + z.id + "/runs?limit=50")
-        .catch(function () { return []; });
-      var live = runs.some(function (r) { return r.status === "running"; });
-      body.querySelector("#dzrk-list").innerHTML = runs.length ?
-       "<table><tr><th>" + t("运行") + "</th><th>" + t("代理") + "</th><th>" + t("任务") + "</th><th>" + t("状态") + "</th><th>exit</th><th>" + t("开始") + "</th><th>" + t("耗时") + "</th><th></th></tr>" +
-       runs.map(function (r) {
-         var cls = r.status === "done" ? "active" :
-           (r.status === "running" ? "info" : "destructive");
-         var dur = r.duration_ms != null ? Math.round(r.duration_ms / 1000) + "s" : "—";
-         return "<tr><td class=mono>" + esc(r.run_id) + "</td>" +
-          "<td class=mono>" + esc(r.agent) + "</td>" +
-          "<td><span class=meta>" + esc(String(r.prompt).slice(0, 40)) + "</span></td>" +
-          "<td><span class='badge " + cls + "'>" + esc(r.status) + "</span></td>" +
-          "<td class=mono>" + (r.exit_code == null ? "—" : r.exit_code) + "</td>" +
-          "<td class=mono>" + esc(fmtTime(r.started_at).slice(5, 16)) + "</td>" +
-          "<td class=mono>" + dur + "</td>" +
-          "<td style='white-space:nowrap'>" +
-          (r.status === "running"
-            ? "<button class='btn sm' data-view='" + esc(r.run_id) + "'>" + t("输出") + "</button> " +
-              "<button class='btn sm danger' data-stop='" + esc(r.run_id) + "'>" + t("停止") + "</button>"
-            : "<button class='btn sm' data-view='" + esc(r.run_id) + "'>" + t("输出") + "</button>") +
-          "</td></tr>";
-       }).join("") + "</table>" : "<div class=empty>" + t("(无运行记录)") + "</div>";
-      body.querySelectorAll("[data-view]").forEach(function (b) {
-        b.onclick = function () { openRunViewer(b.dataset.view); };
-      });
-      body.querySelectorAll("[data-stop]").forEach(function (b) {
-        b.onclick = async function () {
-          try { await api("POST", "/api/agent-runs/" + b.dataset.stop + "/stop"); loadRuns(); }
-          catch (e) { toast(e.message, true); }
-        };
-      });
-      if (timer) clearInterval(timer);
-      if (live) timer = setInterval(loadRuns, 3000);
-    }
-    body.querySelector("#dzrk-run").onclick = async function () {
-      var out = body.querySelector("#dzrk-out");
-      var prompt = body.querySelector("#dzrk-prompt").value.trim();
-      if (!prompt) { toast(t("任务内容不能为空"), true); return; }
-      var nonce = Math.random().toString(36).slice(2, 8);
-      var watch = confirmWatch(out, "devzone-" + z.id + "-" + nonce);
-      try {
-        var r = await api("POST", "/api/devzones/" + z.id + "/run", {
-          agent: body.querySelector("#dzrk-agent").value, prompt: prompt,
-          launch_id: nonce,
-          timeout_min: parseInt(body.querySelector("#dzrk-to").value || 0)});
-        watch.stop();
-        if (r.ok === false) { out.innerHTML = "<div class=warn-box>" + esc(r.error) + "</div>"; return; }
-        toast(t("已启动任务（运行 ") + r.run_id + t("），完成推送结果"));
-        body.querySelector("#dzrk-prompt").value = "";
-        loadRuns();
-      } catch (e) { watch.stop(); out.innerHTML = "<div class=warn-box>" + esc(e.message) + "</div>"; }
+    // ── 设立目标弹窗 ──
+    body.querySelector("#dzgl-new").onclick = function () {
+      var w = document.createElement("div"); w.className = "drawer";
+      w.innerHTML = "<div class=drawer-body style='max-width:680px'>" +
+       "<div class=drawer-head><h2>" + t("设立目标") + "</h2>" +
+       "<button class='btn' id=gl-close>" + t("关闭") + "</button></div>" +
+       '<div class=dz-task-bar>' +
+       '<label class=inline>' + t("循环次数（默认 5）") +
+         '<input type=number id=gl-rounds class=dz-input style="width:90px" value=5 min=1 max=50></label></div>' +
+       '<div><textarea id=gl-prompt rows=5 class=dz-wide ' +
+       'placeholder="' + t("目标（要达成什么；结束标志 DONE 出现在代理输出里即视为完成）") + '"></textarea></div>' +
+       '<div class=actions style="margin-top:12px">' +
+       '<button class="btn primary" id=gl-go>' + t("启动目标") + '</button>' +
+       '<span class=meta id=gl-out style="margin-left:10px"></span></div></div>';
+      document.body.appendChild(w);
+      w.querySelector("#gl-close").onclick = function () { w.remove(); loadGoals(); };
+      w.querySelector("#gl-prompt").focus();
+      w.querySelector("#gl-go").onclick = async function () {
+        var out = w.querySelector("#gl-out");
+        var prompt = w.querySelector("#gl-prompt").value.trim();
+        var rounds = parseInt(w.querySelector("#gl-rounds").value || 5, 10);
+        if (!prompt) { toast(t("目标不能为空"), true); return; }
+        try {
+          await api("POST", "/api/devzones/" + z.id + "/goals",
+                    {prompt: prompt, max_rounds: rounds});
+          toast(t("目标已启动：每轮完成后自动检查结束标志，轮数用尽即停"));
+          w.remove(); loadGoals();
+        } catch (e) { out.textContent = "✘ " + e.message; out.style.color = "var(--bad)"; }
+      };
     };
+
     await loadRuns();
+    await loadGoals();
   }
 
   

@@ -201,8 +201,12 @@ All notable changes to this project are documented here. The format follows
   migration. Agent definitions pin a model with `model_id: <id>` (the old
   `gateway:` field name is still accepted); the providers list is exposed at
   `GET /api/config/providers`. All 网关 wording is gone from the console.
-- **Dev-zone goals: a background ralph-loop for the coding agent.** Each zone
-  gains a 目标 (Goals) tab — fill in just the goal and the max rounds
+- **Dev-zone goals: a background ralph-loop for the coding agent.** Goals
+  live inside the 任务 (Tasks) tab (merged) — the tab has two buttons,
+  创建任务 and 设立目标, each opening a dialog for the form fields; the runs
+  list gains a 类型 column marking each run 简单任务 or 目标任务 (goal
+  rounds), and goal output stays in the goal viewer (isolated from the plain
+  run viewer). Each zone originally had a dedicated 目标 tab — fill in just the goal and the max rounds
   (default 5; the stop token is built in as `DONE` and not user-set). Each
   round dispatches the zone's agent one-shot with the goal plus the previous
   round's output tail, and the log tail is checked for the stop token after
