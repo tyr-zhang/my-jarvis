@@ -963,3 +963,44 @@ class TestPromptShortcut:
                 sc, {"env": "dev", "key": "k1"}))
         CURRENT_CTX.reset(token)
         assert "yes" not in ran  # 被拒绝：不派发
+
+
+# ── 一键修复（fix apply）──
+
+
+def test_fix_endpoint_applies_fixed_script(client, monkeypatch):
+    """POST /fix?apply=true：修复建议直接写回快捷指令（脚本内容更新）。"""
+    c, app_mod = client
+    h = {"X-Jarvis-Token": app_mod.TOKEN}
+    # 建一条会失败的 shell 快捷指令
+    r = c.post("/api/shortcuts", headers=h, json={
+        "id": "fixme", "name": "会失败的指令", "description": "d",
+        "category": "开发", "subcategory": "",
+        "script": {"kind": "shell", "risk": "write", "timeout": 10},
+        "script_text": "echo old-version\nexit 1",
+        "params": {}, "triggers": []})
+    assert r.status_code == 200, r.text
+
+    import my_jarvis.shortcuts.refine as refine_mod
+
+    # 放行所有命令：让端点的自动试跑通过（否则 write 级确认超时即拒绝）
+    app_mod.engine.rules.insert(0, {
+        "match": {"type": "command", "pattern": ".*"}, "policy": "allow"})
+
+    async def fake_fix(script_text, failing, error, kind):
+        assert "old-version" in script_text
+        return {"fixed_script": "echo fixed-version", "explanation": "改为 fixed"}
+
+    monkeypatch.setattr(refine_mod, "fix_script", fake_fix)
+    r = c.post("/api/shortcuts/fixme/fix", headers=h, json={"apply": True}).json()
+    assert r["ok"] is True and r["applied"] is True and "fixed-version" in r["fixed"], r
+    # 脚本内容已更新
+    doc = c.get("/api/shortcuts/fixme", headers=h).json()
+    assert doc["script_text"] == "echo fixed-version"
+    assert doc["script_kind"] == "shell"  # 其余字段不变
+
+    # 不带 apply：只给建议，不写回——但修复后脚本已正常，自动试跑不再失败
+    r2 = c.post("/api/shortcuts/fixme/fix", headers=h, json={"apply": False}).json()
+    assert r2["ok"] is True and "无需修复" in r2.get("message", "")
+    doc2 = c.get("/api/shortcuts/fixme", headers=h).json()
+    assert doc2["script_text"] == "echo fixed-version"

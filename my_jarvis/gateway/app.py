@@ -1868,6 +1868,7 @@ async def record_refine(rid: str, _: None = Depends(auth)) -> dict:
 class _FixIn(BaseModel):
     failing: str = ""
     error: str = ""
+    apply: bool = False  # 一键修复：拿到修复建议后直接写回快捷指令
 
 
 @app.post("/api/shortcuts/{sc_id}/fix")
@@ -1950,9 +1951,27 @@ async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
     result = await fix_script(s.script_text(), failing, error, s.script_kind)
     if "error" in result:
         return {"ok": False, "error": result["error"]}
+    fixed = result.get("fixed_script") or ""
+    applied = False
+    if body.apply and fixed:
+        # 一键修复：修复建议直接写回（走 update_shortcut 的完整校验）
+        from my_jarvis.shortcuts import update_shortcut as _update
+        data = {
+            "name": s.name, "description": s.description,
+            "category": s.category, "subcategory": s.subcategory,
+            "script": {"kind": s.script_kind, "risk": s.risk,
+                       "timeout": s.timeout},
+            "script_text": fixed,
+            "params": s.params, "triggers": s.triggers,
+            "status": s.status,
+        }
+        updated = _update(sc_id, data)
+        applied = updated is not None
+        log.info("quick-fix applied for shortcut %s: %s", sc_id, applied)
     return {"ok": True, "original": s.script_text(),
-            "fixed": result.get("fixed_script") or "",
-            "explanation": result.get("explanation") or ""}
+            "fixed": fixed,
+            "explanation": result.get("explanation") or "",
+            "applied": applied}
 
 
 @app.get("/api/connectors")

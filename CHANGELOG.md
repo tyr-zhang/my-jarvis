@@ -449,6 +449,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Shortcut re-record (重录) removed; one-click AI fix on run failure.**
+  The 重录 button on recorded shortcuts and the overwrite-recording mode are
+  gone (new recordings still start from the page-head buttons). The run
+  drawer now shows a 🔧 一键修复 button when a script run fails: one click
+  runs the fix pipeline (auto-run captures the failure → LLM suggestion →
+  validated write-back via update_shortcut) and automatically re-runs the
+  shortcut; the result of the re-run replaces the failure in the drawer.
+  Prompt-kind shortcuts don't show the button (no script to fix).
+
+
 - **Notebook artifact "chat to modify" broke with a 422 on every send.**
   FastAPI 0.165 no longer resolves request models that are defined *after*
   the endpoint that uses them (`from __future__ import annotations` makes the
