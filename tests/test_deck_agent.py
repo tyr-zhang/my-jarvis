@@ -152,6 +152,8 @@ def test_gen_task_contract_mentions_execute_deck_flow(tmp_path: Path):
     assert str(_FakeSkill.root) in task
     # 需要图示时引导用预装画图技能（use_skill）
     assert "use_skill" in task and "drawio-skill" in task and "fireworks-tech-graph" in task
+    # 执行配方：禁读引擎源码 + 产物路径硬约束（真实失败教训：40 轮全烧在读 html_engine.js）
+    assert "禁止通读引擎/框架实现源码" in task and "ls 确认产物文件存在" in task
 
 
 def test_gen_prompt_dispatches_execute_deck():

@@ -309,6 +309,17 @@ def _read_meta(path) -> tuple[str, int | None]:
 
 
 _GEN_SKILLS = {"ppt": "pptx-writer", "html_ppt": "html-pptx-writer"}
+# 执行配方：这两个技能都是"选模板 → 内容 JSON → 渲染脚本 --out"的流水线。
+# 一次真实失败里执行代理烧光全部轮数通读引擎实现（html_engine.js ~1200 行）而从未渲染——
+# 提示词必须显式禁读实现源码、并给出产物落点的硬约束。
+_EXECUTION_HINT = (
+    "- 执行提示：直接按技能正文的 Workflow 执行流水线（模板选择脚本 → 写内容 JSON → "
+    "渲染脚本 --out 产物路径）。**禁止通读引擎/框架实现源码**（scripts/lib/、*engine*.js 等"
+    "内部实现不是文档，读它们只会耗尽轮数）；references/ 只在写内容 JSON 时查阅 schema/"
+    "authoring 章节。中间文件（content.json 等）一律放系统临时目录；渲染脚本的 --out 直接写"
+    "产物绝对路径（脚本不支持输出参数时，渲染到临时目录再复制到产物路径）；"
+    "渲染完成后用 ls 确认产物文件存在再汇报。"
+)
 # 页面需要图示时引导执行 agent 用预装的画图技能（use_skill 按需取方法论）
 _DIAGRAM_SKILLS_GUIDANCE = (
     "- 图示（按需）：当某页需要架构图/流程图/时序图/部署图/ER 图等图示时，"
@@ -355,6 +366,7 @@ def _gen_task(
     else:
         spec.append("- 产物必须是合法可打开的 .pptx。")
     spec += [
+        _EXECUTION_HINT,
         _DIAGRAM_SKILLS_GUIDANCE,
         (
             "- 约束：产物只写上述两个文件；QA 校验用的渲染中间文件（pdf/图片）放系统临时"

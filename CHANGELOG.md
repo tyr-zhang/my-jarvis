@@ -174,6 +174,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Dev-zone goals: a background ralph-loop for the coding agent.** Each zone
+  gains a 目标 (Goals) tab — fill in just the goal, a stop token (default
+  `DONE`) and the max rounds (default 5); each round dispatches the zone's
+  agent one-shot with the goal plus the previous round's output tail, and the
+  log tail is checked for the stop token after every round (found → done,
+  otherwise loop until the rounds are exhausted). Round launches pass the
+  permission engine with confirm surface `goal-<id>` rendered on the goal
+  card itself (an 始终允许 rule frees later rounds); cancel stops the loop and
+  the running round; goals persist in `<zone>/runs/goals.json` and a gateway
+  restart marks running goals interrupted. Endpoints: `POST/GET
+  /api/devzones/{zid}/goals`, `POST .../goals/{gid}/cancel`, `DELETE
+  .../goals/{gid}`.
 - **Four more curated skill sources — nine curated sources, fourteen seeded
   skills in total.** Alongside `design` (github.com/tyr-zhang/skills, `skills/design`
   subtree; `pptx-writer` pluggable-template .pptx authoring and
@@ -390,6 +402,20 @@ All notable changes to this project are documented here. The format follows
   removed (only WeCom and WhatsApp are implemented).
 
 ### Fixed
+
+- **Notebook HTML/PPT generation could burn all executor turns without
+  producing a file.** In one real failure the deck executor spent its whole
+  40-turn budget reading the html-pptx-writer engine internals
+  (`scripts/lib/html_engine.js`, ~1200 lines) and never ran the render
+  pipeline, so the job ended with no artifact. The generation task prompt now
+  carries an execution recipe: follow the skill workflow directly
+  (template-selection script -> content JSON -> render script `--out`),
+  reading engine/framework source is explicitly forbidden (references/ are
+  for the content schema only), intermediates go to a temp dir, the render
+  script's `--out` takes the artifact's absolute path (copy afterwards if the
+  script lacks an output flag), and a final `ls` must confirm the artifact
+  exists before reporting.
+
 
 - **Console pages left open across a gateway update kept running the old
   frontend** (no new UI elements — e.g. the notebook artifact session view
