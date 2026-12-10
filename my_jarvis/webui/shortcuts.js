@@ -321,21 +321,14 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
             esc(String(r.exit_code)) + " · " + (r.duration_ms || 0) + "ms</span>" +
             "<div class=out>" + esc(r.output || t("(无输出)")) + "</div>" +
             (!r.ok ? "<div class=actions style='margin-top:8px'>" +
-             "<button class='btn sm primary' id=scr-fix>🔧 " + t("一键修复") + "</button>" +
-             "<span class=meta id=scr-fix-out style='margin-left:10px'></span></div>" : "");
+             "<button class='btn sm primary' id=scr-fix>🔧 " + t("AI 修复") + "</button>" +
+             "<span class=meta style='margin-left:10px'>" +
+             t("对话式修复：看现场截图、多轮纠正、应用后自动重跑") + "</span></div>" : "");
           var fixBtn = w.querySelector("#scr-fix");
-          if (fixBtn) fixBtn.onclick = async function () {
-            var fo = w.querySelector("#scr-fix-out");
-            fo.textContent = t("AI 分析中（先自动执行一遍）…"); fo.style.color = "";
-            try {
-              var f = await api("POST", "/api/shortcuts/" + s.id + "/fix", {apply: true});
-              if (!f.ok) { fo.textContent = "✘ " + (f.error || "").slice(0, 140); fo.style.color = "var(--bad)"; return; }
-              if (!f.fixed) { fo.textContent = t("脚本执行正常，无需修复"); fo.style.color = "var(--ok)"; return; }
-              fo.textContent = f.applied ? t("已修复并保存") : t("已生成修复建议（打开编辑查看）");
-              fo.style.color = "var(--ok)";
-              toast(f.applied ? t("已修复并保存") : t("已生成修复建议"));
-              await w.querySelector("#scr-run").onclick();
-            } catch (e) { fo.textContent = "✘ " + e.message; fo.style.color = "var(--bad)"; }
+          if (fixBtn) fixBtn.onclick = function () {
+            openFixChat(s, r.run_id, function () {
+              w.querySelector("#scr-run").onclick();
+            });
           };
           await loadRuns();
         }
@@ -365,6 +358,101 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
     }
     loadRuns();
   }
+  async function openFixChat(s, runId, onApply) {
+    var w = document.createElement("div"); w.className = "drawer";
+    w.innerHTML = "<div class=drawer-body style='max-width:860px'>" +
+     "<div class=drawer-head><h2>" + t("AI 交互修复") + "</h2>" +
+     "<button class='btn' id=fc-close>" + t("关闭") + "</button></div>" +
+     '<div class=meta>' + t("失败现场（截图/URL/元素）已注入 AI；对话纠正到满意后点「应用修复并重跑」。") + '</div>' +
+     '<div id=fc-scene style="margin-top:10px"></div>' +
+     '<div id=fc-status class=meta style="margin-top:8px">' + t("AI 分析中…") + '</div>' +
+     '<div id=fc-msgs style="margin-top:10px"></div>' +
+     '<div><label>' + t("修复后脚本（可直接手改）") + '</label>' +
+     '<textarea id=fc-script rows=10 class=mono spellcheck=false></textarea></div>' +
+     '<div class=actions style="margin-top:10px">' +
+     '<button class="btn primary" id=fc-apply>' + t("应用修复并重跑") + '</button></div>' +
+     '<div class=nb-chat-form style="margin-top:12px;display:flex;gap:8px">' +
+     '<input id=fc-inp style="flex:1" placeholder="' + t("对话纠正：告诉 AI 哪里不对、该怎么改") + '" autocomplete="off">' +
+     '<button class="btn sm primary" id=fc-send>' + t("发送") + '</button></div>' +
+     '</div>';
+    document.body.appendChild(w);
+    var busy = false, started = false;
+    w.querySelector("#fc-close").onclick = function () { w.remove(); };
+    function esc2(x) { return esc(String(x == null ? "" : x)); }
+    async function load() {
+      var d = await api("GET", "/api/shortcuts/" + s.id + "/fix-chat/" + runId)
+        .catch(function () { return null; });
+      if (!d) return;
+      var scene = w.querySelector("#fc-scene");
+      if (d.has_screenshot && d.screenshot_b64) {
+        scene.innerHTML = '<img src="data:image/png;base64,' + d.screenshot_b64 +
+          '" style="max-width:100%;border:1px solid var(--line);border-radius:6px">' +
+          '<div class=meta style="margin-top:4px">' + t("失败时页面截图") +
+          (d.scene_info && d.scene_info.url ? " · " + esc(d.scene_info.url) : "") + '</div>';
+      } else {
+        scene.innerHTML = "<div class=meta>" + t("(无页面截图——按文本现场修复)") +
+          (d.scene_info && d.scene_info.error ? "<br>" + esc(d.scene_info.error) : "") + "</div>";
+      }
+      renderMsgs(d.messages || []);
+      if (d.proposal && d.proposal.fixed_script && w.querySelector("#fc-script").value === "") {
+        w.querySelector("#fc-script").value = d.proposal.fixed_script;
+        w.querySelector("#fc-status").innerHTML = "<b>" + esc(d.proposal.explanation || "") + "</b>";
+      }
+      started = (d.messages || []).length > 0;
+    }
+    function renderMsgs(msgs) {
+      var box = w.querySelector("#fc-msgs");
+      box.innerHTML = msgs.length ? msgs.map(function (m) {
+        return "<div style='margin:6px 0'><span class='badge " +
+          (m.role === "user" ? "info" : "readonly") + "'>" +
+          (m.role === "user" ? t("我") : t("AI")) + "</span>" +
+          "<div class=out style='margin-top:4px;white-space:pre-wrap;max-height:140px;overflow:auto'>" +
+          esc(m.text) + "</div></div>";
+      }).join("") : "";
+    }
+    async function call(message) {
+      if (busy) return;
+      busy = true;
+      var st = w.querySelector("#fc-status");
+      if (message) st.textContent = t("AI 重新分析中…");
+      try {
+        var r = await api("POST", "/api/shortcuts/" + s.id + "/fix-chat/" + runId,
+                          {message: message || ""});
+        if (!r.ok) { st.innerHTML = "<span style='color:var(--bad)'>" + esc(r.error || "失败") + "</span>"; return; }
+        started = true;
+        await load();
+        var scriptBox = w.querySelector("#fc-script");
+        if (r.proposal && r.proposal.fixed_script) {
+          scriptBox.value = r.proposal.fixed_script;
+          st.innerHTML = "<b>" + esc(r.proposal.explanation || "") + "</b>";
+        }
+      } catch (e) { st.innerHTML = "<span style='color:var(--bad)'>" + esc(e.message) + "</span>"; }
+      finally { busy = false; }
+    }
+    w.querySelector("#fc-send").onclick = async function () {
+      var inp = w.querySelector("#fc-inp");
+      var text = inp.value.trim();
+      if (!text) { toast(t("纠正内容不能为空"), true); return; }
+      inp.value = "";
+      await call(text);
+    };
+    w.querySelector("#fc-inp").addEventListener("keydown", function (e) {
+      if (e.key === "Enter") w.querySelector("#fc-send").click();
+    });
+    w.querySelector("#fc-apply").onclick = async function () {
+      var script = w.querySelector("#fc-script").value;
+      if (!script.trim()) { toast(t("脚本内容为空"), true); return; }
+      try {
+        await api("POST", "/api/shortcuts/" + s.id + "/fix-chat/" + runId + "/apply",
+                  {script: script});
+        toast(t("已应用修复，自动重跑"));
+        w.remove();
+        if (onApply) onApply();
+      } catch (e) { toast(e.message, true); }
+    };
+    await call("");   // 开启会话：失败现场注入 → AI 提案
+  }
+
   async function openRecord(mode) {
     var w = document.createElement("div"); w.className = "drawer";
     var isBrowser = mode === "browser";

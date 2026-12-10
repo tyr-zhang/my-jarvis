@@ -473,6 +473,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **AI fix upgraded to a conversational drawer.** The run drawer's failure
+  button now opens an interactive fix dialog instead of the one-shot apply:
+  the failure screenshot is shown inline, the LLM proposal renders with its
+  explanation, the fixed script is directly editable, and a chat input lets
+  the user correct the AI conversationally (each message re-runs the LLM
+  with the full history). 应用修复并重跑 writes the (possibly
+  human-adjusted) script back via update_shortcut and auto-re-runs the
+  shortcut. Backend: re-opening an started fix conversation with an empty
+  message returns the existing state instead of resetting it.
+
+
 - **Playwright shortcut failures now capture the page scene, and the AI fix
   became an interactive vision chat.** Recorded playwright scripts get a
   failure harness injected at save time (try/except around

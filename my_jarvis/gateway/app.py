@@ -1308,11 +1308,15 @@ async def fix_chat_post(sc_id: str, run_id: str, body: _FixChatIn,
     from my_jarvis.shortcuts.refine import _load_fix_chat
     started = bool(_load_fix_chat(run_id))
     try:
-        if started and body.message.strip():
+        if started:
+            if not body.message.strip():
+                # 已开始 + 空消息：返回现有状态（不重置会话、不再调 LLM）
+                from my_jarvis.gateway.app import _fix_chat_doc
+                return _fix_chat_doc(sc_id, run_id)
             # 人工纠正：消息进会话 → LLM 重新出提案
             r = await fix_chat_turn(s, run_id, body.message.strip())
             return {"ok": True, "proposal": r["proposal"]}
-        # 会话未开启（或无纠正消息）→ 开启：失败现场（含截图）→ LLM 提案
+        # 会话未开启 → 开启：失败现场（含截图）→ LLM 提案
         r = await fix_chat_start(s, run_id)
         return {"ok": True, "proposal": r["proposal"]}
     except ValueError as e:
