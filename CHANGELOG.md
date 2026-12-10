@@ -460,6 +460,23 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Playwright shortcut failures now capture the page scene, and the AI fix
+  became an interactive vision chat.** Recorded playwright scripts get a
+  failure harness injected at save time (try/except around
+  `run(playwright)`): on exception the harness dumps a page screenshot, the
+  current URL and a digest of visible interactive elements to
+  `shortcut_failures/<run_id>/` (JARVIS_FAILURE_DIR is injected into the
+  script subprocess). The one-click fix endpoint upgrades into an
+  INTERACTIVE fix chat: `POST /api/shortcuts/{sc_id}/fix-chat/{run_id}`
+  seeds an LLM conversation WITH the failure screenshot as vision input and
+  proposes a fix; the user corrects it conversationally (人工纠正) — each
+  message re-runs the LLM with the full history; `.../apply` writes the
+  (possibly human-adjusted) script back validated, and the drawer
+  auto-re-runs. The screenshot is served inline as base64 in the chat
+  payload (no extra auth surface); scene capture degrades to text-only
+  when the browser snapshot itself fails.
+
+
 - **The edit drawer's 🔧 AI fix (AI 修复) was broken for python/playwright
   shortcuts** — a 500 on every click. The fix endpoint imported
   `tool_call_for` inside its shell-only branch, so non-shell kinds hit an

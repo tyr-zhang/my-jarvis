@@ -165,6 +165,8 @@ curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/skills/from-git \
 | POST | `/api/shortcuts/{id}/status` | `{status: "active"\|"disabled"}` |
 | POST | `/api/shortcuts/{id}/run` | `{params, dry}` → `{ok, output, exit_code, duration_ms}` |
 | POST | `/api/shortcuts/{id}/fix` | optional `{failing, error}` → `{ok, original, fixed, explanation}` |
+| POST | `/api/shortcuts/export` | `{ids?}` — omit `ids` for all → `{format: "jarvis-shortcuts", version, exported_at, shortcuts[]}` (each entry = manifest fields + `script_text`) |
+| POST | `/api/shortcuts/import` | `{shortcuts[], mode: "skip"\|"overwrite"}` → `{created[], updated[], skipped[], failed[{id, error}]}`; writes to the user directory, per-item validation, one bad entry doesn't block the rest |
 
 `script.file`, when sent, must be a plain file name inside the shortcut's
 directory — anything with a path separator, an absolute path or `..` is

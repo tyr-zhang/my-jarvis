@@ -109,3 +109,141 @@ async def fix_script(
         return json.loads(raw)
     except Exception:
         return {"error": f"LLM 返回的不是合法 JSON: {raw[:200]}"}
+
+
+# ── 交互式修复会话：失败现场（截图 vision）+ 多轮人工纠正 ──
+
+
+def _failure_scene(run_id: str) -> dict:
+    """读取失败现场：截图 base64 + failure.json 摘要。无现场 → 空字典。"""
+    import base64
+
+    from my_jarvis.gateway.paths import DATA_DIR
+
+    d = DATA_DIR / "shortcut_failures" / run_id
+    out: dict = {}
+    f = d / "failure.json"
+    if f.is_file():
+        try:
+            out["info"] = json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    png = d / "failure.png"
+    if png.is_file():
+        out["screenshot_b64"] = base64.b64encode(png.read_bytes()).decode("ascii")
+    return out
+
+
+def _fix_chat_path(run_id: str) -> Path:
+    from my_jarvis.gateway.paths import DATA_DIR
+
+    d = DATA_DIR / "shortcut_failures" / run_id
+    d.mkdir(parents=True, exist_ok=True)
+    return d / "fix-chat.json"
+
+
+def _load_fix_chat(run_id: str) -> list[dict]:
+    p = _fix_chat_path(run_id)
+    if not p.is_file():
+        return []
+    try:
+        return json.loads(p.read_text(encoding="utf-8")).get("messages", [])
+    except Exception:
+        return []
+
+
+def _save_fix_chat(run_id: str, messages: list[dict], proposal: dict) -> None:
+    _fix_chat_path(run_id).write_text(
+        json.dumps({"messages": messages, "proposal": proposal}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
+def _parse_fix_json(raw: str) -> dict:
+    raw = re.sub(r"^```[\w]*\n?|\n?```$", "", raw.strip())
+    try:
+        return json.loads(raw)
+    except Exception:
+        return {"error": f"LLM 返回的不是合法 JSON: {raw[:200]}"}
+
+
+async def _fix_llm_call(messages: list[dict]) -> str:
+    """修复会话的 LLM 调用（异步；messages 支持 vision content parts）。
+
+    LLM/路由异常统一转 RuntimeError（端点转结构化 error，不冒泡 500）。
+    """
+    from my_jarvis.agent.core import _client_for, _resolve_route
+
+    try:
+        name, base_url, api_key, _, _env = _resolve_route("light")
+        if not api_key:
+            raise RuntimeError("未找到 API key（环境变量与钥匙串均无）")
+        client = _client_for(base_url, api_key)
+        resp = await client.chat.completions.create(
+            model=name, temperature=0.1, messages=messages
+        )
+    except RuntimeError:
+        raise
+    except Exception as e:
+        raise RuntimeError(f"LLM 调用失败：{str(e)[:200]}")
+    content = (resp.choices[0].message.content or "").strip()
+    return re.sub(r"^```[\w]*\n?|\n?```$", "", content)
+
+
+def _fix_scene_messages(script_text: str, script_kind: str, run_id: str) -> list[dict]:
+    """失败现场 → 修复会话的首条 user 消息（含截图 vision parts）。"""
+    scene = _failure_scene(run_id)
+    info = scene.get("info") or {}
+    text = f"""这是一个 {script_kind} 快捷指令脚本，网页自动化执行失败。
+
+当前脚本：
+```
+{script_text[:6000]}
+```
+
+失败信息：
+{(info.get("error") or "(未知)")[:500]}
+失败时的页面 URL：{info.get("url") or "(未知)"}
+
+页面上可见的可交互元素（截断）：
+{json.dumps(info.get("elements", []), ensure_ascii=False)[:3000]}
+
+请结合截图修复脚本。只输出 JSON：
+{{"explanation": "失败原因与修复思路（中文，一两句话）", "fixed_script": "修复后的完整脚本"}}"""
+    parts: list[dict] = [{"type": "text", "text": text}]
+    if scene.get("screenshot_b64"):
+        parts.append(
+            {
+                "type": "image_url",
+                "image_url": {
+                    "url": f"data:image/png;base64,{scene['screenshot_b64']}"
+                },
+            }
+        )
+    return [{"role": "user", "content": parts}]
+
+
+async def fix_chat_start(sc, run_id: str) -> dict:
+    """开启交互式修复会话：失败现场（含截图）→ LLM 修复提案。会话持久化。"""
+    messages = _fix_scene_messages(sc.script_text(), sc.script_kind, run_id)
+    content = await _fix_llm_call(messages)
+    proposal = _parse_fix_json(content)
+    messages.append({"role": "assistant", "content": content})
+    _save_fix_chat(run_id, messages, proposal)
+    return {
+        "proposal": proposal,
+        "screenshot_b64": _failure_scene(run_id).get("screenshot_b64"),
+    }
+
+
+async def fix_chat_turn(sc, run_id: str, message: str) -> dict:
+    """人工纠正：用户消息追加进会话 → LLM 重新出提案。"""
+    messages = _load_fix_chat(run_id)
+    if not messages:
+        raise ValueError("修复会话不存在（从失败的运行进入）")
+    messages.append({"role": "user", "content": message})
+    content = await _fix_llm_call(messages)
+    proposal = _parse_fix_json(content)
+    messages.append({"role": "assistant", "content": content})
+    _save_fix_chat(run_id, messages, proposal)
+    return {"proposal": proposal}

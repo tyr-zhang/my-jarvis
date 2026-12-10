@@ -1154,6 +1154,32 @@ async def shortcut_delete(sc_id: str, _: None = Depends(auth)) -> dict:
     return {"ok": True}
 
 
+class ShortcutExportIn(BaseModel):
+    ids: list[str] | None = None    # None=全量；列表=只导指定条目
+
+
+@app.post("/api/shortcuts/export")
+async def shortcuts_export(body: ShortcutExportIn, _: None = Depends(auth)) -> dict:
+    """导出快捷指令为 JSON 载荷（全量或指定 ids；含脚本正文）。"""
+    from my_jarvis.shortcuts import export_shortcuts
+    return export_shortcuts(body.ids)
+
+
+class ShortcutImportIn(BaseModel):
+    shortcuts: list[dict] = []       # export 载荷里的 shortcuts 数组
+    mode: str = "skip"               # skip=已存在跳过 | overwrite=覆盖
+
+
+@app.post("/api/shortcuts/import")
+async def shortcuts_import(body: ShortcutImportIn, _: None = Depends(auth)) -> dict:
+    """导入快捷指令（写入用户目录；逐条校验，单条失败不阻断其余）。"""
+    from my_jarvis.shortcuts import import_shortcuts
+    try:
+        return import_shortcuts(body.shortcuts, body.mode)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 class _ChatIn(BaseModel):
     message: str
 
@@ -1219,6 +1245,105 @@ async def shortcut_chat_post(sc_id: str, body: _ChatIn,
                 "duration_ms": 0}
     finally:
         CURRENT_CTX.reset(token)
+
+
+class _FixChatIn(BaseModel):
+    message: str = ""
+    script: str = ""
+
+
+def _fix_chat_doc(sc_id: str, run_id: str) -> dict:
+    from my_jarvis.shortcuts.refine import _failure_scene, _load_fix_chat
+    scene = _failure_scene(run_id)
+    chat = _load_fix_chat(run_id)
+    proposal = {}
+    try:
+        import json as _json
+        from my_jarvis.shortcuts.refine import _fix_chat_path
+        f = _fix_chat_path(run_id)
+        if f.is_file():
+            proposal = _json.loads(f.read_text(encoding="utf-8")).get(
+                "proposal", {})
+    except Exception:
+        pass
+    msgs = [{"role": m["role"], "text": _content_text(m["content"])}
+            for m in chat]
+    return {"run_id": run_id, "shortcut_id": sc_id,
+            "has_screenshot": "screenshot_b64" in scene,
+            "screenshot_b64": scene.get("screenshot_b64"),
+            "scene_info": scene.get("info") or {},
+            "messages": msgs, "proposal": proposal}
+
+
+def _content_text(content) -> str:
+    """vision content parts → 纯文本（对话展示用）。"""
+    if isinstance(content, str):
+        return content
+    parts = []
+    for b in content or []:
+        if isinstance(b, dict) and b.get("type") == "text":
+            parts.append(b.get("text", ""))
+    return "\n".join(parts)
+
+
+@app.get("/api/shortcuts/{sc_id}/fix-chat/{run_id}")
+async def fix_chat_get(sc_id: str, run_id: str,
+                       _: None = Depends(auth)) -> dict:
+    """交互式修复会话：失败现场 + 提案 + 对话历史。"""
+    from my_jarvis.shortcuts import get_shortcut
+    if get_shortcut(sc_id) is None:
+        raise HTTPException(404, "shortcut not found")
+    return _fix_chat_doc(sc_id, run_id)
+
+
+@app.post("/api/shortcuts/{sc_id}/fix-chat/{run_id}")
+async def fix_chat_post(sc_id: str, run_id: str, body: _FixChatIn,
+                        _: None = Depends(auth)) -> dict:
+    """人工纠正：用户消息进会话 → LLM 重新出提案。"""
+    from my_jarvis.shortcuts import get_shortcut
+    from my_jarvis.shortcuts.refine import fix_chat_start, fix_chat_turn
+    s = get_shortcut(sc_id)
+    if s is None:
+        raise HTTPException(404, "shortcut not found")
+    from my_jarvis.shortcuts.refine import _load_fix_chat
+    started = bool(_load_fix_chat(run_id))
+    try:
+        if started and body.message.strip():
+            # 人工纠正：消息进会话 → LLM 重新出提案
+            r = await fix_chat_turn(s, run_id, body.message.strip())
+            return {"ok": True, "proposal": r["proposal"]}
+        # 会话未开启（或无纠正消息）→ 开启：失败现场（含截图）→ LLM 提案
+        r = await fix_chat_start(s, run_id)
+        return {"ok": True, "proposal": r["proposal"]}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        return {"ok": False, "error": str(e)}
+
+
+@app.post("/api/shortcuts/{sc_id}/fix-chat/{run_id}/apply")
+async def fix_chat_apply(sc_id: str, run_id: str, body: _FixChatIn,
+                         _: None = Depends(auth)) -> dict:
+    """应用（可人工纠正过的）修复脚本：update_shortcut 校验写回。"""
+    from my_jarvis.shortcuts import get_shortcut, update_shortcut
+    s = get_shortcut(sc_id)
+    if s is None:
+        raise HTTPException(404, "shortcut not found")
+    if not body.script.strip():
+        raise HTTPException(400, "脚本内容为空")
+    data = {
+        "name": s.name, "description": s.description,
+        "category": s.category, "subcategory": s.subcategory,
+        "script": {"kind": s.script_kind, "risk": s.risk,
+                   "timeout": s.timeout},
+        "script_text": body.script,
+        "params": s.params, "triggers": s.triggers, "status": s.status,
+    }
+    updated = update_shortcut(sc_id, data)
+    if updated is None:
+        raise HTTPException(404, "shortcut not found")
+    log.info("fix-chat apply for %s (run %s)", sc_id, run_id)
+    return {"ok": True, "applied": True}
 
 
 @app.get("/api/shortcuts/{sc_id}/runs")

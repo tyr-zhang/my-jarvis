@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -389,6 +390,63 @@ def delete_shortcut(sc_id: str) -> bool:
         return False
     shutil.rmtree(s.root)
     return True
+
+
+EXPORT_FORMAT = "jarvis-shortcuts"
+EXPORT_VERSION = 1
+
+
+def export_shortcuts(ids: list[str] | None = None) -> dict:
+    """导出为可搬运的 JSON 载荷（ids=None 全量；否则只导指定 id）。
+
+    每条 = manifest 全字段 + 脚本正文（script_text）。内置（随包）快捷指令
+    也在清单里，导入端会把它们写成用户目录的用户副本（同禁用内置的拷贝做法）。
+    """
+    items = load_shortcuts()
+    if ids is not None:
+        wanted = {str(i) for i in ids}
+        items = [s for s in items if s.id in wanted]
+    return {
+        "format": EXPORT_FORMAT,
+        "version": EXPORT_VERSION,
+        "exported_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "shortcuts": [{**s.manifest, "script_text": s.script_text()} for s in items],
+    }
+
+
+def import_shortcuts(items: list, mode: str = "skip") -> dict:
+    """把导出载荷里的条目写入用户目录（write_shortcut 只落 SHORTCUTS_DIR）。
+
+    mode: skip——同 id 已存在则跳过；overwrite——覆盖。
+    逐条校验（validate_shortcut），单条失败不阻断其余；返回四类清单。
+    """
+    if mode not in ("skip", "overwrite"):
+        raise ValueError("mode 须为 skip/overwrite")
+    created: list[str] = []
+    updated: list[str] = []
+    skipped: list[str] = []
+    failed: list[dict] = []
+    for raw in items:
+        if not isinstance(raw, dict):
+            failed.append({"id": "", "error": "条目须为对象"})
+            continue
+        data = dict(raw)
+        sc_id = str(data.get("id") or "")
+        errs = validate_shortcut(data)
+        if errs:
+            failed.append({"id": sc_id, "error": "; ".join(errs)})
+            continue
+        try:
+            exists = get_shortcut(sc_id) is not None
+            if exists and mode == "skip":
+                skipped.append(sc_id)
+                continue
+            write_shortcut(sc_id, data)
+            (updated if exists else created).append(sc_id)
+        except Exception as e:  # noqa: BLE001
+            failed.append({"id": sc_id, "error": str(e)})
+    return {"created": created, "updated": updated,
+            "skipped": skipped, "failed": failed}
 
 
 def shortcut_prompt_section() -> str:

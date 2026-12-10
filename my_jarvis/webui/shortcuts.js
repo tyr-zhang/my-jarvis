@@ -9,6 +9,9 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
    '<button class="btn primary" id="sc-new">' + t("新建") + '</button>' +
    '<button class="btn" id="sc-rec-browser">' + t("录制网页操作") + '</button>' +
    '<button class="btn" id="sc-rec-ui">' + t("录制桌面操作") + '</button>' +
+   '<button class="btn" id="sc-export">' + t("导出") + '</button>' +
+   '<button class="btn" id="sc-import">' + t("导入") + '</button>' +
+   '<input type="file" id="sc-import-file" accept=".json,application/json" class="hidden">' +
    '<div class="sub">' + t("快捷指令 = 一个<b>脚本</b>（单步到位），按「一级/二级」分类归档。") +
    t("可在对话里一句话唤起（run_shortcut）、作为工作流节点编排、也可定时执行。") +
    t("多步带闸门的流程请用<b>工作流</b>。") + '</div></div>' +
@@ -25,6 +28,9 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
   el.querySelector("#sc-new").onclick = function () { openEditor(null); };
   el.querySelector("#sc-rec-browser").onclick = function () { openRecord("browser"); };
   el.querySelector("#sc-rec-ui").onclick = function () { openRecord("ui"); };
+  el.querySelector("#sc-export").onclick = openExport;
+  el.querySelector("#sc-import").onclick = function () { el.querySelector("#sc-import-file").click(); };
+  el.querySelector("#sc-import-file").onchange = onImportFile;
   el.querySelectorAll("#sc-tabs button").forEach(function (b) {
     b.onclick = function () {
       filter = b.dataset.f;
@@ -577,6 +583,131 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
         } catch (e) { toast(e.message, true); }
       };
     }
+  }
+
+  function openExport() {
+    var w = document.createElement("div"); w.className = "drawer";
+    w.innerHTML = "<div class=drawer-body style='max-width:640px'>" +
+     "<div class=drawer-head><h2>" + t("导出快捷指令") + "</h2>" +
+     "<button class='btn' id=sce2-close>" + t("关闭") + "</button></div>" +
+     "<div class=meta>" + t("勾选要导出的条目（全选即全量导出），生成一个含清单与脚本正文的 JSON 文件。") + "</div>" +
+     "<div class=actions style='margin:10px 0'>" +
+     "<button class='btn sm' id=sce2-all>" + t("全选") + "</button>" +
+     "<button class='btn sm' id=sce2-none>" + t("全不选") + "</button></div>" +
+     "<div id=sce2-list>" + t("加载中…") + "</div>" +
+     "<div class=actions style='margin-top:14px'>" +
+     "<button class='btn primary' id=sce2-go>" + t("导出所选") + "</button>" +
+     "<span class=meta id=sce2-out style='margin-left:10px'></span></div></div>";
+    document.body.appendChild(w);
+    w.querySelector("#sce2-close").onclick = function () { w.remove(); };
+    var items = [];
+    function rows() {
+      return items.map(function (s) {
+        return "<label class=item style='display:flex;gap:8px;align-items:center;padding:6px 10px;margin:4px 0'>" +
+         "<input type=checkbox data-x='" + esc(s.id) + "' checked> <b>" + esc(s.name) + "</b>" +
+         " <span class=meta>" + esc(s.id) + " · " + esc(s.category) +
+         (s.subcategory ? " / " + esc(s.subcategory) : "") + "</span></label>";
+      }).join("");
+    }
+    api("GET", "/api/shortcuts").then(function (list) {
+      items = list || [];
+      w.querySelector("#sce2-list").innerHTML = items.length ? rows() :
+        "<div class=empty>" + t("(还没有快捷指令)") + "</div>";
+    }).catch(function (e) {
+      w.querySelector("#sce2-list").innerHTML = "<div class=warn-box>" + esc(e.message) + "</div>";
+    });
+    function setAll(on) {
+      w.querySelectorAll("#sce2-list [data-x]").forEach(function (c) { c.checked = on; });
+    }
+    w.querySelector("#sce2-all").onclick = function () { setAll(true); };
+    w.querySelector("#sce2-none").onclick = function () { setAll(false); };
+    w.querySelector("#sce2-go").onclick = async function () {
+      var ids = [];
+      w.querySelectorAll("#sce2-list [data-x]").forEach(function (c) { if (c.checked) ids.push(c.dataset.x); });
+      if (!ids.length) { toast(t("请至少勾选一条"), true); return; }
+      var out = w.querySelector("#sce2-out");
+      out.textContent = t("导出中…");
+      try {
+        var d = await api("POST", "/api/shortcuts/export", {ids: ids});
+        var blob = new Blob([JSON.stringify(d, null, 2)], {type: "application/json"});
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "my-jarvis-shortcuts-" + new Date().toISOString().slice(0, 10) + ".json";
+        document.body.appendChild(a); a.click(); a.remove();
+        URL.revokeObjectURL(a.href);
+        out.textContent = "";
+        toast(t("已导出 ") + d.shortcuts.length + t(" 条"));
+      } catch (e) { out.textContent = ""; toast(e.message, true); }
+    };
+  }
+
+  async function onImportFile() {
+    var inp = el.querySelector("#sc-import-file");
+    var f = inp.files[0];
+    inp.value = "";
+    if (!f) return;
+    var d;
+    try { d = JSON.parse(await f.text()); }
+    catch (e) { toast(t("文件不是合法 JSON"), true); return; }
+    if (!d || d.format !== "jarvis-shortcuts" || !Array.isArray(d.shortcuts)) {
+      toast(t("文件不是快捷指令导出包（format 不符）"), true);
+      return;
+    }
+    if (!d.shortcuts.length) { toast(t("导出包里没有快捷指令"), true); return; }
+    var existing = {};
+    try {
+      (await api("GET", "/api/shortcuts") || []).forEach(function (s) { existing[s.id] = true; });
+    } catch (e) {}
+    var w = document.createElement("div"); w.className = "drawer";
+    w.innerHTML = "<div class=drawer-body style='max-width:680px'>" +
+     "<div class=drawer-head><h2>" + t("导入快捷指令") + "</h2>" +
+     "<button class='btn' id=sci-close>" + t("关闭") + "</button></div>" +
+     "<div class=meta>" + t("共 ") + d.shortcuts.length + t(" 条 · 导出于 ") +
+     esc(String(d.exported_at || "").slice(0, 16).replace("T", " ")) + "</div>" +
+     "<div id=sci-list style='margin:10px 0'>" + d.shortcuts.map(function (s) {
+       var dup = existing[s.id];
+       return "<div class=item style='padding:6px 10px;margin:4px 0'>" +
+        "<b>" + esc(s.name || s.id) + "</b> <span class=meta>" + esc(s.id) +
+        " · " + esc((s.script || {}).kind || "shell") + "</span>" +
+        (dup ? " <span class='badge disabled'>" + t("已存在") + "</span>" :
+               " <span class='badge active'>" + t("新建") + "</span>") + "</div>";
+     }).join("") + "</div>" +
+     "<label>" + t("同名处理") + "</label>" +
+     "<div style='margin:6px 0'>" +
+     "<label style='display:inline-flex;gap:6px;margin-right:18px'><input type=radio name=sci-mode value=skip checked> " +
+     t("跳过已存在") + "</label>" +
+     "<label style='display:inline-flex;gap:6px'><input type=radio name=sci-mode value=overwrite> " +
+     t("覆盖已存在") + "</label></div>" +
+     "<div class=actions style='margin-top:12px'>" +
+     "<button class='btn primary' id=sci-go>" + t("开始导入") + "</button>" +
+     "<span class=meta id=sci-out style='margin-left:10px'></span></div>" +
+     "<div id=sci-result></div></div>";
+    document.body.appendChild(w);
+    w.querySelector("#sci-close").onclick = function () { w.remove(); };
+    w.querySelector("#sci-go").onclick = async function () {
+      var mode = (w.querySelector("input[name=sci-mode]:checked") || {}).value || "skip";
+      var out = w.querySelector("#sci-out");
+      out.textContent = t("导入中…");
+      try {
+        var r = await api("POST", "/api/shortcuts/import",
+                          {shortcuts: d.shortcuts, mode: mode});
+        out.textContent = "";
+        var line = t("导入完成：") + t("新建 ") + r.created.length + " · " +
+          t("覆盖 ") + r.updated.length + " · " + t("跳过 ") + r.skipped.length +
+          " · " + t("失败 ") + r.failed.length;
+        w.querySelector("#sci-result").innerHTML =
+          "<div class=meta style='margin-top:8px'>" + esc(line) + "</div>" +
+          (r.failed.length ? "<div class=warn-box style='margin-top:8px'>" +
+            r.failed.map(function (x) {
+              return "<div>" + esc(x.id || "?") + "：" + esc(x.error) + "</div>";
+            }).join("") + "</div>" : "");
+        toast(line);
+        loadMeta(); load();
+        if (!r.failed.length) {
+          setTimeout(function () { w.remove(); }, 1200);
+        }
+      } catch (e) { out.textContent = ""; toast(e.message, true); }
+    };
   }
 
   await loadMeta();

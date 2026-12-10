@@ -163,6 +163,78 @@ class TestRegistry:
         assert s2.script_path == s2.root / "script.sh"      # 回落到目录内的默认名
 
 
+# ── 导出 / 导入 ──
+
+class TestExportImport:
+    def test_export_all_and_subset(self, sc_dir):
+        from my_jarvis.shortcuts import create_shortcut, export_shortcuts
+        create_shortcut(_data())
+        create_shortcut(_data(id="disk-clean", name="清理", description="另一条"))
+        full = export_shortcuts()
+        assert full["format"] == "jarvis-shortcuts" and full["version"] == 1
+        assert full["exported_at"]                      # ISO 时间戳
+        assert {s["id"] for s in full["shortcuts"]} == {"disk-usage", "disk-clean"}
+        one = next(s for s in full["shortcuts"] if s["id"] == "disk-usage")
+        assert one["script_text"] == "echo {{params.path}}"
+        assert one["name"] == "磁盘占用" and one["category"] == "系统"
+        # 指定 id：子集 / 未命中为空
+        sub = export_shortcuts(["disk-clean"])
+        assert [s["id"] for s in sub["shortcuts"]] == ["disk-clean"]
+        assert export_shortcuts(["missing-id"])["shortcuts"] == []
+
+    def test_import_roundtrip_to_fresh_dir(self, sc_dir, tmp_path, monkeypatch):
+        from my_jarvis.gateway import paths as paths_mod
+        from my_jarvis.shortcuts import (
+            create_shortcut,
+            export_shortcuts,
+            get_shortcut,
+            import_shortcuts,
+        )
+        create_shortcut(_data())
+        payload = export_shortcuts()
+        monkeypatch.setattr(paths_mod, "SHORTCUTS_DIR", tmp_path / "fresh")
+        r = import_shortcuts(payload["shortcuts"])
+        assert r == {"created": ["disk-usage"], "updated": [], "skipped": [],
+                     "failed": []}
+        s = get_shortcut("disk-usage")
+        assert s.script_text() == "echo {{params.path}}"
+        assert s.name == "磁盘占用" and s.category == "系统" and s.subcategory == "巡检"
+        assert s.params == {"path": {"type": "string", "default": "/tmp"}}
+        assert s.triggers == ["看看磁盘"] and s.risk == "readonly"
+
+    def test_import_skip_and_overwrite(self, sc_dir):
+        from my_jarvis.shortcuts import (
+            create_shortcut,
+            export_shortcuts,
+            get_shortcut,
+            import_shortcuts,
+        )
+        create_shortcut(_data())
+        payload = export_shortcuts()["shortcuts"]
+        payload[0]["name"] = "覆盖版"
+        r = import_shortcuts(payload, mode="skip")
+        assert r["skipped"] == ["disk-usage"] and get_shortcut("disk-usage").name == "磁盘占用"
+        r = import_shortcuts(payload, mode="overwrite")
+        assert r["updated"] == ["disk-usage"]
+        assert get_shortcut("disk-usage").name == "覆盖版"
+
+    def test_import_bad_mode_and_invalid_item(self, sc_dir):
+        from my_jarvis.shortcuts import import_shortcuts
+        with pytest.raises(ValueError):
+            import_shortcuts([], mode="nope")
+        # 非对象条目 + 校验不过的条目不阻断其余条目
+        r = import_shortcuts([
+            "not-a-dict",
+            {"id": "no-text", "name": "缺脚本正文", "description": "x",
+             "script": {"kind": "shell"}},
+            {"id": "Bad_ID", "name": "坏 id", "description": "x", "script_text": "echo 1"},
+            _data(id="good-one", name="好的", description="导入我"),
+        ])
+        assert r["created"] == ["good-one"]
+        assert len(r["failed"]) == 3
+        assert all(f["error"] for f in r["failed"])
+
+
 # ── 执行（权限路径）──
 
 class TestRunner:
@@ -461,6 +533,36 @@ class TestApi:
         assert c.get("/api/shortcuts/disk-usage", headers=h).json()["name"] == "改名"
         assert c.delete("/api/shortcuts/disk-usage", headers=h).status_code == 200
         assert c.get("/api/shortcuts/disk-usage", headers=h).status_code == 404
+
+    def test_export_import_endpoints(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        c.post("/api/shortcuts", headers=h, json=_data())
+        # 全量导出（ids 缺省）与指定导出
+        full = c.post("/api/shortcuts/export", headers=h, json={}).json()
+        assert full["format"] == "jarvis-shortcuts"
+        assert [s["id"] for s in full["shortcuts"]] == ["disk-usage"]
+        assert full["shortcuts"][0]["script_text"] == "echo {{params.path}}"
+        assert c.post("/api/shortcuts/export", headers=h,
+                      json={"ids": ["nope"]}).json()["shortcuts"] == []
+        # 导入：skip 跳过已存在 → overwrite 覆盖；导入后成为用户目录副本
+        r = c.post("/api/shortcuts/import", headers=h,
+                   json={"shortcuts": full["shortcuts"]}).json()
+        assert r["skipped"] == ["disk-usage"] and not r["created"]
+        full["shortcuts"][0]["name"] = "接口覆盖"
+        r = c.post("/api/shortcuts/import", headers=h,
+                   json={"shortcuts": full["shortcuts"], "mode": "overwrite"}).json()
+        assert r["updated"] == ["disk-usage"]
+        d = c.get("/api/shortcuts/disk-usage", headers=h).json()
+        assert d["name"] == "接口覆盖" and d["source"] == "user"
+        # 非法 mode → 400；坏条目逐条报失败不阻断
+        assert c.post("/api/shortcuts/import", headers=h,
+                      json={"shortcuts": [], "mode": "zzz"}).status_code == 400
+        r = c.post("/api/shortcuts/import", headers=h, json={
+            "shortcuts": [{"id": "Bad!", "name": "x", "description": "x",
+                           "script_text": "echo 1"},
+                          _data(id="ok-one", name="好的", description="ok")]}).json()
+        assert r["created"] == ["ok-one"] and len(r["failed"]) == 1
 
     def test_create_rejects_bad_payload(self, client):
         c, app_mod = client

@@ -190,6 +190,26 @@ A run that needs confirmation doesn't send you hunting elsewhere: the
 drawer polls the confirmation queue and renders **approve / reject buttons in
 place** while the run waits, then shows exit code, duration and output.
 
+## Export & import
+
+The **Export / Import** buttons on the page header handle backups and
+machine-to-machine migration:
+
+- **Export**: tick the entries in the drawer (all checked by default = full
+  export; untick to export a subset) to get a
+  `my-jarvis-shortcuts-<date>.json`. The file holds `{format, version,
+  exported_at, shortcuts[]}` where each entry is the full manifest plus the
+  script body — self-contained and portable.
+- **Import**: pick an export file; the drawer previews each entry as
+  **new** or **already exists**, then you choose the conflict policy (skip /
+  overwrite). Entries are validated one by one — an invalid entry is listed
+  with its error and doesn't block the rest.
+
+Imports always land in the user directory (`~/.my-jarvis/shortcuts/`):
+bundled shortcuts, once imported, become user copies you can freely edit or
+delete. At the API level these are `POST /api/shortcuts/export` and
+`POST /api/shortcuts/import` (see [api.md](api.md)).
+
 ## Using shortcuts elsewhere
 
 **In conversation.** Active shortcuts are listed in the system prompt, grouped

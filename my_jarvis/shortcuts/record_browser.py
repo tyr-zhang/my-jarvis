@@ -26,6 +26,39 @@ import os
 
 PARAMS = json.loads(os.environ.get("JARVIS_PARAMS") or "{}")
 
+
+def _jarvis_dump_failure(playwright, exc):
+    """失败现场捕获：截图 + URL + 可交互元素摘要 → JARVIS_FAILURE_DIR（供 AI 修复）。"""
+    try:
+        out_dir = os.environ.get("JARVIS_FAILURE_DIR")
+        if not out_dir:
+            return
+        os.makedirs(out_dir, exist_ok=True)
+        ctxs = getattr(playwright, "contexts", None) or []
+        page = ctxs[0].pages[0] if ctxs and ctxs[0].pages else None
+        info = {"error": str(exc)[:500], "url": ""}
+        if page is not None:
+            try:
+                info["url"] = page.url
+                page.screenshot(path=os.path.join(out_dir, "failure.png"),
+                                full_page=False)
+            except Exception:
+                pass
+            try:
+                els = page.eval_on_selector_all(
+                    "a,button,input,select,textarea,[role=button],[role=textbox]",
+                    "els => els.slice(0, 60).map(e => ({tag: e.tagName,"
+                    " text: (e.innerText || e.value || e.placeholder || '').slice(0, 60),"
+                    " id: e.id, cls: e.className.slice(0, 60)}))")
+                info["elements"] = els
+            except Exception:
+                pass
+        with open(os.path.join(out_dir, "failure.json"), "w", encoding="utf-8") as fh:
+            json.dump(info, fh, ensure_ascii=False, indent=2)
+    except Exception:
+        pass  # 现场捕获失败不影响原异常抛出
+
+
 '''
 
 
@@ -59,4 +92,15 @@ def collect(out_file: Path) -> tuple[str, dict, list[str]]:
     warn = scrub_warning(res)
     if warn:
         warnings.append(warn)
-    return _PREAMBLE + res.text, res.params, warnings
+    text = res.text
+    # 注入失败现场捕获：run(playwright) 异常时先落现场再重抛（AI 修复的输入）
+    if "with sync_playwright() as playwright:" in text:
+        text = text.replace(
+            "with sync_playwright() as playwright:\n    run(playwright)",
+            "with sync_playwright() as playwright:\n"
+            "    try:\n"
+            "        run(playwright)\n"
+            "    except Exception as _exc:\n"
+            "        _jarvis_dump_failure(playwright, _exc)\n"
+            "        raise", 1)
+    return _PREAMBLE + text, res.params, warnings

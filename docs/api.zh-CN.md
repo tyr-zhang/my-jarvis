@@ -135,6 +135,8 @@ curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/subagents
 | POST | `/api/shortcuts/{id}/status` | `{status: "active"\|"disabled"}` |
 | POST | `/api/shortcuts/{id}/run` | `{params, dry}` → `{ok, output, exit_code, duration_ms}` |
 | POST | `/api/shortcuts/{id}/fix` | 可选 `{failing, error}` → `{ok, original, fixed, explanation}` |
+| POST | `/api/shortcuts/export` | `{ids?}` —— 缺省全量 → `{format: "jarvis-shortcuts", version, exported_at, shortcuts[]}`（每条 = manifest 全字段 + `script_text`） |
+| POST | `/api/shortcuts/import` | `{shortcuts[], mode: "skip"\|"overwrite"}` → `{created[], updated[], skipped[], failed[{id, error}]}`；写入用户目录，逐条校验，单条失败不阻断其余 |
 
 `script.file` 传入时必须是快捷指令目录内的普通文件名——含路径分隔符、绝对路径或 `..` 一律 `400`。
 

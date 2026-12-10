@@ -88,7 +88,8 @@ def append_chat(ctx, sc_id: str, role: str, text: str) -> None:
         log.warning("shortcut chat append failed", exc_info=True)
 
 
-def prepared_spec(sc: ShortcutDef, params: dict) -> tuple[ExecSpec, str | None, str]:
+def prepared_spec(sc: ShortcutDef, params: dict,
+                  run_env: dict | None = None) -> tuple[ExecSpec, str | None, str]:
     """构造执行 spec。返回 (spec, 待清理临时文件路径或 None, 供权限复核的命令文本)。
 
     文件类脚本的 {{params.x}} 渲染与临时文件语义见模块 docstring。
@@ -103,7 +104,8 @@ def prepared_spec(sc: ShortcutDef, params: dict) -> tuple[ExecSpec, str | None, 
     rendered = render(text, variables)
     if kind not in _FILE_KINDS:
         return ExecSpec(kind=kind, script_text=rendered,
-                        timeout=sc.timeout), None, _classify_text(kind, rendered)
+                        timeout=sc.timeout, env=run_env or None), None, \
+            _classify_text(kind, rendered)
     path = sc.script_path
     tmp: str | None = None
     if rendered != text:
@@ -112,7 +114,7 @@ def prepared_spec(sc: ShortcutDef, params: dict) -> tuple[ExecSpec, str | None, 
             fh.write(rendered)
         path = Path(tmp)
     return ExecSpec(kind="shell", script_text=file_run_command(path, params),
-                    timeout=sc.timeout), tmp, None
+                    timeout=sc.timeout, env=run_env or None), tmp, None
 
 
 def _classify_text(kind: str, rendered: str) -> str:
@@ -220,12 +222,16 @@ async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
                                f"（{verdict.matched_rule}）] {sc.id}")}
 
     from my_jarvis.tools.context import CURRENT_CTX, exec_guarded
+    from my_jarvis.gateway.paths import DATA_DIR
 
     ctx = CURRENT_CTX.get()
     run_id = uuid.uuid4().hex[:12]
     _record_run_start(ctx, run_id, sc, sc.script_kind, given)
     t0 = _time.monotonic()
-    spec, tmp, classify_text = prepared_spec(sc, given)
+    failure_dir = DATA_DIR / "shortcut_failures" / run_id
+    run_env = {"JARVIS_RUN_ID": run_id,
+               "JARVIS_FAILURE_DIR": str(failure_dir)}
+    spec, tmp, classify_text = prepared_spec(sc, given, run_env=run_env)
     try:
         result = await exec_guarded(
             tool_call_for(sc, given, classify_text),
@@ -234,7 +240,9 @@ async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
     finally:
         cleanup_prepared(tmp)
     status = "ok" if result.ok else "failed"
-    _record_run_end(ctx, run_id, status, result.brief(limit=4000), "",
+    has_scene = (failure_dir / "failure.json").is_file()
+    _record_run_end(ctx, run_id, status, result.brief(limit=4000),
+                    "" if not has_scene else "failure-scene captured",
                     result.duration_ms)
     return {"ok": result.ok, "output": result.brief(limit=4000),
             "exit_code": result.exit_code, "duration_ms": result.duration_ms}
