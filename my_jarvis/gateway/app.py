@@ -2197,7 +2197,7 @@ async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
         return {"ok": False, "error": result["error"]}
     fixed = result.get("fixed_script") or ""
     applied = False
-    if body.apply and fixed:
+    if (body or _FixIn()).apply and fixed:
         # 一键修复：修复建议直接写回（走 update_shortcut 的完整校验）
         from my_jarvis.shortcuts import update_shortcut as _update
         data = {
