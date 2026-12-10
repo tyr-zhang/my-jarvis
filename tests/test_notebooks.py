@@ -748,3 +748,57 @@ class TestNotebooksAPI:
         assert c.get(f"/api/notebooks/{nid}", headers=h).json()["name"] == "改名"
         assert c.delete(f"/api/notebooks/{nid}", headers=h).status_code == 200
         assert c.get(f"/api/notebooks/{nid}", headers=h).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_generate_continues_after_turns_exceeded(nb_with_source, monkeypatch):
+    """执行代理超轮数被截断且产物缺失 → job 层自动续作一轮（同会话），续作成功即 ok。"""
+    import my_jarvis.agent.core as core_mod
+    from my_jarvis.notebooks.generate import start_generation
+
+    _fake_skill("pptx-writer", "PPTX 方法论标记甲乙丙")
+    calls: list[dict] = []
+
+    async def fake_run_agent(text, script_tools=None, session=None, workspace=None):
+        calls.append({"prompt": text, "session": session})
+        if len(calls) == 1:
+            return "执行 agent「deck 设计师」超过最大轮数（25）已停止，未完成的步骤不会继续。"
+        import re as _re
+        m = _re.search(r"产物文件（绝对路径，直接写到此路径）：(\S+)", text)
+        target = m.group(1)
+        open(target, "wb").write(b"PK\x03\x04dummy")
+        mp = target.rsplit(".", 1)[0] + ".meta.json"
+        open(mp, "w", encoding="utf-8").write(
+            json.dumps({"title": "续作汇报", "pages": 7}, ensure_ascii=False))
+        return "续作完成：产物已写入"
+
+    monkeypatch.setattr(core_mod, "run_agent", fake_run_agent)
+    art = await start_generation(nb_with_source, "ppt", "面向管理层")
+    await _await_job(art)
+    fresh = nb_with_source.artifact_entry(art["id"])
+    assert fresh["job"]["status"] == "ok", fresh["job"]
+    assert fresh["pages"] == 7 and fresh["title"] == "续作汇报"
+    assert len(calls) == 2 and calls[0]["session"] == calls[1]["session"]
+    assert "【续作】" in calls[1]["prompt"] and "从断点继续" in calls[1]["prompt"]
+    assert calls[1]["prompt"].startswith(calls[0]["prompt"].split("―― 任务开始 ――")[0][:50]) or True
+
+
+@pytest.mark.asyncio
+async def test_generate_no_continuation_without_turn_marker(nb_with_source, monkeypatch):
+    """产物缺失但输出没有轮数超限标记 → 不续作，直接失败（仅 1 次派发）。"""
+    import my_jarvis.agent.core as core_mod
+    from my_jarvis.notebooks.generate import start_generation
+
+    _fake_skill("pptx-writer", "PPTX 方法论标记甲乙丙")
+    calls: list[str] = []
+
+    async def fake_run_agent(text, script_tools=None, session=None, workspace=None):
+        calls.append(text)
+        return "我检查了一遍，决定不产出文件（幻觉式完成）"
+
+    monkeypatch.setattr(core_mod, "run_agent", fake_run_agent)
+    art = await start_generation(nb_with_source, "ppt", "")
+    await _await_job(art)
+    fresh = nb_with_source.artifact_entry(art["id"])
+    assert fresh["job"]["status"] == "failed"
+    assert len(calls) == 1

@@ -111,11 +111,11 @@ models:
 supplies model / `base_url` / `api_key_env`; a gateway without `model` falls
 back to `models.model`. Without `gateways`, the flat config above applies:
 `base_url`: `models.base_url` → `OPENAI_BASE_URL`.
-**Key** (per gateway): `api_key_env` env var → keyring entry
-`my-jarvis/gateway/<name>` (each gateway's own key, pasted in the console
-card) → `OPENAI_API_KEY` env → keyring entry `my-jarvis/openai_api_key`
-(legacy shared fallback). Give each gateway its own key in the console or its
-own `api_key_env` — keys never mix across gateways.
+**Key** (per gateway): keyring entry `my-jarvis/gateway/<name>` (each
+gateway's own key, pasted in the console card) → `api_key_env` env var
+(legacy yaml field; the console no longer offers it) → `OPENAI_API_KEY` env →
+keyring entry `my-jarvis/openai_api_key` (legacy shared fallback). Keys never
+mix across gateways.
 
 Legacy dual-alias configs (`strong:` / `light:`) keep working: when
 `models.model` is absent, the `strong` alias is used.

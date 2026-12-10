@@ -2,6 +2,7 @@
 "use strict";
 
 var _dz_agents = [];       // 已安装代理档案（面板/表单共用）
+var _goalWatchers = [];    // 目标卡片的 confirmWatch 句柄（重渲染时统一 stop）
 
 register("devzones", {title: t("开发区"), render: async function (el) {
   el.innerHTML =
@@ -51,7 +52,8 @@ register("devzones", {title: t("开发区"), render: async function (el) {
      '<button class="btn sm danger" id=dz-del>' + t("删除") + '</button></div>' +
      '<div class="tabs" id="dz-tabs">' +
      '<button data-t="term" class="on">' + t("终端") + '</button>' +
-     '<button data-t="tasks">' + t("任务") + '</button></div>' +
+     '<button data-t="tasks">' + t("任务") + '</button>' +
+     '<button data-t="goals">' + t("目标") + '</button></div>' +
      '<div id="dz-body"></div>';
     main.querySelector("#dz-edit").onclick = async function () {
       openZoneEditor(await api("GET", "/api/devzones/" + z.id));
@@ -74,13 +76,101 @@ register("devzones", {title: t("开发区"), render: async function (el) {
 
     async function renderTab() {
       var body = main.querySelector("#dz-body");
+      _goalWatchers.forEach(function (w) { w.stop(); });
+      _goalWatchers = [];
       if (tab === "term") { renderTerm(body, z); }
+      else if (tab === "goals") { renderGoals(body, z); }
       else { renderTasks(body, z); }
     }
     renderTab();
   }
 
   
+  async function renderGoals(body, z) {
+    body.innerHTML =
+     '<div class=dz-task-bar>' +
+     '<input type=text id=dzgl-promise class=dz-input style="width:130px" placeholder="' +
+       t("结束标志") + '" value="DONE">' +
+     '<input type=number id=dzgl-rounds class=dz-input style="width:80px" value=5 ' +
+       'title="' + t("循环次数") + '">' +
+     '<button class="btn sm primary" id=dzgl-run>' + t("启动目标") + '</button></div>' +
+     '<div><textarea id=dzgl-prompt rows=3 class=dz-wide ' +
+     'placeholder="' + t("目标（要达成什么；结束标志出现在代理输出里即视为完成）") + '"></textarea></div>' +
+     '<div id=dzgl-confirms></div>' +
+     '<div id=dzgl-list>' + t("加载中…") + '</div>';
+    var timer = null;
+
+    async function loadGoals() {
+      var goals = await api("GET", "/api/devzones/" + z.id + "/goals")
+        .catch(function () { return []; });
+      var list = body.querySelector("#dzgl-list");
+      if (!list) return;   // 已切走
+      var live = goals.some(function (g) { return g.status === "running"; });
+      list.innerHTML = goals.length ? goals.map(function (g) {
+        var cls = g.status === "done" ? "active" :
+          (g.status === "running" ? "info" : "destructive");
+        var stat = {exhausted: t("轮数用尽"), cancelled: t("已取消"),
+                    interrupted: t("已中断（网关重启）")}[g.status] || g.status;
+        return "<div class='item' style='margin:8px 0'>" +
+         "<div class=pick-head><b class=mono>" + esc(g.gid) + "</b> " +
+         "<span class='badge " + cls + "'>" + esc(stat) + "</span> " +
+         "<span class='badge readonly'>" + esc(g.agent) + "</span> " +
+         "<span class=meta>" + esc(g.rounds) + "/" + g.max_rounds + " " + t("轮") +
+         " · " + t("结束标志") + " <b class=mono>" + esc(g.promise) + "</b></span>" +
+         "<span class=spacer></span>" +
+         (g.status === "running"
+           ? "<button class='btn sm danger' data-glcancel='" + esc(g.gid) + "'>" + t("取消") + "</button>"
+           : "<button class='btn sm danger' data-gldel='" + esc(g.gid) + "'>" + t("删除") + "</button>") +
+         "</div>" +
+         "<div class=meta style='margin-top:6px'>" + esc(String(g.prompt).slice(0, 120)) + "</div>" +
+         (g.error ? "<div class=meta style='color:var(--bad);margin-top:4px'>" + esc(g.error) + "</div>" : "") +
+         (g.last_output ? "<pre class='mono' style='margin:6px 0 0;font-size:11px;white-space:pre-wrap;max-height:120px;overflow:auto'>" +
+           esc(String(g.last_output).slice(-600)) + "</pre>" : "") +
+         "<div data-glcw='" + esc(g.gid) + "'></div>" +
+         "</div>";
+      }).join("") : "<div class=empty>" + t("(暂无目标——填目标、结束标志和轮数后点「启动目标」)") + "</div>";
+
+      // 上一轮的 watcher 全停（列表重渲染了），只为 running 的目标重挂
+      _goalWatchers.forEach(function (w) { w.stop(); });
+      _goalWatchers = [];
+      goals.filter(function (g) { return g.status === "running"; }).forEach(function (g) {
+        var cw = list.querySelector("[data-glcw='" + g.gid + "']");
+        if (cw) _goalWatchers.push(confirmWatch(cw, "goal-" + g.gid));
+      });
+      body.querySelectorAll("[data-glcancel]").forEach(function (b) {
+        b.onclick = async function () {
+          try { await api("POST", "/api/devzones/" + z.id + "/goals/" + b.dataset.glcancel + "/cancel"); loadGoals(); }
+          catch (e) { toast(e.message, true); }
+        };
+      });
+      body.querySelectorAll("[data-gldel]").forEach(function (b) {
+        b.onclick = async function () {
+          if (!confirm(t("删除该目标记录？"))) return;
+          try { await api("DELETE", "/api/devzones/" + z.id + "/goals/" + b.dataset.gldel); loadGoals(); }
+          catch (e) { toast(e.message, true); }
+        };
+      });
+      if (timer) clearInterval(timer);
+      if (live) timer = setInterval(loadGoals, 3000);
+    }
+
+    body.querySelector("#dzgl-run").onclick = async function () {
+      var prompt = body.querySelector("#dzgl-prompt").value.trim();
+      var promise = body.querySelector("#dzgl-promise").value.trim();
+      var rounds = parseInt(body.querySelector("#dzgl-rounds").value || 5, 10);
+      if (!prompt) { toast(t("目标不能为空"), true); return; }
+      if (!promise) { toast(t("结束标志不能为空"), true); return; }
+      try {
+        await api("POST", "/api/devzones/" + z.id + "/goals",
+                  {prompt: prompt, promise: promise, max_rounds: rounds});
+        toast(t("目标已启动：每轮完成后自动检查结束标志，轮数用尽即停"));
+        body.querySelector("#dzgl-prompt").value = "";
+        loadGoals();
+      } catch (e) { toast(e.message, true); }
+    };
+    loadGoals();
+  }
+
   function renderTerm(body, z) {
     body.innerHTML = '<div id="dz-term"></div>';
     mountTermPanel(body.querySelector("#dz-term"), {

@@ -35,11 +35,14 @@ register("config",{title:t("配置"),render:async function(el){
 
     if(tab==="model"){
       var gws=(m.gateways||[]).filter(function(g){return g&&g.name});
+      if(!gws.length){
+        // 旧扁平配置（models.model/base_url）即默认网关：作为列表里的一张普通卡
+        gws=[{name:"default",model:curModel,base_url:m.base_url||"",enabled:true}];
+      }
       var groutes=cfg.gateway_routes||[];
       var routeOf=function(n){for(var i=0;i<groutes.length;i++)if(groutes[i].name===n)return groutes[i];return{}};
       var sel=0;
       for(var gi=0;gi<gws.length;gi++)if(gws[gi].enabled)sel=gi;
-      var legacy=!gws.length;
 
       // 顶部「当前生效」状态条：现在真正在用的路由
       var html=
@@ -55,22 +58,8 @@ register("config",{title:t("配置"),render:async function(el){
        '</div>'+
        '<h3>'+t("网关（点击卡片设为启用）")+'</h3>'+
        '<div id=cf-gw-body></div>'+
-       (legacy?
-        '<div class="pick-card on">'+
-        '<div class=pick-head><span class="pick-radio on"></span>'+
-        '<b>'+t("默认配置（单网关）")+'</b>'+
-        '<span class="badge '+(ks.has_key?"active":"destructive")+'">'+
-        (ks.has_key?t("已配置"):t("缺失"))+'</span></div>'+
-        '<div class=pick-grid>'+
-        '<label>'+t("模型")+'<input type=text id=cf-model value="'+esc(curModel)+'" placeholder="hy4"></label>'+
-        '<label>'+t("网关 base_url（留空用官方端点）")+'<input type=text id=cf-base value="'+esc(m.base_url||"")+'"></label>'+
-        '</div></div>'+
-        '<div class="meta" style="margin-top:6px">'+t("添加网关即切换为多网关模式，当前值自动带入")+'</div>':
-        '')+
        '<div class=pick-foot>'+
        '<button class="btn sm" id=cf-gw-add>＋ '+t("添加网关")+'</button>'+
-       '<input type=password id=cf-apikey placeholder="'+t("兜底 API Key（网关无专属 Key 时使用，存钥匙串）")+'" style="max-width:300px">'+
-       '<label class=inline><input type=checkbox id=cf-keyclear style=width:auto>'+t("清除钥匙串 Key")+'</label>'+
        '<span class=grow></span>'+
        '<button class="btn primary" id=cf-models-save>'+t("保存并热重载")+'</button>'+
        '</div>'+
@@ -93,7 +82,6 @@ register("config",{title:t("配置"),render:async function(el){
          '</div>'+
          '<div class=pick-grid>'+
          '<label>'+t("模型")+'<input type=text data-f="model" value="'+esc(g.model||"")+'" placeholder="hy4"></label>'+
-         '<label>api_key_env<input type=text data-f="api_key_env" value="'+esc(g.api_key_env||"")+'" placeholder="OPENAI_API_KEY"></label>'+
          '<label class=wide>'+t("网关 base_url（留空用官方端点）")+
          '<input type=text data-f="base_url" value="'+esc(g.base_url||"")+'" placeholder="https://…"></label>'+
          '<label>'+t("API Key（存入该网关专属钥匙串，留空不改动）")+
@@ -137,16 +125,8 @@ register("config",{title:t("配置"),render:async function(el){
       }
       renderGws();
       el.querySelector("#cf-gw-add").onclick=function(){
-        if(!gws.length){
-          // 单网关 → 多网关：当前值无损带入第一个网关
-          var lm=el.querySelector("#cf-model"),lb=el.querySelector("#cf-base");
-          gws.push({name:"main",model:lm?lm.value.trim():curModel,
-            base_url:lb?lb.value.trim():"",api_key_env:""});
-          sel=0;
-        }else{
-          gws.push({name:"gw-"+(gws.length+1),model:"",base_url:"",api_key_env:""});
-          sel=gws.length-1;
-        }
+        gws.push({name:"gw-"+(gws.length+1),model:"",base_url:""});
+        sel=gws.length-1;
         renderGws();
         var nameIn=el.querySelector('#cf-gw-body .pick-card[data-gw="'+sel+'"] [data-f=name]');
         if(nameIn)nameIn.focus();
@@ -161,40 +141,31 @@ register("config",{title:t("配置"),render:async function(el){
       el.querySelector("#cf-models-save").onclick=async function(){
         var models={};
         var body=el.querySelector("#cf-gw-body");
-        if(gws.length){
-          var newGws=[],selName=null;
-          body.querySelectorAll("[data-gw]").forEach(function(row,i){
-            var name=row.querySelector('[data-f=name]').value.trim();
-            var g={name:name};
-            ["model","base_url","api_key_env"].forEach(function(f){
-              g[f]=row.querySelector('[data-f='+f+']').value.trim();});
-            var kIn=row.querySelector('[data-f=api_key]');
-            var clIn=row.querySelector('[data-clear]');
-            if(kIn&&kIn.value.trim())g.api_key=kIn.value.trim();
-            if(clIn&&clIn.checked)g.clear_key=true;
-            if(i===sel)selName=name;
-            if(name)newGws.push(g);
+        var newGws=[],selName=null;
+        body.querySelectorAll("[data-gw]").forEach(function(row,i){
+          var name=row.querySelector('[data-f=name]').value.trim();
+          var g={name:name};
+          ["model","base_url"].forEach(function(f){
+            g[f]=row.querySelector('[data-f='+f+']').value.trim();});
+          var kIn=row.querySelector('[data-f=api_key]');
+          var clIn=row.querySelector('[data-clear]');
+          if(kIn&&kIn.value.trim())g.api_key=kIn.value.trim();
+          if(clIn&&clIn.checked)g.clear_key=true;
+          if(i===sel)selName=name;
+          if(name)newGws.push(g);
+        });
+        if(newGws.length){
+          // 恰有一个启用：选中卡的网关生效；它被删/空名 → 第一个
+          var anyOn=false;
+          newGws.forEach(function(g){
+            g.enabled=!!selName&&g.name===selName;
+            anyOn=anyOn||g.enabled;
           });
-          if(newGws.length){
-            // 恰有一个启用：选中卡的网关生效；它被删/空名 → 第一个
-            var anyOn=false;
-            newGws.forEach(function(g){
-              g.enabled=!!selName&&g.name===selName;
-              anyOn=anyOn||g.enabled;
-            });
-            if(!anyOn)newGws[0].enabled=true;
-            models.gateways=newGws;
-          }else{
-            models.gateways=[];   // 网关被删光：显式清空，回退旧版单网关配置
-          }
+          if(!anyOn)newGws[0].enabled=true;
+          models.gateways=newGws;
         }else{
-          // 单网关模式：保存旧版扁平字段
-          models.model=el.querySelector("#cf-model").value.trim()||"hy4";
-          models.base_url=el.querySelector("#cf-base").value.trim();
+          models.gateways=[];   // 网关被删光：显式清空，后端回退旧扁平配置
         }
-        var key=el.querySelector("#cf-apikey").value.trim();
-        if(el.querySelector("#cf-keyclear").checked)models.api_key="";
-        else if(key)models.api_key=key;
         try{await api("PUT","/api/config",{models:models});await api("POST","/api/reload");
           toast(t("已保存并热重载"));cfg=await api("GET","/api/config");render();}
         catch(e){toast(e.message,true)}

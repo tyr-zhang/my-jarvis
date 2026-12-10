@@ -103,11 +103,10 @@ models:
 **路由解析。** 配了 `gateways` 时按启用网关（或 agent 自己指定的）取 model /
 `base_url` / `api_key_env`，网关没写 `model` 时回退 `models.model`；没配
 `gateways` 时按上方旧格式解析：`base_url`：`models.base_url` → `OPENAI_BASE_URL`。
-**Key（按网关独立）**：`api_key_env` 环境变量 → 钥匙串条目
-`my-jarvis/gateway/<name>`（每个网关自己的 key，在控制台网关卡片里填）→
-`OPENAI_API_KEY` 环境变量 → 钥匙串条目 `my-jarvis/openai_api_key`
-（旧版共享兜底）。每个网关在控制台填自己的 key 或配自己的 `api_key_env`
-——key 不会跨网关串用。
+**Key（按网关独立）**：钥匙串条目 `my-jarvis/gateway/<name>`（每个网关
+自己的 key，在控制台网关卡片里填）→ `api_key_env` 环境变量（旧 yaml 字段，
+控制台已不提供输入）→ `OPENAI_API_KEY` 环境变量 → 钥匙串条目
+`my-jarvis/openai_api_key`（旧版共享兜底）。key 不会跨网关串用。
 
 旧版双别名配置（`strong:` / `light:`）仍然有效：`models.model` 缺省时回退使用
 `strong` 别名的模型，无需手工迁移。

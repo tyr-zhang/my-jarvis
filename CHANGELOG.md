@@ -403,6 +403,29 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **Deck executor realigned to the engine-driven skills and given a
+  continuation path.** `deck_execute`'s five-phase instructions still
+  described the old hand-written flow (frontend-design + pptxgenjs,
+  slide_text.py / office/validate.py, per-page visual QA) while notebook
+  generation now dispatches pptx-writer / html-pptx-writer engine pipelines —
+  the mismatch fed a real failure where the executor burned its whole turn
+  budget reading engine source. The instructions now describe the engine
+  pipeline (outline → template selection via the skill's scripts →
+  content.json per schema → render script with `--out` → the skill's own QA),
+  carry the anti-spiral hard rules (never read scripts/lib/ or *engine*.js;
+  references only for the content schema; intermediates in temp; `--out`
+  takes the artifact path; confirm with ls), and switch visual QA from
+  per-page to sampled (cover + up to 3 representative pages — engine-rendered
+  pages inherit the template's upstream QA). `max_turns` drops 40 → 25
+  (~2× the healthy 8–13-turn pipeline; the QA skip incident that motivated 40
+  was about the old hand-written flow). If the executor still exceeds turns,
+  the notebook job now runs ONE continuation dispatch automatically — same
+  session, prompt instructing to inspect disk state first and resume from the
+  breakpoint (content.json exists → render; rendered → validate + meta.json),
+  never redoing finished steps; a second consecutive failure fails the job
+  with both output tails.
+
+
 - **Notebook HTML/PPT generation could burn all executor turns without
   producing a file.** In one real failure the deck executor spent its whole
   40-turn budget reading the html-pptx-writer engine internals
@@ -710,7 +733,7 @@ All notable changes to this project are documented here. The format follows
   into a readable cause, and the connect timeout follows each connector's
   `timeout` (a first `npx -y …` launch exceeds the old fixed 10s).
 
-### Fixed（较早批次）
+早批次）
 
 - **Recording sessions survive a gateway restart.** The session table was
   in-memory only: after a restart "stop recording" 404'd, the recorder process

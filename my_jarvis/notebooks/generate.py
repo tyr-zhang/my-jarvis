@@ -441,6 +441,17 @@ def _read_meta(path) -> tuple[str, int | None]:
 
 _JOBS: dict[str, asyncio.Task] = {}
 _JOB_TIMEOUT_SEC = 30 * 60
+_TURNS_EXCEEDED_MARK = "超过最大轮数"
+# 续作：执行代理超轮数被截断时，中间产物（content.json/渲染输出）已在磁盘上——
+# job 层自动再派发一轮，从断点继续（磁盘即断点），至多一次，防止无限循环。
+_CONTINUATION_SUFFIX = (
+
+    "\n\n【续作】上一次执行超出轮数上限被截断，产物文件尚未产出。"
+    "把任务再次交给 execute_deck，并在任务里注明："
+    "先用 ls 检查现状（content.json 在哪个临时目录？产物是否已渲染到目标路径？），"
+    "从断点继续——content.json 已存在则直接渲染，产物已渲染则只补校验与 meta.json；"
+    "不要重做已完成的步骤，不要重读任何引擎源码。完成后确认产物文件存在再汇报。"
+)
 
 
 def _job_now() -> str:
@@ -507,10 +518,10 @@ async def _execute_job(
     失败（超时/未产出文件/异常）也落一条 assistant 历史——会话视图是唯一的
     进度与结果界面，失败原因必须可见；meta.json 的 title/pages 变化回写登记项。
     """
-    try:
-        out = await asyncio.wait_for(
+    async def _one_round(text: str) -> str:
+        return await asyncio.wait_for(
             _skill_agent_run(
-                prompt,
+                text,
                 agent_session,
                 nid=nb.manifest["id"],
                 engine=engine,
@@ -520,6 +531,9 @@ async def _execute_job(
             ),
             timeout=_JOB_TIMEOUT_SEC,
         )
+
+    try:
+        out = await _one_round(prompt)
     except asyncio.TimeoutError:  # noqa: UP041
         _finish_job(
             nb,
@@ -548,17 +562,47 @@ async def _execute_job(
 
     path = nb.artifacts_dir / expect_file
     if not path.is_file() or path.stat().st_size == 0:
-        _finish_job(
-            nb,
-            entry,
-            job,
-            ok=False,
-            error=(
-                f"未产出产物文件（{expect_file}）。agent 输出尾部：{_clip(out, 400)}"
-            ),
-            summary=f"任务结束但没有产出产物文件（{expect_file}）。",
-        )
-        return
+        if _TURNS_EXCEEDED_MARK in out:
+            # 续作一轮：磁盘即断点；至多一次，防止无限循环
+            try:
+                out = await _one_round(prompt + _CONTINUATION_SUFFIX)
+            except asyncio.TimeoutError:  # noqa: UP041
+                _finish_job(
+                    nb,
+                    entry,
+                    job,
+                    ok=False,
+                    error=f"续作执行超时（{_JOB_TIMEOUT_SEC // 60} 分钟）",
+                    summary=f"续作超时未完成（{expect_file}）。",
+                )
+                return
+            except asyncio.CancelledError:
+                _finish_job(
+                    nb, entry, job, ok=False, error="任务被取消", summary="任务已取消。"
+                )
+                raise
+            except Exception as e:  # noqa: BLE001
+                _finish_job(
+                    nb,
+                    entry,
+                    job,
+                    ok=False,
+                    error=f"续作执行失败：{str(e)[:300]}",
+                    summary=f"续作失败：{str(e)[:200]}",
+                )
+                return
+        if not path.is_file() or path.stat().st_size == 0:
+            _finish_job(
+                nb,
+                entry,
+                job,
+                ok=False,
+                error=(
+                    f"未产出产物文件（{expect_file}）。agent 输出尾部：{_clip(out, 400)}"
+                ),
+                summary=f"任务结束但没有产出产物文件（{expect_file}）。",
+            )
+            return
 
     mtitle, mpages = _read_meta(
         (nb.artifacts_dir / expect_file).with_suffix(".meta.json")

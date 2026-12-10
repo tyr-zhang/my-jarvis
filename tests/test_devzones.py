@@ -424,3 +424,172 @@ class TestApi:
         again = c.get(f"/api/agent-runs/{rid}?since={full['next']}",
                       headers=h).json()
         assert again["chunk"] == "" and again["next"] == full["next"]
+
+
+# ── 目标（goal）──
+
+
+class TestGoals:
+    def _mk_env(self, code_dir, monkeypatch, round_outputs=None):
+        """goal 单测环境：假档案 / 假 store / 假 RUNNER.launch（按脚本写日志）。
+
+        round_outputs: 每轮写进日志的输出（用尽后复用最后一项）。
+        返回 (goals 模块, store, zone, launched 列表)。
+        """
+        from my_jarvis.devzones.registry import AgentProfile
+        import my_jarvis.devzones as dz
+        import my_jarvis.devzones.goals as goals
+        import my_jarvis.devzones.runner as runner_mod
+        goals._GOALS.clear()
+        for t in list(goals._TASKS.values()):
+            t.cancel()
+        goals._TASKS.clear()
+        goals.POLL_SEC = 0
+        prof = AgentProfile(
+            manifest={
+                "name": "echo",
+                "description": "d",
+                "command": ["echo", "{prompt}"],
+                "detect": "echo",
+                "timeout_min": 1,
+                "risk": "write",
+            },
+            path=Path("/dev/null"),
+            builtin=False,
+        )
+        monkeypatch.setattr(dz, "get_profile", lambda name: prof)
+        monkeypatch.setattr(dz, "load_profiles", lambda: [prof])
+
+        class FakeStore:
+            def __init__(self):
+                self.runs = {}
+
+            def get_agent_run(self, rid):
+                return self.runs.get(rid)
+
+        store = FakeStore()
+        z = _zone(code_dir)
+        launched: list[str] = []
+        outs = list(round_outputs or [])
+
+        async def fake_launch(zone, profile, prompt, ctx, timeout_min=None):
+            rid = f"run-{len(launched) + 1}"
+            launched.append(prompt)
+            log = Path(zone.runs_dir) / f"{rid}.log"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            out = outs.pop(0) if outs else (outs[-1] if outs else "")
+            log.write_text(out, encoding="utf-8")
+            store.runs[rid] = {"run_id": rid, "status": "done", "log_path": str(log)}
+            return {"run_id": rid}
+
+        monkeypatch.setattr(runner_mod.RUNNER, "launch", fake_launch)
+        return goals, store, z, launched
+
+    def test_goal_flow_done_when_promise_appears(self, zone_dir, tmp_path, monkeypatch):
+        import asyncio
+        goals, store, z, launched = self._mk_env(
+            zone_dir, monkeypatch, round_outputs=["进展一半，还没好", "全部完成 DONE"]
+        )
+        goal = goals.create_goal(z, "修复登录 bug", "DONE", 5)
+        asyncio.run(goals.run_goal(goal["gid"], z, store, dict))
+        g = goals.get_goal(goal["gid"])
+        assert g["status"] == "done" and g["rounds"] == 2
+        # 第一轮提示带结束标志说明；第二轮带上一轮进展
+        assert "结束标志：DONE" in launched[0]
+        assert "上一轮进展" in launched[1] and "进展一半" in launched[1]
+        assert g["last_output"].endswith("全部完成 DONE")
+
+    def test_goal_exhausts_rounds_without_promise(
+        self, zone_dir, tmp_path, monkeypatch
+    ):
+        import asyncio
+        goals, store, z, launched = self._mk_env(
+            zone_dir, monkeypatch, round_outputs=["还没有完成"]
+        )
+        goal = goals.create_goal(z, "改造模块", "DONE", 3)
+        asyncio.run(goals.run_goal(goal["gid"], z, store, dict))
+        g = goals.get_goal(goal["gid"])
+        assert g["status"] == "exhausted" and g["rounds"] == 3
+        assert len(launched) == 3
+
+    def test_goal_cancel_mid_round(self, zone_dir, tmp_path, monkeypatch):
+        import asyncio
+        goals, store, z, launched = self._mk_env(
+            zone_dir, monkeypatch, round_outputs=["进行中"]
+        )
+        goal = goals.create_goal(z, "长目标", "DONE", 5)
+
+        # 第一轮 store 一直保持 running（模拟长跑），取消后应停止推进
+        async def scenario():
+            task = asyncio.create_task(goals.run_goal(goal["gid"], z, store, dict))
+            await asyncio.sleep(0.05)
+            g = await goals.cancel_goal(store, z, goal["gid"])
+            await asyncio.sleep(0.05)
+            return task, g
+
+        task, g = asyncio.run(scenario())
+        assert g["status"] == "cancelled"
+        try:
+            asyncio.wait_for(asyncio.shield(task), timeout=2)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            pass
+        assert goals.get_goal(goal["gid"])["status"] == "cancelled"
+
+    def test_goal_validation_and_clamp(self, zone_dir, tmp_path, monkeypatch):
+        goals, _store, z, _launched = self._mk_env(zone_dir, monkeypatch)
+        with pytest.raises(ValueError, match="目标"):
+            goals.create_goal(z, "", "DONE", 5)
+        with pytest.raises(ValueError, match="结束标志"):
+            goals.create_goal(z, "目标", "  ", 5)
+        g = goals.create_goal(z, "目标", "DONE", 999)
+        assert g["max_rounds"] == 50
+
+    def test_list_goals_marks_interrupted_after_restart(
+        self, zone_dir, tmp_path, monkeypatch
+    ):
+        import asyncio
+        goals, _store, z, _launched = self._mk_env(zone_dir, monkeypatch)
+        goal = goals.create_goal(z, "目标", "DONE", 2)
+        asyncio.run(
+            goals.run_goal(goal["gid"], z, dict, dict)
+        )  # store=None 走 failed 分支
+        goals._GOALS.clear()  # 模拟网关重启（内存态清空）
+        items = goals.list_goals(z)
+        assert items[0]["status"] in ("interrupted", "failed")
+
+    def test_goal_api_round_done_first_round(self, client, tmp_path):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        code = tmp_path / "repo"
+        code.mkdir()
+        assert c.post("/api/devzones", headers=h, json={
+            "id": "gz1", "name": "目标区", "workdir": str(code)}).status_code == 200
+        # echo 代理 + 放行规则：输出 echo "{prompt}" 本身含结束标志 → 第一轮即 done
+        assert c.put("/api/agents/echo", headers=h, json={
+            "name": "echo", "command": ["echo", "{prompt}"],
+            "detect": "echo", "timeout_min": 1, "risk": "write"}).status_code == 200
+        # 放行所有命令（UI 发起即授权的语义：goal 每轮 launch 走 guard，规则放行后免确认）
+        app_mod.engine.rules.insert(0, {
+            "match": {"type": "command", "pattern": ".*"}, "policy": "allow"})
+
+        r = c.post("/api/devzones/gz1/goals", headers=h, json={
+            "prompt": "跑通测试", "promise": "AGENT-DONE", "max_rounds": 3,
+            "agent": "echo"})
+        assert r.status_code == 200, r.text
+        gid = r.json()["goal"]["gid"]
+        deadline = time.time() + 15
+        status, rounds = "running", 0
+        while time.time() < deadline:
+            items = c.get("/api/devzones/gz1/goals", headers=h).json()
+            g = next(x for x in items if x["gid"] == gid)
+            status, rounds = g["status"], g["rounds"]
+            if status != "running":
+                break
+            time.sleep(0.3)
+        assert status == "done" and rounds == 1
+        assert c.post(f"/api/devzones/gz1/goals/{gid}/cancel",
+                      headers=h).status_code == 200
+        assert c.delete(f"/api/devzones/gz1/goals/{gid}",
+                        headers=h).status_code == 200
+        assert c.post("/api/devzones/nope/goals", headers=h, json={
+            "prompt": "x", "promise": "D"}).status_code == 404

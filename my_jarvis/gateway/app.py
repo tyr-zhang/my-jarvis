@@ -1376,6 +1376,89 @@ async def agent_run_stop(run_id: str, _: None = Depends(auth)) -> dict:
     return {"ok": True, "status": r["status"]}
 
 
+class GoalIn(BaseModel):
+    prompt: str
+    promise: str
+    max_rounds: int = 5
+    agent: str | None = None
+
+
+@app.post("/api/devzones/{zid}/goals")
+async def devzone_goal_create(zid: str, body: GoalIn,
+                              _: None = Depends(auth)) -> dict:
+    """创建并后台启动一个目标循环：每轮 one-shot 编码代理执行，
+    输出含结束标志即完成；用户只填目标 / 结束标志 / 轮数（默认 5）。"""
+    _require_devzones()
+    from my_jarvis.devzones import get_zone
+    from my_jarvis.devzones import goals
+    z = get_zone(zid)
+    if z is None:
+        raise HTTPException(404, "devzone not found")
+    try:
+        goal = goals.create_goal(z, body.prompt, body.promise,
+                                 body.max_rounds, body.agent)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    gid = goal["gid"]
+
+    def _ctx_factory():
+        from my_jarvis.gateway.protocol import Entrance
+        from my_jarvis.tools.context import ToolContext
+        return ToolContext(
+            entrance=Entrance.web, session_id=f"goal-{gid}",
+            engine=engine, store=store, send=broadcast,
+            confirm_timeout_min=int(
+                CFG.get("confirm", {}).get("default_timeout_min", 10)),
+            workspace_id="")
+
+    task = asyncio.create_task(goals.run_goal(gid, z, store, _ctx_factory))
+    goals.attach_task(gid, task)
+    log.info("goal %s started @ %s (%d rounds max)", gid, zid, goal["max_rounds"])
+    return {"ok": True, "goal": goal}
+
+
+@app.get("/api/devzones/{zid}/goals")
+async def devzone_goals_list(zid: str, _: None = Depends(auth)) -> list:
+    _require_devzones()
+    from my_jarvis.devzones import get_zone, goals
+    z = get_zone(zid)
+    if z is None:
+        raise HTTPException(404, "devzone not found")
+    return goals.list_goals(z)
+
+
+@app.post("/api/devzones/{zid}/goals/{gid}/cancel")
+async def devzone_goal_cancel(zid: str, gid: str,
+                              _: None = Depends(auth)) -> dict:
+    _require_devzones()
+    from my_jarvis.devzones import get_zone, goals
+    z = get_zone(zid)
+    if z is None:
+        raise HTTPException(404, "devzone not found")
+    g = await goals.cancel_goal(store, z, gid)
+    if g is None:
+        raise HTTPException(404, "goal not found")
+    log.info("goal %s cancelled", gid)
+    return {"ok": True, "goal": g}
+
+
+@app.delete("/api/devzones/{zid}/goals/{gid}")
+async def devzone_goal_delete(zid: str, gid: str,
+                              _: None = Depends(auth)) -> dict:
+    _require_devzones()
+    from my_jarvis.devzones import get_zone, goals
+    z = get_zone(zid)
+    if z is None:
+        raise HTTPException(404, "devzone not found")
+    try:
+        ok = goals.delete_goal(z, gid)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not ok:
+        raise HTTPException(404, "goal not found")
+    return {"ok": True}
+
+
 @app.get("/api/channels")
 async def channels_list(request: "Request", _: None = Depends(auth)) -> list:
     """通道类型清单 + 绑定状态 + 回调地址（回调地址按请求 host 生成，

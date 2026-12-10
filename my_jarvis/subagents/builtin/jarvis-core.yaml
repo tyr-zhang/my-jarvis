@@ -26,7 +26,7 @@ instructions: |
      - The task relates to a skill (methodology document), or is a single well-defined atomic operation
        (check status, write a file, call an API, run one piece of code) → execute_skill(skill_name, task).
      - Slide deck / presentation tasks (PPT, HTML slides) → execute_deck(task): the
-       dedicated deck designer with its own outline, style-lock and per-slide visual QA pipeline.
+       dedicated deck designer that executes the deck skill's engine pipeline with its own outline and visual QA.
      - Every other executable task that did not match a shortcut, workflow or skill —
        single-step or multi-step, planned in advance or not → execute_task(task): the general
        task agent lays out the steps, executes them one by one and reports.
