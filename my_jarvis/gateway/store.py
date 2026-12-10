@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   run_id TEXT PRIMARY KEY, zone_id TEXT, agent TEXT, prompt TEXT,
   status TEXT DEFAULT 'running', exit_code INTEGER, duration_ms INTEGER,
   log_path TEXT, pid INTEGER, workdir TEXT, command_json TEXT,
-  entrance TEXT, workspace_id TEXT, started_at TEXT, finished_at TEXT);
+  entrance TEXT, workspace_id TEXT, started_at TEXT, finished_at TEXT,
+  kind TEXT DEFAULT 'task');
 CREATE INDEX IF NOT EXISTS idx_agent_runs_zone ON agent_runs(zone_id, started_at DESC);
 CREATE TABLE IF NOT EXISTS schedule_runs (
   run_id TEXT PRIMARY KEY, schedule_id TEXT, status TEXT,
@@ -80,6 +81,14 @@ class Store:
         self.conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(_SCHEMA)
+        # 旧库迁移：agent_runs 补 kind 列（幂等；列已存在则跳过）
+        try:
+            self.conn.execute(
+                "ALTER TABLE agent_runs ADD COLUMN kind TEXT DEFAULT 'task'"
+            )
+            self.conn.commit()
+        except Exception:
+            pass
         self._migrate()
         self.conn.commit()
 
@@ -620,12 +629,12 @@ class Store:
         self.conn.execute(
             "INSERT INTO agent_runs (run_id, zone_id, agent, prompt, status,"
             " log_path, pid, workdir, command_json, entrance, workspace_id,"
-            " started_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            " started_at, kind) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (record["run_id"], record["zone_id"], record["agent"],
              record["prompt"], "running", record["log_path"], record.get("pid"),
              record["workdir"], _json(record.get("command") or []),
              record.get("entrance") or "", record.get("workspace_id") or "",
-             record["started_at"]))
+             record["started_at"], record.get("kind") or "task"))
         self.conn.commit()
 
     def finish_agent_run(self, run_id: str, status: str, exit_code: int | None,

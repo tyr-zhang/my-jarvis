@@ -85,7 +85,8 @@ class AgentRunner:
         self._stopping: set[str] = set()
 
     async def launch(self, zone, profile, prompt: str, ctx,
-                     timeout_min: int | None = None) -> dict:
+                     timeout_min: int | None = None,
+                     kind: str = "task") -> dict:
         """guard → 建记录 → 拉子进程 → 挂监控。返回运行概要。
 
         需要调用方先设置 CURRENT_CTX（guard 与推送目标都来自它）。
@@ -113,7 +114,8 @@ class AgentRunner:
         record = {"run_id": run_id, "zone_id": zone.id, "agent": profile.name,
                   "prompt": prompt, "workdir": zone.workdir, "command": argv,
                   "log_path": str(log_path), "entrance": ctx.entrance.value,
-                  "workspace_id": ctx.workspace_id or "", "started_at": started}
+                  "workspace_id": ctx.workspace_id or "", "started_at": started,
+                  "kind": kind}
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with open(log_path, "w", encoding="utf-8") as fh:
             fh.write(f"# my-jarvis 代理运行 {run_id}\n"

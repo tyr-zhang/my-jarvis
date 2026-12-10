@@ -472,7 +472,7 @@ class TestGoals:
         launched: list[str] = []
         outs = list(round_outputs or [])
 
-        async def fake_launch(zone, profile, prompt, ctx, timeout_min=None):
+        async def fake_launch(zone, profile, prompt, ctx, timeout_min=None, **kwargs):
             rid = f"run-{len(launched) + 1}"
             launched.append(prompt)
             log = Path(zone.runs_dir) / f"{rid}.log"
@@ -594,8 +594,7 @@ class TestGoals:
 
 
     def test_goal_claude_dispatches_ralph_loop_command(self, zone_dir, tmp_path, monkeypatch):
-        z = _zone(zone_dir)
-        """claude 代理：单轮派发 /ralph-loop 命令（循环由插件驱动，轮数映射 --max-iterations）。"""
+        """claude 代理：首轮派发 /ralph-loop 命令；插件真驱动→done；未驱动→回退内置轮循环。"""
         import asyncio
         from my_jarvis.devzones.registry import AgentProfile
         import my_jarvis.devzones as dz
@@ -604,6 +603,7 @@ class TestGoals:
         goals._GOALS.clear()
         goals._TASKS.clear()
         goals.POLL_SEC = 0
+        z = _zone(zone_dir)
         prof = AgentProfile(
             manifest={
                 "name": "claude",
@@ -631,7 +631,7 @@ class TestGoals:
         store = FakeStore()
         launched: list[str] = []
 
-        async def fake_launch(zone, profile, prompt, ctx, timeout_min=None):
+        async def fake_launch(zone, profile, prompt, ctx, timeout_min=None, **kwargs):
             launched.append(prompt)
             log = Path(zone.runs_dir) / "claude-run.log"
             log.write_text("目标已达成 DONE", encoding="utf-8")
@@ -640,14 +640,56 @@ class TestGoals:
             return {"run_id": "c1"}
 
         monkeypatch.setattr(runner_mod.RUNNER, "launch", fake_launch)
+        # 情形 A：插件真驱动（fake launch 同时写状态文件）→ 单轮 done
+        async def engaged_launch(zone, profile, prompt, ctx, timeout_min=None, **kwargs):
+            rid = "c1"
+            launched.append(prompt)
+            (Path(zone.workdir) / ".claude").mkdir(parents=True, exist_ok=True)
+            (Path(zone.workdir) / ".claude" / "ralph-loop.local.md").write_text(
+                "active: true", encoding="utf-8")
+            log = Path(zone.runs_dir) / "c1.log"
+            log.write_text("目标已达成 DONE", encoding="utf-8")
+            store.runs["c1"] = {"run_id": "c1", "status": "done",
+                                "log_path": str(log)}
+            return {"run_id": "c1"}
+
+        monkeypatch.setattr(runner_mod.RUNNER, "launch", engaged_launch)
         goal = goals.create_goal(z, "修复登录 bug", max_rounds=5)
         asyncio.run(goals.run_goal(goal["gid"], z, store, dict))
         g = goals.get_goal(goal["gid"])
-        assert g["status"] == "done" and g["rounds"] == 5  # 显示为插件的迭代上限
+        assert g["status"] == "done" and g["rounds"] == 5  # 插件按迭代上限跑完
+        assert g["engine"] == "ralph-loop"
         assert launched[0].startswith('/ralph-loop:ralph-loop "修复登录 bug"')
         assert "--completion-promise DONE" in launched[0]
         assert "--max-iterations 5" in launched[0]
         assert len(launched) == 1  # 单轮派发：循环在插件内
+
+        # 情形 B：headless 权限拦截 setup（无状态文件）→ 回退内置轮循环
+        (Path(z.workdir) / ".claude" / "ralph-loop.local.md").unlink()  # 清掉情形 A 的状态
+        goals._GOALS.clear()
+        launched.clear()
+        monkeypatch.setattr(runner_mod.RUNNER, "launch", fake_launch)
+        round_outputs = ["进展一半，还没好", "全部完成 DONE"]
+
+        async def scripted_launch(zone, profile, prompt, ctx, timeout_min=None, **kwargs):
+            rid = f"r{len(launched) + 1}"
+            launched.append(prompt)
+            log = Path(zone.runs_dir) / f"{rid}.log"
+            out = round_outputs.pop(0) if round_outputs else "DONE"
+            log.write_text(out, encoding="utf-8")
+            store.runs[rid] = {"run_id": rid, "status": "done",
+                               "log_path": str(log)}
+            return {"run_id": rid}
+
+        monkeypatch.setattr(runner_mod.RUNNER, "launch", scripted_launch)
+        goal2 = goals.create_goal(z, "修复登录 bug", max_rounds=5)
+        asyncio.run(goals.run_goal(goal2["gid"], z, store, dict))
+        g2 = goals.get_goal(goal2["gid"])
+        assert g2["status"] == "done" and g2["rounds"] == 2
+        assert g2["engine"] == "round-loop"  # 已回退
+        assert launched[0].startswith("/ralph-loop")  # 首轮仍是 /ralph-loop 命令
+        assert "上一轮进展" in launched[1]  # 第二轮起走内置轮循环提示词
+        assert len(launched) == 2
 
     def test_goal_claude_plugin_missing_auto_installs(self, zone_dir, tmp_path, monkeypatch):
         """claude 代理 + ralph-loop 未安装 → create_goal 自动安装（失败则报手动命令）。"""

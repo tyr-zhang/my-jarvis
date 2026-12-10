@@ -113,7 +113,7 @@ register("devzones", {title: t("开发区"), render: async function (el) {
          "<div class=pick-head><b class=mono>" + esc(g.gid) + "</b> " +
          "<span class='badge " + cls + "'>" + esc(stat) + "</span> " +
          "<span class='badge readonly'>" + esc(g.agent) + "</span> " +
-         "<span class=meta>" + esc(g.rounds) + "/" + g.max_rounds + " " + t("轮") +
+         "<span class=meta>" + metaRounds(g) +
          " · " + t("结束标志") + " <b class=mono>" + esc(g.promise) + "</b></span>" +
          "<span class=spacer></span>" +
          "<button class='btn sm' data-glout='" + esc(g.gid) + "'>" + t("输出") + "</button> " +
@@ -136,6 +136,12 @@ register("devzones", {title: t("开发区"), render: async function (el) {
         var cw = list.querySelector("[data-glcw='" + g.gid + "']");
         if (cw) _goalWatchers.push(confirmWatch(cw, "goal-" + g.gid));
       });
+      function metaRounds(g) {
+        if (g.engine === "ralph-loop")
+          return t("派发") + " " + g.rounds + " " + t("轮") + " · " +
+            t("插件迭代上限") + " " + g.max_rounds;
+        return g.rounds + "/" + g.max_rounds + " " + t("轮");
+      }
       body.querySelectorAll("[data-glout]").forEach(function (b) {
         b.onclick = function () { openGoalOutput(z, b.dataset.glout); };
       });
@@ -401,7 +407,7 @@ register("devzones", {title: t("开发区"), render: async function (el) {
       if (!g) { out.textContent = t("(目标不存在)"); if (timer) clearInterval(timer); return; }
       live = g.status === "running";
       w.querySelector("#go-state").textContent =
-        g.status + " · " + g.rounds + "/" + g.max_rounds + " " + t("轮") +
+        g.status + " · " + metaRounds(g) +
         " · " + t("结束标志") + " " + g.promise;
       var roundsHtml = "";
       for (var i = 0; i < (g.run_ids || []).length; i++) {

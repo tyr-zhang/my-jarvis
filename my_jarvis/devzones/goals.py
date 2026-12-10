@@ -141,6 +141,7 @@ def create_goal(
         "prompt": prompt.strip(),
         "promise": promise.strip(),
         "max_rounds": max_rounds,
+        "engine": "",  # run_goal 启动时写入：ralph-loop（claude 派发）| round-loop
         "status": "running",
         "rounds": 0,
         "last_output": "",
@@ -242,21 +243,27 @@ async def run_goal(gid: str, zone, store, ctx_factory) -> None:
 
     profile = get_profile(goal["agent"])
     claude_mode = _is_claude_profile(profile)
+    goal["engine"] = "ralph-loop" if claude_mode else "round-loop"
     try:
-        # claude 档案：单轮派发 /ralph-loop 命令，循环由插件在会话内驱动
-        round_range = range(1, 2) if claude_mode else range(1, goal["max_rounds"] + 1)
-        for round_no in round_range:
+        # claude 档案：首轮派发 /ralph-loop 命令；插件未驱动（headless 权限拦截）
+        # 时回退内置轮循环跑满剩余预算
+        round_budget = 1 if claude_mode else goal["max_rounds"]
+        round_no = 0
+        while round_no < round_budget:
             if goal["status"] != "running":
                 return
+            round_no += 1
             ctx = ctx_factory()
             token = CURRENT_CTX.set(ctx)
             round_text = (
                 _ralph_loop_prompt(goal)
-                if claude_mode
+                if claude_mode and round_no == 1
                 else _round_prompt(goal, round_no)
             )
             try:
-                info = await RUNNER.launch(zone, profile, round_text, ctx)
+                info = await RUNNER.launch(
+                    zone, profile, round_text, ctx, kind="goal"
+                )
             except PermissionDenied as e:
                 if goal["status"] == "running":
                     goal["status"] = "failed"
@@ -277,15 +284,32 @@ async def run_goal(gid: str, zone, store, ctx_factory) -> None:
                 goal["status"] = "failed"
                 goal["error"] = f"第 {round_no} 轮代理运行未正常结束"
                 return
-            goal["rounds"] = round_no if not claude_mode else goal["max_rounds"]
+            if claude_mode and round_no == 1:
+                # 插件是否真正驱动：workdir 下的 ralph-loop 状态文件是否生成
+                plugin_engaged = (
+                    Path(zone.workdir) / ".claude" / "ralph-loop.local.md"
+                ).is_file()
+                if plugin_engaged:
+                    goal["rounds"] = goal["max_rounds"]  # 插件已按迭代上限跑完
+                    goal["last_output"] = output
+                    goal["status"] = (
+                        "done" if goal["promise"] in output else "exhausted"
+                    )
+                    _persist(zone)
+                    return
+                goal["engine"] = "round-loop"  # 回退内置轮循环
+                round_budget = goal["max_rounds"]  # 预算扩展到完整轮数
+                log.warning(
+                    "goal %s: ralph-loop 插件未驱动（headless 权限拦截 setup？），"
+                    "回退内置轮循环（剩余 %d 轮）",
+                    gid,
+                    goal["max_rounds"] - 1,
+                )
+            goal["rounds"] = round_no  # 实际派发次数（claude 回退时从第 1 轮计）
             goal["last_output"] = output
             _persist(zone)
             if goal["promise"] in output:
                 goal["status"] = "done"
-                return
-            if claude_mode:
-                # 插件已按 --max-iterations 跑完仍未出现结束标志
-                goal["status"] = "exhausted"
                 return
         goal["status"] = "exhausted"  # 轮数用尽仍未出现结束标志
     except Exception as e:
