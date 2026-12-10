@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -59,6 +60,16 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   entrance TEXT, workspace_id TEXT, started_at TEXT, finished_at TEXT,
   kind TEXT DEFAULT 'task');
 CREATE INDEX IF NOT EXISTS idx_agent_runs_zone ON agent_runs(zone_id, started_at DESC);
+CREATE TABLE IF NOT EXISTS shortcut_runs (
+  run_id TEXT PRIMARY KEY, shortcut_id TEXT, kind TEXT,
+  params_json TEXT, status TEXT DEFAULT 'running',
+  output TEXT, error TEXT, session TEXT,
+  started_at TEXT, finished_at TEXT, duration_ms INTEGER);
+CREATE INDEX IF NOT EXISTS idx_sc_runs ON shortcut_runs(shortcut_id, started_at DESC);
+CREATE TABLE IF NOT EXISTS shortcut_chats (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, shortcut_id TEXT,
+  role TEXT, text TEXT, ts TEXT);
+CREATE INDEX IF NOT EXISTS idx_sc_chats ON shortcut_chats(shortcut_id, id DESC);
 CREATE TABLE IF NOT EXISTS schedule_runs (
   run_id TEXT PRIMARY KEY, schedule_id TEXT, status TEXT,
   summary TEXT, started_at TEXT, finished_at TEXT);
@@ -658,6 +669,48 @@ class Store:
         except Exception:  # noqa: BLE001
             d["command"] = []
         return d
+
+    def create_shortcut_run(self, record: dict) -> None:
+        self.conn.execute(
+            "INSERT INTO shortcut_runs (run_id, shortcut_id, kind, params_json,"
+            " status, session, started_at) VALUES (?,?,?,?,?,?,?)",
+            (record["run_id"], record["shortcut_id"], record.get("kind"),
+             record.get("params_json") or "{}", "running",
+             record.get("session") or "", record.get("started_at")))
+        self.conn.commit()
+
+    def finish_shortcut_run(self, run_id: str, status: str, output: str,
+                            error: str = "", duration_ms: int = 0) -> None:
+        self.conn.execute(
+            "UPDATE shortcut_runs SET status=?, output=?, error=?,"
+            " finished_at=?, duration_ms=? WHERE run_id=?",
+            (status, output, error,
+             time.strftime("%Y-%m-%dT%H:%M:%S"), duration_ms, run_id))
+        self.conn.commit()
+
+    def list_shortcut_runs(self, shortcut_id: str,
+                           limit: int = 30) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM shortcut_runs WHERE shortcut_id=?"
+            " ORDER BY started_at DESC LIMIT ?",
+            (shortcut_id, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def append_shortcut_chat(self, shortcut_id: str, role: str, text: str) -> None:
+        self.conn.execute(
+            "INSERT INTO shortcut_chats (shortcut_id, role, text, ts)"
+            " VALUES (?,?,?,?)",
+            (shortcut_id, role, text,
+             time.strftime("%Y-%m-%dT%H:%M:%S")))
+        self.conn.commit()
+
+    def list_shortcut_chat(self, shortcut_id: str,
+                           limit: int = 200) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT role, text, ts FROM shortcut_chats WHERE shortcut_id=?"
+            " ORDER BY id ASC LIMIT ?",
+            (shortcut_id, limit)).fetchall()
+        return [dict(r) for r in rows]
 
     def list_agent_runs(self, zone_id: str | None = None,
                         limit: int = 50) -> list[dict]:

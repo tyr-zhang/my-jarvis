@@ -1154,6 +1154,80 @@ async def shortcut_delete(sc_id: str, _: None = Depends(auth)) -> dict:
     return {"ok": True}
 
 
+class _ChatIn(BaseModel):
+    message: str
+
+
+@app.get("/api/shortcuts/{sc_id}/chat")
+async def shortcut_chat_get(sc_id: str, _: None = Depends(auth)) -> dict:
+    """提示词快捷指令的对话记录（对话模式展示用）。"""
+    from my_jarvis.gateway.store import Store
+    return {"session": f"shortcut-{sc_id}", "messages": store.list_shortcut_chat(sc_id)}
+
+
+@app.post("/api/shortcuts/{sc_id}/chat")
+async def shortcut_chat_post(sc_id: str, body: _ChatIn,
+                             _: None = Depends(auth)) -> dict:
+    """对话模式续聊：用户消息 → 同会话 run_agent（跨轮记忆），回复落库。"""
+    from my_jarvis.agent.core import run_agent
+    from my_jarvis.shortcuts import get_shortcut
+    from my_jarvis.shortcuts.runner import (
+        _record_run_end,
+        _record_run_start,
+        _sessions,
+        append_chat,
+    )
+    from my_jarvis.tools.context import (
+        CURRENT_CTX,
+        PermissionDenied,
+        ToolContext,
+        guard,
+    )
+    import time as _time
+    import uuid as _uuid
+
+    s = get_shortcut(sc_id)
+    if s is None:
+        raise HTTPException(404, "shortcut not found")
+    if s.script_kind != "prompt":
+        raise HTTPException(400, "仅提示词类型快捷指令支持对话模式")
+    if not body.message.strip():
+        raise HTTPException(400, "消息不能为空")
+    ctx = ToolContext(
+        entrance=Entrance.web, session_id=f"shortcut-{sc_id}", engine=engine,
+        store=store, send=broadcast,
+        confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)),
+        workspace_id="")
+    token = CURRENT_CTX.set(ctx)
+    run_id = _uuid.uuid4().hex[:12]
+    t0 = _time.monotonic()
+    try:
+        await guard({"tool": "run_shortcut", "kind": "shortcut",
+                     "shortcut_id": sc_id, "command": f"run_shortcut {sc_id}",
+                     "risk": s.risk, "_exact": True},
+                    f"续聊提示词快捷指令《{s.name}》：{body.message[:120]}")
+        append_chat(ctx, sc_id, "user", body.message.strip())
+        _record_run_start(ctx, run_id, s, "prompt", {"message": body.message.strip()})
+        session = _sessions().get(f"shortcut-{sc_id}")
+        out = await run_agent(body.message.strip(), session=session)
+        append_chat(ctx, sc_id, "assistant", out)
+        _record_run_end(ctx, run_id, "ok", out, "",
+                        int((_time.monotonic() - t0) * 1000))
+        return {"ok": True, "output": out}
+    except PermissionDenied as e:
+        return {"ok": False, "output": f"权限系统拒绝：{e}", "exit_code": -1,
+                "duration_ms": 0}
+    finally:
+        CURRENT_CTX.reset(token)
+
+
+@app.get("/api/shortcuts/{sc_id}/runs")
+async def shortcut_runs_list(sc_id: str, limit: int = 30,
+                             _: None = Depends(auth)) -> list:
+    """执行记录列表（管理历史执行）。"""
+    return store.list_shortcut_runs(sc_id, limit=limit)
+
+
 @app.post("/api/shortcuts/{sc_id}/status")
 async def shortcut_status(sc_id: str, body: ScriptStatusIn, _: None = Depends(auth)) -> dict:
     from my_jarvis.shortcuts import set_shortcut_status
@@ -1883,7 +1957,7 @@ async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
     from my_jarvis.params import coerce_params
     from my_jarvis.shortcuts import get_shortcut
     from my_jarvis.shortcuts.refine import fix_script
-    from my_jarvis.shortcuts.runner import prepared_spec
+    from my_jarvis.shortcuts.runner import prepared_spec, tool_call_for
     from my_jarvis.tools.base import ExecSpec
     from my_jarvis.tools.context import (
         CURRENT_CTX,
@@ -1913,7 +1987,6 @@ async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
         token = CURRENT_CTX.set(ctx)
         try:
             if s.script_kind == "shell":
-                from my_jarvis.shortcuts.runner import tool_call_for
                 from my_jarvis.workflow.engine import render
                 variables = {f"params.{k}": v for k, v in given.items()}
                 for line in s.script_text().split("\n"):

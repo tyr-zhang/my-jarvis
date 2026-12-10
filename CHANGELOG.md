@@ -180,7 +180,14 @@ All notable changes to this project are documented here. The format follows
   tool calls pass the permission engine individually), `run_agent` runs the
   interpolated prompt and its final reply is the shortcut's output. This is
   the natural home for methodology commands like clear-param-cache (agent
-  resolves connections, follows a redis-cli skill, reports). Dry run returns
+  resolves connections, follows a redis-cli skill, reports). Prompt
+  shortcuts run in CHAT MODE: the run drawer shows the conversation
+  (user/agent turns persisted in shortcut_chats), an input box to keep
+  sending messages on the same persistent session (agent_sessions.db key
+  shortcut-<id>), and the confirm surface inline. Every execution — script
+  or prompt — is recorded in the new shortcut_runs table and listed in the
+  drawer's 执行记录 section (status / duration / output tail) for managing
+  past runs. Dry run returns
   the rendered prompt as a preview; the debug-run endpoint reports that
   prompt shortcuts have no script to debug. Works from chat (run_shortcut
   tool), the console run button and schedules — all of which run with a
@@ -452,6 +459,16 @@ All notable changes to this project are documented here. The format follows
   removed (only WeCom and WhatsApp are implemented).
 
 ### Fixed
+
+- **The edit drawer's 🔧 AI fix (AI 修复) was broken for python/playwright
+  shortcuts** — a 500 on every click. The fix endpoint imported
+  `tool_call_for` inside its shell-only branch, so non-shell kinds hit an
+  UnboundLocalError at the debug auto-run (Python scoping makes the branch-
+  local import unbound for the whole function). The import is hoisted to the
+  function header. Additionally, `fix_script` now converts LLM/routing
+  failures (missing key, 403, timeouts) into structured errors instead of
+  raw 500s. The 🔧 AI 修复 button moves into the drawer head, left of 保存.
+
 
 - **Shortcut re-record (重录) removed; one-click AI fix on run failure.**
   The 重录 button on recorded shortcuts and the overwrite-recording mode are

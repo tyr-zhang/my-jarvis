@@ -2,6 +2,7 @@
 
 在录制保存前调用：LLM 拿到原始脚本 → 返回整理结果 → 服务端验证 → 预填表单。
 """
+
 from __future__ import annotations
 
 import json
@@ -34,10 +35,11 @@ JSON 结构：
 async def refine_draft(script_text: str, mode: str) -> dict:
     """录制草稿 → LLM 整理结果。"""
     from my_jarvis.agent.core import _client_for, _resolve_route
+
     name, base_url, api_key, _, _env = _resolve_route("light")
     client = _client_for(base_url, api_key)
 
-    prompt = f"""录制的脚本（{'浏览器' if mode == 'browser' else '桌面'}录制）：
+    prompt = f"""录制的脚本（{"浏览器" if mode == "browser" else "桌面"}录制）：
 
 ```
 {script_text[:8000]}
@@ -45,9 +47,13 @@ async def refine_draft(script_text: str, mode: str) -> dict:
 
 请整理。"""
     resp = await client.chat.completions.create(
-        model=name, temperature=0.1,
-        messages=[{"role": "system", "content": _SYSTEM},
-                  {"role": "user", "content": prompt}])
+        model=name,
+        temperature=0.1,
+        messages=[
+            {"role": "system", "content": _SYSTEM},
+            {"role": "user", "content": prompt},
+        ],
+    )
     raw = (resp.choices[0].message.content or "").strip()
     raw = re.sub(r"^```[\w]*\n?|\n?```$", "", raw)
     try:
@@ -56,12 +62,21 @@ async def refine_draft(script_text: str, mode: str) -> dict:
         return {"error": f"LLM 返回的不是合法 JSON: {raw[:200]}"}
 
 
-async def fix_script(script_text: str, failing_line: str, error_output: str,
-                     kind: str) -> dict:
-    """调试失败的脚本 → LLM 修复建议。"""
+async def fix_script(
+    script_text: str, failing_line: str, error_output: str, kind: str
+) -> dict:
+    """调试失败的脚本 → LLM 修复建议。LLM/网络异常返回结构化 error（不冒泡 500）。"""
     from my_jarvis.agent.core import _client_for, _resolve_route
-    name, base_url, api_key, _, _env = _resolve_route("light")
-    client = _client_for(base_url, api_key)
+
+    try:
+        name, base_url, api_key, _, _env = _resolve_route("light")
+        if not api_key:
+            return {
+                "error": "未找到 API key（环境变量与钥匙串均无），无法调用 LLM 修复"
+            }
+        client = _client_for(base_url, api_key)
+    except Exception as e:
+        return {"error": f"模型路由不可用：{str(e)[:200]}"}
 
     prompt = f"""这是一个 {kind} 自动化脚本，执行时某一步失败了。
 
@@ -82,9 +97,12 @@ async def fix_script(script_text: str, failing_line: str, error_output: str,
 
 请分析失败原因并返回修复后的完整脚本。只输出 JSON：
 {{"explanation": "失败原因的中文解释（一两句话，普通人能懂）", "fixed_script": "修复后的完整脚本"}}"""
-    resp = await client.chat.completions.create(
-        model=name, temperature=0.1,
-        messages=[{"role": "user", "content": prompt}])
+    try:
+        resp = await client.chat.completions.create(
+            model=name, temperature=0.1, messages=[{"role": "user", "content": prompt}]
+        )
+    except Exception as e:
+        return {"error": f"LLM 调用失败：{str(e)[:200]}"}
     raw = (resp.choices[0].message.content or "").strip()
     raw = re.sub(r"^```[\w]*\n?|\n?```$", "", raw)
     try:

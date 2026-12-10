@@ -14,11 +14,19 @@
 prompt 类型：脚本体是提示词模板（{{params.x}} 插值），执行 = guard 派发
 run_agent（编排器按提示词自行调用工具，工具调用各自过权限引擎）；缺省
 readonly。演练返回渲染后的提示词预览。
+
+对话模式：prompt 类型带持久会话（agent_sessions.db 键 shortcut-<id>）——
+运行结束后用户可在运行抽屉里继续发消息（/chat 端点 → run_agent 同会话），
+确认请求渲染在抽屉的确认区（confirmWatch）。每次执行（script/prompt）都
+记录进 shortcut_runs 表（执行记录列表）。
 """
 from __future__ import annotations
 
+import json
 import os
 import tempfile
+import time as _time
+import uuid
 from pathlib import Path
 
 from my_jarvis.params import coerce_params
@@ -28,6 +36,56 @@ from my_jarvis.tools.embedded_shell import embedded_shell_text
 from my_jarvis.workflow.engine import render
 
 _FILE_KINDS = ("python", "playwright")
+_SESSIONS = None   # 惰性 SessionManager 单例（与网关共用 agent_sessions.db）
+
+
+def _sessions():
+    """快捷指令对话的持久会话管理器（与网关同一 agent_sessions.db）。"""
+    global _SESSIONS
+    if _SESSIONS is None:
+        import my_jarvis.gateway.paths as paths
+        from my_jarvis.gateway.session import SessionManager
+
+        _SESSIONS = SessionManager(paths.DATA_DIR / "agent_sessions.db")
+    return _SESSIONS
+
+
+def _record_run_start(ctx, run_id: str, sc, kind: str,
+                      params: dict) -> None:
+    """执行记录落库（无 store 上下文时跳过）。"""
+    if ctx is None or ctx.store is None:
+        return
+    import time as _time
+
+    try:
+        ctx.store.create_shortcut_run({
+            "run_id": run_id, "shortcut_id": sc.id, "kind": kind,
+            "params_json": json.dumps(params, ensure_ascii=False),
+            "session": f"shortcut-{sc.id}",
+            "started_at": _time.strftime("%Y-%m-%dT%H:%M:%S"),
+        })
+    except Exception:
+        log.warning("shortcut run record failed", exc_info=True)
+
+
+def _record_run_end(ctx, run_id: str, status: str, output: str,
+                    error: str = "", duration_ms: int = 0) -> None:
+    if ctx is None or ctx.store is None:
+        return
+    try:
+        ctx.store.finish_shortcut_run(run_id, status, output, error, duration_ms)
+    except Exception:
+        log.warning("shortcut run finish failed", exc_info=True)
+
+
+def append_chat(ctx, sc_id: str, role: str, text: str) -> None:
+    """对话记录落库（对话模式展示用；无 store 上下文时跳过）。"""
+    if ctx is None or ctx.store is None:
+        return
+    try:
+        ctx.store.append_shortcut_chat(sc_id, role, text)
+    except Exception:
+        log.warning("shortcut chat append failed", exc_info=True)
 
 
 def prepared_spec(sc: ShortcutDef, params: dict) -> tuple[ExecSpec, str | None, str]:
@@ -109,7 +167,8 @@ async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
     if sc.script_kind == "prompt":
         # 提示词类型：插值后派发给 agent 执行（编排器按提示词自行调用工具，
         # 每个工具调用各自过权限引擎）。guard 只判定"派发这一次"。
-        from my_jarvis.tools.context import guard
+        # 对话模式：持久会话（shortcut-<id>）——运行结束后用户可继续发消息续聊。
+        from my_jarvis.tools.context import CURRENT_CTX, guard
 
         variables = {f"params.{k}": v for k, v in given.items()}
         prompt_text = render(sc.script_text(), variables)
@@ -117,11 +176,25 @@ async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
             return {"ok": True,
                     "output": f"[演练预览提示词]\n{prompt_text}",
                     "exit_code": 0, "duration_ms": 0}
+        ctx = CURRENT_CTX.get()
+        run_id = uuid.uuid4().hex[:12]
+        _record_run_start(ctx, run_id, sc, "prompt", given)
+        t0 = _time.monotonic()
         await guard(tool_call_for(sc, given),
                     f"执行提示词快捷指令《{sc.name}》")
+        append_chat(ctx, sc.id, "user", prompt_text)
         from my_jarvis.agent.core import run_agent
 
-        out = await run_agent(prompt_text)
+        try:
+            out = await run_agent(prompt_text,
+                                  session=_sessions().get(f"shortcut-{sc.id}"))
+        except Exception as e:
+            _record_run_end(ctx, run_id, "failed", "", str(e)[:300],
+                            int((_time.monotonic() - t0) * 1000))
+            raise
+        _record_run_end(ctx, run_id, "ok", out, "",
+                        int((_time.monotonic() - t0) * 1000))
+        append_chat(ctx, sc.id, "assistant", out)
         return {"ok": True, "output": out, "exit_code": 0, "duration_ms": 0}
 
     if dry and sc.risk != "readonly":
@@ -146,7 +219,12 @@ async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
                     "output": (f"[演练跳过：权限判定 {verdict.decision.value}"
                                f"（{verdict.matched_rule}）] {sc.id}")}
 
-    from my_jarvis.tools.context import exec_guarded
+    from my_jarvis.tools.context import CURRENT_CTX, exec_guarded
+
+    ctx = CURRENT_CTX.get()
+    run_id = uuid.uuid4().hex[:12]
+    _record_run_start(ctx, run_id, sc, sc.script_kind, given)
+    t0 = _time.monotonic()
     spec, tmp, classify_text = prepared_spec(sc, given)
     try:
         result = await exec_guarded(
@@ -155,5 +233,8 @@ async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
             spec)
     finally:
         cleanup_prepared(tmp)
+    status = "ok" if result.ok else "failed"
+    _record_run_end(ctx, run_id, status, result.brief(limit=4000), "",
+                    result.duration_ms)
     return {"ok": result.ok, "output": result.brief(limit=4000),
             "exit_code": result.exit_code, "duration_ms": result.duration_ms}
