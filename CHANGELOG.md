@@ -192,6 +192,19 @@ All notable changes to this project are documented here. The format follows
   prompt shortcuts have no script to debug. Works from chat (run_shortcut
   tool), the console run button and schedules — all of which run with a
   permission context.
+- **Shortcut export & import (导出/导入) for backup and migration.** The page
+  header gains 导出/导入 buttons. Export ticks entries in a drawer (all
+  checked = full export; untick for a subset) and downloads
+  `my-jarvis-shortcuts-<date>.json` — a self-contained payload
+  `{format: "jarvis-shortcuts", version, exported_at, shortcuts[]}` where each
+  entry is the full manifest plus the script body. Import validates the format
+  marker, previews each entry as 新建 or 已存在, offers the conflict policy
+  (skip / overwrite) and reports created/updated/skipped/failed counts —
+  entries are validated individually and one bad entry never blocks the rest.
+  Imports always land in the user directory (`~/.my-jarvis/shortcuts/`), so a
+  bundled shortcut becomes an editable user copy. Endpoints:
+  `POST /api/shortcuts/export` (`{ids?}`) and `POST /api/shortcuts/import`
+  (`{shortcuts[], mode}`).
 - **Model definitions replace gateways in the model config page.** A model
   entry is five fields — `provider` (dropdown of built-in mainstream
   providers: OpenAI, DeepSeek, Moonshot Kimi, 智谱 GLM, 阿里通义 Qwen, 字节豆包
