@@ -236,6 +236,28 @@ Each run is stored in `workflow_runs`:
 
 Browsable via **Workflows → History**, or `GET /api/workflows/{id}/runs`.
 
+## Export & import
+
+The **Export / Import** buttons on the page header handle backups and
+machine-to-machine migration — same interaction as shortcuts:
+
+- **Export**: tick workflows in the drawer (all checked = full export) to get
+  `my-jarvis-workflows-<date>.json`. Each entry is the normalized manifest in
+  full — the node graph, inline node scripts, `on.schedule` triggers, status;
+  legacy `steps[]` definitions are converted to equivalent node graphs on
+  export.
+- **Import**: pick a file (the `format: jarvis-workflows` marker is
+  validated), preview each entry as **new** or **already exists**, then choose
+  the conflict policy (skip / overwrite). Entries are validated one by one —
+  an invalid one (an id that clashes with a skill, a bad cron) is listed with
+  its reason and never blocks the rest.
+
+Imports always land in the user directory. An active workflow with
+`on.schedule` **arms its schedule immediately** via trigger sync — mind the
+target machine's execution entrances when migrating scheduled flows. At the
+API level these are `POST /api/workflows/export` and
+`POST /api/workflows/import` (see [api.md](api.md)).
+
 ## Editing on the canvas
 
 | Action | How |

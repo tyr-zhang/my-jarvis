@@ -204,6 +204,22 @@ nodes: [...]
 
 可在 **工作流 → 历史** 查看，或 `GET /api/workflows/{id}/runs`。
 
+## 导出与导入
+
+页头的 **导出 / 导入** 用于备份与换机迁移，与快捷指令同一套交互：
+
+- **导出**：抽屉里勾选流程（全选 = 全量），下载
+  `my-jarvis-workflows-<日期>.json`。每条 = 规整后的完整 manifest——节点图、
+  节点里内联的脚本、`on.schedule` 触发器、状态；旧 `steps[]` 格式在导出前
+  已自动转为等价节点图。
+- **导入**：选文件（校验 `format: jarvis-workflows` 标记）→ 预览每条是
+  **新建** 还是 **已存在** → 选同名策略（跳过 / 覆盖）。逐条校验，
+  个别失败（如 id 与技能冲突、cron 非法）单独列出原因，不阻断其余。
+
+导入一律写入用户目录。含 `on.schedule` 的 active 流程导入后由触发器同步
+**立即挂上定时**——迁移定时巡检类流程时留意目标机的执行入口。API 层面是
+`POST /api/workflows/export` 与 `POST /api/workflows/import`（见 [api.md](api.md)）。
+
 ## 在画布上编辑
 
 | 操作 | 方式 |

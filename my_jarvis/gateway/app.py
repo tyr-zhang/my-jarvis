@@ -939,6 +939,39 @@ async def workflow_delete(wf_id: str, _: None = Depends(auth)) -> dict:
     return {"ok": True}
 
 
+class WorkflowExportIn(BaseModel):
+    ids: list[str] | None = None    # None=全量；列表=只导指定条目
+
+
+@app.post("/api/workflows/export")
+async def workflows_export(body: WorkflowExportIn, _: None = Depends(auth)) -> dict:
+    """导出工作流为 JSON 载荷（全量或指定 ids；脚本内联在节点里）。"""
+    from my_jarvis.workflow import export_workflows
+    return export_workflows(body.ids)
+
+
+class WorkflowImportIn(BaseModel):
+    workflows: list[dict] = []       # export 载荷里的 workflows 数组
+    mode: str = "skip"               # skip=已存在跳过 | overwrite=覆盖
+
+
+@app.post("/api/workflows/import")
+async def workflows_import(body: WorkflowImportIn, _: None = Depends(auth)) -> dict:
+    """导入工作流（写入用户目录；逐条校验，单条失败不阻断其余）。
+
+    导入后同步 script 工具注册表与定时触发器——含 on.schedule 的
+    active 流程导入即生效。
+    """
+    from my_jarvis.workflow import import_workflows
+    try:
+        out = import_workflows(body.workflows, body.mode)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    router.reload_scripts()
+    scheduler.sync_workflow_triggers()
+    return out
+
+
 class NlWorkflowIn(BaseModel):
     prompt: str
     save: bool = False

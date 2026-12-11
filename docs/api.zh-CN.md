@@ -198,6 +198,8 @@ curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/shortcuts/disk-usage/run 
 | POST | `/api/workflows/{id}/run` | `{mode: "dry"\|"full", params}` → 运行记录 |
 | GET | `/api/workflows/{id}/runs?limit=20` | 历史 |
 | GET | `/api/runs/{run_id}` | 单次运行（含逐节点结果） |
+| POST | `/api/workflows/export` | `{ids?}` —— 缺省全量 → `{format: "jarvis-workflows", version, exported_at, workflows[]}`（每条 = 规整后的 manifest：节点含内联脚本、`on` 触发器、状态） |
+| POST | `/api/workflows/import` | `{workflows[], mode: "skip"\|"overwrite"}` → `{created[], updated[], skipped[], failed[{id, error}]}`；逐条校验（id 不得与技能冲突），单条失败不阻断其余；导入后同步定时触发器——含 `on.schedule` 的 active 流程导入即生效 |
 
 创建请求体：
 

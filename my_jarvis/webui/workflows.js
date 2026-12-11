@@ -10,6 +10,9 @@ register("workflows",{title:t("工作流"),render:async function(el){
    '<div class="page-head"><h1>'+esc(t("工作流"))+'</h1>'+
    '<button class="btn primary" id="wf-new">'+esc(t("新建流程"))+'</button>'+
    '<button class="btn" id="wf-nl">'+esc(t("自然语言创建"))+'</button>'+
+   '<button class="btn" id="wf-export">'+esc(t("导出"))+'</button>'+
+   '<button class="btn" id="wf-import">'+esc(t("导入"))+'</button>'+
+   '<input type="file" id="wf-import-file" accept=".json,application/json" class="hidden">'+
    '<div class="sub">'+t("流程式编排（JBPM 风格）：节点 = 脚本 / LLM 推理 / 技能 / 快捷指令 / 连接器 / 人工任务 / 排他网关 / 并行网关；连线决定流转。可用<b>流程图</b>直观维护，也可用一句话让 AI 生成草稿。保存后可在对话中命中执行，或由定时任务触发。")+'</div></div>'+
    '<div class=page-body>' +
    '<div class="tabs" id="wf-tabs">'+
@@ -27,6 +30,9 @@ register("workflows",{title:t("工作流"),render:async function(el){
   });
   el.querySelector("#wf-new").onclick=function(){openEditor(null)};
   el.querySelector("#wf-nl").onclick=openNL;
+  el.querySelector("#wf-export").onclick=openExport;
+  el.querySelector("#wf-import").onclick=function(){el.querySelector("#wf-import-file").click()};
+  el.querySelector("#wf-import-file").onchange=onImportFile;
 
   async function load(){
     var wfs=await api("GET","/api/workflows").catch(function(){return[]});
@@ -190,6 +196,128 @@ register("workflows",{title:t("工作流"),render:async function(el){
         }).join("\n")+(det.error?"\n<div class=fail>"+t("中止")+": "+esc(det.error)+"</div>":"")+"</div>";
       };
     });
+  }
+
+  function openExport() {
+    var w=document.createElement("div");w.className="drawer";
+    w.innerHTML="<div class=drawer-body style='max-width:640px'>"+
+     "<div class=drawer-head><h2>"+t("导出工作流")+"</h2>"+
+     "<button class=btn id=wfe-close>"+t("关闭")+"</button></div>"+
+     "<div class=meta>"+t("勾选要导出的流程（全选即全量导出），生成一个含全部节点定义的 JSON 文件。")+"</div>"+
+     "<div class=actions style='margin:10px 0'>"+
+     "<button class='btn sm' id=wfe-all>"+t("全选")+"</button>"+
+     "<button class='btn sm' id=wfe-none>"+t("全不选")+"</button></div>"+
+     "<div id=wfe-list>"+t("加载中…")+"</div>"+
+     "<div class=actions style='margin-top:14px'>"+
+     "<button class='btn primary' id=wfe-go>"+t("导出所选")+"</button>"+
+     "<span class=meta id=wfe-out style='margin-left:10px'></span></div></div>";
+    document.body.appendChild(w);
+    w.querySelector("#wfe-close").onclick=function(){w.remove()};
+    var items=[];
+    function rows(){
+      return items.map(function(x){
+        return "<label class=item style='display:flex;gap:8px;align-items:center;padding:6px 10px;margin:4px 0'>"+
+         "<input type=checkbox data-x='"+esc(x.id)+"' checked> <b>"+esc(x.description||x.id)+"</b>"+
+         " <span class=meta>"+esc(x.id)+" · "+esc(x.status||"")+"</span></label>";
+      }).join("");
+    }
+    api("GET","/api/workflows").then(function(list){
+      items=list||[];
+      w.querySelector("#wfe-list").innerHTML=items.length?rows():
+        "<div class=empty>"+t("(还没有工作流)")+"</div>";
+    }).catch(function(e){
+      w.querySelector("#wfe-list").innerHTML="<div class=warn-box>"+esc(e.message)+"</div>";
+    });
+    function setAll(on){
+      w.querySelectorAll("#wfe-list [data-x]").forEach(function(c){c.checked=on});
+    }
+    w.querySelector("#wfe-all").onclick=function(){setAll(true)};
+    w.querySelector("#wfe-none").onclick=function(){setAll(false)};
+    w.querySelector("#wfe-go").onclick=async function(){
+      var ids=[];
+      w.querySelectorAll("#wfe-list [data-x]").forEach(function(c){if(c.checked)ids.push(c.dataset.x)});
+      if(!ids.length){toast(t("请至少勾选一条"),true);return}
+      var out=w.querySelector("#wfe-out");
+      out.textContent=t("导出中…");
+      try{
+        var d=await api("POST","/api/workflows/export",{ids:ids});
+        var blob=new Blob([JSON.stringify(d,null,2)],{type:"application/json"});
+        var a=document.createElement("a");
+        a.href=URL.createObjectURL(blob);
+        a.download="my-jarvis-workflows-"+new Date().toISOString().slice(0,10)+".json";
+        document.body.appendChild(a);a.click();a.remove();
+        URL.revokeObjectURL(a.href);
+        out.textContent="";
+        toast(t("已导出 ")+d.workflows.length+t(" 条"));
+      }catch(e){out.textContent="";toast(e.message,true)}
+    };
+  }
+
+  async function onImportFile() {
+    var inp=el.querySelector("#wf-import-file");
+    var f=inp.files[0];
+    inp.value="";
+    if(!f)return;
+    var d;
+    try{d=JSON.parse(await f.text())}
+    catch(e){toast(t("文件不是合法 JSON"),true);return}
+    if(!d||d.format!=="jarvis-workflows"||!Array.isArray(d.workflows)){
+      toast(t("文件不是工作流导出包（format 不符）"),true);return}
+    if(!d.workflows.length){toast(t("导出包里没有工作流"),true);return}
+    var existing={};
+    try{
+      (await api("GET","/api/workflows")||[]).forEach(function(x){existing[x.id]=true});
+    }catch(e){}
+    var w=document.createElement("div");w.className="drawer";
+    w.innerHTML="<div class=drawer-body style='max-width:680px'>"+
+     "<div class=drawer-head><h2>"+t("导入工作流")+"</h2>"+
+     "<button class=btn id=wfi-close>"+t("关闭")+"</button></div>"+
+     "<div class=meta>"+t("共 ")+d.workflows.length+t(" 条 · 导出于 ")+
+     esc(String(d.exported_at||"").slice(0,16).replace("T"," "))+"</div>"+
+     "<div id=wfi-list style='margin:10px 0'>"+d.workflows.map(function(x){
+       var dup=existing[x.id];
+       return "<div class=item style='padding:6px 10px;margin:4px 0'>"+
+        "<b>"+esc(x.description||x.id)+"</b> <span class=meta>"+esc(x.id)+
+        " · "+esc((x.nodes||[]).length)+t(" 节点")+"</span>"+
+        (dup?" <span class='badge disabled'>"+t("已存在")+"</span>":
+             " <span class='badge active'>"+t("新建")+"</span>")+"</div>";
+     }).join("")+"</div>"+
+     "<label>"+t("同名处理")+"</label>"+
+     "<div style='margin:6px 0'>"+
+     "<label style='display:inline-flex;gap:6px;margin-right:18px'><input type=radio name=wfi-mode value=skip checked> "+
+     t("跳过已存在")+"</label>"+
+     "<label style='display:inline-flex;gap:6px'><input type=radio name=wfi-mode value=overwrite> "+
+     t("覆盖已存在")+"</label></div>"+
+     "<div class=actions style='margin-top:12px'>"+
+     "<button class='btn primary' id=wfi-go>"+t("开始导入")+"</button>"+
+     "<span class=meta id=wfi-out style='margin-left:10px'></span></div>"+
+     "<div id=wfi-result></div></div>";
+    document.body.appendChild(w);
+    w.querySelector("#wfi-close").onclick=function(){w.remove()};
+    w.querySelector("#wfi-go").onclick=async function(){
+      var mode=(w.querySelector("input[name=wfi-mode]:checked")||{}).value||"skip";
+      var out=w.querySelector("#wfi-out");
+      out.textContent=t("导入中…");
+      try{
+        var r=await api("POST","/api/workflows/import",
+                        {workflows:d.workflows,mode:mode});
+        out.textContent="";
+        var line=t("导入完成：")+t("新建 ")+r.created.length+" · "+
+          t("覆盖 ")+r.updated.length+" · "+t("跳过 ")+r.skipped.length+
+          " · "+t("失败 ")+r.failed.length;
+        w.querySelector("#wfi-result").innerHTML=
+          "<div class=meta style='margin-top:8px'>"+esc(line)+"</div>"+
+          (r.failed.length?"<div class=warn-box style='margin-top:8px'>"+
+            r.failed.map(function(x){
+              return "<div>"+esc(x.id||"?")+"："+esc(x.error)+"</div>";
+            }).join("")+"</div>":"");
+        toast(line);
+        load();
+        if(!r.failed.length){
+          setTimeout(function(){w.remove()},1200);
+        }
+      }catch(e){out.textContent="";toast(e.message,true)}
+    };
   }
 
   load();

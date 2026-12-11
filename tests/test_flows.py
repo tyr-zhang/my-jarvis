@@ -173,6 +173,94 @@ class TestWorkflowRegistry:
         assert delete_workflow("wf-a") is True
         assert "wf-a" not in [w.id for w in load_workflows()]
 
+    def test_export_all_and_subset(self, tmp_path, monkeypatch):
+        import my_jarvis.workflow.registry as wfreg
+        from my_jarvis.gateway import paths
+        monkeypatch.setattr(paths, "WORKFLOWS_DIR", tmp_path / "workflows")
+        # 扫描只看隔离的用户目录（排除包内置示例与 SCRIPTS_DIR 旧脚本）
+        monkeypatch.setattr(wfreg, "_wf_source_dirs",
+                            lambda: [paths.WORKFLOWS_DIR])
+        from my_jarvis.workflow import export_workflows, write_workflow
+        write_workflow("wf-a", {"description": "A",
+                                "steps": [{"id": "s1", "agent": "hi"}],
+                                "status": "active", "on": {"schedule": "0 8 * * *"}})
+        write_workflow("wf-b", {"description": "B", "nodes": [
+            {"id": "start", "type": "start", "next": "s"},
+            {"id": "s", "type": "script", "next": "end",
+             "script": {"kind": "shell", "text": "echo hi", "risk": "readonly"}},
+            {"id": "end", "type": "end"}]})
+        full = export_workflows()
+        assert full["format"] == "jarvis-workflows" and full["version"] == 1
+        assert full["exported_at"]
+        assert {w["id"] for w in full["workflows"]} == {"wf-a", "wf-b"}
+        a = next(w for w in full["workflows"] if w["id"] == "wf-a")
+        assert a["on"]["schedule"] == "0 8 * * *" and a["status"] == "active"
+        assert a["nodes"]            # 旧 steps 在加载时已规整为 nodes
+        b = next(w for w in full["workflows"] if w["id"] == "wf-b")
+        assert b["nodes"][1]["script"]["text"] == "echo hi"   # 脚本内联随节点走
+        sub = export_workflows(["wf-b"])
+        assert [w["id"] for w in sub["workflows"]] == ["wf-b"]
+        assert export_workflows(["nope"])["workflows"] == []
+
+    def test_import_roundtrip_and_modes(self, tmp_path, monkeypatch):
+        import my_jarvis.workflow.registry as wfreg
+        from my_jarvis.gateway import paths
+        monkeypatch.setattr(paths, "WORKFLOWS_DIR", tmp_path / "workflows")
+        monkeypatch.setattr(wfreg, "_wf_source_dirs",
+                            lambda: [paths.WORKFLOWS_DIR])
+        from my_jarvis.workflow import (
+            export_workflows,
+            get_workflow,
+            import_workflows,
+            write_workflow,
+        )
+        write_workflow("wf-a", {"description": "A",
+                                "steps": [{"id": "s1", "agent": "hi"}],
+                                "status": "active"})
+        payload = export_workflows()["workflows"]
+        # 换目录模拟目标机（write_workflow 与扫描都动态读 WORKFLOWS_DIR）
+        monkeypatch.setattr(paths, "WORKFLOWS_DIR", tmp_path / "fresh")
+        r = import_workflows(payload)
+        assert r == {"created": ["wf-a"], "updated": [], "skipped": [], "failed": []}
+        w = get_workflow("wf-a")
+        assert w.description == "A" and w.is_active()
+        assert [n["type"] for n in w.nodes] == ["start", "llm", "end"]
+        payload[0]["description"] = "覆盖版"
+        r = import_workflows(payload, mode="skip")
+        assert r["skipped"] == ["wf-a"] and get_workflow("wf-a").description == "A"
+        r = import_workflows(payload, mode="overwrite")
+        assert r["updated"] == ["wf-a"]
+        assert get_workflow("wf-a").description == "覆盖版"
+
+    def test_import_bad_mode_and_invalid_items(self, tmp_path, monkeypatch):
+        import my_jarvis.workflow.registry as wfreg
+        from my_jarvis.gateway import paths
+        monkeypatch.setattr(paths, "WORKFLOWS_DIR", tmp_path / "workflows")
+        monkeypatch.setattr(wfreg, "_wf_source_dirs",
+                            lambda: [paths.WORKFLOWS_DIR])
+        from my_jarvis.skills import write_skill_doc
+        from my_jarvis.workflow import import_workflows
+        with pytest.raises(ValueError):
+            import_workflows([], mode="nope")
+        write_skill_doc("skill-x", {"name": "skill-x", "description": "占位技能",
+                                    "body": "x"})
+        r = import_workflows([
+            "not-a-dict",
+            {"id": "Bad_ID", "description": "坏 id",
+             "steps": [{"id": "a", "agent": "x"}]},
+            {"id": "no-nodes", "description": "没有节点"},
+            {"id": "skill-x", "description": "与技能撞 id",
+             "steps": [{"id": "a", "agent": "x"}]},
+            {"id": "good-wf", "description": "好的",
+             "steps": [{"id": "a", "agent": "x"}]},
+            {"id": "bad-cron", "description": "坏 cron",
+             "steps": [{"id": "a", "agent": "x"}], "on": {"schedule": "oops"}},
+        ])
+        assert r["created"] == ["good-wf"]
+        assert {f["id"] for f in r["failed"]} == {
+            "", "Bad_ID", "no-nodes", "skill-x", "bad-cron"}
+        assert all(f["error"] for f in r["failed"])
+
 
 # ── 执行器 ──
 
@@ -481,6 +569,39 @@ class TestWorkflowAPI:
         app_mod.scheduler.sync_workflow_triggers()
         items = c.get("/api/schedules", headers=h).json()["items"]
         assert not any(s["id"] == f"wf:{wid}" for s in items)
+
+    def test_export_import_endpoints(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.post("/api/workflows", headers=h,
+                      json={"id": "exp-wf", "description": "导出我",
+                            "steps": [{"id": "a", "agent": "hi"}]}).status_code == 200
+        # 指定导出 / 未命中为空
+        full = c.post("/api/workflows/export", headers=h,
+                      json={"ids": ["exp-wf"]}).json()
+        assert full["format"] == "jarvis-workflows"
+        assert [w["id"] for w in full["workflows"]] == ["exp-wf"]
+        assert full["workflows"][0]["description"] == "导出我"
+        assert c.post("/api/workflows/export", headers=h,
+                      json={"ids": ["nope"]}).json()["workflows"] == []
+        # 导入：skip 跳过已存在 → overwrite 覆盖
+        r = c.post("/api/workflows/import", headers=h,
+                   json={"workflows": full["workflows"]}).json()
+        assert r["skipped"] == ["exp-wf"] and not r["created"]
+        full["workflows"][0]["description"] = "接口覆盖"
+        r = c.post("/api/workflows/import", headers=h,
+                   json={"workflows": full["workflows"], "mode": "overwrite"}).json()
+        assert r["updated"] == ["exp-wf"]
+        got = c.get("/api/workflows/exp-wf", headers=h).json()
+        assert got["description"] == "接口覆盖" and got["source"] == "user"
+        # 非法 mode → 400；坏条目逐条报失败不阻断
+        assert c.post("/api/workflows/import", headers=h,
+                      json={"workflows": [], "mode": "zzz"}).status_code == 400
+        r = c.post("/api/workflows/import", headers=h, json={"workflows": [
+            {"id": "Bad!", "description": "x", "steps": [{"id": "a", "agent": "x"}]},
+            {"id": "ok-wf", "description": "好的",
+             "steps": [{"id": "a", "agent": "x"}]}]}).json()
+        assert r["created"] == ["ok-wf"] and len(r["failed"]) == 1
 
 
 class TestCandidates:

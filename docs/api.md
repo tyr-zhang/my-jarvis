@@ -238,6 +238,8 @@ Credential values are never returned: listings carry
 | POST | `/api/workflows/{id}/run` | `{mode: "dry"\|"full", params}` → run record |
 | GET | `/api/workflows/{id}/runs?limit=20` | history |
 | GET | `/api/runs/{run_id}` | one run with per-node results |
+| POST | `/api/workflows/export` | `{ids?}` — omit `ids` for all → `{format: "jarvis-workflows", version, exported_at, workflows[]}` (each entry = the normalized manifest: nodes with inline scripts, `on` triggers, status) |
+| POST | `/api/workflows/import` | `{workflows[], mode: "skip"\|"overwrite"}` → `{created[], updated[], skipped[], failed[{id, error}]}`; per-entry validation (id may not clash with a skill), one bad entry doesn't block the rest; schedules re-arm via trigger sync — an imported active workflow with `on.schedule` takes effect immediately |
 
 Create body:
 

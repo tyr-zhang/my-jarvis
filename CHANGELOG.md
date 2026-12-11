@@ -285,6 +285,19 @@ All notable changes to this project are documented here. The format follows
   like the other five skills from that repo. The bundle carries its
   `canvas-fonts/` directory (80 bundled open-license fonts, ~8 MB) which the
   installer copies verbatim as attachments — no special casing.
+- **Workflow export & import (导出/导入) for backup and migration.** Same
+  interaction as shortcuts: the page header gains 导出/导入 buttons.
+  Export ticks workflows in a drawer (all checked = full export) and downloads
+  `my-jarvis-workflows-<date>.json` — each entry is the normalized manifest in
+  full (node graph with inline scripts, `on` triggers, status; legacy
+  `steps[]` convert to node graphs on export). Import validates the format
+  marker, previews entries as 新建 or 已存在, offers skip/overwrite and reports
+  created/updated/skipped/failed counts — per-entry validation, one bad entry
+  (bad id, id clashing with a skill, invalid cron) never blocks the rest.
+  Imports land in the user directory and re-arm schedules: an imported active
+  workflow with `on.schedule` takes effect immediately via trigger sync.
+  Endpoints: `POST /api/workflows/export` (`{ids?}`) and
+  `POST /api/workflows/import` (`{workflows[], mode}`).
 - **Dedicated deck-design executor (`execute_deck`).** The orchestrator gains a
   fifth executor for slide/presentation tasks — outline, style-lock and a
   per-slide visual QA pipeline (renders slides and *looks* at them). Notebook

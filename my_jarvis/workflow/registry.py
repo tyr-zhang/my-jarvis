@@ -12,7 +12,9 @@ manifest 结构：
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +23,9 @@ import yaml
 from my_jarvis.workflow.graph import normalize_manifest, validate_process
 
 ON_FAILURE = ("abort", "continue", "notify")
+
+# 与 gateway 的 _valid_flow_id 同一规则（id 与技能共用路由命名空间）
+_WF_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{2,63}")
 
 
 @dataclass
@@ -204,3 +209,74 @@ def delete_workflow(wf_id: str) -> bool:
         return False
     shutil.rmtree(w.root)
     return True
+
+
+WORKFLOW_EXPORT_FORMAT = "jarvis-workflows"
+WORKFLOW_EXPORT_VERSION = 1
+
+
+def export_workflows(ids: list[str] | None = None) -> dict:
+    """导出为可搬运的 JSON 载荷（ids=None 全量；否则只导指定 id）。
+
+    每条 = 规整后的 manifest 全字段（旧 steps[] 已转 nodes，脚本内联在
+    node.script.text 里）。内置（随包 scripts/）工作流一并导出，导入端
+    写入用户目录成为用户副本。
+    """
+    items = load_workflows()
+    if ids is not None:
+        wanted = {str(i) for i in ids}
+        items = [w for w in items if w.id in wanted]
+    return {
+        "format": WORKFLOW_EXPORT_FORMAT,
+        "version": WORKFLOW_EXPORT_VERSION,
+        "exported_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "workflows": [dict(w.manifest) for w in items],
+    }
+
+
+def import_workflows(items: list, mode: str = "skip") -> dict:
+    """把导出载荷里的条目写入用户目录（write_workflow 只落 WORKFLOWS_DIR）。
+
+    mode: skip——同 id 已存在则跳过；overwrite——覆盖。逐条校验
+    （validate_workflow），单条失败不阻断其余；id 与已有技能冲突的条目
+    单独报失败（流程与技能共用路由命名空间）。含 on.schedule 的 active
+    流程导入后需 sync_workflow_triggers 才会真正挂上定时（API 层负责）。
+    """
+    if mode not in ("skip", "overwrite"):
+        raise ValueError("mode 须为 skip/overwrite")
+    created: list[str] = []
+    updated: list[str] = []
+    skipped: list[str] = []
+    failed: list[dict] = []
+    for raw in items:
+        if not isinstance(raw, dict):
+            failed.append({"id": "", "error": "条目须为对象"})
+            continue
+        data = dict(raw)
+        wf_id = str(data.get("id") or "")
+        if not _WF_ID_RE.fullmatch(wf_id or ""):
+            failed.append({"id": wf_id,
+                           "error": "id 须为 3-64 位小写字母/数字/连字符/下划线"})
+            continue
+        try:
+            errs = validate_workflow(data)
+            if errs:
+                failed.append({"id": wf_id, "error": "; ".join(errs)})
+                continue
+            if data.get("status") not in (None, "candidate", "active", "disabled"):
+                failed.append({"id": wf_id, "error": f"status 非法: {data['status']}"})
+                continue
+            from my_jarvis.skills.registry import get_skill
+            if get_skill(wf_id) is not None:
+                failed.append({"id": wf_id, "error": f"id 与已有技能冲突: {wf_id}"})
+                continue
+            exists = get_workflow(wf_id) is not None
+            if exists and mode == "skip":
+                skipped.append(wf_id)
+                continue
+            write_workflow(wf_id, data)
+            (updated if exists else created).append(wf_id)
+        except Exception as e:  # noqa: BLE001
+            failed.append({"id": wf_id, "error": str(e)})
+    return {"created": created, "updated": updated,
+            "skipped": skipped, "failed": failed}
