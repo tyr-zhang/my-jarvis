@@ -20,7 +20,11 @@ from typing import Any
 
 import yaml
 
-from my_jarvis.workflow.graph import normalize_manifest, validate_process
+from my_jarvis.workflow.graph import (
+    RISK_LEVELS,
+    normalize_manifest,
+    validate_process,
+)
 
 ON_FAILURE = ("abort", "continue", "notify")
 
@@ -84,8 +88,42 @@ class WorkflowDef:
 
 def _wf_source_dirs() -> list[Path]:
     import my_jarvis.gateway.paths as paths
-    builtin = Path(__file__).parent.parent.parent / "scripts"
-    return [paths.WORKFLOWS_DIR, paths.SCRIPTS_DIR, builtin]
+    return [paths.WORKFLOWS_DIR, paths.SCRIPTS_DIR, builtin_scripts_root()]
+
+
+def builtin_scripts_root() -> Path:
+    """随包内置脚本库（repo scripts/）：单动作脚本（manifest + entry）与
+    script 节点 kind=builtin 的统一执行面。"""
+    return Path(__file__).parent.parent.parent / "scripts"
+
+
+def builtin_scripts_catalog() -> list[dict]:
+    """内置脚本清单（供 NL 流程设计器等引用）：id / 相对脚本路径 / 一句话说明。"""
+    root = builtin_scripts_root()
+    if not root.exists():
+        return []
+    out: list[dict] = []
+    for d in sorted(p for p in root.iterdir() if p.is_dir()):
+        item = _builtin_catalog_entry(d)
+        if item:
+            out.append(item)
+    return out
+
+
+def _builtin_catalog_entry(d: Path) -> dict | None:
+    mf = d / "manifest.yaml"
+    if not mf.is_file():
+        return None
+    try:
+        m = yaml.safe_load(mf.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return None
+    entry = str(m.get("entry") or "")
+    if not entry or not (d / entry).is_file():
+        return None
+    return {"id": str(m.get("id") or d.name),
+            "path": f"{d.name}/{entry}",
+            "description": str(m.get("description") or "")}
 
 
 def _synthesize_single_action(m: dict) -> dict | None:
@@ -102,10 +140,13 @@ def _synthesize_single_action(m: dict) -> dict | None:
             {"id": "main", "type": "script", "script": script, "next": "end"},
             {"id": "end", "type": "end"}], "start": "start"}
     if m.get("entry"):
+        risk = str(m.get("risk") or (m.get("permissions") or {}).get("category")
+                   or "write")
         return {**m, "kind": "workflow", "nodes": [
             {"id": "start", "type": "start", "next": "main"},
             {"id": "main", "type": "script", "next": "end", "script": {
-                "kind": "entry", "risk": "write", "text": m["entry"]}},
+                "kind": "entry", "risk": risk if risk in RISK_LEVELS else "write",
+                "text": m["entry"]}},
             {"id": "end", "type": "end"}], "start": "start"}
     return None
 
@@ -137,7 +178,7 @@ def get_workflow(wf_id: str) -> WorkflowDef | None:
     return next((w for w in load_workflows() if w.id == wf_id), None)
 
 
-_STEP_ACTIONS = ("inline", "agent", "confirm", "if", "parallel", "entry")
+_STEP_ACTIONS = ("inline", "agent", "confirm", "if", "parallel", "entry", "builtin")
 
 
 def validate_workflow(data: dict) -> list[str]:

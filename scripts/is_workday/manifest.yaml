@@ -1,0 +1,20 @@
+id: is_workday
+version: 1
+description: "判断日期是否为工作日（含法定节假日与调休）；也是内置脚本库成员，可在其他工作流中以 script 节点 kind=builtin 引用"
+trigger_examples:
+  - "明天上班吗"
+  - "2026-02-07 是不是工作日"
+  - "今天要不要调休上班"
+params:
+  date:
+    type: string
+    default: today
+    description: "日期（YYYY-MM-DD 或 today/tomorrow/yesterday）"
+permissions:
+  category: readonly
+  paths: []
+  commands: []
+timeout: 30
+entry: is_workday.sh
+status: active
+created_from: "builtin"

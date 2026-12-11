@@ -30,6 +30,8 @@ JSON 结构：
 3. 脚本：{"id":..,"type":"script","next":..,"script":{"kind":"shell|applescript|jxa","text":"命令","risk":"readonly|write|destructive"}}
    - 确定性操作优先用脚本；只读查询用 readonly（演练模式会实际执行它）
    - 可在 text 里用 {{params.x}}、{{steps.节点id.output}}
+   - 内置脚本：{"script":{"kind":"builtin","text":"<内置脚本相对路径>","args":["参数"],"risk":"readonly|write|destructive"}}
+     args 为 argv 数组（其中可用 {{params.x}}、{{steps.节点id.output}}）；text 只能取下方「可用内置脚本」列出的路径
 4. LLM 推理：{"id":..,"type":"llm","next":..,"prompt":"提示词","output":"可选变量名"}
 5. 技能：{"id":..,"type":"skill","next":..,"skill":"技能名","task":"交给技能执行的任务"}
    - 只能使用下方「可用技能」列表里的技能名
@@ -67,13 +69,17 @@ async def draft_from_nl(prompt: str) -> dict:
         raise ValueError("请描述想要的流程")
 
     skills = [s.name for s in load_skills() if s.is_active()]
+    from my_jarvis.workflow.registry import builtin_scripts_catalog
+    builtin_lines = "\n".join(f"- {b['path']}  {b['description']}"
+                              for b in builtin_scripts_catalog()) or "（无）"
     name, base_url, key, _src, _env = _resolve_route("strong")
     if not key:
         raise ValueError("未配置模型 API key，无法生成流程")
     client = _client_for(base_url, key)
 
     user = (f"用户描述：\n{prompt.strip()}\n\n"
-            f"可用技能：{', '.join(skills) if skills else '（无）'}")
+            f"可用技能：{', '.join(skills) if skills else '（无）'}\n\n"
+            f"可用内置脚本（script 节点 kind=builtin 的 text 取值）：\n{builtin_lines}")
     try:
         resp = await client.chat.completions.create(
             model=name, temperature=0.2,

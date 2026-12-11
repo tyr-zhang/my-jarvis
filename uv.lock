@@ -287,6 +287,15 @@ wheels = [
 ]
 
 [[package]]
+name = "chinese-calendar"
+version = "1.12.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/4d/7b/f5f66c5d2d01610fc23a4619923d59d94523ef5c70b67c1aadb9234de05a/chinese_calendar-1.12.1.tar.gz", hash = "sha256:9355e6398cd360100fab75262971dd28e1ca61cac994ccb3768cfb84b77466fe", size = 18123, upload-time = "2026-11-05T10:32:32.973Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e8/c7/152a1cc368ff364cdf7917198bd78dcd56267a5b1dc2cf44d2dbd752e971/chinese_calendar-1.12.1-py3-none-any.whl", hash = "sha256:201168423c879a9584b5cd13054f039a2ff34dad9cf5f822dd1133379983a79e", size = 12412, upload-time = "2026-11-05T10:32:30.604Z" },
+]
+
+[[package]]
 name = "click"
 version = "8.5.1"
 source = { registry = "https://pypi.org/simple" }
@@ -965,6 +974,7 @@ version = "1.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "apscheduler" },
+    { name = "chinese-calendar" },
     { name = "cryptography" },
     { name = "defusedxml" },
     { name = "fastapi" },
@@ -1006,6 +1016,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "apscheduler", specifier = ">=3.10" },
+    { name = "chinese-calendar", specifier = ">=1.12.1" },
     { name = "cryptography", specifier = ">=43" },
     { name = "defusedxml", specifier = ">=0.7.1" },
     { name = "fastapi", specifier = ">=0.115" },

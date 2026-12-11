@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import sys
 import time
 import uuid
 from datetime import datetime
@@ -373,6 +374,26 @@ class ProcessEngine:
             return None
         return path if path.is_relative_to(root) and path.is_file() else None
 
+    def _data_dir(self) -> Path:
+        from my_jarvis.gateway import paths
+        return paths.DATA_DIR
+
+    def _builtin_script_path(self, text: str) -> Path | None:
+        """builtin 节点要执行的脚本：随包内置脚本库（repo scripts/）内的普通文件。
+
+        `text` 经 {{params.x}} / {{steps.x.output}} 渲染，来自流程定义——
+        解析后的真实路径必须仍在库目录内，`../` 与绝对路径一律拒绝。
+        """
+        if not str(text).strip():
+            return None
+        from my_jarvis.workflow.registry import builtin_scripts_root
+        try:
+            root = builtin_scripts_root().resolve()
+            path = (root / str(text).strip()).resolve()
+        except OSError:
+            return None
+        return path if path.is_relative_to(root) and path.is_file() else None
+
     async def _script_node(self, nid: str, node: dict, mode: str) -> dict:
         """script 节点：权限判定（+审计行）→ 执行 → 输出进变量域。
 
@@ -394,13 +415,32 @@ class ProcessEngine:
         declared = str(s.get("risk", "write"))
         kind = str(s.get("kind", "shell"))
         classify_text = ""
+        # 文件型脚本（entry/builtin）的运行环境：venv 解释器 + 用户数据目录
+        # （.py 由 file_run_command 直接用 sys.executable，.sh 经
+        # JARVIS_PYTHON 找到 venv python；JARVIS_HOME 供脚本定位用户配置）
+        file_env = {"JARVIS_PYTHON": sys.executable,
+                    "JARVIS_HOME": str(self._data_dir())}
         if kind == "entry":
             path = self._entry_path(text)
             if path is None:
                 return done("failed", f"entry 文件不存在或不在流程目录内: {text}")
             spec = ExecSpec(kind="shell", script_text=file_run_command(path, self.wf_params),
-                            timeout=int(s.get("timeout", 300)))
+                            timeout=int(s.get("timeout", 300)), env=file_env)
             display = f"entry {text}"
+        elif kind == "builtin":
+            path = self._builtin_script_path(text)
+            if path is None:
+                return done("failed", f"内置脚本不存在: {text}")
+            rendered_args = [render(str(a), self.variables)
+                             for a in (s.get("args") or [])]
+            args = [a for a in rendered_args if a.strip()]
+            spec = ExecSpec(kind="shell",
+                            script_text=file_run_command(path, self.wf_params, args),
+                            timeout=int(s.get("timeout", 120)),
+                            env=file_env)
+            # 内置脚本随包审阅（同 entry 的信任模型）：内容不参与分类，
+            # 风险以节点声明为准；args 已逐个引号包裹，不构成注入面
+            display = f"builtin {text}" + (" " + " ".join(args) if args else "")
         else:
             spec = ExecSpec(kind=kind, script_text=text, timeout=int(s.get("timeout", 120)))
             classify_text = text if kind == "shell" else embedded_shell_text(kind, text)

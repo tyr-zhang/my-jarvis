@@ -30,7 +30,8 @@ from typing import Any
 NODE_TYPES = ("start", "end", "script", "llm", "skill", "shortcut", "connector",
               "human", "exclusive", "parallel")
 TASK_TYPES = ("script", "llm", "skill", "shortcut", "connector", "human")
-SCRIPT_KINDS = ("shell", "applescript", "jxa", "browser", "playwright", "entry")
+SCRIPT_KINDS = ("shell", "applescript", "jxa", "browser", "playwright", "entry",
+                "builtin")
 RISK_LEVELS = ("readonly", "write", "destructive", "network")
 _ID_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")
 
@@ -72,6 +73,10 @@ def validate_process(data: dict) -> list[str]:
                     errs.append(f"节点 {nid}.script.kind 须为 {'/'.join(SCRIPT_KINDS)}")
                 if not s.get("text"):
                     errs.append(f"节点 {nid}.script.text 必填")
+                if s.get("args") is not None and (
+                        not isinstance(s["args"], list)
+                        or not all(isinstance(a, str) for a in s["args"])):
+                    errs.append(f"节点 {nid}.script.args 须为字符串数组")
                 if s.get("risk") and s["risk"] not in RISK_LEVELS:
                     errs.append(f"节点 {nid}.script.risk 须为 {'/'.join(RISK_LEVELS)}")
         elif t == "llm":
@@ -175,6 +180,12 @@ def steps_to_nodes(steps: list) -> dict:
         if "entry" in st:
             n = add({"id": st.get("id") or nid("script"), "type": "script",
                      "script": {"kind": "entry", "text": st["entry"], "risk": "write"}})
+            return n["id"], [n]
+        if "builtin" in st:
+            n = add({"id": st.get("id") or nid("script"), "type": "script",
+                     "script": {"kind": "builtin", "text": st["builtin"],
+                                "args": st.get("args") or [],
+                                "risk": st.get("risk") or "write"}})
             return n["id"], [n]
         if "agent" in st:
             n = {"id": st.get("id") or nid("llm"), "type": "llm", "prompt": st["agent"]}
