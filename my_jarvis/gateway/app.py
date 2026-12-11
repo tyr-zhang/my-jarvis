@@ -359,17 +359,35 @@ class WorkspaceIn(BaseModel):
     workdir: str = ""
     notes: str = ""
     pinned_skills: list[str] = []
+    auto_compact: bool | None = None   # None=不改动；True=上下文超阈值自动压缩
 
 
 def _ws_brief(ws: dict) -> dict:
     return {k: ws.get(k) for k in ("id", "name", "type", "description", "workdir",
                                     "notes", "pinned_skills", "status", "message_count",
-                                    "created_at", "last_active_at")}
+                                    "auto_compact", "created_at", "last_active_at")}
+
+
+def _attach_ctx(brief: dict, usage: dict | None = None) -> dict:
+    """附上下文规模（agent 会话历史，token 为启发式估算）。
+
+    usage=sessions_usage() 一次全量聚合；列表传共享结果避免逐条重查。
+    """
+    from my_jarvis.agent.context import sessions_usage
+    from my_jarvis.gateway.session import sanitize_session_id
+
+    if usage is None:
+        usage = sessions_usage()
+    brief["context"] = usage.get(sanitize_session_id(str(brief["id"]))) or {
+        "items": 0, "chars": 0, "tokens": 0}
+    return brief
 
 
 @app.get("/api/workspaces")
 async def workspaces_list(type: str | None = None, _: None = Depends(auth)) -> list:
-    return [_ws_brief(w) for w in store.list_workspaces(type)]
+    from my_jarvis.agent.context import sessions_usage
+    usage = sessions_usage()
+    return [_attach_ctx(_ws_brief(w), usage) for w in store.list_workspaces(type)]
 
 
 @app.post("/api/workspaces")
@@ -379,8 +397,9 @@ async def workspace_create(body: WorkspaceIn, _: None = Depends(auth)) -> dict:
     ws = store.create_workspace(
         body.name or ("新项目" if body.type == "project" else "新会话"),
         body.type, description=body.description, workdir=body.workdir,
-        notes=body.notes, pinned_skills=body.pinned_skills, entrance="web")
-    return {"ok": True, "workspace": _ws_brief(ws)}
+        notes=body.notes, pinned_skills=body.pinned_skills, entrance="web",
+        auto_compact=int(bool(body.auto_compact)))
+    return {"ok": True, "workspace": _attach_ctx(_ws_brief(ws))}
 
 
 @app.get("/api/workspaces/{ws_id}")
@@ -388,7 +407,7 @@ async def workspace_get(ws_id: str, _: None = Depends(auth)) -> dict:
     ws = store.workspace(ws_id)
     if ws is None:
         raise HTTPException(404, "workspace not found")
-    return _ws_brief(ws)
+    return _attach_ctx(_ws_brief(ws))
 
 
 @app.put("/api/workspaces/{ws_id}")
@@ -396,10 +415,12 @@ async def workspace_update(ws_id: str, body: WorkspaceIn, _: None = Depends(auth
     ws = store.update_workspace(
         ws_id, name=body.name or None, description=body.description or None,
         workdir=body.workdir or None, notes=body.notes or None,
-        pinned_skills=body.pinned_skills or None)
+        pinned_skills=body.pinned_skills or None,
+        auto_compact=(int(body.auto_compact)
+                      if body.auto_compact is not None else None))
     if ws is None:
         raise HTTPException(404, "workspace not found")
-    return {"ok": True, "workspace": _ws_brief(ws)}
+    return {"ok": True, "workspace": _attach_ctx(_ws_brief(ws))}
 
 
 @app.delete("/api/workspaces/{ws_id}")
@@ -414,6 +435,28 @@ async def workspace_history(ws_id: str, limit: int = 200,
                             _: None = Depends(auth)) -> list:
     """工作区对话历史（聊天页回放；按时间升序）。"""
     return store.chat_history(ws_id, limit=max(1, min(limit, 500)))
+
+
+@app.post("/api/workspaces/{ws_id}/context/clear")
+async def workspace_context_clear(ws_id: str, _: None = Depends(auth)) -> dict:
+    """清除上下文：agent 会话历史清空（聊天记录保留，agent 从零开始记）。"""
+    if store.workspace(ws_id) is None:
+        raise HTTPException(404, "workspace not found")
+    from my_jarvis.agent.context import _maybe_await
+    await _maybe_await(router.sessions.get(ws_id).clear_session())
+    return {"ok": True}
+
+
+@app.post("/api/workspaces/{ws_id}/context/compact")
+async def workspace_context_compact(ws_id: str, _: None = Depends(auth)) -> dict:
+    """压缩上下文：全部历史 → LLM 摘要一条（有损；返回压缩前后规模）。"""
+    if store.workspace(ws_id) is None:
+        raise HTTPException(404, "workspace not found")
+    from my_jarvis.agent.context import compact_session
+    try:
+        return await compact_session(router.sessions.get(ws_id))
+    except RuntimeError as e:
+        return {"ok": False, "error": str(e)}
 
 
 class ConfirmIn(BaseModel):
@@ -937,6 +980,39 @@ async def workflow_delete(wf_id: str, _: None = Depends(auth)) -> dict:
     router.reload_scripts()
     scheduler.sync_workflow_triggers()
     return {"ok": True}
+
+
+class WorkflowExportIn(BaseModel):
+    ids: list[str] | None = None    # None=全量；列表=只导指定条目
+
+
+@app.post("/api/workflows/export")
+async def workflows_export(body: WorkflowExportIn, _: None = Depends(auth)) -> dict:
+    """导出工作流为 JSON 载荷（全量或指定 ids；脚本内联在节点里）。"""
+    from my_jarvis.workflow import export_workflows
+    return export_workflows(body.ids)
+
+
+class WorkflowImportIn(BaseModel):
+    workflows: list[dict] = []       # export 载荷里的 workflows 数组
+    mode: str = "skip"               # skip=已存在跳过 | overwrite=覆盖
+
+
+@app.post("/api/workflows/import")
+async def workflows_import(body: WorkflowImportIn, _: None = Depends(auth)) -> dict:
+    """导入工作流（写入用户目录；逐条校验，单条失败不阻断其余）。
+
+    导入后同步 script 工具注册表与定时触发器——含 on.schedule 的
+    active 流程导入即生效。
+    """
+    from my_jarvis.workflow import import_workflows
+    try:
+        out = import_workflows(body.workflows, body.mode)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    router.reload_scripts()
+    scheduler.sync_workflow_triggers()
+    return out
 
 
 class NlWorkflowIn(BaseModel):
@@ -1523,6 +1599,17 @@ async def shortcut_runs_list(sc_id: str, limit: int = 30,
     return store.list_shortcut_runs(sc_id, limit=limit)
 
 
+@app.delete("/api/shortcuts/{sc_id}/runs")
+async def shortcut_runs_clear(sc_id: str, _: None = Depends(auth)) -> dict:
+    """清空该快捷指令的执行记录（列表数据；失败现场文件保留在盘上）。"""
+    from my_jarvis.shortcuts import get_shortcut
+    if get_shortcut(sc_id) is None:
+        raise HTTPException(404, "shortcut not found")
+    cleared = store.clear_shortcut_runs(sc_id)
+    log.info("shortcut runs cleared for %s: %s rows", sc_id, cleared)
+    return {"ok": True, "cleared": cleared}
+
+
 @app.post("/api/shortcuts/{sc_id}/status")
 async def shortcut_status(sc_id: str, body: ScriptStatusIn, _: None = Depends(auth)) -> dict:
     from my_jarvis.shortcuts import set_shortcut_status
@@ -1542,7 +1629,12 @@ class ShortcutRunIn(BaseModel):
 
 @app.post("/api/shortcuts/{sc_id}/run")
 async def shortcut_run(sc_id: str, body: ShortcutRunIn, _: None = Depends(auth)) -> dict:
-    """试跑一条快捷指令。走完整权限路径：拒绝/确认与对话内调用一致。"""
+    """试跑一条快捷指令。走完整权限路径：拒绝/确认与对话内调用一致。
+
+    运行即会话：script 类的执行结果落 shortcut_chats（user=执行请求、
+    assistant=输出），运行弹窗里执行、确认与追问同一条对话流；prompt 类
+    已在 runner 里落库，不重复记。dry 演练不落对话。
+    """
     from my_jarvis.shortcuts import get_shortcut, run_shortcut_def
     from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, ToolContext
     s = get_shortcut(sc_id)
@@ -1555,7 +1647,16 @@ async def shortcut_run(sc_id: str, body: ShortcutRunIn, _: None = Depends(auth))
         workspace_id="")
     token = CURRENT_CTX.set(ctx)
     try:
-        return await run_shortcut_def(s, body.params, dry=body.dry)
+        result = await run_shortcut_def(s, body.params, dry=body.dry)
+        if not body.dry and s.script_kind != "prompt":
+            try:
+                store.append_shortcut_chat(sc_id, "user", f"执行《{s.name}》")
+                store.append_shortcut_chat(
+                    sc_id, "assistant",
+                    (result.get("output") or "(无输出)")[:4000])
+            except Exception:
+                log.warning("shortcut run chat append failed", exc_info=True)
+        return result
     except PermissionDenied as e:
         return {"ok": False, "output": f"权限系统拒绝：{e}", "exit_code": -1,
                 "duration_ms": 0}

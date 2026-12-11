@@ -124,8 +124,8 @@ final text rather than producing delete-then-retype noise.
 
 ### AI fix
 
-The edit drawer's **🔧 AI Fix** button (and the failed entries in run history)
-open an **interactive fix session**: the failure scene (page screenshot, URL,
+Failed entries in run history carry a **🔧 AI Fix** button that opens an
+**interactive fix session**: the failure scene (page screenshot, URL,
 interactive elements) is injected into the conversation and the LLM proposes a
 fix, which is then **verified automatically** — the proposed script runs for
 real through the permission engine, and on failure the new scene (screenshot +
@@ -195,9 +195,13 @@ jarvis shortcuts record ui                       # press Enter to stop
 `--dry` executes only `readonly` shortcuts — same semantics as a workflow
 rehearsal, and never triggers a confirmation.
 
-A run that needs confirmation doesn't send you hunting elsewhere: the
-drawer polls the confirmation queue and renders **approve / reject buttons in
-place** while the run waits, then shows exit code, duration and output.
+A run that needs confirmation doesn't send you hunting elsewhere: **running a
+shortcut opens a conversational session popup** (the workspace temp-session
+experience). While the run is in flight the confirmation queue is polled in
+place and **approve / reject buttons render right in the popup**; the run
+result lands in the same conversation thread (human-in-the-loop: wait for
+confirmation, ask follow-ups, or have the AI re-run it — all in one window).
+Params collapse after a run; 重新执行 and 展开参数 stay available.
 
 ## Export & import
 

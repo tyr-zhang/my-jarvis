@@ -136,8 +136,6 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
     w.innerHTML = "<div class=drawer-body>" +
      "<div class=drawer-head><h2>" + (isNew ? t("新建快捷指令") : t("编辑 ") + esc(s.id)) + "</h2>" +
      "<button class='btn' id=sce-close>" + t("关闭") + "</button>" +
-     (isNew ? "" : "<button class='btn' id=sce-fix title='" +
-       t("自动跑一遍脚本，失败时给出修复建议") + "'>🔧 " + t("AI 修复") + "</button>") +
      "<button class='btn primary' id=sce-save>" + t("保存") + "</button></div>" +
      "<div class=form-row>" +
      "<div><label>id" + (isNew ? t("（小写字母/数字/连字符）") : t("（不可改）")) + "</label>" +
@@ -171,94 +169,9 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
      "<textarea id=sce-params rows=5>" + esc(JSON.stringify(s.params || {}, null, 2)) + "</textarea>" +
      "<label>" + t("触发说法（逗号分隔，帮助 agent 命中）") + "</label>" +
      "<input type=text id=sce-trig value='" + esc((s.triggers || []).join("，")) + "'>" +
-     (isNew ? "" : "<div id=sce-fix-panel><span class=meta id=sce-fix-out></span></div>") +
      "</div>";
     document.body.appendChild(w);
     w.querySelector("#sce-close").onclick = function () { w.remove(); };
-    // ── AI 修复：多轮对话面板（人工 + AI 共同纠正） ──
-    var fixMessages = [];   // LLM 对话历史（前端持有）
-    var fixBtn = w.querySelector("#sce-fix");
-    if (fixBtn) {
-      fixBtn.onclick = async function () {
-        var panel = w.querySelector("#sce-fix-panel");
-        var st = panel.querySelector("#sce-fix-out") ||
-          (() => { var s2 = document.createElement("span");
-                   s2.className = "meta"; s2.id = "sce-fix-out";
-                   panel.prepend(s2); return s2; })();
-        st.textContent = t("AI 分析中（先自动执行一遍）…"); st.style.color = "";
-        try {
-          // 首轮：自动试跑捕获失败 → LLM 分析
-          var fr = await api("POST", "/api/shortcuts/" + s.id + "/fix");
-          if (fr.ok === false) { st.innerHTML = "<span style='color:var(--bad)'>" + esc(fr.error) + "</span>"; return; }
-          if (fr.message) { st.textContent = fr.message; return; }
-          // 初始化对话历史
-          fixMessages = [
-            {role: "user", content: [
-              {type: "text", text: "这是一个 " + s.script_kind + " 自动化脚本，执行失败了。\n\n当前脚本：\n```\n" + fr.original + "\n```\n\n失败输出：\n```\n" + (fr.error || fr.explanation || "") + "\n```\n\n请修复脚本。只输出 JSON：{\"explanation\": \"修复思路（中文）\", \"fixed_script\": \"修复后的完整脚本\"}"},
-            ]},
-          ];
-          if (fr.explanation) {
-            fixMessages.push({role: "assistant", content: fr.explanation});
-          }
-          renderFixPanel(fr.explanation, fr.fixed, []);
-        } catch (e) { st.textContent = ""; toast(e.message, true); }
-      };
-    }
-    function renderFixPanel(explanation, fixedScript, corrections) {
-      var panel = w.querySelector("#sce-fix-panel");
-      var corrHtml = corrections.map(function (c) {
-        return "<div style='margin:4px 0'><span class='badge info'>" + t("我的纠正") + "</span> " +
-          "<span class=meta>" + esc(c) + "</span></div>";
-      }).join("");
-      panel.innerHTML =
-       "<div class=panel style='margin-top:14px'>" +
-       "<h3>" + t("🔧 AI 修复（对话纠正）") + "</h3>" +
-       "<div class=meta style='margin:8px 0'>" + esc(explanation) + "</div>" +
-       corrHtml +
-       "<div><label>" + t("修复后脚本（可手改，也可对话纠正后更新）") + "</label>" +
-       "<textarea id=sce-fixed rows=12 class=mono spellcheck=false>" + esc(fixedScript) + "</textarea></div>" +
-       "<div class=nb-chat-form style='margin-top:10px;display:flex;gap:8px'>" +
-       '<input id=sce-corr-inp style="flex:1" placeholder="' + t("对话纠正：告诉 AI 哪里不对、该怎么改") + '" autocomplete="off">' +
-       '<button class="btn sm primary" id=sce-corr-send>' + t("发送") + '</button></div>' +
-       "<div class=actions style='margin-top:10px'>" +
-       "<button class='btn primary' id=sce-apply>" + t("应用到编辑器") + "</button></div></div>";
-      var corrInp = panel.querySelector("#sce-corr-inp");
-      var corrSend = panel.querySelector("#sce-corr-send");
-      var corrList = [];
-      var pending = false;
-      corrSend.onclick = async function () {
-        var msg = corrInp.value.trim();
-        if (!msg || pending) return;
-        corrInp.value = "";
-        corrList.push(msg);
-        pending = true;
-        corrSend.textContent = t("AI 纠正中…"); corrSend.disabled = true;
-        try {
-          fixMessages.push({role: "user", content: "人工纠正：" + msg + "\n\n请基于纠正内容更新修复脚本。只输出 JSON：{\"explanation\": \"调整思路\", \"fixed_script\": \"更新后的完整脚本\"}"});
-          var r = await api("POST", "/api/shortcuts/" + s.id + "/fix-turn",
-                            {messages: fixMessages, script_text: w.querySelector("#sce-text").value, kind: s.script_kind});
-          if (!r.ok) { toast(r.error, true); return; }
-          fixMessages.push({role: "assistant", content: r.reply});
-          var fixed = r.proposal.fixed_script || "";
-          var expl = r.proposal.explanation || "";
-          var expEl = panel.querySelector(".meta");
-          if (expEl) expEl.textContent = expl;
-          var fixedEl = panel.querySelector("#sce-fixed");
-          if (fixedEl) fixedEl.value = fixed;
-          corrSend.textContent = t("发送"); corrSend.disabled = false;
-        } catch (e) { toast(e.message, true); }
-        pending = false; corrSend.disabled = false; corrSend.textContent = t("发送");
-      };
-      corrInp.addEventListener("keydown", function (e) {
-        if (e.key === "Enter") corrSend.click();
-      });
-      panel.querySelector("#sce-apply").onclick = function () {
-        var fixed = panel.querySelector("#sce-fixed");
-        if (fixed) w.querySelector("#sce-text").value = fixed.value;
-        panel.innerHTML = "";
-        toast(t("已应用——确认无误后点「保存」"));
-      };
-    }
     w.querySelector("#sce-save").onclick = async function () {
       var params;
       try { params = JSON.parse(w.querySelector("#sce-params").value.trim() || "{}"); }
@@ -288,34 +201,35 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
 
   
   function openRun(s) {
-    var isPrompt = s.script_kind === "prompt";
     var names = Object.keys(s.params || {});
     var w = document.createElement("div"); w.className = "drawer";
-    w.innerHTML = "<div class=drawer-body style='max-width:720px'>" +
-     "<div class=drawer-head><h2>" + t("运行 ") + esc(s.name) + "</h2>" +
+    w.innerHTML = "<div class=drawer-body style='max-width:720px;display:flex;flex-direction:column;overflow:hidden'>" +
+     "<div class=drawer-head style='flex-shrink:0'><h2>" + t("运行 ") + esc(s.name) + "</h2>" +
+     "<span class='badge " + esc(s.risk) + "'>" + esc(s.risk) + "</span>" +
+     "<button class='btn primary' id=scr-run>" + t("执行") + "</button>" +
      "<button class='btn' id=scr-close>" + t("关闭") + "</button></div>" +
-     "<div class=meta>" + t("风险级 ") + esc(s.risk) + t("——按权限引擎判定，可能弹确认。") + "</div>" +
-     '<div id=scr-params>' +
+     "<div class=meta style='flex-shrink:0;margin-bottom:10px'>" +
+     t("对话式运行：执行、权限确认与追问都在本会话里，执行结果与最近输出作为上下文。") + "</div>" +
+     '<div id=scr-params class=sc-params style="flex-shrink:0">' +
      (names.length ? names.map(function (n) {
        var p = s.params[n] || {};
        return "<label>" + esc(n) + (p.required ? " *" : "") +
          (p.description ? "（" + esc(p.description) + "）" : "") + "</label>" +
          "<input type=text data-p='" + esc(n) + "' value='" +
          esc(p.default === undefined ? "" : String(p.default)) + "'>";
-     }).join("") : "") +
-     '<div class=actions style="margin-top:10px">' +
-     '<button class="btn primary" id=scr-run>' + t("执行") + '</button></div>' +
-     '<div id=scr-confirms></div></div>' +
-     '<div id=scr-chat-section style="display:none">' +
-     '<h3 style="margin-top:10px">' + t("对话") + '</h3>' +
-     '<div id=scr-msgs style="max-height:300px;overflow:auto"></div>' +
-     '<div class=nb-chat-form style="margin-top:8px;display:flex;gap:8px">' +
-     '<input id=scr-inp style="flex:1" placeholder="' + t("和 AI 对话：后续操作、问题、修改…") + '" autocomplete="off">' +
-     '<button class="btn sm primary" id=scr-send>' + t("发送") + '</button></div></div>';
+     }).join("") + '<div style="margin-top:8px">' +
+       "<button class='btn sm' id=scr-ptoggle>" + t("收起参数") + "</button></div>" : "") +
+     '</div>' +
+     '<div id=scr-confirms style="flex-shrink:0"></div>' +
+     '<div id=scr-msgs style="flex:1;overflow-y:auto;padding:8px 2px"></div>' +
+     '<div class=chat-form style="flex-shrink:0;border-radius:8px;border:1px solid var(--line);margin-top:8px">' +
+     '<input id=scr-inp placeholder="' + t("对话：执行后的追问、纠正，或让 AI 再跑一次…") + '" autocomplete="off">' +
+     '<button class="btn primary" id=scr-send style="border-radius:0 8px 8px 0">' + t("发送") + '</button></div>' +
+     '</div>';
     document.body.appendChild(w);
-    var chatWatch = null;
+    var watch = confirmWatch(w.querySelector("#scr-confirms"), "shortcut-" + s.id);
     w.querySelector("#scr-close").onclick = function () {
-      if (chatWatch) chatWatch.stop();
+      watch.stop();
       w.remove();
     };
     function collect() {
@@ -329,57 +243,46 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
       var box = w.querySelector("#scr-msgs");
       if (!box) return;
       box.innerHTML = msgs.length ? msgs.map(function (m) {
-        return "<div style='margin:6px 0'><span class='badge " +
-          (m.role === "user" ? "info" : "readonly") + "'>" +
-          (m.role === "user" ? t("我") : t("AI")) + "</span>" +
-          "<div class=out style='margin-top:4px;white-space:pre-wrap'>" + esc(m.text) + "</div></div>";
-      }).join("") : "<div class=meta>" + t("（还没有对话）") + "</div>";
+        return "<div class='msg " + (m.role === "user" ? "user" : "") + "'>" +
+          esc(m.text) + "</div>";
+      }).join("") : "<div class=nb-chat-empty style='padding-top:8vh'>" +
+        t("还没有对话") + "<br>" + t("点右上「执行」开始，或直接发消息让 AI 来跑。") + "</div>";
+      box.scrollTop = box.scrollHeight;
     }
     async function loadChat() {
       var d = await api("GET", "/api/shortcuts/" + s.id + "/chat").catch(function () { return null; });
       if (!d) return;
       renderMsgs(d.messages || []);
     }
+    var ptoggle = w.querySelector("#scr-ptoggle");
+    var paramInputs = function () { return w.querySelectorAll("#scr-params label, #scr-params input[data-p]"); };
+    var collapseParams = function (hide) {
+      paramInputs().forEach(function (n) { n.style.display = hide ? "none" : ""; });
+      if (ptoggle) ptoggle.textContent = hide ? t("展开参数") : t("收起参数");
+    };
+    if (ptoggle) {
+      ptoggle.onclick = function () {
+        collapseParams(paramInputs().length && paramInputs()[0].style.display !== "none");
+      };
+    }
     w.querySelector("#scr-run").onclick = async function () {
       var btn = w.querySelector("#scr-run");
       btn.disabled = true; btn.textContent = t("执行中…");
-      var watch = confirmWatch(w.querySelector("#scr-confirms"), "shortcut-" + s.id);
       try {
         var r = await api("POST", "/api/shortcuts/" + s.id + "/run",
                           {params: collect(), dry: false});
-        watch.stop();
-        btn.disabled = false; btn.textContent = t("重新执行");
-        // 执行完成：参数区收起，展开对话区
-        var paramsArea = w.querySelector("#scr-params");
-        if (paramsArea) paramsArea.style.display = "none";
-        var chatSec = w.querySelector("#scr-chat-section");
-        if (chatSec) chatSec.style.display = "";
-        executed = true;
-        if (chatWatch) chatWatch.stop();
-        chatWatch = confirmWatch(w.querySelector("#scr-confirms"), "shortcut-" + s.id);
-        await loadChat();
-        if (!chatWatch || chatWatch._stopped) {
-          // 确认已处理完，重挂 watcher
-          chatWatch = confirmWatch(w.querySelector("#scr-confirms"), "shortcut-" + s.id);
-        }
+        collapseParams(true);   // 收起参数——「重新执行」（标题栏）与「展开参数」仍在
+        btn.textContent = t("重新执行");
+        if (r && r.ok === false && r.output) toast((r.output || "").slice(0, 160), true);
       } catch (e) {
         btn.disabled = false; btn.textContent = t("执行");
-        if (chatWatch) chatWatch.stop();
-        chatWatch = confirmWatch(w.querySelector("#scr-confirms"), "shortcut-" + s.id);
-        var out = w.querySelector("#scr-out");
-        if (out) out.innerHTML = "<div class=warn-box>" + esc(e.message) + "</div>";
+        toast(e.message, true);
+        return;
       }
+      btn.disabled = false;
+      await loadChat();   // 结果已由后端落对话——执行、确认与追问同一条流
     };
-    if (isPrompt !== false) {
-      // prompt 类型：打开抽屉时加载已有对话
-      loadChat();
-      w.querySelector("#scr-run").textContent = t("重新执行");
-      var paramsArea = w.querySelector("#scr-params");
-      if (paramsArea) paramsArea.style.display = "none";
-      var chatSec = w.querySelector("#scr-chat-section");
-      if (chatSec) chatSec.style.display = "";
-      chatWatch = confirmWatch(w.querySelector("#scr-confirms"), "shortcut-" + s.id);
-    }
+    loadChat();
     w.querySelector("#scr-send").onclick = async function () {
       var inp = w.querySelector("#scr-inp");
       var text = inp.value.trim();
@@ -402,10 +305,19 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body style='max-width:720px'>" +
      "<div class=drawer-head><h2>" + t("执行记录：") + esc(s.name) + "</h2>" +
+     "<button class='btn danger' id=rh-clear>" + t("清空") + "</button>" +
      "<button class='btn' id=rh-close>" + t("关闭") + "</button></div>" +
      "<div id=rh-list>" + t("加载中…") + "</div></div>";
     document.body.appendChild(w);
     w.querySelector("#rh-close").onclick = function () { w.remove(); };
+    w.querySelector("#rh-clear").onclick = async function () {
+      if (!confirm(t("清空该快捷指令的全部执行记录？此操作不可撤销。"))) return;
+      try {
+        await api("DELETE", "/api/shortcuts/" + s.id + "/runs");
+        toast(t("已清空"));
+        load();
+      } catch (e) { toast(e.message, true); }
+    };
     async function load() {
       var runs = await api("GET", "/api/shortcuts/" + s.id + "/runs?limit=50")
         .catch(function () { return []; });

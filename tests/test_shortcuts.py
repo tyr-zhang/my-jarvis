@@ -1375,3 +1375,57 @@ class TestFixChatAutoValidate:
         assert r["ok"] is True and r["applied"] is True, r
         doc = c.get("/api/shortcuts/pwquick", headers=h).json()
         assert "_jarvis_dump_failure" in doc["script_text"]
+
+
+class TestRunAsChat:
+    def test_run_result_lands_in_conversation(self, client):
+        """运行即会话：script 类执行结果落 shortcut_chats（HITL 弹窗同流展示）。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.post("/api/shortcuts", headers=h, json=_data(
+            script_text="echo run-chat-ok")).status_code == 200
+        r = c.post("/api/shortcuts/disk-usage/run", headers=h, json={}).json()
+        assert r["ok"] is True and "run-chat-ok" in r["output"]
+        d = c.get("/api/shortcuts/disk-usage/chat", headers=h).json()
+        msgs = d["messages"]
+        assert len(msgs) == 2, msgs
+        assert msgs[0]["role"] == "user" and "执行《磁盘占用》" in msgs[0]["text"]
+        assert msgs[1]["role"] == "assistant" and "run-chat-ok" in msgs[1]["text"]
+
+    def test_dry_run_does_not_touch_conversation(self, client):
+        """演练（dry）不落对话——预览不是会话事件。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.post("/api/shortcuts", headers=h, json=_data(
+            script_text="echo x")).status_code == 200
+        r = c.post("/api/shortcuts/disk-usage/run", headers=h,
+                   json={"dry": True}).json()
+        assert r["ok"] is True
+        d = c.get("/api/shortcuts/disk-usage/chat", headers=h).json()
+        assert d["messages"] == []
+
+
+class TestRunHistoryClear:
+    def test_clear_runs_endpoint(self, client):
+        """DELETE /runs 清空该快捷指令的执行记录；其它快捷指令不受影响。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.post("/api/shortcuts", headers=h, json=_data(
+            script_text="echo hi")).status_code == 200
+        assert c.post("/api/shortcuts", headers=h, json=_data(
+            id="other-sc", name="别的", script_text="echo other")).status_code == 200
+        for _ in range(3):
+            c.post("/api/shortcuts/disk-usage/run", headers=h, json={})
+        c.post("/api/shortcuts/other-sc/run", headers=h, json={})
+        assert len(c.get("/api/shortcuts/disk-usage/runs", headers=h).json()) == 3
+
+        r = c.delete("/api/shortcuts/disk-usage/runs", headers=h).json()
+        assert r["ok"] is True and r["cleared"] == 3
+        assert c.get("/api/shortcuts/disk-usage/runs", headers=h).json() == []
+        # 其它快捷指令的记录不受影响
+        assert len(c.get("/api/shortcuts/other-sc/runs", headers=h).json()) == 1
+
+    def test_clear_unknown_shortcut_404(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.delete("/api/shortcuts/no-such/runs", headers=h).status_code == 404
