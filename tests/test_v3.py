@@ -533,3 +533,119 @@ class TestNLWorkflow:
         monkeypatch.setattr(nl, "draft_from_nl", bad)
         assert c.post("/api/workflows/draft-from-nl", headers=h,
                       json={"prompt": "x"}).status_code == 400
+
+
+class TestScheduleNL:
+    def _fake_llm(self, monkeypatch, content):
+        """draft_from_nl 的 LLM 桩：_resolve_route/_client_for → 假客户端。"""
+        import types
+
+        import my_jarvis.agent.core as core_mod
+
+        async def create(**kw):
+            return types.SimpleNamespace(
+                choices=[types.SimpleNamespace(
+                    message=types.SimpleNamespace(content=content))])
+
+        client = types.SimpleNamespace(
+            chat=types.SimpleNamespace(
+                completions=types.SimpleNamespace(create=create)))
+
+        monkeypatch.setattr(core_mod, "_resolve_route",
+                            lambda alias: ("m", "http://x", "key", None, None))
+        monkeypatch.setattr(core_mod, "_client_for",
+                            lambda base_url, api_key: client)
+
+    def test_draft_from_nl_llm_draft_validated(self, client, monkeypatch):
+        """合法 llm 草稿通过校验；端点透传。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        self._fake_llm(monkeypatch, json.dumps(
+            {"name": "每日巡检", "cron": "0 8 * * *", "kind": "llm",
+             "payload": {"prompt": "汇总事项"}}))
+        r = c.post("/api/schedules/draft-from-nl", headers=h,
+                   json={"text": "每天早上8点汇总事项"}).json()
+        assert r["ok"] is True and r["draft"]["kind"] == "llm", r
+        # 端点未落库：列表为空
+        assert c.get("/api/schedules", headers=h).json()["items"] == []
+
+    def test_draft_rejects_bad_cron(self, client, monkeypatch):
+        import my_jarvis.gateway.scheduler as sched
+        self._fake_llm(monkeypatch, json.dumps(
+            {"cron": "每天八点", "kind": "llm", "payload": {"prompt": "x"}}))
+        r = asyncio.run(sched.draft_from_nl("任意"))
+        assert r["ok"] is False and "cron 无效" in r["error"]
+
+    def test_draft_rejects_unknown_kind(self, client, monkeypatch):
+        import my_jarvis.gateway.scheduler as sched
+        self._fake_llm(monkeypatch, json.dumps(
+            {"cron": "0 8 * * *", "kind": "quantum", "payload": {}}))
+        r = asyncio.run(sched.draft_from_nl("任意"))
+        assert r["ok"] is False and "未知 kind" in r["error"]
+
+    def test_draft_rejects_missing_target(self, client, monkeypatch):
+        import my_jarvis.gateway.scheduler as sched
+        """skill 目标必须存在——不允许 LLM 编造。"""
+        self._fake_llm(monkeypatch, json.dumps(
+            {"cron": "0 8 * * *", "kind": "skill",
+             "payload": {"skill": "no-such-skill"}}))
+        r = asyncio.run(sched.draft_from_nl("任意"))
+        assert r["ok"] is False and "技能不存在" in r["error"]
+
+    def test_draft_rejects_invalid_json(self, client, monkeypatch):
+        import my_jarvis.gateway.scheduler as sched
+        self._fake_llm(monkeypatch, "这不是 JSON")
+        r = asyncio.run(sched.draft_from_nl("任意"))
+        assert r["ok"] is False and "合法 JSON" in r["error"]
+
+    def test_draft_accepts_six_field_cron(self, client, monkeypatch):
+        """秒级间隔：6 字段（秒 分 时 日 月 周）草稿通过校验。"""
+        self._fake_llm(monkeypatch, json.dumps(
+            {"name": "每10秒写文件", "cron": "*/10 * * * * *", "kind": "llm",
+             "payload": {"prompt": "x"}}))
+        import my_jarvis.gateway.scheduler as sched
+        r = asyncio.run(sched.draft_from_nl("每 10 秒执行一次"))
+        assert r["ok"] is True and r["draft"]["cron"] == "*/10 * * * * *", r
+
+    def test_cron_trigger_six_field(self):
+        """cron_trigger：6 字段 → Quartz 顺序（秒 分 时 日 月 周）。"""
+        import my_jarvis.gateway.scheduler as sched
+        t6 = sched.cron_trigger("*/10 * * * * *")
+        assert str(t6).startswith("cron[") and "second='*/10'" in str(t6)
+        t5 = sched.cron_trigger("0 8 * * *")
+        assert "minute='0'" in str(t5) and "hour='8'" in str(t5)
+
+    def test_draft_endpoint_with_bot_groups(self, client, monkeypatch):
+        """回归：正式实例有 bot_group 工作区时端点不得 500（行是 dict 不是对象）。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        app_mod.store.create_workspace("幕僚长群", ws_type="bot_group",
+                                       entrance="web", ws_id="grp-1")
+        import my_jarvis.gateway.scheduler as sched
+
+        async def fake_draft(text, groups):
+            assert groups and groups[0]["id"] == "grp-1", groups
+            return {"ok": True, "draft": {"name": "n", "cron": "0 8 * * *",
+                                          "kind": "llm", "payload": {"prompt": "x"}}}
+
+        monkeypatch.setattr(sched, "draft_from_nl", fake_draft)
+        r = c.post("/api/schedules/draft-from-nl", headers=h,
+                   json={"text": "每天八点"}).json()
+        assert r["ok"] is True and r["draft"]["kind"] == "llm", r
+
+
+class TestScheduleToggle:
+    def test_toggle_endpoint_flips_enabled(self, client):
+        """停用/启用：toggle 翻转 enabled 状态并回到原值。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.post("/api/schedules", headers=h, json={
+            "name": "t", "cron": "0 8 * * *", "kind": "llm",
+            "payload": {"prompt": "x"}}).json()["ok"] is True
+        sid = c.get("/api/schedules", headers=h).json()["items"][0]["id"]
+        assert c.post(f"/api/schedules/{sid}/toggle", headers=h).json()["ok"]
+        items = c.get("/api/schedules", headers=h).json()["items"]
+        assert items[0]["enabled"] in (0, False)
+        assert c.post(f"/api/schedules/{sid}/toggle", headers=h).json()["ok"]
+        items = c.get("/api/schedules", headers=h).json()["items"]
+        assert items[0]["enabled"] in (1, True)

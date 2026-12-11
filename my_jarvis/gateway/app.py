@@ -1628,15 +1628,17 @@ async def shortcut_chat_post(sc_id: str, body: _ChatIn,
                      "risk": s.risk, "_exact": True},
                     f"续聊提示词快捷指令《{s.name}》：{body.message[:120]}")
         append_chat(ctx, sc_id, "user", body.message.strip())
-        _record_run_start(ctx, run_id, s, "prompt", {"message": body.message.strip()})
-        session = _sessions().get(f"shortcut-{sc_id}")
         chat_text = body.message.strip()
         if s.script_kind != "prompt":
-            # script 类：把最近一次运行输出作为上下文带入对话
+            # script 类：把最近一次运行输出作为上下文带入对话。
+            # 先读后记——chat 自己的 run 行（output 为 NULL）还没建，
+            # 否则会把刚插的自己查出来，None 下标直接 500。
             runs = store.list_shortcut_runs(sc_id, limit=1)
-            last_out = runs[0].get("output", "")[:2000] if runs else ""
+            last_out = (runs[0].get("output") or "")[:2000] if runs else ""
             chat_text = (f"快捷指令《{s.name}》（{s.script_kind} 类型）最近一次执行输出：\n"
                          f"{last_out or '(无输出)'}\n\n用户说：{chat_text}")
+        _record_run_start(ctx, run_id, s, "prompt", {"message": body.message.strip()})
+        session = _sessions().get(f"shortcut-{sc_id}")
         out = await run_agent(chat_text, session=session)
         append_chat(ctx, sc_id, "assistant", out)
         _record_run_end(ctx, run_id, "ok", out, "",
@@ -2987,6 +2989,20 @@ async def schedules_add(body: ScheduleIn, _: None = Depends(auth)) -> dict:
     return {"ok": True, "id": sid}
 
 
+class NlScheduleIn(BaseModel):
+    text: str
+
+
+@app.post("/api/schedules/draft-from-nl")
+async def schedule_draft_from_nl(body: NlScheduleIn,
+                                 _: None = Depends(auth)) -> dict:
+    """自然语言 → 定时任务草稿（LLM 解析 + 目标校验；只返回草稿，不落库）。"""
+    from my_jarvis.gateway.scheduler import draft_from_nl
+    groups = [{"id": w["id"], "name": w["name"]}
+              for w in store.list_workspaces("bot_group")]
+    return await draft_from_nl(body.text.strip(), groups)
+
+
 @app.put("/api/schedules/{sid}")
 async def schedules_update(sid: str, body: ScheduleIn,
                            _: None = Depends(auth)) -> dict:
@@ -3017,8 +3033,7 @@ async def schedules_update(sid: str, body: ScheduleIn,
         scheduler.sched.remove_job(sid)
     except Exception:
         pass
-    from apscheduler.triggers.cron import CronTrigger
-    scheduler.sched.add_job(scheduler._fire, CronTrigger.from_crontab(body.cron),
+    scheduler.sched.add_job(scheduler._fire, scheduler.cron_trigger(body.cron),
                             args=[sid], id=sid, replace_existing=True)
     return {"ok": True, "id": sid}
 

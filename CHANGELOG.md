@@ -584,6 +584,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Scheduled tasks gain natural-language creation.** The creation panel now has two tabs: form creation (as before) and ✨ 描述创建 — describe the task in one sentence and the LLM parses it into a draft (name, cron converted from the description — 工作日早上9点 → `0 9 * * 1-5` — kind and payload). Targets are validated against the live registries (skills/workflows/shortcuts/bot groups — an invented target is rejected, llm is the fallback) and the cron must parse. The draft fills the form for review; submission stays on the 添加任务 button — the NL path never creates directly. Backend: POST /api/schedules/draft-from-nl with the parsing in scheduler.draft_from_nl (shared KINDS, same validation as schedules_add).
+
 - **A written deck standard for the deck designer.** The deck_execute agent
   now carries professional PPTX-writing rules alongside the engine pipeline:
   visual-first (convert list-style pages into diagram/data pages — at least

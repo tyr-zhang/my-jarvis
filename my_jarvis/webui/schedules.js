@@ -6,8 +6,19 @@ register("schedules",{title:t("定时任务"),render:async function(el){
    '<div class="page-head"><h1>'+t("定时任务")+'</h1>'+
    '<div class="sub">'+t("按 cron 定时执行：技能（按方法论跑）、脚本、快捷指令、工作流、LLM 推理；结果推送到指定入口，执行状态回写列表。")+'</div></div>'+
    '<div class=page-body>' +
-   '<div class="panel"><h3>'+t("新建任务")+'</h3><div id="sc-form"></div>'+
-   '<div style="margin-top:12px"><button class="btn primary" id="sc-add">'+t("添加任务")+'</button></div></div>'+
+   '<div class="panel"><h3>'+t("新建任务")+'</h3>'+
+   '<div class="tabs" id="sc-create-tabs" style="margin-bottom:10px">'+
+   '<button data-t="form" class="on">'+t("表单创建")+'</button>'+
+   '<button data-t="nl">✨ '+t("描述创建")+'</button></div>'+
+   '<div id="sc-tab-nl" style="display:none;margin-top:8px">'+
+   '<textarea id="sc-nl-text" rows=2 placeholder="'+t("例：每天早上 8 点汇总今日事项，给出三条建议")+'"></textarea>'+
+   '<div style="margin-top:8px;display:flex;gap:8px;align-items:center">'+
+   '<button class="btn primary" id="sc-nl-go">✨ '+t("生成草稿")+'</button>'+
+   '<span class="meta" id="sc-nl-out"></span></div>'+
+   '<div class="meta" style="margin-top:6px">'+t("AI 解析 cron 与执行方式；草稿会填入表单，确认后再点「添加任务」。")+'</div></div>'+
+   '<div id="sc-tab-form" style="margin-top:8px">'+
+   '<div id="sc-form"></div>'+
+   '<div style="margin-top:12px"><button class="btn primary" id="sc-add">'+t("添加任务")+'</button></div></div></div>'+
    '<div id="sc-list"></div>' + '</div>';
 
   var skills=await api("GET","/api/skills").catch(function(){return[]});
@@ -19,7 +30,7 @@ register("schedules",{title:t("定时任务"),render:async function(el){
   form.innerHTML=
    '<div class="form-row">'+
    '<div><label>'+t("任务名")+'</label><input type=text id=sc-name placeholder='+"'"+t("可选，如：每日巡检")+"'"+'></div>'+
-   '<div><label>cron</label><input type=text id=sc-cron value="0 8 * * *"></div>'+
+   '<div><label>cron（5 段；秒级可用 6 段「秒 分 时 日 月 周」）</label><input type=text id=sc-cron value="0 8 * * *"></div>'+
    '<div><label>'+t("类型")+'</label><select id=sc-kind>'+
    '<option value="llm">'+t("LLM 推理")+'</option><option value="skill">'+t("技能")+'</option>'+
    '<option value="shortcut">'+t("快捷指令")+'</option>'+
@@ -70,6 +81,53 @@ register("schedules",{title:t("定时任务"),render:async function(el){
   }
   form.querySelector("#sc-kind").onchange=renderPayload;
   renderPayload();
+
+  // 把一条任务（编辑目标或 NL 草稿）填进表单；editing 由调用方决定
+  function applyScheduleForm(sc){
+    form.querySelector("#sc-name").value=sc.name||"";
+    form.querySelector("#sc-cron").value=sc.cron||"";
+    var k=form.querySelector("#sc-kind");k.value=sc.kind;
+    renderPayload();
+    var p=sc.payload||{};
+    if(sc.kind==="llm"){var el2=form.querySelector("#sc-p-prompt");if(el2)el2.value=p.prompt||""}
+    else if(sc.kind==="skill"){var sel=form.querySelector("#sc-p-skill");if(sel)sel.value=p.skill||"";
+      var t2=form.querySelector("#sc-p-task");if(t2)t2.value=p.task||""}
+    else if(sc.kind==="workflow"){var sel2=form.querySelector("#sc-p-wf");if(sel2)sel2.value=p.workflow||"";
+      var pp=form.querySelector("#sc-p-params");if(pp)pp.value=p.params?JSON.stringify(p.params):"{}"}
+    else if(sc.kind==="shortcut"){var sel3=form.querySelector("#sc-p-sc");if(sel3)sel3.value=p.shortcut||"";
+      var sp=form.querySelector("#sc-p-scparams");if(sp)sp.value=p.params?JSON.stringify(p.params):"{}"}
+    else if(sc.kind==="bot_group"){var sel5=form.querySelector("#sc-p-grp");if(sel5)sel5.value=p.group_id||"";
+      var ta5=form.querySelector("#sc-p-gmsg");if(ta5)ta5.value=p.message||""}
+    else if(sc.kind==="script"){var kk=form.querySelector("#sc-p-kind");if(kk)kk.value=p.kind||"shell";
+      var rr=form.querySelector("#sc-p-risk");if(rr)rr.value=p.risk||"readonly";
+      var tx=form.querySelector("#sc-p-text");if(tx)tx.value=p.text||""}
+  }
+
+  // 创建方式页签：表单创建 / ✨ 描述创建
+  var tabs=el.querySelector("#sc-create-tabs");
+  function switchTab(t){
+    tabs.querySelectorAll("button").forEach(function(b){
+      b.classList.toggle("on",b.dataset.t===t)});
+    el.querySelector("#sc-tab-nl").style.display=t==="nl"?"":"none";
+    el.querySelector("#sc-tab-form").style.display=t==="form"?"":"none";
+  }
+  tabs.querySelectorAll("button").forEach(function(b){
+    b.onclick=function(){switchTab(b.dataset.t)}});
+
+  el.querySelector("#sc-nl-go").onclick=async function(){
+    var text=el.querySelector("#sc-nl-text").value.trim();
+    if(!text){toast(t("先描述一下任务"),true);return}
+    var out=el.querySelector("#sc-nl-out");
+    out.textContent=t("AI 解析中…");
+    try{
+      var r=await api("POST","/api/schedules/draft-from-nl",{text:text});
+      out.textContent="";
+      if(!r.ok){toast(r.error,true);return}
+      applyScheduleForm(r.draft||{});
+      switchTab("form");
+      toast(t("草稿已填入表单，确认后点「添加任务」"));
+    }catch(e){out.textContent="";toast(e.message,true)}
+  };
 
   el.querySelector("#sc-add").onclick=async function(){
     var kind=form.querySelector("#sc-kind").value,payload={};
@@ -122,6 +180,8 @@ register("schedules",{title:t("定时任务"),render:async function(el){
         "<td style='white-space:nowrap'><button class='btn sm' data-edit='"+esc(s.id)+"'>"+t("编辑")+"</button> "+
         "<button class='btn sm' data-logs='"+esc(s.id)+"'>"+t("记录")+"</button> "+
         "<button class='btn sm' data-run='"+esc(s.id)+"'>"+t("立即")+"</button> "+
+        "<button class='btn sm"+(s.enabled?"":" primary")+"' data-tg='"+esc(s.id)+"'>"+
+        (s.enabled?t("停用"):t("启用"))+"</button> "+
         "<button class='btn sm danger' data-rm='"+esc(s.id)+"'>"+t("删除")+"</button></td></tr>";
      }).join("")+"</table>":"<div class=empty>"+t("(无定时任务)")+"</div>";
 
@@ -141,17 +201,8 @@ register("schedules",{title:t("定时任务"),render:async function(el){
           var sc=items.find(function(x){return x.id===b.dataset.edit});
           if(!sc)return;
           editing=sc.id;
-          form.querySelector("#sc-name").value=sc.name||"";
-          form.querySelector("#sc-cron").value=sc.cron||"";
-          var k=form.querySelector("#sc-kind");k.value=sc.kind;
-          renderPayload();
-          var p=sc.payload||{};
-          if(sc.kind==="llm"){var el2=form.querySelector("#sc-p-prompt");if(el2)el2.value=p.prompt||""}
-          else if(sc.kind==="skill"){var sel=form.querySelector("#sc-p-skill");if(sel)sel.value=p.skill||""}
-          else if(sc.kind==="workflow"){var sel2=form.querySelector("#sc-p-wf");if(sel2)sel2.value=p.workflow||""}
-          else if(sc.kind==="shortcut"){var sel3=form.querySelector("#sc-p-sc");if(sel3)sel3.value=p.shortcut||""}
-          else if(sc.kind==="bot_group"){var sel4=form.querySelector("#sc-p-grp");if(sel4)sel4.value=p.group_id||"";
-            var ta4=form.querySelector("#sc-p-gmsg");if(ta4)ta4.value=p.message||""}
+          applyScheduleForm(sc);
+          switchTab("form");
           form.scrollIntoView({behavior:"smooth"});
         }catch(e){toast(e.message,true)}
       };});

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from datetime import datetime
 
@@ -27,6 +28,106 @@ from apscheduler.triggers.cron import CronTrigger
 log = logging.getLogger("jarvis.scheduler")
 
 KINDS = ("skill", "script", "shortcut", "workflow", "llm", "bot_group")
+
+
+def cron_trigger(expr: str) -> CronTrigger:
+    """cron 表达式 → 触发器。
+
+    5 字段 = 标准 cron（最小粒度分钟）；6 字段 = Quartz 顺序
+    「秒 分 时 日 月 周」（如每 10 秒 = `*/10 * * * * *`）——apscheduler
+    的 CronTrigger 原生支持秒字段，from_crontab 只是不收第 6 段。
+    """
+    fields = str(expr).split()
+    if len(fields) == 6:
+        # Quartz 顺序：秒 分 时 日 月 周（CronTrigger 构造器原生支持秒字段）
+        return CronTrigger(second=fields[0], minute=fields[1], hour=fields[2],
+                           day=fields[3], month=fields[4],
+                           day_of_week=fields[5])
+    return CronTrigger.from_crontab(expr)
+
+
+async def draft_from_nl(text: str, groups: list[dict] | None = None) -> dict:
+    """自然语言 → 定时任务草稿（LLM 解析 cron/kind/payload；只出草稿不落库）。
+
+    校验与 schedules_add 同口径：kind ∈ KINDS、cron 合法、kind 对应的必填
+    payload 字段存在且目标在当前清单里（宁可用 llm 兜底也不允许编造目标）。
+    groups 为可选群聊清单 [{id, name}]（bot_group 的合法目标）。
+    """
+    from my_jarvis.agent.core import _client_for, _resolve_route
+    from my_jarvis.shortcuts import load_shortcuts
+    from my_jarvis.skills.registry import load_skills
+    from my_jarvis.workflow import load_workflows
+
+    skill_list = [s.name for s in load_skills() if s.is_active()]
+    wf_list = [w.id for w in load_workflows() if w.is_active()]
+    sc_list = [sc.id for sc in load_shortcuts() if sc.is_active()]
+    grp_list = [str(g.get("id")) for g in (groups or []) if g.get("id")]
+
+    prompt = f"""把用户的定时任务描述转成 JSON。只输出 JSON，不要解释、不要 markdown 代码块。
+
+可用目标（必须从列表里选；没有合适目标就用 kind=llm 兜底，绝不要编造目标）：
+- 技能（kind=skill）: {", ".join(skill_list[:30]) or "（无）"}
+- 工作流（kind=workflow）: {", ".join(wf_list[:30]) or "（无）"}
+- 快捷指令（kind=shortcut）: {", ".join(sc_list[:30]) or "（无）"}
+- 群聊发言（kind=bot_group）: {", ".join(grp_list[:20]) or "（无）"}
+- LLM 推理（kind=llm，任意提示词）
+- 脚本（kind=script，shell/applescript/jxa 代码）
+
+JSON 结构：
+{{"name": "简短任务名", "cron": "标准 5 字段 cron",
+ "kind": "skill|workflow|shortcut|bot_group|llm|script",
+ "payload": 按 kind 取其一：
+   skill → {{"skill": "技能名", "task": "可选补充指令"}}
+   workflow → {{"workflow": "工作流id", "params": {{}}}}
+   shortcut → {{"shortcut": "快捷指令id", "params": {{}}}}
+   bot_group → {{"group_id": "群聊id", "message": "要发进群聊的消息"}}
+   llm → {{"prompt": "提示词"}}
+   script → {{"kind": "shell", "risk": "readonly|write", "text": "脚本"}}}}
+
+cron 换算参考：每天 8 点 = "0 8 * * *"；工作日 9 点 = "0 9 * * 1-5"；每小时 = "0 * * * *"。
+秒级间隔用 6 字段「秒 分 时 日 月 周」（Quartz 顺序）：每 10 秒 = "*/10 * * * * *"，
+每 30 秒 = "*/30 * * * * *"。5 字段最小粒度是分钟——绝不要用 sleep 循环凑秒级。
+
+用户描述: {text[:1500]}"""
+
+    try:
+        name, base_url, api_key, _, _env = _resolve_route("light")
+        if not api_key:
+            return {"ok": False, "error": "未找到 API key（环境变量与钥匙串均无）"}
+        client = _client_for(base_url, api_key)
+        resp = await client.chat.completions.create(
+            model=name, temperature=0.2,
+            messages=[{"role": "user", "content": prompt}])
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"LLM 调用失败：{str(e)[:200]}"}
+    raw = (resp.choices[0].message.content or "").strip()
+    raw = re.sub(r"^```[\w]*\n?|\n?```$", "", raw)
+    try:
+        draft = json.loads(raw)
+    except Exception:  # noqa: BLE001
+        return {"ok": False, "error": f"LLM 返回的不是合法 JSON: {raw[:200]}"}
+    if not isinstance(draft, dict) or draft.get("kind") not in KINDS:
+        bad = draft.get("kind") if isinstance(draft, dict) else str(draft)[:80]
+        return {"ok": False, "error": f"未知 kind: {bad}"}
+    try:
+        cron_trigger(str(draft.get("cron", "")))
+    except Exception:  # noqa: BLE001
+        return {"ok": False, "error": f"cron 无效: {draft.get('cron')}"}
+    payload = draft.get("payload") or {}
+    kind = draft["kind"]
+    if kind == "skill" and str(payload.get("skill") or "") not in skill_list:
+        return {"ok": False, "error": f"技能不存在: {payload.get('skill')}"}
+    if kind == "workflow" and str(payload.get("workflow") or "") not in wf_list:
+        return {"ok": False, "error": f"工作流不存在: {payload.get('workflow')}"}
+    if kind == "shortcut" and str(payload.get("shortcut") or "") not in sc_list:
+        return {"ok": False, "error": f"快捷指令不存在: {payload.get('shortcut')}"}
+    if kind == "bot_group" and str(payload.get("group_id") or "") not in grp_list:
+        return {"ok": False, "error": f"群聊不存在: {payload.get('group_id')}"}
+    if kind == "script" and not payload.get("text"):
+        return {"ok": False, "error": "脚本内容不能为空"}
+    if kind == "llm" and not payload.get("prompt"):
+        return {"ok": False, "error": "提示词不能为空"}
+    return {"ok": True, "draft": draft}
 
 
 class JarvisScheduler:
@@ -51,7 +152,7 @@ class JarvisScheduler:
             "SELECT * FROM schedules WHERE enabled=1").fetchall()
         for row in rows:
             try:
-                self.sched.add_job(self._fire, CronTrigger.from_crontab(row["cron"]),
+                self.sched.add_job(self._fire, cron_trigger(row["cron"]),
                                    args=[row["id"]], id=row["id"], replace_existing=True)
             except Exception as e:  # noqa: BLE001
                 log.warning("schedule %s invalid cron %r: %s", row["id"], row["cron"], e)
@@ -81,7 +182,7 @@ class JarvisScheduler:
     def add(self, cron: str, kind: str, payload: dict, push_entrance: str = "web",
             name: str = "", sid: str | None = None) -> str:
         """注册定时任务。校验 cron 与 kind。"""
-        CronTrigger.from_crontab(cron)
+        cron_trigger(cron)
         if kind not in KINDS:
             raise ValueError(f"kind 须为 {'/'.join(KINDS)}")
         sid = sid or f"job-{uuid.uuid4().hex[:8]}"
@@ -92,7 +193,7 @@ class JarvisScheduler:
              push_entrance or "web", 1, datetime.now().isoformat(), kind,
              json.dumps(payload, ensure_ascii=False), name or ""))
         self.router.store.conn.commit()
-        self.sched.add_job(self._fire, CronTrigger.from_crontab(cron),
+        self.sched.add_job(self._fire, cron_trigger(cron),
                            args=[sid], id=sid, replace_existing=True)
         log.info("schedule added: %s kind=%s cron=%r", sid, kind, cron)
         return sid
@@ -123,7 +224,7 @@ class JarvisScheduler:
                                         (enabled, sid))
         self.router.store.conn.commit()
         if enabled:
-            self.sched.add_job(self._fire, CronTrigger.from_crontab(row["cron"]),
+            self.sched.add_job(self._fire, cron_trigger(row["cron"]),
                                args=[sid], id=sid, replace_existing=True)
         else:
             try:
@@ -183,7 +284,7 @@ class JarvisScheduler:
                  json.dumps({"workflow": wid}, ensure_ascii=False),
                  f"流程触发器 {wid}"))
             try:
-                self.sched.add_job(self._fire, CronTrigger.from_crontab(cron),
+                self.sched.add_job(self._fire, cron_trigger(cron),
                                    args=[sid], id=sid, replace_existing=True)
             except Exception as e:  # noqa: BLE001
                 log.warning("workflow trigger %s invalid cron %r: %s", wid, cron, e)
