@@ -147,10 +147,10 @@ Nine **curated sources** are built in and need no configuration —
 clone via the optional `cache` field) — git sources accept optional `path`
 (only that in-repo subtree is scanned) and `cache` (sources sharing one
 clone) fields. On
-gateway startup the fourteen curated skills (`pptx`, `pdf`, `xlsx`, `docx`,
-`frontend-design`, `agent-browser`, `diagram-design`, `html-pptx-writer`,
-`pptx-writer`, `drawio-skill`, `fireworks-tech-graph`, `mermaid-skill`,
-`plantuml-skill`, `excalidraw`) are installed
+gateway startup the fifteen curated skills (`pptx`, `pdf`, `xlsx`, `docx`,
+`frontend-design`, `canvas-design`, `agent-browser`, `diagram-design`,
+`html-pptx-writer`, `pptx-writer`, `drawio-skill`, `fireworks-tech-graph`,
+`mermaid-skill`, `plantuml-skill`, `excalidraw`) are installed
 automatically into the user skills dir (`seed_on_start: true` in
 `config/jarvis.yaml`); first run needs network, failures are retried on the
 next start, and a skill you deliberately uninstalled is never reinstalled.

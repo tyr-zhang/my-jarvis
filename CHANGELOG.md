@@ -278,6 +278,13 @@ All notable changes to this project are documented here. The format follows
   skill packages (mermaid's SKILL.md files are repo-dev workflow skills), so
   they cannot be curated sources as-is — the curated mermaid / plantuml /
   excalidraw skills come from the Agents365-ai/365-skills plugin collection.
+- **`canvas-design` joins the curated preinstall (fifteen seeded skills).** The
+  visual-design skill from anthropics/skills (poster / artwork / static visual
+  pieces via a design-philosophy → canvas pipeline, outputting .png/.pdf)
+  installs at gateway startup from the existing `anthropic-skills` source,
+  like the other five skills from that repo. The bundle carries its
+  `canvas-fonts/` directory (80 bundled open-license fonts, ~8 MB) which the
+  installer copies verbatim as attachments — no special casing.
 - **Dedicated deck-design executor (`execute_deck`).** The orchestrator gains a
   fifth executor for slide/presentation tasks — outline, style-lock and a
   per-slide visual QA pipeline (renders slides and *looks* at them). Notebook
@@ -471,8 +478,25 @@ All notable changes to this project are documented here. The format follows
 - **Channel cleanup**: Telegram and WeChat official-account placeholders
   removed (only WeCom and WhatsApp are implemented).
 
+### Added
+
+- **Shortcut runs are conversational popups with human-in-the-loop.** The run
+  drawer is now a session view from the start (workspace-chat style): the
+  message history, the permission-confirmation area and the input box are all
+  visible while a run is in flight — approve/reject a parked confirmation
+  mid-run, or ask the AI to re-run/adjust, instead of staring at a blocking
+  form. Script-kind run results are appended to the same conversation
+  (execution request + output, secrets never logged — prompt kind already
+  logged there), so execution, confirmation and follow-up questions share one
+  thread. Params collapse after a run; 重新执行 and 展开参数 stay available.
+
 ### Fixed
 
+- **The edit drawer no longer has a 🔧 AI 修复 button.** The AI fix lives
+  where the failure evidence lives — the failed entries in run history —
+  which opens the scene-driven, auto-validating fix conversation. The
+  edit-drawer variant (auto-run + stateless fix-turn chat) is retired from
+  the UI; the `/fix` and `/fix-turn` endpoints remain as API surface.
 - **The AI fix loop actually verifies its proposals now.** Producing a fixed
   script was never validated: the proposal was applied blind and the user had
   to discover the next failure themselves. The fix-chat endpoint now runs the

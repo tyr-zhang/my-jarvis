@@ -87,7 +87,8 @@ CURATED_SOURCES = (
     },
 )
 CURATED_SKILLS = {
-    "anthropic-skills": ("pptx", "pdf", "xlsx", "docx", "frontend-design"),
+    "anthropic-skills": ("pptx", "pdf", "xlsx", "docx", "frontend-design",
+                         "canvas-design"),
     "agent-browser": ("agent-browser",),
     "diagram-design": ("diagram-design",),
     "design": ("html-pptx-writer", "pptx-writer"),

@@ -243,6 +243,15 @@ class TestGitSourcePath:
 class TestCuratedSeed:
     ALL = _curated_names()
 
+    def test_canvas_design_is_curated(self):
+        """canvas-design（anthropics/skills 的视觉设计技能）随启动预装。"""
+        from my_jarvis.skills import market
+        assert "canvas-design" in market.CURATED_SKILLS["anthropic-skills"]
+        # 精选清单与文档承诺一致：来自 anthropic-skills 源的技能
+        src = next(s for s in market.CURATED_SOURCES
+                   if s["name"] == "anthropic-skills")
+        assert src["url"] == "https://github.com/anthropics/skills"
+
     def test_seed_happy_path(self, tmp_path, monkeypatch):
         import asyncio
         market = _seed_env(monkeypatch, tmp_path)

@@ -117,7 +117,7 @@ DELETE /api/skills/<name>/files  {"path": "..."}
 
 ## 技能市场
 
-九个**内置精选源**无需配置即可用——`anthropic-skills`、`agent-browser`、`diagram-design`、`design`（github.com/tyr-zhang/skills 的 `skills/design` 子树）、`drawio-skill`、`fireworks-tech-graph`、`mermaid-skill` / `plantuml-skill` / `excalidraw`（后三者来自 github.com/Agents365-ai/365-skills，通过可选 `cache` 字段共享同一份克隆）——git 源支持可选 `path` 字段（只扫描仓库内子树）与 `cache` 字段（多源共享克隆）。网关启动时会把 14 个精选技能（`pptx`、`pdf`、`xlsx`、`docx`、`frontend-design`、`agent-browser`、`diagram-design`、`html-pptx-writer`、`pptx-writer`、`drawio-skill`、`fireworks-tech-graph`、`mermaid-skill`、`plantuml-skill`、`excalidraw`）自动安装到用户技能目录（`config/jarvis.yaml` 的 `seed_on_start: true`）：首次需联网，失败下次启动重试；你手动卸载过的技能不会被重新安装。
+九个**内置精选源**无需配置即可用——`anthropic-skills`、`agent-browser`、`diagram-design`、`design`（github.com/tyr-zhang/skills 的 `skills/design` 子树）、`drawio-skill`、`fireworks-tech-graph`、`mermaid-skill` / `plantuml-skill` / `excalidraw`（后三者来自 github.com/Agents365-ai/365-skills，通过可选 `cache` 字段共享同一份克隆）——git 源支持可选 `path` 字段（只扫描仓库内子树）与 `cache` 字段（多源共享克隆）。网关启动时会把 15 个精选技能（`pptx`、`pdf`、`xlsx`、`docx`、`frontend-design`、`canvas-design`、`agent-browser`、`diagram-design`、`html-pptx-writer`、`pptx-writer`、`drawio-skill`、`fireworks-tech-graph`、`mermaid-skill`、`plantuml-skill`、`excalidraw`）自动安装到用户技能目录（`config/jarvis.yaml` 的 `seed_on_start: true`）：首次需联网，失败下次启动重试；你手动卸载过的技能不会被重新安装。
 
 更多源在 `config/jarvis.yaml` 中配置：
 
