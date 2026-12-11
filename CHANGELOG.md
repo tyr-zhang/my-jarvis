@@ -473,6 +473,33 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **The AI fix loop actually verifies its proposals now.** Producing a fixed
+  script was never validated: the proposal was applied blind and the user had
+  to discover the next failure themselves. The fix-chat endpoint now runs the
+  proposed script through the permission engine as a real validation round;
+  on failure the new scene (screenshot, URL, error output) is fed back into
+  the same conversation and the LLM proposes again, up to `max_rounds`
+  (default 2). Manual hints share the conversation and re-validate. Each
+  validation round is recorded in the run history (its own failure scene, so
+  a failed round can be re-fixed independently), and the drawer shows a
+  per-round 通过/失败 badge plus the latest validation screenshot.
+- **Failure-scene capture works now.** The injected helper read
+  `playwright.contexts`, an attribute that does not exist on the Playwright
+  object, so every captured scene had an empty URL, no screenshot and no
+  element snapshot — the AI fix was running blind on text-only context. The
+  helper now finds the live page via a gc scan (`sync_api.Page`), and scripts
+  recorded before the fix are upgraded in place on their next run.
+- **Fix write-backs keep the scene-capture instrumentation.** Applying an AI
+  fix (drawer apply or one-click fix) replaced the whole script with the LLM's
+  output, silently dropping the injected `_jarvis_dump_failure` helper and
+  try/except wrapper — the next failure then had no scene at all. Write-back
+  and every validation run now re-inject it (idempotent), and at run time the
+  executed copy always carries it, so existing scripts are covered without
+  touching their stored text.
+- **The run drawer no longer crashes on open.** A refactor left `isPrompt`
+  referenced after its declaration was deleted, throwing a ReferenceError for
+  every script-kind shortcut; the drawer also passed a hard-coded
+  `script_kind: "python"` to the fix dialog.
 - **The edit drawer's 🔧 AI 修复 is conversational now.** First click
   auto-runs the script and shows the AI proposal; a chat input then lets
   the user correct the AI over multiple turns (each message re-runs the

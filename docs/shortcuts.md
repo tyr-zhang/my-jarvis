@@ -124,10 +124,19 @@ final text rather than producing delete-then-retype noise.
 
 ### AI fix
 
-The edit drawer has a **🔧 AI Fix** button: it first runs the script once to
-capture the failure, then sends script + error to the LLM and shows the
-repaired script side-by-side with the original — apply it to the editor with
-one click, review, then save.
+The edit drawer's **🔧 AI Fix** button (and the failed entries in run history)
+open an **interactive fix session**: the failure scene (page screenshot, URL,
+interactive elements) is injected into the conversation and the LLM proposes a
+fix, which is then **verified automatically** — the proposed script runs for
+real through the permission engine, and on failure the new scene (screenshot +
+error output) is fed back into the same conversation for a revised proposal,
+up to 2 rounds by default with a per-round pass/fail badge in the drawer.
+
+You can interject **manual hints** at any time (what's wrong, how to change
+it); the AI re-proposes and re-verifies on the same conversation history. Each
+validation round is recorded in run history, and a failed round can be re-fixed
+independently. Applying the fix writes the script back (the failure-capture
+instrumentation is kept automatically, so the next failure still has a scene).
 
 ### Desktop recording (macOS / Windows)
 

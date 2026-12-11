@@ -1125,6 +1125,60 @@ _PLAYWRIGHT_BODY = (
 
 
 class TestFailureCapture:
+    def test_upgrade_legacy_broken_capture(self):
+        """旧版捕获辅助（playwright.contexts 不存在，page 永远取不到）原地升级。"""
+        from my_jarvis.shortcuts.record_browser import ensure_failure_capture
+
+        old_helper = '''def _jarvis_dump_failure(playwright, exc):
+    """失败现场捕获：截图 + URL + 可交互元素摘要 → JARVIS_FAILURE_DIR（供 AI 修复）。"""
+    try:
+        out_dir = os.environ.get("JARVIS_FAILURE_DIR")
+        if not out_dir:
+            return
+        os.makedirs(out_dir, exist_ok=True)
+        ctxs = getattr(playwright, "contexts", None) or []
+        page = ctxs[0].pages[0] if ctxs and ctxs[0].pages else None
+        info = {"error": str(exc)[:500], "url": ""}
+        if page is not None:
+            try:
+                info["url"] = page.url
+                page.screenshot(path=os.path.join(out_dir, "failure.png"),
+                                full_page=False)
+            except Exception:
+                pass
+            try:
+                els = page.eval_on_selector_all(
+                    "a,button,input,select,textarea,[role=button],[role=textbox]",
+                    "els => els.slice(0, 60).map(e => ({tag: e.tagName,"
+                    " text: (e.innerText || e.value || e.placeholder || '').slice(0, 60),"
+                    " id: e.id, cls: e.className.slice(0, 60)}))")
+                info["elements"] = els
+            except Exception:
+                pass
+        with open(os.path.join(out_dir, "failure.json"), "w", encoding="utf-8") as fh:
+            json.dump(info, fh, ensure_ascii=False, indent=2)
+    except Exception:
+        pass  # 现场捕获失败不影响原异常抛出
+
+
+'''
+        legacy = old_helper + _PLAYWRIGHT_BODY.replace(
+            "with sync_playwright() as playwright:\n    run(playwright)",
+            "with sync_playwright() as playwright:\n"
+            "    try:\n"
+            "        run(playwright)\n"
+            "    except Exception as _exc:\n"
+            "        _jarvis_dump_failure(playwright, _exc)\n"
+            "        raise", 1)
+        out = ensure_failure_capture(legacy)
+        assert "_jarvis_find_page" in out
+        assert "_jarvis_dump_failure(_exc)" in out
+        assert "playwright, exc" not in out
+        assert 'getattr(playwright, "contexts"' not in out
+        assert out.count("def _jarvis_dump_failure") == 1
+        compile(out, "legacy", "exec")   # 语法有效
+        assert ensure_failure_capture(out) == out   # 幂等
+
     def test_ensure_failure_capture_injects_and_idempotent(self):
         from my_jarvis.shortcuts.record_browser import ensure_failure_capture
         out = ensure_failure_capture(_PLAYWRIGHT_BODY)
