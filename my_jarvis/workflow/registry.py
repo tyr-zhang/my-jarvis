@@ -87,8 +87,14 @@ class WorkflowDef:
 
 
 def _wf_source_dirs() -> list[Path]:
+    """工作流加载来源：只有用户工作流目录。
+
+    v2.2 起脚本不再注册为工作流——脚本走 my_jarvis.scripts 注册器
+    （用户配置目录 + 随包内置库），工作流经 script 节点 kind=builtin
+    直接调用脚本文件。
+    """
     import my_jarvis.gateway.paths as paths
-    return [paths.WORKFLOWS_DIR, paths.SCRIPTS_DIR, builtin_scripts_root()]
+    return [paths.WORKFLOWS_DIR]
 
 
 def builtin_scripts_root() -> Path:
@@ -246,7 +252,7 @@ def delete_workflow(wf_id: str) -> bool:
 
     import my_jarvis.gateway.paths as paths
     w = get_workflow(wf_id)
-    if w is None or w.root.parent not in (paths.WORKFLOWS_DIR, paths.SCRIPTS_DIR):
+    if w is None or w.root.parent != paths.WORKFLOWS_DIR:
         return False
     shutil.rmtree(w.root)
     return True

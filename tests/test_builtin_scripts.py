@@ -206,6 +206,81 @@ class TestFileRunCommandArgs:
         assert file_run_command(Path("/tmp/a.sh"), {}, []) == base
 
 
+class TestScriptRegistryDecoupled:
+    """v2.2 架构：脚本独立注册（不再合成工作流）、配置目录脚本可被工作流直接调用。"""
+
+    def test_builtin_not_in_workflow_registry(self):
+        from my_jarvis.workflow import load_workflows
+
+        assert all(w.id != "is_workday" for w in load_workflows())
+
+    def test_script_registry_loads_builtin(self):
+        from my_jarvis.scripts import get_script
+
+        s = get_script("is_workday")
+        assert s is not None and s.is_active()
+        assert s.kind == "script" and s.risk == "readonly"
+        assert s.entry_path is not None and s.entry_path.is_file()
+
+    def test_user_config_dir_script(self, tmp_path, monkeypatch):
+        import asyncio
+
+        from my_jarvis.gateway import paths
+
+        monkeypatch.setattr(paths, "SCRIPTS_DIR", tmp_path / "scripts")
+        d = tmp_path / "scripts" / "hello"
+        d.mkdir(parents=True)
+        (d / "manifest.yaml").write_text(
+            "id: hello\nkind: script\ndescription: 测试用户脚本\n"
+            "permissions: {category: readonly}\n"
+            "params: {who: {type: string, default: 世界}}\n"
+            "entry: run.py\nstatus: active\n", encoding="utf-8")
+        (d / "run.py").write_text(
+            "import json, os\n"
+            "print('你好', json.loads(os.environ.get('JARVIS_PARAMS', '{}')).get('who', ''))",
+            encoding="utf-8")
+        from my_jarvis.scripts import arun_script_def, get_script
+
+        s = get_script("hello")
+        assert s is not None and s.risk == "readonly"
+        res = asyncio.run(arun_script_def(s, {}))
+        assert res["ok"] and "你好 世界" in res["output"]
+
+    def test_user_script_shadows_builtin(self, tmp_path, monkeypatch):
+        from my_jarvis.gateway import paths
+
+        monkeypatch.setattr(paths, "SCRIPTS_DIR", tmp_path / "scripts")
+        d = tmp_path / "scripts" / "is_workday"
+        d.mkdir(parents=True)
+        (d / "manifest.yaml").write_text(
+            "id: is_workday\nkind: script\nentry: is_workday.sh\n"
+            "permissions: {category: readonly}\nstatus: disabled\n", encoding="utf-8")
+        from my_jarvis.scripts import load_scripts
+
+        got = [x for x in load_scripts() if x.id == "is_workday"]
+        assert len(got) == 1 and got[0].root == d and not got[0].is_active()
+
+    def test_engine_builtin_node_resolves_user_dir(self, monkeypatch, tmp_path):
+        """工作流 builtin 节点可直接调用配置目录脚本（用户目录优先于内置库）。"""
+        import asyncio
+
+        from my_jarvis.gateway import paths
+
+        (tmp_path / "scripts" / "tools").mkdir(parents=True)
+        (tmp_path / "scripts" / "tools" / "hello.py").write_text(
+            'print("from-user-dir")', encoding="utf-8")
+        monkeypatch.setattr(paths, "SCRIPTS_DIR", tmp_path / "scripts")
+        monkeypatch.setattr(paths, "WORKFLOWS_DIR", tmp_path / "workflows")
+        from my_jarvis.workflow import get_workflow, make_runner, write_workflow
+
+        write_workflow("wf-builtin", {"description": "t", "status": "active",
+            "steps": [{"id": "b", "builtin": "tools/hello.py", "risk": "readonly"}]})
+        r = asyncio.run(make_runner(store=None).run(
+            get_workflow("wf-builtin"), {}, "full"))
+        st = r["steps"][0]
+        assert st["status"] == "ok" and "from-user-dir" in st["output"]
+
+
 def _run_is_workday(*argv, env_extra=None):
     env = {**os.environ, "JARVIS_PYTHON": sys.executable}
     env.pop("JARVIS_PARAMS", None)

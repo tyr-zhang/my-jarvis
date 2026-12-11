@@ -535,7 +535,7 @@ class TestWorkflowAPI:
                       json={"mode": "full"}).json()
         assert rec2.get("error")
         # 转正 → full 可跑（agent 步骤走 fake_run_agent；gate 无人批准 → abort）
-        c.post(f"/api/scripts/{wid}/status", headers=h, json={"status": "active"})
+        c.post(f"/api/workflows/{wid}/status", headers=h, json={"status": "active"})
         rec3 = c.post(f"/api/workflows/{wid}/run", headers=h,
                       json={"mode": "full"}).json()
         st3 = {s["id"]: s["status"] for s in rec3["steps"]}
@@ -557,7 +557,7 @@ class TestWorkflowAPI:
             "description": "定时巡检", "steps": [{"id": "a", "agent": "x"}],
             "on": {"schedule": "0 8 * * *"}})
         wid = r.json()["id"]
-        c.post(f"/api/scripts/{wid}/status", headers=h, json={"status": "active"})
+        c.post(f"/api/workflows/{wid}/status", headers=h, json={"status": "active"})
         app_mod.scheduler.sync_workflow_triggers()
         items = c.get("/api/schedules", headers=h).json()["items"]
         wf_job = next(s for s in items if s["id"] == f"wf:{wid}")
@@ -565,7 +565,7 @@ class TestWorkflowAPI:
         # wf: 任务受保护
         assert c.delete(f"/api/schedules/wf:{wid}", headers=h).status_code == 400
         # 禁用工作流 → 触发器移除
-        c.post(f"/api/scripts/{wid}/status", headers=h, json={"status": "disabled"})
+        c.post(f"/api/workflows/{wid}/status", headers=h, json={"status": "disabled"})
         app_mod.scheduler.sync_workflow_triggers()
         items = c.get("/api/schedules", headers=h).json()["items"]
         assert not any(s["id"] == f"wf:{wid}" for s in items)

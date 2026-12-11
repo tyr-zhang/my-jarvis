@@ -282,11 +282,19 @@ created_from: "builtin"
 ### 6.2 生命周期
 
 ```
-任务成功 → create_candidate（status=candidate，无执行权限，自动记录 created_from 溯源）
-  → Web 管理台审核（查看 script_text diff、试跑 dry_run）
+任务成功 → create_candidate（status=candidate，无执行权限，自动记录 created_from 溯源）  → Web 管理台审核（查看 script_text diff、试跑 dry_run）
   → 一键转正（status=active，注册为 function tool，获得 manifest 声明的 allow 范围）
   → 可禁用/升级版本（version+1，旧版本审计保留）
 ```
+
+v2.2 起**脚本与工作流分注册表**：
+- 脚本（entry 型单动作 manifest）由 `my_jarvis.scripts` 注册器独立管理，来源 =
+  用户配置目录 `~/.my-jarvis/scripts/`（同 id 覆盖）+ 随包内置库 `scripts/`；
+  不再出现在工作流注册表/列表里
+- 工作流调用脚本：script 节点 `kind: builtin`（引擎按 配置目录 → 内置库 顺序解析文件）
+- agent 调用脚本：`run_script` 工具直执行（每次内存合成单节点工作流过引擎，
+  权限/审计/参数校验复用，跑完即弃）
+- 候选（candidate）转正产物仍是工作流；脚本无候选机制，直接落配置目录
 
 ### 6.3 参数缺失行为（风险分级）
 

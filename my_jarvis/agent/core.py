@@ -385,22 +385,28 @@ async def test_model_route(alias: str = "strong", gateway: str | None = None) ->
 
 
 def _script_section() -> str:
-    """已注册 active 工作流 清单。每次运行时重取，转正后立即生效。
+    """已注册 active 的脚本（单动作）与工作流（多步编排）清单。每次运行时重取。
 
-    标题面向调度方（Orchestrator / task_execute）：它们没有 run_script，命中后把 id 与
-    参数交给工作流执行 agent。
+    标题面向调度方（Orchestrator / task_execute）：它们没有 run_script，命中后把
+    id 与参数交给执行 agent；脚本与工作流共用 run_script 工具，id 命名空间一致。
     """
     from my_jarvis.scripts import load_scripts
+    from my_jarvis.workflow import load_workflows
 
-    active = [s for s in load_scripts() if s.is_active()]
-    if active:
-        listing = "\n".join(
-            f"- {s.id} [工作流·{len(s.steps)}步]: {s.description}"
-            f"（参数: {', '.join(s.params) or '无'}）"
-            for s in active
-        )
-        return f"\n[已注册工作流清单——命中即把 id 与参数（params_json）交给 execute_workflow]\n{listing}"
-    return "\n[当前无已注册工作流]"
+    lines = [
+        f"- {s.id} [脚本]: {s.description}（参数: {', '.join(s.params) or '无'}）"
+        for s in load_scripts() if s.is_active()
+    ]
+    lines += [
+        f"- {w.id} [工作流·{len(w.steps)}步]: {w.description}"
+        f"（参数: {', '.join(w.params) or '无'}）"
+        for w in load_workflows() if w.is_active()
+    ]
+    if lines:
+        return ("\n[已注册脚本/工作流清单——命中即把 id 与参数（params_json）"
+                "交给 execute_workflow；[脚本] 单动作直执行，[工作流] 走编排]\n"
+                + "\n".join(lines))
+    return "\n[当前无已注册脚本/工作流]"
 
 
 def _shortcut_section() -> str:

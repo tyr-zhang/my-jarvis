@@ -855,7 +855,8 @@ async def script_status(script_id: str, body: ScriptStatusIn, _: None = Depends(
     except ValueError as e:
         raise HTTPException(400, str(e))
     if s is None:
-        raise HTTPException(404, "script not found")
+        # v2.2 拆分前的调用方（测试/脚本）可能传工作流 id——平滑回落到工作流状态端点
+        return await _set_workflow_status(script_id, body.status)
     router.reload_scripts()
     return {"ok": True, "id": script_id, "status": body.status}
 
@@ -863,6 +864,42 @@ async def script_status(script_id: str, body: ScriptStatusIn, _: None = Depends(
 @app.post("/api/scripts/{script_id}/promote")
 async def promote_script(script_id: str, _: None = Depends(auth)) -> dict:
     return await script_status(script_id, ScriptStatusIn(status="active"), _)
+
+
+@app.delete("/api/scripts/{script_id}")
+async def script_delete(script_id: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.scripts.registry import delete_script
+    if not delete_script(script_id):
+        raise HTTPException(400, "仅用户配置目录脚本可删除（内置请用禁用）")
+    router.reload_scripts()
+    return {"ok": True}
+
+
+async def _set_workflow_status(wf_id: str, status: str) -> dict:
+    from my_jarvis.workflow import get_workflow, write_workflow
+    if status not in ("active", "candidate", "disabled"):
+        raise HTTPException(400, "status 须为 active/candidate/disabled")
+    w = get_workflow(wf_id)
+    if w is None:
+        raise HTTPException(404, "workflow not found")
+    from my_jarvis.gateway import paths as gw_paths
+    if w.root.parent != gw_paths.WORKFLOWS_DIR:
+        raise HTTPException(400, "仅用户目录工作流可改状态")
+    write_workflow(wf_id, {**w.manifest, "status": status})
+    router.reload_scripts()
+    scheduler.sync_workflow_triggers()
+    return {"ok": True, "id": wf_id, "status": status}
+
+
+class WorkflowStatusIn(BaseModel):
+    status: str  # active | candidate | disabled
+
+
+@app.post("/api/workflows/{wf_id}/status")
+async def workflow_status(wf_id: str, body: WorkflowStatusIn,
+                          _: None = Depends(auth)) -> dict:
+    """工作流启用/禁用（用户目录工作流；脚本走 /api/scripts/{id}/status）。"""
+    return await _set_workflow_status(wf_id, body.status)
 
 
 @app.get("/api/candidates")

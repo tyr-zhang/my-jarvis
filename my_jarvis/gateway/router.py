@@ -18,6 +18,7 @@ from my_jarvis.gateway.session import SessionManager
 from my_jarvis.gateway.store import Store
 from my_jarvis.scripts import build_script_tools, load_scripts
 from my_jarvis.tools.context import CURRENT_CTX, ToolContext
+from my_jarvis.workflow import load_workflows
 
 log = logging.getLogger("jarvis.router")
 
@@ -33,11 +34,11 @@ class MessageRouter:
         self.send = send
         self.confirm_timeout_min = confirm_timeout_min
         self.sessions = sessions or SessionManager()
-        self._script_tools = build_script_tools(load_scripts())
+        self._script_tools = build_script_tools(load_scripts(), load_workflows())
 
     def reload_scripts(self) -> None:
         """转正/禁用后热加载：重建 run_script 工具（agent 每轮重新装配，无需清缓存）。"""
-        self._script_tools = build_script_tools(load_scripts())
+        self._script_tools = build_script_tools(load_scripts(), load_workflows())
 
     _MEMORY_INTENT_RE: ClassVar[re.Pattern[str]] = re.compile(
         r"^(?:帮我|请|麻烦你?|帮忙)?\s*记住(?!了|过|吗)"

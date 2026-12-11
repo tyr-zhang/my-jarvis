@@ -1,45 +1,225 @@
-"""scripts 兼容门面：统一加载工作流（可执行单元）供 agent 工具注册 / CLI / 命中匹配。
+"""脚本注册器：独立于工作流的单动作脚本（manifest.yaml + entry 本体）。
 
-v2.1 起：
-- 技能 = SKILL.md 方法论文档（skills 包，agent 经 use_skill 按需加载）
-- 工作流 = 可执行编排（workflow 包；v2.0 exec 单动作 manifest 加载期合成单步 inline 工作流）
-- 本模块只负责工作流的统一视图与 run_script 工具
+v2.2 起**脚本不再注册为工作流**：
+- 工作流经 script 节点（kind=builtin）直接调用脚本文件（引擎按
+  用户配置目录 → 随包内置库 顺序解析，同相对路径用户覆盖内置）
+- agent 经 run_script 工具直接执行脚本（合成单节点工作流过引擎，
+  复用权限判定/审计/参数校验，但不再占用工作流注册表）
+- 脚本清单独立维护（/api/scripts、提示词「脚本」一节、脚本库分组）
+
+加载来源（同 id 用户覆盖内置，与快捷指令同策略）：
+  ~/.my-jarvis/scripts/     用户配置目录（自建脚本、被禁用内置的用户副本）
+  <repo>/scripts/           随包内置库
+
+manifest 结构（entry 型单动作脚本）：
+  id / version / description / trigger_examples / params
+  permissions: {category: readonly|write|...}   # 节点风险声明来源
+  timeout / entry / status: active|disabled / created_from
 """
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
+import yaml
 from agents import function_tool
 
-from my_jarvis.skills.registry import (
-    delete_skill_doc,
-    load_skills,
-    set_skill_status,
-    skill_prompt_section,
-    update_skill_doc,
-    validate_skill_doc,
-    write_skill_doc,
-)
 from my_jarvis.workflow.registry import (
     WorkflowDef,
+    builtin_scripts_root,
     delete_workflow,
-    get_workflow,
-    load_workflows,
-    update_workflow,
-    validate_workflow,
     write_workflow,
 )
 
-__all__ = ["load_scripts", "build_script_tools", "match_script", "promote_candidate",
-           "candidate_from_session", "set_script_status", "delete_sop"]
+__all__ = ["ScriptDef", "load_scripts", "get_script", "set_script_status",
+           "delete_script", "match_script", "build_script_tools",
+           "promote_candidate", "candidate_from_session", "run_script_def",
+           "delete_sop"]
+
+_SCRIPT_KINDS = ("readonly", "write", "destructive", "network")
 
 
-def load_scripts() -> list:
-    """统一加载：工作流（可执行；含合成的单动作 legacy）。"""
-    return load_workflows()
+@dataclass
+class ScriptDef:
+    manifest: dict[str, Any]
+    root: Path
+
+    @property
+    def id(self) -> str:
+        return self.manifest["id"]
+
+    @property
+    def kind(self) -> str:
+        return "script"
+
+    @property
+    def description(self) -> str:
+        return self.manifest.get("description") or ""
+
+    @property
+    def trigger_examples(self) -> list:
+        return self.manifest.get("trigger_examples") or []
+
+    @property
+    def params(self) -> dict:
+        return self.manifest.get("params") or {}
+
+    @property
+    def risk(self) -> str:
+        cat = str((self.manifest.get("permissions") or {}).get("category") or "write")
+        return cat if cat in _SCRIPT_KINDS else "write"
+
+    @property
+    def timeout(self) -> int:
+        return int(self.manifest.get("timeout") or 120)
+
+    @property
+    def status(self) -> str:
+        return self.manifest.get("status", "active")
+
+    @property
+    def entry(self) -> str:
+        return str(self.manifest.get("entry") or "")
+
+    @property
+    def entry_path(self) -> Path | None:
+        """entry 本体：必须位于脚本目录内（manifest 可手改，防 ../ 逃逸）。"""
+        entry = self.entry
+        if not entry:
+            return None
+        try:
+            path = (self.root / entry).resolve()
+        except OSError:
+            return None
+        return path if path.is_relative_to(self.root.resolve()) and path.is_file() else None
+
+    def is_active(self) -> bool:
+        return self.status == "active"
+
+    def fill_defaults(self, given: dict) -> dict:
+        merged = {}
+        for name, spec in self.params.items():
+            if name in given:
+                merged[name] = given[name]
+            elif isinstance(spec, dict) and "default" in spec:
+                merged[name] = spec["default"]
+        return merged
+
+    def missing_required(self, given: dict) -> list[str]:
+        return [n for n, s in self.params.items()
+                if isinstance(s, dict) and s.get("required")
+                and n not in given and "default" not in s]
+
+    # ── 展示兼容（_flow_brief / UI 卡片按工作流形态渲染） ──
+
+    @property
+    def nodes(self) -> list:
+        """展示/执行共用的合成单节点图（与 _synthesize_single_action 同构）。"""
+        return [
+            {"id": "start", "type": "start", "next": "main"},
+            {"id": "main", "type": "script", "next": "end", "script": {
+                "kind": "entry", "risk": self.risk, "text": self.entry}},
+            {"id": "end", "type": "end"},
+        ]
+
+    @property
+    def steps(self) -> list:
+        return self.nodes
+
+    @property
+    def on(self) -> dict:
+        return {}
+
+    @property
+    def on_failure(self) -> str:
+        return "abort"
 
 
-def match_script(text: str, scripts: list) -> object | None:
+def script_source_dirs() -> list[Path]:
+    """加载来源：用户配置目录优先（同 id 覆盖），内置库兜底。"""
+    from my_jarvis.gateway import paths
+    return [paths.SCRIPTS_DIR, builtin_scripts_root()]
+
+
+def _script_from_dir(root: Path) -> ScriptDef | None:
+    mf = root / "manifest.yaml"
+    if not mf.is_file():
+        return None
+    try:
+        m = yaml.safe_load(mf.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return None
+    if not isinstance(m, dict) or m.get("kind") not in (None, "script", "workflow"):
+        return None
+    m.setdefault("id", root.name)
+    m.setdefault("kind", "script")
+    return ScriptDef(manifest=m, root=root)
+
+
+def load_scripts() -> list[ScriptDef]:
+    """加载全部脚本：用户配置目录同 id 覆盖内置（每个 id 只出现一次）。"""
+    out: list[ScriptDef] = []
+    seen: set[str] = set()
+    for base in script_source_dirs():
+        if not base.exists():
+            continue
+        for d in sorted(p for p in base.iterdir() if p.is_dir()):
+            s = _script_from_dir(d)
+            if s and s.id not in seen:
+                seen.add(s.id)
+                out.append(s)
+    return out
+
+
+def get_script(script_id: str) -> ScriptDef | None:
+    return next((s for s in load_scripts() if s.id == script_id), None)
+
+
+def set_script_status(script_id: str, status: str) -> ScriptDef | None:
+    """启用/禁用脚本：用户配置目录直接改 manifest；内置则拷贝用户副本再改。"""
+    if status not in ("active", "disabled"):
+        raise ValueError(f"invalid status: {status}")
+    import shutil
+
+    from my_jarvis.gateway import paths
+
+    s = get_script(script_id)
+    if s is None:
+        return None
+    if s.root.parent != paths.SCRIPTS_DIR:
+        target = paths.SCRIPTS_DIR / script_id
+        target.mkdir(parents=True, exist_ok=True)
+        for f in s.root.iterdir():
+            if f.is_file():
+                shutil.copy2(f, target / f.name)
+        s = _script_from_dir(target) or s
+    merged = {**s.manifest, "status": status}
+    (s.root / "manifest.yaml").write_text(
+        yaml.safe_dump(merged, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return get_script(script_id)
+
+
+def delete_script(script_id: str) -> bool:
+    """删除用户配置目录下的脚本（内置不可删，只能禁用）。"""
+    import shutil
+
+    from my_jarvis.gateway import paths
+
+    s = get_script(script_id)
+    if s is None or s.root.parent != paths.SCRIPTS_DIR:
+        return False
+    shutil.rmtree(s.root)
+    return True
+
+
+def delete_sop(script_id: str) -> bool:
+    """兼容别名：删除用户目录工作流（内置不可删，只能禁用）。"""
+    return delete_workflow(script_id)
+
+
+def match_script(text: str, scripts: list) -> ScriptDef | None:
     """命中优先：description + trigger_examples 关键词粗匹配。"""
     best, best_score = None, 0
     for s in scripts:
@@ -53,31 +233,24 @@ def match_script(text: str, scripts: list) -> object | None:
     return best
 
 
-def set_script_status(script_id: str, status: str):
-    """启用/禁用工作流：用户目录内改 manifest；内置/legacy 则拷贝副本到工作流目录。"""
-    if status not in ("active", "disabled"):
-        raise ValueError(f"invalid status: {status}")
-    import shutil
+def run_script_def(s: ScriptDef, params: dict | None = None) -> dict:
+    """同步执行脚本的兼容入口：内部起事件循环跑 arun_script_def。
 
-    import my_jarvis.gateway.paths as paths
+    已有运行中事件循环时不可用（用 arun_script_def）。
+    """
+    import asyncio
 
-    w = get_workflow(script_id)
-    if w is None:
-        return None
-    if w.root.parent in (paths.WORKFLOWS_DIR, paths.SCRIPTS_DIR):
-        merged = {**w.manifest, "status": status}
-        return write_workflow(script_id, merged)
-    target = paths.WORKFLOWS_DIR / script_id
-    target.mkdir(parents=True, exist_ok=True)
-    for f in w.root.iterdir():
-        if f.is_file():
-            shutil.copy2(f, target / f.name)
-    return write_workflow(script_id, {**w.manifest, "status": status})
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError("已有事件循环：请在 async 上下文用 arun_script_def")
+    return asyncio.run(arun_script_def(s, params))
 
 
-def delete_sop(script_id: str) -> bool:
-    """删除用户目录工作流（内置不可删，只能禁用）。"""
-    return delete_workflow(script_id)
+# 异步实现在 runner 模块（脚本 → 引擎 runner 的桥）；此处 re-export 供工具层引用
+from my_jarvis.scripts.runner import arun_script_def
 
 
 def candidate_from_session(store, session_id: str) -> dict | None:
@@ -160,51 +333,63 @@ def _slugify(text: str) -> str:
     return f"{ascii_part or 'flow'}-{digest}"
 
 
-def build_script_tools(scripts: list) -> list:
-    """把 active 工作流包装成 function tools（经 run_script 权限路径）。"""
-    by_id = {s.id: s for s in scripts if s.is_active()}
+def build_script_tools(scripts: list, workflows: list | None = None) -> list:
+    """装配 agent 的 run_script 工具：脚本（单动作直执行）+ 工作流（多步编排）。
+
+    scripts: 脚本注册表条目（ScriptDef）；workflows: 工作流注册表条目
+    （WorkflowDef）。id 命名空间共用，脚本优先命中。
+    """
+    by_script = {s.id: s for s in scripts if s.is_active()}
+    by_wf = {w.id: w for w in (workflows or []) if w.is_active()}
 
     @function_tool
     async def run_script(script_id: str, params_json: str = "{}") -> str:
-        """执行一个已注册的工作流（多步骤流程或单步固化命令）。
+        """执行一个已注册的脚本（单动作固化命令）或工作流（多步骤编排）。
 
-        script_id: 工作流 id
+        script_id: 脚本或工作流 id
         params_json: 参数 JSON 字符串
         """
         from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, guard
-        s = by_id.get(script_id)
-        if not s:
-            return f"工作流 {script_id} 不存在或未转正"
+        s, w = by_script.get(script_id), by_wf.get(script_id)
+        target = s or w
+        if target is None:
+            return f"脚本/工作流 {script_id} 不存在或未启用"
         try:
             given = json.loads(params_json or "{}")
         except ValueError:
-            return "params_json 不是合法 JSON，工作流未执行。"
+            return "params_json 不是合法 JSON，未执行。"
         if not isinstance(given, dict):
-            return "params_json 须为 JSON 对象，工作流未执行。"
-        miss = s.missing_required(given)
+            return "params_json 须为 JSON 对象，未执行。"
+        miss = target.missing_required(given)
         if miss:
             return f"缺少必填参数: {miss}（请向用户询问后补充）"
+        noun = "脚本" if s else "工作流"
         try:
             row_id = await guard({"tool": "run_script", "kind": "script", "script_id": script_id,
                                   "command": f"run_script {script_id}"},
-                                 f"执行工作流 {script_id}({s.description})")
+                                 f"执行{noun} {script_id}({target.description})")
         except PermissionDenied as e:
-            return (f"[权限系统拒绝，工作流未执行] {e}。请把原因如实告诉用户；"
-                    "不要改参数或换流程绕过。")
+            return (f"[权限系统拒绝，未执行] {e}。请把原因如实告诉用户；"
+                    "不要改参数或换目标绕过。")
         ctx = CURRENT_CTX.get()
 
         import time as _time
 
-        from my_jarvis.workflow.runner import make_runner
-        runner = make_runner(
-            store=ctx.store if ctx else None, send=ctx.send if ctx else None,
-            entrance=ctx.entrance.value if ctx else "web", on_failure=s.on_failure,
-            engine=ctx.engine if ctx else None,
-            confirm_timeout_min=ctx.confirm_timeout_min if ctx else 10)
         t0 = _time.monotonic()
+        res: dict = {"ok": False, "output": ""}
         record: dict = {"status": "failed"}
+        if s is not None:
+            from my_jarvis.scripts.runner import arun_script_def
+            try:
+                res = await arun_script_def(s, given)
+            finally:
+                if ctx is not None and row_id:
+                    ctx.store.audit_set_result(
+                        row_id, 0 if res.get("ok") else 1,
+                        int((_time.monotonic() - t0) * 1000))
+            return res["output"]
         try:
-            record = await runner.run(s, given, mode="full")
+            record = await _run_workflow_tool(w, given, ctx)
         finally:
             if ctx is not None and row_id:
                 status = record.get("status")
@@ -222,3 +407,14 @@ def build_script_tools(scripts: list) -> list:
         return "\n".join(lines)
 
     return [run_script]
+
+
+async def _run_workflow_tool(w: WorkflowDef, given: dict, ctx) -> dict:
+    from my_jarvis.workflow.runner import make_runner
+
+    runner = make_runner(
+        store=ctx.store if ctx else None, send=ctx.send if ctx else None,
+        entrance=ctx.entrance.value if ctx else "web", on_failure=w.on_failure,
+        engine=ctx.engine if ctx else None,
+        confirm_timeout_min=ctx.confirm_timeout_min if ctx else 10)
+    return await runner.run(w, given, mode="full")

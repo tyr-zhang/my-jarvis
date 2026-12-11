@@ -130,8 +130,9 @@ class TestPromoteLoop:
         assert "hello-promoted" in (d / "manifest.yaml").read_text()
         scripts = [n for n in sd.nodes if n.get("type") == "script"]
         assert len(scripts) == 1 and scripts[0]["script"]["text"] == "echo hello-promoted"
-        # 统一加载可见
-        found = [x for x in reg.load_scripts() if x.id == sd.id]
+        # 统一加载可见（v2.2 起 promote 产物是工作流，走工作流注册表）
+        from my_jarvis.workflow import load_workflows
+        found = [x for x in load_workflows() if x.id == sd.id]
         assert found and found[0].is_active() and found[0].kind == "workflow"
         # DB 状态翻转
         assert s.candidates("active") and not s.candidates("candidate")

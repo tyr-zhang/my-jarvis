@@ -36,17 +36,16 @@ register("workflows",{title:t("工作流"),render:async function(el){
 
   async function load(){
     var wfs=await api("GET","/api/workflows").catch(function(){return[]});
-    // 内置脚本库成员（仓库 scripts/，随包发布）单独折叠展示：可禁用、不可删，
-    // 主列表只留用户自己的流程
-    var mine=wfs.filter(function(w){return w.source!=="builtin"});
-    var builtin=wfs.filter(function(w){return w.source==="builtin"});
-    var rows=filter==="all"?mine:mine.filter(function(w){return w.status===filter});
+    var scs=await api("GET","/api/scripts").catch(function(){return[]});
+    // 主列表 = 用户工作流；脚本库（内置 + 用户配置目录脚本）折叠在底部——
+    // 脚本经 script 节点 kind=builtin 被工作流直接调用，不占用工作流注册表
+    var rows=filter==="all"?wfs:wfs.filter(function(w){return w.status===filter});
     var html=rows.length?rows.map(card).join(""):
       "<div class=empty>"+esc(t("(无流程——点「新建流程」开始编排)"))+"</div>";
-    if(builtin.length){
+    if(scs.length){
       html+="<details class=builtin-group><summary class=meta>"+
-        esc(t("内置脚本库（")+builtin.length+t(" 个，随包发布：可禁用，不可删）"))+
-        "</summary>"+builtin.map(card).join("")+"</details>";
+        esc(t("脚本库（")+scs.length+t(" 个：内置随包发布 + 配置目录自建，供工作流 kind=builtin 调用）"))+
+        "</summary>"+scs.map(scriptCard).join("")+"</details>";
     }
     el.querySelector("#wf-list").innerHTML=html;
     bind();
@@ -85,6 +84,18 @@ register("workflows",{title:t("工作流"),render:async function(el){
      "</div></div>";
   }
 
+  function scriptCard(s){
+    return "<div class=item data-id='"+esc(s.id)+"'>"+
+     "<b>"+esc(s.id)+"</b> "+(s.source==="builtin"?"<span class=badge>"+esc(t("内置"))+"</span> ":"")+
+     "<span class='badge "+esc(s.status)+"'>"+esc(s.status)+"</span>"+
+     "<div class=meta>"+esc(s.description)+"</div>"+
+     "<div class=actions>"+
+     (s.status!=="active"?"<button class='btn sm primary' data-sact=enable>"+esc(t("启用"))+"</button>":
+       "<button class='btn sm' data-sact=disable>"+esc(t("禁用"))+"</button>")+
+     (s.source==="user"?"<button class='btn sm danger' data-sact=del>"+esc(t("删除"))+"</button>":"")+
+     "</div></div>";
+  }
+
   function bind(){
     el.querySelectorAll("[data-act]").forEach(function(b){
       b.onclick=async function(){
@@ -94,11 +105,24 @@ register("workflows",{title:t("工作流"),render:async function(el){
           else if(act==="run"){openRun(await api("GET","/api/workflows/"+id))}
           else if(act==="history"){openHistory(id)}
           else if(act==="promote"){
+            await api("POST","/api/workflows/"+id+"/status",{status:"active"});toast(t("已启用"));load()}
+          else if(act==="disable"){
+            await api("POST","/api/workflows/"+id+"/status",{status:"disabled"});toast(t("已禁用"));load()}
+          else if(act==="del"){if(!confirm(t("删除流程")+" "+id+"？"))return;
+            await api("DELETE","/api/workflows/"+id);toast(t("已删除"));load()}
+        }catch(e){toast(e.message,true)}
+      };
+    });
+    el.querySelectorAll("[data-sact]").forEach(function(b){
+      b.onclick=async function(){
+        var id=b.closest(".item").dataset.id,act=b.dataset.sact;
+        try{
+          if(act==="enable"){
             await api("POST","/api/scripts/"+id+"/status",{status:"active"});toast(t("已启用"));load()}
           else if(act==="disable"){
             await api("POST","/api/scripts/"+id+"/status",{status:"disabled"});toast(t("已禁用"));load()}
-          else if(act==="del"){if(!confirm(t("删除流程")+" "+id+"？"))return;
-            await api("DELETE","/api/workflows/"+id);toast(t("已删除"));load()}
+          else if(act==="del"){if(!confirm(t("删除脚本")+" "+id+"？"))return;
+            await api("DELETE","/api/scripts/"+id);toast(t("已删除"));load()}
         }catch(e){toast(e.message,true)}
       };
     });

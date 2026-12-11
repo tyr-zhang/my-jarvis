@@ -379,20 +379,25 @@ class ProcessEngine:
         return paths.DATA_DIR
 
     def _builtin_script_path(self, text: str) -> Path | None:
-        """builtin 节点要执行的脚本：随包内置脚本库（repo scripts/）内的普通文件。
+        """builtin 节点要执行的脚本：用户配置目录优先，随包内置库兜底。
 
         `text` 经 {{params.x}} / {{steps.x.output}} 渲染，来自流程定义——
         解析后的真实路径必须仍在库目录内，`../` 与绝对路径一律拒绝。
         """
         if not str(text).strip():
             return None
+        from my_jarvis.gateway import paths
         from my_jarvis.workflow.registry import builtin_scripts_root
-        try:
-            root = builtin_scripts_root().resolve()
-            path = (root / str(text).strip()).resolve()
-        except OSError:
-            return None
-        return path if path.is_relative_to(root) and path.is_file() else None
+        rel = str(text).strip()
+        for base in (paths.SCRIPTS_DIR, builtin_scripts_root()):
+            try:
+                root = base.resolve()
+                path = (base / rel).resolve()
+            except OSError:
+                continue
+            if path.is_relative_to(root) and path.is_file():
+                return path
+        return None
 
     async def _script_node(self, nid: str, node: dict, mode: str) -> dict:
         """script 节点：权限判定（+审计行）→ 执行 → 输出进变量域。
