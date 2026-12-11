@@ -19,9 +19,8 @@ register("bots",{title:t("机器人"),full:true,render:async function(el){
    '<button class="btn primary" id="bot-new">'+t("新建机器人")+'</button>'+
    '<button class="btn" id="bot-group">'+t("新建群聊")+'</button>'+
    '<button class="btn" id="bot-tpl">'+t("人设模板")+'</button>'+
-   '<div class="spacer"></div>'+
-   '<button class="btn sm" id="bot-export">'+t("导出")+'</button>'+
-   '<button class="btn sm" id="bot-import">'+t("导入")+'</button>'+
+   '<button class="btn" id="bot-export">'+t("导出")+'</button>'+
+   '<button class="btn" id="bot-import">'+t("导入")+'</button>'+
    '<span class="meta">'+t("自定义角色助手：独立会话与专属记忆；群聊里 @ 点名或由调度器自动接力")+'</span></div>'+
    '<div class="page-body fill"><div class="ws-layout">'+
    '<div class="ws-side"><div class="ws-side-head" style="padding:8px 10px">'+
