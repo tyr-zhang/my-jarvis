@@ -249,6 +249,7 @@ class TestUIToolPermissions:
 class TestSetScriptStatus:
     def test_disable_enable_builtin(self, tmp_path, monkeypatch):
         import my_jarvis.gateway.paths as paths
+        monkeypatch.setattr(paths, "WORKFLOWS_DIR", tmp_path / "workflows")
         monkeypatch.setattr(paths, "SCRIPTS_DIR", tmp_path / "scripts")
         from my_jarvis.scripts.registry import load_scripts, set_script_status
         # 禁用内置脚本 → 拷贝到用户目录

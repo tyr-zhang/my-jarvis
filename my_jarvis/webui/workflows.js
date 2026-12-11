@@ -59,7 +59,8 @@ register("workflows",{title:t("工作流"),render:async function(el){
       return "<span class='n'>"+esc(n.id)+"·"+nodeLabel(n)+"</span>";
     }).join("<span class=arr>→</span>");
     return "<div class=item data-id='"+esc(w.id)+"'>"+
-     "<b>"+esc(w.id)+"</b> <span class='badge "+esc(w.status)+"'>"+esc(w.status)+"</span>"+
+     "<b>"+esc(w.id)+"</b> "+(w.source==="builtin"?"<span class=badge>"+esc(t("内置"))+"</span> ":"")+
+     "<span class='badge "+esc(w.status)+"'>"+esc(w.status)+"</span>"+
      " <span class=meta>v"+(w.version||1)+" · "+(w.nodes||[]).length+" "+t("节点")+" · "+t("失败策略")+" "+
      esc(w.on_failure)+((w.on||{}).schedule?" · "+t("定时")+" "+esc(w.on.schedule):"")+"</span><br>"+
      esc(w.description)+
