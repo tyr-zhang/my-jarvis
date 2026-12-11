@@ -365,7 +365,8 @@ class WorkspaceIn(BaseModel):
 def _ws_brief(ws: dict) -> dict:
     return {k: ws.get(k) for k in ("id", "name", "type", "description", "workdir",
                                     "notes", "pinned_skills", "status", "message_count",
-                                    "auto_compact", "created_at", "last_active_at")}
+                                    "auto_compact", "created_at", "last_active_at",
+                                    "members", "muted", "auto_relay", "max_rounds")}
 
 
 def _attach_ctx(brief: dict, usage: dict | None = None) -> dict:
@@ -391,7 +392,13 @@ def _attach_ctx(brief: dict, usage: dict | None = None) -> dict:
 async def workspaces_list(type: str | None = None, _: None = Depends(auth)) -> list:
     from my_jarvis.agent.context import sessions_usage
     usage = sessions_usage()
-    return [_attach_ctx(_ws_brief(w), usage) for w in store.list_workspaces(type)]
+    if type:
+        items = store.list_workspaces(type)
+    else:
+        # 默认列表不含 Bot 会话——它们在「机器人」页查看
+        items = [w for w in store.list_workspaces()
+                 if w.get("type") not in ("bot", "bot_group")]
+    return [_attach_ctx(_ws_brief(w), usage) for w in items]
 
 
 @app.post("/api/workspaces")
@@ -463,6 +470,314 @@ async def workspace_context_compact(ws_id: str, _: None = Depends(auth)) -> dict
             router.sessions.get(ws_id), store=store, workspace_id=ws_id)
     except RuntimeError as e:
         return {"ok": False, "error": str(e)}
+
+
+# ── 机器人（Bots）：角色化实体 CRUD + 专属会话对话 ──
+
+class BotIn(BaseModel):
+    name: str = ""
+    title: str = ""
+    description: str = ""
+    greeting: str = ""
+    avatar_emoji: str = "🤖"
+    avatar_color: str = ""
+    model_id: str = ""
+    status: str = "active"
+    is_primary: bool = False
+
+
+def _enforce_single_primary(bot_id: str) -> None:
+    """全局唯一幕僚长：置位时清掉其他 Bot 的标记。"""
+    if store.bot(bot_id) and (store.bot(bot_id) or {}).get("is_primary"):
+        for other in store.list_bots():
+            if other["id"] != bot_id and other.get("is_primary"):
+                store.update_bot(other["id"], is_primary=0)
+
+
+def _validate_bot_body(body: BotIn, exclude_id: str = "") -> dict:
+    from my_jarvis.bots.profile import validate_bot
+
+    clean, err = validate_bot(body.model_dump(), store=store, exclude_id=exclude_id)
+    if err:
+        raise HTTPException(400, err)
+    return clean
+
+
+@app.get("/api/bots/templates")
+async def bots_templates(_: None = Depends(auth)) -> list:
+    """预置人设模板（只读；「以此创建」= 用同字段 POST /api/bots）。"""
+    from my_jarvis.bots.profile import BOT_TEMPLATES
+
+    return [dict(t) for t in BOT_TEMPLATES]
+
+
+@app.get("/api/bots/export")
+async def bots_export(_: None = Depends(auth)) -> dict:
+    """导出全部 Bot 档案（不含 id/时间戳/头像文件）。"""
+    from my_jarvis.bots.profile import EXPORT_FIELDS
+
+    return {"format": "jarvis-bots-export", "version": 1,
+            "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "bots": [{k: b.get(k) for k in EXPORT_FIELDS}
+                     for b in store.list_bots()]}
+
+
+class BotImportIn(BaseModel):
+    bots: list[dict] = []
+    mode: str = "skip"  # skip | overwrite
+
+
+@app.post("/api/bots/import")
+async def bots_import(body: BotImportIn, _: None = Depends(auth)) -> dict:
+    """导入 Bot 档案：同名处理 = 跳过或覆盖（覆盖仅更新档案字段）。"""
+    if body.mode not in ("skip", "overwrite"):
+        raise HTTPException(400, "mode 须为 skip|overwrite")
+    from my_jarvis.bots.profile import validate_bot
+
+    created = updated = skipped = 0
+    errors: list[str] = []
+    for raw in body.bots[:50]:
+        if not isinstance(raw, dict):
+            continue
+        existing = store.get_bot_by_name(str(raw.get("name") or ""))
+        if existing and body.mode == "skip":
+            skipped += 1
+            continue
+        clean, err = validate_bot(raw)  # 唯一性在上方按名处理，不在此校验
+        if err:
+            errors.append(f"{raw.get('name') or '(未命名)'}: {err}")
+            continue
+        if existing:
+            store.update_bot(existing["id"], **clean)
+            updated += 1
+        else:
+            store.create_bot(**clean)
+            created += 1
+    store.audit("web", "bots", "import_bots",
+                {"created": created, "updated": updated, "skipped": skipped},
+                "allow", "bots")
+    return {"ok": True, "created": created, "updated": updated,
+            "skipped": skipped, "errors": errors[:10]}
+
+
+@app.get("/api/bots")
+async def bots_list(_: None = Depends(auth)) -> list:
+    return store.list_bots()
+
+
+@app.post("/api/bots")
+async def bots_create(body: BotIn, _: None = Depends(auth)) -> dict:
+    clean = _validate_bot_body(body)
+    bot = store.create_bot(**clean)
+    _enforce_single_primary(bot["id"])
+    store.audit("web", bot["id"], "create_bot",
+                {"bot_id": bot["id"], "name": bot["name"]}, "allow", "bots")
+    return {"ok": True, "bot": bot}
+
+
+@app.get("/api/bots/{bot_id}")
+async def bot_get(bot_id: str, _: None = Depends(auth)) -> dict:
+    bot = store.bot(bot_id)
+    if bot is None:
+        raise HTTPException(404, "bot not found")
+    return bot
+
+
+@app.put("/api/bots/{bot_id}")
+async def bot_update(bot_id: str, body: BotIn, _: None = Depends(auth)) -> dict:
+    if store.bot(bot_id) is None:
+        raise HTTPException(404, "bot not found")
+    clean = _validate_bot_body(body, exclude_id=bot_id)
+    bot = store.update_bot(bot_id, **clean)
+    if bot is None:
+        raise HTTPException(404, "bot not found")
+    _enforce_single_primary(bot_id)
+    store.audit("web", bot_id, "update_bot", {"name": bot["name"]}, "allow", "bots")
+    return {"ok": True, "bot": bot}
+
+
+@app.delete("/api/bots/{bot_id}")
+async def bot_delete(bot_id: str, _: None = Depends(auth)) -> dict:
+    bot = store.bot(bot_id)
+    if bot is None:
+        raise HTTPException(404, "bot not found")
+    store.delete_bot(bot_id)
+    if bot.get("avatar_image"):  # 级联清理头像文件（best-effort）
+        try:
+            from my_jarvis.gateway.paths import DATA_DIR
+
+            p = DATA_DIR / str(bot["avatar_image"])
+            if p.parent.name == "avatars" and p.is_file():
+                p.unlink()
+        except OSError:
+            pass
+    store.audit("web", bot_id, "delete_bot", {"name": bot["name"]}, "allow", "bots")
+    return {"ok": True}
+
+
+class BotChatIn(BaseModel):
+    text: str
+
+
+@app.post("/api/bots/{bot_id}/chat")
+async def bot_chat(bot_id: str, body: BotChatIn, _: None = Depends(auth)) -> dict:
+    """HTTP 单发兜底（WS 不可用时）；复用 router.handle 按 Bot 会话分流。"""
+    if store.bot(bot_id) is None:
+        raise HTTPException(404, "bot not found")
+    msg = InboundMessage(entrance=Entrance.web, workspace_id=bot_id, text=body.text)
+    out = await router.handle(msg)
+    return {"ok": True, "reply": out.text, "workspace_id": out.session_id}
+
+
+# ── 机器人群聊（Bot Groups）：2–6 个 Bot 的共享可见对话空间 ──
+
+class BotGroupIn(BaseModel):
+    name: str = ""
+    bot_ids: list[str] = []
+    muted: list[str] = []
+    auto_relay: bool | None = None
+    max_rounds: int | None = None
+
+
+def _group_view(ws: dict) -> dict:
+    """群聊视图：workspace 概要 + 成员 Bot 简档（前端渲染头像/禁言用）。"""
+    keys = ("id", "name", "title", "avatar_emoji", "avatar_color",
+            "avatar_image", "capabilities", "status")
+    members = []
+    for bid in ws.get("members") or []:
+        b = store.bot(bid)
+        if b:
+            members.append({k: b.get(k) for k in keys})
+    return {**_ws_brief(ws), "members": members}
+
+
+def _validate_group_members(bot_ids: list[str]) -> list[str]:
+    ids = list(dict.fromkeys(str(b) for b in bot_ids if str(b).strip()))
+    if not 2 <= len(ids) <= 6:
+        raise HTTPException(400, "群聊成员须为 2–6 个机器人（去重后）")
+    for bid in ids:
+        if store.bot(bid) is None:
+            raise HTTPException(400, f"机器人不存在: {bid}")
+    return ids
+
+
+@app.get("/api/bot-groups")
+async def bot_groups_list(_: None = Depends(auth)) -> list:
+    return [_group_view(w) for w in store.list_workspaces("bot_group")]
+
+
+@app.post("/api/bot-groups")
+async def bot_group_create(body: BotGroupIn, _: None = Depends(auth)) -> dict:
+    import uuid
+
+    ids = _validate_group_members(body.bot_ids)
+    name = (body.name or "").strip() or "新群聊"
+    gid = f"bgrp-{uuid.uuid4().hex[:8]}"
+    store.create_workspace(name, "bot_group", entrance="web", ws_id=gid)
+    store.update_workspace(
+        gid, members=ids,
+        auto_relay=int(body.auto_relay) if body.auto_relay is not None else 1,
+        max_rounds=body.max_rounds if body.max_rounds else None)
+    store.audit("web", gid, "create_bot_group",
+                {"group_id": gid, "name": name, "members": ids}, "allow", "bots")
+    return {"ok": True, "group": _group_view(store.workspace(gid) or {})}
+
+
+@app.get("/api/bot-groups/{gid}")
+async def bot_group_get(gid: str, _: None = Depends(auth)) -> dict:
+    ws = store.workspace(gid)
+    if ws is None or ws.get("type") != "bot_group":
+        raise HTTPException(404, "bot group not found")
+    return _group_view(ws)
+
+
+@app.put("/api/bot-groups/{gid}")
+async def bot_group_update(gid: str, body: BotGroupIn,
+                           _: None = Depends(auth)) -> dict:
+    ws = store.workspace(gid)
+    if ws is None or ws.get("type") != "bot_group":
+        raise HTTPException(404, "bot group not found")
+    fields: dict = {}
+    if (body.name or "").strip():
+        fields["name"] = body.name.strip()
+    if body.bot_ids:
+        fields["members"] = _validate_group_members(body.bot_ids)
+    if body.muted is not None:  # 空列表 = 清空禁言
+        fields["muted"] = [str(m) for m in body.muted if str(m).strip()]
+    if body.auto_relay is not None:
+        fields["auto_relay"] = int(body.auto_relay)
+    if body.max_rounds is not None:
+        fields["max_rounds"] = max(1, min(int(body.max_rounds), 10))
+    ws = store.update_workspace(gid, **fields) or store.workspace(gid)
+    store.audit("web", gid, "update_bot_group", {"group_id": gid}, "allow", "bots")
+    return {"ok": True, "group": _group_view(ws or {})}
+
+
+@app.delete("/api/bot-groups/{gid}")
+async def bot_group_delete(gid: str, _: None = Depends(auth)) -> dict:
+    ws = store.workspace(gid)
+    if ws is None or ws.get("type") != "bot_group":
+        raise HTTPException(404, "bot group not found")
+    store.delete_workspace(gid)
+    store.audit("web", gid, "delete_bot_group", {"group_id": gid}, "allow", "bots")
+    return {"ok": True}
+
+
+@app.post("/api/bot-groups/{gid}/chat")
+async def bot_group_chat(gid: str, body: BotChatIn,
+                         _: None = Depends(auth)) -> dict:
+    """HTTP 单发兜底；返回最后一条 Bot 回复（实时多条经 WS 推送）。"""
+    ws = store.workspace(gid)
+    if ws is None or ws.get("type") != "bot_group":
+        raise HTTPException(404, "bot group not found")
+    msg = InboundMessage(entrance=Entrance.web, workspace_id=gid, text=body.text)
+    out = await router.handle(msg)
+    return {"ok": True, "reply": out.text, "workspace_id": out.session_id}
+
+
+@app.post("/api/bots/{bot_id}/avatar")
+async def bot_avatar_upload(bot_id: str, file: UploadFile,
+                            _: None = Depends(auth)) -> dict:
+    """上传头像（png/jpg/webp，≤5MB），存 DATA_DIR/bots/avatars/（不进静态挂载）。"""
+    if store.bot(bot_id) is None:
+        raise HTTPException(404, "bot not found")
+    suffix = Path(file.filename or "").suffix.lower().lstrip(".")
+    if suffix not in ("png", "jpg", "jpeg", "webp"):
+        raise HTTPException(400, "头像仅支持 png/jpg/webp")
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "头像内容为空")
+    if len(data) > 5 * 1024 * 1024:
+        raise HTTPException(400, "头像文件需 ≤ 5MB")
+    from my_jarvis.gateway.paths import DATA_DIR
+
+    avdir = DATA_DIR / "bots" / "avatars"
+    avdir.mkdir(parents=True, exist_ok=True)
+    for old in avdir.glob(bot_id + ".*"):  # 换格式时清掉旧文件
+        old.unlink()
+    rel = f"bots/avatars/{bot_id}.{suffix}"
+    (DATA_DIR / rel).write_bytes(data)
+    store.update_bot(bot_id, avatar_image=rel)
+    store.audit("web", bot_id, "bot_avatar", {"bot_id": bot_id}, "allow", "bots")
+    return {"ok": True, "avatar_image": rel}
+
+
+@app.get("/api/bots/{bot_id}/avatar")
+async def bot_avatar_get(bot_id: str, token: str | None = None,
+                         x_jarvis_token: str | None = Header(default=None)):
+    """读取头像。<img> 无法带请求头：允许 ?token= 查询参数鉴权（与 WS 同口径）。"""
+    supplied = token or x_jarvis_token
+    if not supplied or not secrets.compare_digest(supplied, TOKEN):
+        raise HTTPException(401, "invalid token")
+    bot = store.bot(bot_id)
+    if bot is None or not bot.get("avatar_image"):
+        raise HTTPException(404, "avatar not found")
+    from my_jarvis.gateway.paths import DATA_DIR
+
+    p = (DATA_DIR / str(bot["avatar_image"])).resolve()
+    if p.parent != (DATA_DIR / "bots" / "avatars").resolve() or not p.is_file():
+        raise HTTPException(404, "avatar not found")
+    return FileResponse(p)
 
 
 class ConfirmIn(BaseModel):
@@ -3649,7 +3964,8 @@ async def status(x_jarvis_token: str | None = Header(default=None)) -> dict:
             "shortcuts_active": sum(1 for s in shortcuts if s.is_active()),
             "connectors_online": len(MANAGER.active_servers()),
             "schedules": len(scheduler.list_schedules()),
-            "features": {"debug": debug_enabled(), "devzones": devzones_enabled()},
+            "features": {"debug": debug_enabled(), "devzones": devzones_enabled(),
+                         "bots": True},
             "ws_clients": len(_ws_clients)}
 
 

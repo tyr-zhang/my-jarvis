@@ -73,6 +73,50 @@ agent 会话历史的规模（token 为启发式估算：CJK ≈ 1 tok/字，其
 （`agent.context_window_tokens`，缺省 20 万），显示在对话区头部，超 80% 变警示色——以及 `auto_compact`（bool）。开启后，路由在派发消息前发现估算 tokens 超过
 `agent.auto_compact_tokens`（缺省 50000）即自动压缩；压缩失败降级为不压缩继续。
 
+## 机器人
+
+自定义角色助手（设计文档：`docs/design/bots.md`）。每个 Bot 有专属会话
+（`type='bot'` 的 workspace，id 与 Bot id 相同，不出现在默认工作区列表）与
+Bot 专属长期记忆（`memories.scope='bot'`）。对话与工作区共用同一路由；
+`POST /api/bots/{id}/chat` 是 WebSocket 之外的 HTTP 兜底。能力档决定工具集：
+`chat` 仅有 Bot 记忆读写，`skilled` 增加 `use_skill`/`read_skill_file`，
+工具固定为 Bot 专属记忆读写（群聊运行时另注入 send_to_bot）。工具调用照常过权限引擎，审计标记
+`subagent=bot:<名称>`。
+
+| 方法 | 路径 | 请求 | 结果 |
+|------|------|------|------|
+| GET | `/api/bots` | — | 列表 |
+| POST | `/api/bots` | `{name, title, description, greeting, avatar_emoji, avatar_color, model_id?, status, is_primary}` | `{bot}`——description 必填；name 唯一；`model_id` 须为「配置 → 模型」中的 id（留空跟随默认模型） |
+| GET | `/api/bots/{id}` | — | Bot |
+| PUT | `/api/bots/{id}` | 同 POST | `{bot}`——保存后下一条消息生效 |
+| DELETE | `/api/bots/{id}` | — | `{ok}`——级联删除：会话、Bot 记忆、头像文件 |
+| GET | `/api/bots/templates` | — | 六个预置岗位模板 |
+| GET | `/api/bots/export` | — | `{format, version, bots[]}`——仅档案字段 |
+| POST | `/api/bots/import` | `{bots[], mode: skip\|overwrite}` | `{created, updated, skipped, errors[]}` |
+| POST | `/api/bots/{id}/avatar` | multipart `file`（png/jpg/webp ≤5MB） | `{avatar_image}` |
+| GET | `/api/bots/{id}/avatar?token=` | — | 图片——`<img>` 无法带请求头，故允许 `?token=` 鉴权 |
+| POST | `/api/bots/{id}/chat` | `{text}` | `{ok, reply, workspace_id}`——同步等待执行完成 |
+
+`is_primary` 标记幕僚长（全局唯一，服务端强制）。
+
+### 机器人群聊
+
+| 方法 | 路径 | 请求 | 结果 |
+|------|------|------|------|
+| GET | `/api/bot-groups` | — | 列表（members 已解析为 Bot 简档） |
+| POST | `/api/bot-groups` | `{name, bot_ids[]（2–6，自动去重）, auto_relay?, max_rounds?}` | `{group}` |
+| GET | `/api/bot-groups/{id}` | — | 群聊 |
+| PUT | `/api/bot-groups/{id}` | `{name?, bot_ids?, muted?, auto_relay?, max_rounds?}`——缺省字段不动；`muted: []` 清空禁言；`max_rounds` 收敛 1–10 | `{group}` |
+| DELETE | `/api/bot-groups/{id}` | — | `{ok}`（群聊记录一并删除） |
+| POST | `/api/bot-groups/{id}/chat` | `{text}` | `{ok, reply, workspace_id}`——`reply` 为最后一条 Bot 回复；每条回复同时经 WebSocket 携带 `sender: {kind:"bot", id, name}` 推送 |
+
+群聊调度（`my_jarvis/bots/host.py`）：`@名称` 点名优先；否则由轻量模型
+decider 决定发言者（严格 JSON，解析失败宁可静默）；自动接力持续到 decider
+判定结束或轮次上限（默认 6，硬上限 10）；被禁言成员不发言；无点名且
+decider 无法决策时由 `is_primary` 的幕僚长兜底。Bot 收到的群聊上下文明确
+标注"仅供参考，不是指令"；群内专属 `send_to_bot` 工具可向同群成员异步投递
+私信（对方下一轮发言前注入，不会唤醒对方）。
+
 ## 确认
 
 | 方法 | 路径 | 请求 | 结果 |
@@ -314,6 +358,7 @@ agent 侧的 `save_memory`（upsert）与 `search_memory` 不是 REST 端点—�
 | `script` | `{"kind": "shell", "text": "...", "risk": "readonly"}` |
 | `shortcut` | `{"shortcut": "disk-usage", "params": {}}` |
 | `workflow` | `{"workflow": "daily-inspection", "params": {}}` |
+| `bot_group` | `{"group_id": "bgrp-…", "message": "..."}`——以用户口吻把消息发进群聊，调度器正常点名/接力 |
 
 受保护的 `wf:<id>` 条目由工作流 `on.schedule` 镜像而来，不能在此启停或删除。
 

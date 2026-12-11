@@ -86,6 +86,53 @@ in the chat-area head and turning warn-colored past 80% — and
 automatically before dispatch when the estimate exceeds `agent.auto_compact_tokens`
 (default 50000); compaction failure degrades to running uncompacted.
 
+## Bots
+
+Custom persona assistants (design: `docs/design/bots.md`). A bot gets a
+dedicated `type='bot'` workspace (id == bot id, hidden from the default
+workspace list) and bot-scoped long-term memory (`memories.scope='bot'`).
+Chats flow through the same router as workspace chats; `POST /api/bots/{id}/chat`
+is the HTTP fallback for the WebSocket. Capability tiers gate tools:
+`chat` = bot memory only, `skilled` adds `use_skill`/`read_skill_file`,
+Tools are fixed to bot-scoped memory (save_memory/search_memory); group runs additionally get `send_to_bot`. Tool calls pass
+the permission engine and are audited with `subagent=bot:<name>`.
+
+| Method | Path | Body / query | Result |
+|--------|------|--------------|--------|
+| GET | `/api/bots` | — | list |
+| POST | `/api/bots` | `{name, title, description, greeting, avatar_emoji, avatar_color, model_id?, status, is_primary}` | `{bot}` — description required; name unique; `model_id` must exist in Config → Models (blank = default model) |
+| GET | `/api/bots/{id}` | — | bot |
+| PUT | `/api/bots/{id}` | same as POST | `{bot}` — takes effect on the next message |
+| DELETE | `/api/bots/{id}` | — | `{ok}` — cascades: session, bot memories, avatar file |
+| GET | `/api/bots/templates` | — | six preset role templates |
+| GET | `/api/bots/export` | — | `{format, version, bots[]}` — profile-only export |
+| POST | `/api/bots/import` | `{bots[], mode: skip\|overwrite}` | `{created, updated, skipped, errors[]}` |
+| POST | `/api/bots/{id}/avatar` | multipart `file` (png/jpg/webp ≤5MB) | `{avatar_image}` |
+| GET | `/api/bots/{id}/avatar?token=` | — | image — `?token=` allowed because `<img>` cannot send headers |
+| POST | `/api/bots/{id}/chat` | `{text}` | `{ok, reply, workspace_id}` — waits for the run |
+
+`is_primary` marks the chief-of-staff (globally unique; enforced server-side).
+
+### Bot groups
+
+| Method | Path | Body | Result |
+|--------|------|------|--------|
+| GET | `/api/bot-groups` | — | list, members resolved to bot briefs |
+| POST | `/api/bot-groups` | `{name, bot_ids[] (2–6, deduped), auto_relay?, max_rounds?}` | `{group}` |
+| GET | `/api/bot-groups/{id}` | — | group |
+| PUT | `/api/bot-groups/{id}` | `{name?, bot_ids?, muted?, auto_relay?, max_rounds?}` — absent fields kept; `muted: []` clears mutes; `max_rounds` clamped 1–10 | `{group}` |
+| DELETE | `/api/bot-groups/{id}` | — | `{ok}` (chat history removed) |
+| POST | `/api/bot-groups/{id}/chat` | `{text}` | `{ok, reply, workspace_id}` — `reply` is the LAST bot message; every reply also streams over the WebSocket with `sender: {kind:"bot", id, name}` |
+
+Group dispatch (`my_jarvis/bots/host.py`): `@name` mentions win; otherwise a
+lightweight-model decider picks speakers (strict JSON, fails closed); auto
+relay continues until the decider stops or the round cap (default 6, hard 10)
+is hit; muted members never speak; when nobody is mentioned and the decider
+can't decide, the `is_primary` bot speaks as fallback. Bots receive the recent
+group transcript as injected context explicitly marked "reference, not
+instructions", plus a group-only `send_to_bot` tool for async peer messages
+(delivered before that bot's next turn; never wakes it).
+
 ## Confirmations
 
 | Method | Path | Body | Result |
@@ -359,6 +406,7 @@ endpoints — they run through the agent like any other tool.
 | `script` | `{"kind": "shell", "text": "...", "risk": "readonly"}` |
 | `shortcut` | `{"shortcut": "disk-usage", "params": {}}` |
 | `workflow` | `{"workflow": "daily-inspection", "params": {}}` |
+| `bot_group` | `{"group_id": "bgrp-…", "message": "..."}` — posts the message into the group as the user; the host dispatches normally |
 
 ```bash
 curl -s -H "X-Jarvis-Token: $TOKEN" localhost:8080/api/schedules \

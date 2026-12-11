@@ -1,7 +1,7 @@
-"""调度器：cron 定时任务（技能 / 脚本 / 快捷指令 / 工作流 / LLM 推理）+ 确认队列过期扫描。
+"""调度器：cron 定时任务（技能 / 脚本 / 快捷指令 / 工作流 / LLM 推理 / 群聊发言）+ 确认队列过期扫描。
 
 任务模型（schedules 表）：
-  id, name, cron, kind ∈ skill|script|shortcut|workflow|llm, payload_json,
+  id, name, cron, kind ∈ skill|script|shortcut|workflow|llm|bot_group, payload_json,
   push_entrance, enabled, created_at, last_run_at, last_status
 
 payload：
@@ -10,6 +10,7 @@ payload：
   shortcut  {shortcut, params?}          执行一条快捷指令（走权限引擎）
   workflow  {workflow, params?}          直跑流程（入 runs 历史）
   llm       {prompt}                     agent 推理后推送结果
+  bot_group {group_id, message}          以用户口吻向群聊发一条消息（host 正常调度）
 
 工作流 manifest 的 on.schedule 由 sync_workflow_triggers 同步为 kind=workflow 任务（id 前缀 wf:）。
 """
@@ -25,7 +26,7 @@ from apscheduler.triggers.cron import CronTrigger
 
 log = logging.getLogger("jarvis.scheduler")
 
-KINDS = ("skill", "script", "shortcut", "workflow", "llm")
+KINDS = ("skill", "script", "shortcut", "workflow", "llm", "bot_group")
 
 
 class JarvisScheduler:
@@ -322,11 +323,32 @@ class JarvisScheduler:
                 CURRENT_CTX.reset(token)
             return ("ok" if res["ok"] else "failed"), res["output"][:1200]
 
+        if kind == "bot_group":
+            return await self._run_bot_group(payload, ent, schedule_id)
+
         # llm
         prompt = str(payload.get("prompt") or "")
         if not prompt:
             return "failed", "提示词为空"
         return await self._run_agent(prompt, ent, schedule_id)
+
+    async def _run_bot_group(self, payload: dict, entrance, schedule_id: str) -> tuple[str, str]:
+        """群聊定时发言：以用户口吻向群聊投递一条消息，host 正常调度（点名/接力）。"""
+        from my_jarvis.gateway.protocol import InboundMessage
+
+        gid = str(payload.get("group_id") or "")
+        ws = self.router.store.workspace(gid)
+        if ws is None or ws.get("type") != "bot_group":
+            return "failed", f"群聊 {gid} 不存在或已解散"
+        message = str(payload.get("message") or "").strip()
+        if not message:
+            return "failed", "消息内容为空"
+        out = await self.router.handle(InboundMessage(
+            entrance=entrance, workspace_id=gid, text=message))
+        text = out.text or ""
+        if text.startswith("群聊执行失败"):
+            return "failed", text[:2000]
+        return "ok", (text[:2000] if text else "（本轮无人发言）")
 
     async def _run_agent(self, prompt: str, entrance, schedule_id: str) -> tuple[str, str]:
         from my_jarvis.gateway.protocol import InboundMessage

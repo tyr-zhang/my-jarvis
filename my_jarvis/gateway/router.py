@@ -49,6 +49,11 @@ class MessageRouter:
     _SESSION_WORDS = {"本次允许", "会话允许", "本会话允许"}
     _ALWAYS_WORDS = {"始终允许", "总是允许", "永久允许"}
     _REJECT_WORDS = {"拒绝", "取消", "否", "no", "n", "reject", "cancel"}
+    _BOT_MEMORY_DIRECTIVE = (
+        "【用户要求把这条信息写入长期记忆】{text}\n"
+        "——请调用 save_memory 保存（会自动存为本机器人专属记忆，无需指定范围），"
+        "key 用简短稳定表述（如 pref/主题、fact/主题）；保存后一句话向用户确认即可。"
+    )
 
     def _try_inline_confirm(self, msg: InboundMessage, workspace_id: str) -> str | None:
         """入站文本是确认/拒绝关键词、且该工作区有挂起待确认项 → 直接决定。
@@ -95,6 +100,53 @@ class MessageRouter:
             ws = self.store.workspace(msg.session_id)
         return ws or self.store.default_workspace(msg.entrance.value)
 
+    async def _run_bot_reply(self, text: str, ws: dict, session) -> str:
+        """Bot 会话分支：按 workspace 找 Bot 档案，交给 bots.runner 执行。"""
+        bot = self.store.bot(ws.get("bot_id") or ws["id"])
+        if bot is None:
+            return "该机器人已被删除，此会话不再响应。"
+        if bot.get("status") != "active":
+            return f"机器人「{bot['name']}」已停用，请先在机器人页启用。"
+        from my_jarvis.bots.runner import run_bot
+
+        return await run_bot(text, bot=bot, session=session)
+
+    async def _handle_group(self, msg: InboundMessage, ws: dict) -> OutboundMessage:
+        """群聊分支：用户消息先落库，host 调度若干 Bot 依次发言——每条回复
+        边产出边落库（role='bot:<id>'）并带 sender 广播；与单聊不同，这里
+        没有统一的"单条最终回复"落库/推送。"""
+        workspace_id = ws["id"]
+        ctx = ToolContext(
+            entrance=msg.entrance, session_id=workspace_id, engine=self.engine,
+            store=self.store, send=self.send,
+            confirm_timeout_min=self.confirm_timeout_min, msg_id=msg.msg_id,
+            workspace_id=workspace_id)
+        token = CURRENT_CTX.set(ctx)
+        log.info("group msg in: workspace=%s text=%r", workspace_id, msg.text[:80])
+        self.store.log_chat(workspace_id, "user", msg.text)
+        out: OutboundMessage | None = None
+        try:
+            from my_jarvis.bots.host import dispatch_group
+            from my_jarvis.gateway.sysconfig import lang
+
+            out = await dispatch_group(
+                msg.text, ws, store=self.store, send=self.send,
+                entrance=msg.entrance, lang_code=lang())
+        except Exception as e:  # noqa: BLE001
+            log.exception("group dispatch failed")
+            text = f"群聊执行失败：{e}。已中止，未完成的确认可在管理台处理。"
+            self.store.log_chat(workspace_id, "jarvis", text)
+            out = OutboundMessage(session_id=workspace_id, text=text,
+                                   entrance=msg.entrance)
+            await self.send(out)
+        finally:
+            CURRENT_CTX.reset(token)
+            from my_jarvis.gateway import allowlist
+            allowlist.finish_run(workspace_id, msg.msg_id)
+        self.store.touch_workspace(workspace_id)
+        return out or OutboundMessage(session_id=workspace_id, text="",
+                                       entrance=msg.entrance)
+
     async def handle(self, msg: InboundMessage) -> OutboundMessage:
         """处理一条入站消息；返回最终出站消息（供 /api/chat 同步返回）。"""
         ws = self.resolve_workspace(msg)
@@ -110,13 +162,20 @@ class MessageRouter:
             return out
         # 记忆意图直通车：用户开口要"记住/记一下"时给编排器一个确定性指令，
         # 不依赖模型在任务态里自发想起 save_memory（与确认关键词通道对称）
+        ws_type = ws.get("type")
+        is_bot = ws_type == "bot"
+        if ws_type == "bot_group":
+            return await self._handle_group(msg, ws)
         agent_text = msg.text
         if self._MEMORY_INTENT_RE.match(agent_text.strip()):
-            agent_text = (
-                "【用户要求把这条信息写入长期记忆】" + agent_text + "\n"
-                "——请调用 save_memory 保存（用户级偏好用 global；当前项目的约定用 "
-                "workspace），key 用简短稳定表述（如 pref/主题、path/用途、<项目>-<约定>）；"
-                "保存后一句话向用户确认即可。")
+            if is_bot:
+                agent_text = self._BOT_MEMORY_DIRECTIVE.format(text=agent_text)
+            else:
+                agent_text = (
+                    "【用户要求把这条信息写入长期记忆】" + agent_text + "\n"
+                    "——请调用 save_memory 保存（用户级偏好用 global；当前项目的约定用 "
+                    "workspace），key 用简短稳定表述（如 pref/主题、path/用途、<项目>-<约定>）；"
+                    "保存后一句话向用户确认即可。")
         ctx = ToolContext(
             entrance=msg.entrance, session_id=workspace_id, engine=self.engine,
             store=self.store, send=self.send,
@@ -132,8 +191,11 @@ class MessageRouter:
         except Exception:
             log.warning("auto-compact pre-check failed", exc_info=True)
         try:
-            reply = await run_agent(agent_text, script_tools=self._script_tools,
-                                    session=session, workspace=ws)
+            if is_bot:
+                reply = await self._run_bot_reply(agent_text, ws, session)
+            else:
+                reply = await run_agent(agent_text, script_tools=self._script_tools,
+                                        session=session, workspace=ws)
         except Exception as e:  # noqa: BLE001
             log.exception("agent run failed")
             reply = f"任务执行失败：{e}。已中止，未完成的确认可在管理台处理。"
@@ -153,6 +215,11 @@ class MessageRouter:
             from my_jarvis.gateway import allowlist
             allowlist.finish_run(workspace_id, msg.msg_id)
         self.store.touch_workspace(workspace_id)
+        if is_bot:
+            try:
+                self.store.touch_bot(workspace_id)
+            except Exception:
+                log.warning("touch bot failed: %s", workspace_id, exc_info=True)
         self.store.log_chat(workspace_id, "user", msg.text)
         self.store.log_chat(workspace_id, "jarvis", reply)
         out = OutboundMessage(session_id=workspace_id, text=reply, entrance=msg.entrance)

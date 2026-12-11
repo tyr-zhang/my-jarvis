@@ -13,6 +13,7 @@ register("schedules",{title:t("定时任务"),render:async function(el){
   var skills=await api("GET","/api/skills").catch(function(){return[]});
   var flows=await api("GET","/api/workflows").catch(function(){return[]});
   var shortcuts=await api("GET","/api/shortcuts").catch(function(){return[]});
+  var botGroups=await api("GET","/api/bot-groups").catch(function(){return[]});
   var form=el.querySelector("#sc-form");
   form.innerHTML=
    '<div class="form-row">'+
@@ -21,7 +22,8 @@ register("schedules",{title:t("定时任务"),render:async function(el){
    '<div><label>'+t("类型")+'</label><select id=sc-kind>'+
    '<option value="llm">'+t("LLM 推理")+'</option><option value="skill">'+t("技能")+'</option>'+
    '<option value="shortcut">'+t("快捷指令")+'</option>'+
-   '<option value="workflow">'+t("工作流")+'</option><option value="script">'+t("脚本")+'</option></select></div>'+
+   '<option value="workflow">'+t("工作流")+'</option><option value="script">'+t("脚本")+'</option>'+
+   '<option value="bot_group">'+t("群聊发言")+'</option></select></div>'+
    
    '</div><div id="sc-payload" style="margin-top:6px"></div>';
 
@@ -50,6 +52,13 @@ register("schedules",{title:t("定时任务"),render:async function(el){
           return "<option value='"+esc(w.id)+"'>"+esc(w.id)+" · "+esc(String(w.description).slice(0,30))+"</option>"
         }).join("")+"</select>"+
         "<label>"+t("参数（JSON，可选）")+"</label><input type=text id=sc-p-params placeholder='{}'>";
+    }else if(k==="bot_group"){
+      payloadBox.innerHTML="<label>"+t("目标群聊")+"</label><select id=sc-p-grp>"+
+        botGroups.map(function(g){
+          return "<option value='"+esc(g.id)+"'>👥 "+esc(g.name)+" · "+(g.members||[]).length+t(" 个成员")+"</option>"
+        }).join("")+"</select>"+
+        "<label>"+t("消息内容（以你的口吻发进群聊，由调度器正常点名/接力）")+"</label>"+
+        "<textarea id=sc-p-gmsg rows=3 placeholder='"+t("例：@幕僚长 汇总一下今天的事项")+"'></textarea>";
     }else{
       payloadBox.innerHTML="<div class=form-row><div><label>"+t("脚本类型")+"</label><select id=sc-p-kind>"+
         "<option>shell</option><option>applescript</option><option>jxa</option></select></div>"+
@@ -72,6 +81,8 @@ register("schedules",{title:t("定时任务"),render:async function(el){
         params:JSON.parse(form.querySelector("#sc-p-scparams").value||"{}")};
       else if(kind==="workflow")payload={workflow:form.querySelector("#sc-p-wf").value,
         params:JSON.parse(form.querySelector("#sc-p-params").value||"{}")};
+      else if(kind==="bot_group")payload={group_id:form.querySelector("#sc-p-grp").value,
+        message:form.querySelector("#sc-p-gmsg").value.trim()};
       else payload={kind:form.querySelector("#sc-p-kind").value,
         risk:form.querySelector("#sc-p-risk").value,
         text:form.querySelector("#sc-p-text").value.trim()};
@@ -86,7 +97,7 @@ register("schedules",{title:t("定时任务"),render:async function(el){
     }catch(e){toast(e.message,true)}
   };
 
-  var KIND_LABEL={llm:t("LLM 推理"),skill:t("技能"),shortcut:t("快捷指令"),workflow:t("工作流"),script:t("脚本")};
+  var KIND_LABEL={llm:t("LLM 推理"),skill:t("技能"),shortcut:t("快捷指令"),workflow:t("工作流"),script:t("脚本"),bot_group:t("群聊发言")};
   async function load(){
     var d=await api("GET","/api/schedules");
     el.querySelector("#sc-list").innerHTML=d.items.length?
@@ -94,7 +105,8 @@ register("schedules",{title:t("定时任务"),render:async function(el){
      d.items.map(function(s){
        var p=s.payload||{};
        var target=s.kind==="skill"?p.skill:(s.kind==="workflow"?p.workflow:
-         (s.kind==="shortcut"?p.shortcut:(s.kind==="script"?p.kind:"LLM")));
+         (s.kind==="shortcut"?p.shortcut:(s.kind==="bot_group"?(p.group_id||""):
+          (s.kind==="script"?p.kind:"LLM"))));
        var last=s.last_run_at?("<span class='badge "+(s.last_status==="ok"?"active":"destructive")+"'>"+
          esc(s.last_status||"")+"</span> "+fmtTime(s.last_run_at).slice(5,16)):"—";
        return "<tr><td>"+esc(s.name||s.id)+"<div class=meta>"+esc(s.id)+"</div></td>"+
@@ -136,6 +148,8 @@ register("schedules",{title:t("定时任务"),render:async function(el){
           else if(sc.kind==="skill"){var sel=form.querySelector("#sc-p-skill");if(sel)sel.value=p.skill||""}
           else if(sc.kind==="workflow"){var sel2=form.querySelector("#sc-p-wf");if(sel2)sel2.value=p.workflow||""}
           else if(sc.kind==="shortcut"){var sel3=form.querySelector("#sc-p-sc");if(sel3)sel3.value=p.shortcut||""}
+          else if(sc.kind==="bot_group"){var sel4=form.querySelector("#sc-p-grp");if(sel4)sel4.value=p.group_id||"";
+            var ta4=form.querySelector("#sc-p-gmsg");if(ta4)ta4.value=p.message||""}
           form.scrollIntoView({behavior:"smooth"});
         }catch(e){toast(e.message,true)}
       };});
@@ -159,6 +173,8 @@ register("schedules",{title:t("定时任务"),render:async function(el){
         else if(d.kind==="skill"){var sel=form.querySelector("#sc-p-skill");if(sel)sel.value=p.skill||""}
         else if(d.kind==="workflow"){var sel2=form.querySelector("#sc-p-wf");if(sel2)sel2.value=p.workflow||""}
         else if(d.kind==="shortcut"){var sel3=form.querySelector("#sc-p-sc");if(sel3)sel3.value=p.shortcut||""}
+        else if(d.kind==="bot_group"){var sel5=form.querySelector("#sc-p-grp");if(sel5)sel5.value=p.group_id||"";
+          var ta5=form.querySelector("#sc-p-gmsg");if(ta5)ta5.value=p.message||""}
         toast(t("草稿已生成，确认后点「添加任务」"));
         form.scrollIntoView({behavior:"smooth"});
       }catch(e){toast(e.message,true)}

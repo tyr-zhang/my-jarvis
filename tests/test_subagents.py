@@ -1495,6 +1495,7 @@ class TestSubagentsAPI:
         assert c.get("/api/status", headers=h).json()["features"] == {
             "debug": False,
             "devzones": True,
+            "bots": True,
         }
         paths.CONFIG_DIR.mkdir(exist_ok=True)
         (paths.CONFIG_DIR / "jarvis.yaml").write_text(
@@ -1503,6 +1504,7 @@ class TestSubagentsAPI:
         assert c.get("/api/status", headers=h).json()["features"] == {
             "debug": True,
             "devzones": False,
+            "bots": True,
         }
 
     def test_devzones_toggle_guards_the_api(self, client, tmp_path):

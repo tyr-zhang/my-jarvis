@@ -78,10 +78,12 @@ window.addEventListener("hashchange",route);
 function register(name,view){ROUTES[name]=view}
 
 
-var FEATURES={debug:false,devzones:true};
+var FEATURES={debug:false,devzones:true,bots:true};
 function applyNavFeatures(){
   var dz=document.querySelector('#nav a[data-route="devzones"]');
   if(dz)dz.style.display=FEATURES.devzones?"":"none";
+  var bt=document.querySelector('#nav a[data-route="bots"]');
+  if(bt)bt.style.display=FEATURES.bots?"":"none";
 }
 
 async function pollStatus(){

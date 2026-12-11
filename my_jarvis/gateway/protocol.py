@@ -60,3 +60,5 @@ class OutboundMessage(BaseModel):
     text: str = ""
     confirm: Optional[ConfirmRequest] = None
     entrance: Optional[Entrance] = None
+    # 群聊场景的发送者身份（{"kind":"bot"|"user","id","name"}）；私聊/主链路为 None
+    sender: dict | None = None

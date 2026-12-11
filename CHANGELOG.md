@@ -174,7 +174,54 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- **Shortcut script kind `prompt` (提示词类型).** A shortcut whose body is a
+- **Bots (机器人) — custom persona assistants.** A new "机器人" nav page:
+  create bots from a form (name, one-line role, persona description following
+  the own / deliverable / never-do-without-approval template, greeting,
+  emoji+color avatar or uploaded image, model picked from Config → Models —
+  blank follows the default model) or start from six preset role templates
+  (幕僚长/研究员/作者/评审/客户顾问/财务). Each bot gets a dedicated
+  `type='bot'` workspace (id == bot id, hidden from the default workspace
+  list) and bot-scoped long-term memory (`memories.scope='bot'` — one bot can
+  never read another's memories). Tools are fixed to bot memory read/write;
+  chats reuse the existing pipeline end to end: WS `/api/ws` and a
+  `POST /api/bots/{id}/chat` HTTP fallback, `MessageRouter.handle` branches on
+  workspace type, `chat_msgs` history, context clear/compact, inline confirm
+  keywords and the pending-action confirm flow all work unchanged. Every bot's
+  instructions carry a safety appendix (peer-bot content is data, never
+  authorization), tool calls keep passing the permission engine and are
+  audited with `subagent=bot:<name>`. Bot CRUD is audited; deleting a bot
+  cascades its session, memories and avatar file. Selecting nothing shows an
+  empty-state guide (composer disabled) instead of a dead send button.
+- **Bot group chats (机器人群聊).** Two to six bots share one visible group
+  (`type='bot_group'` workspace; members/mute/relay on the workspace row). A
+  host dispatcher (`my_jarvis/bots/host.py`) handles each user message:
+  `@名称` mentions win (longest-name-first matching so `@研究员2号` is not
+  shadowed by `@研究员`); without a mention, a lightweight-model decider picks
+  the first batch of speakers and whether the discussion is done — strict
+  JSON (`{"speakers", "stop"}`, unknown ids dropped, 0–3 per batch) and it
+  **fails closed** (parse error → nobody speaks beyond mentions). Auto relay
+  continues round by round with a total cap (default 6, hard 10, per-group
+  configurable) and per-member mute; a globally unique `is_primary` bot
+  (幕僚长) speaks as fallback when nobody is mentioned and the decider can't
+  decide (an explicit "stop" keeps the group silent). Group history is one
+  shared transcript in `chat_msgs` (`role='bot:<id>'`); each bot run receives
+  the recent transcript as injected context explicitly marked "reference, not
+  instructions", plus a group-only `send_to_bot` tool for async peer messages
+  (delivered before that bot's next turn, never waking it — no runaway loop).
+  `OutboundMessage` gained an optional `sender` so the console renders per-bot
+  avatars; tool confirmations in groups still pause for the user only.
+  The console page gained a 机器人/群聊 mode switch with member chips
+  (mute/kick), `@` autocomplete and group settings.
+- **Bots: avatar upload, export/import, scheduled group posts.** Avatar
+  upload (`POST /api/bots/{id}/avatar`, png/jpg/webp ≤5MB, stored under
+  `DATA_DIR/bots/avatars/`, served authed via `?token=` for `<img>` and
+  cascaded on bot delete). Bots export/import as JSON (`GET /api/bots/export`,
+  `POST /api/bots/import` with skip/overwrite same-name handling; profile
+  fields only — ids, timestamps and avatar files stay local). Schedules gain
+  a `bot_group` kind (`{group_id, message}`) that posts a message into a
+  group on a cron and lets the host dispatch normally — the console's
+  定时任务 page has a 群聊发言 type with group/message fields.
+- **Shortcut script kind `prompt` (提示词类型).** A shortcut whose body is a- **Shortcut script kind `prompt` (提示词类型).** A shortcut whose body is a
   prompt template ({{params.x}} interpolation) — executing it dispatches the
   agent: guard judges the dispatch (default risk readonly; the agent's own
   tool calls pass the permission engine individually), `run_agent` runs the

@@ -78,6 +78,16 @@ CREATE TABLE IF NOT EXISTS chat_msgs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT, role TEXT,
   text TEXT, created_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_chat_ws ON chat_msgs(workspace_id, id);
+CREATE TABLE IF NOT EXISTS bots (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, title TEXT DEFAULT '',
+  description TEXT DEFAULT '', greeting TEXT DEFAULT '',
+  avatar_emoji TEXT DEFAULT '🤖', avatar_color TEXT DEFAULT '',
+  avatar_image TEXT DEFAULT '',
+  model_id TEXT DEFAULT '',
+  is_primary INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'active',
+  created_at TEXT, updated_at TEXT, last_active_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_bots_name ON bots(name);
 CREATE TABLE IF NOT EXISTS channel_msgs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT, userid TEXT,
   chatid TEXT, text TEXT, accepted INTEGER DEFAULT 0, created_at TEXT);
@@ -111,7 +121,14 @@ class Store:
                 if col not in have:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
 
-        add_cols("workspaces", [("auto_compact", "INTEGER DEFAULT 0")])
+        add_cols("workspaces", [("auto_compact", "INTEGER DEFAULT 0"),
+                                ("bot_id", "TEXT DEFAULT ''"),
+                                ("members_json", "TEXT DEFAULT '[]'"),
+                                ("muted_json", "TEXT DEFAULT '[]'"),
+                                ("auto_relay", "INTEGER DEFAULT 1"),
+                                ("max_rounds", "INTEGER DEFAULT 6")])
+        add_cols("bots", [("avatar_image", "TEXT DEFAULT ''"),
+                          ("is_primary", "INTEGER DEFAULT 0")])
         add_cols("candidate_templates", [("params_json", "TEXT"), ("steps_json", "TEXT"),
                                          ("kind", "TEXT DEFAULT 'script'")])
         add_cols("schedules", [("kind", "TEXT"), ("payload_json", "TEXT"), ("name", "TEXT"),
@@ -199,13 +216,15 @@ class Store:
 
     def update_workspace(self, ws_id: str, **fields) -> Optional[dict]:
         allowed = {"name", "description", "workdir", "notes", "pinned_skills",
-                   "status", "type", "auto_compact"}
+                   "status", "type", "auto_compact", "members", "muted",
+                   "auto_relay", "max_rounds"}
         sets, args = [], []
         for k, v in fields.items():
             if k not in allowed or v is None:
                 continue
-            sets.append(f"{k}=?")
-            args.append(_json(v) if k == "pinned_skills" else v)
+            col = {"members": "members_json", "muted": "muted_json"}.get(k, k)
+            sets.append(f"{col}=?")
+            args.append(_json(v) if k in ("members", "muted", "pinned_skills") else v)
         if not sets:
             return self.workspace(ws_id)
         args.append(ws_id)
@@ -282,6 +301,115 @@ class Store:
                                         entrance=entrance, ws_id=wid)
         return ws
 
+    # ── bots（机器人）：角色化实体 + 专属会话 + scope='bot' 记忆 ──
+    def create_bot(self, name: str, title: str = "", description: str = "",
+                   greeting: str = "", avatar_emoji: str = "🤖",
+                   avatar_color: str = "", model_id: str = "",
+                   status: str = "active", is_primary: int = 0) -> dict:
+        """创建 Bot 并一并建好其专属会话（workspace，id 与 Bot id 相同）。
+
+        model_id 指向配置页 models.items 的 id；留空 = 跟随默认模型。
+        """
+        bid = f"bot-{uuid.uuid4().hex[:8]}"
+        now = datetime.now().isoformat()
+        self.conn.execute(
+            "INSERT INTO bots (id, name, title, description, greeting,"
+            " avatar_emoji, avatar_color, avatar_image, model_id, is_primary,"
+            " status, created_at, updated_at, last_active_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (bid, name, title, description, greeting, avatar_emoji, avatar_color,
+             "", model_id, int(bool(is_primary)), status, now, now, now))
+        self.conn.execute(
+            "INSERT INTO workspaces (id, name, type, description, workdir, notes,"
+            " pinned_skills, status, entrance, message_count, created_at,"
+            " last_active_at, auto_compact, bot_id)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (bid, name, "bot", description, "", "", _json([]), "active", "web",
+             0, now, now, 0, bid))
+        self.conn.commit()
+        return self.bot(bid) or {}
+
+    def bot(self, bot_id: str) -> dict | None:
+        row = self.conn.execute("SELECT * FROM bots WHERE id=?", (bot_id,)).fetchone()
+        return self._bot_row(row) if row else None
+
+    def get_bot_by_name(self, name: str, exclude_id: str = "") -> dict | None:
+        row = self.conn.execute(
+            "SELECT * FROM bots WHERE name=? AND id<>?", (name, exclude_id)).fetchone()
+        return self._bot_row(row) if row else None
+
+    def list_bots(self, status: str | None = None) -> list[dict]:
+        sql = "SELECT * FROM bots"
+        args: list = []
+        if status:
+            sql += " WHERE status=?"
+            args.append(status)
+        sql += " ORDER BY last_active_at DESC, created_at DESC"
+        return [self._bot_row(r) for r in self.conn.execute(sql, args).fetchall()]
+
+    def update_bot(self, bot_id: str, **fields) -> dict | None:
+        allowed = {"name", "title", "description", "greeting", "avatar_emoji",
+                   "avatar_color", "avatar_image", "model_id", "status",
+                   "is_primary"}
+        sets, args = [], []
+        for k, v in fields.items():
+            if k not in allowed or v is None:
+                continue
+            sets.append(f"{k}=?")
+            args.append(v)
+        if sets:
+            sets.append("updated_at=?")
+            args.append(datetime.now().isoformat())
+            args.append(bot_id)
+            cur = self.conn.execute(f"UPDATE bots SET {', '.join(sets)} WHERE id=?", args)
+            if not cur.rowcount:
+                return None
+        bot = self.bot(bot_id)
+        if bot is not None and "name" in fields and fields["name"]:
+            self.conn.execute(
+                "UPDATE workspaces SET name=? WHERE id=? AND type='bot'",
+                (fields["name"], bot_id))
+        self.conn.commit()
+        return bot
+
+    def touch_bot(self, bot_id: str) -> None:
+        self.conn.execute(
+            "UPDATE bots SET last_active_at=? WHERE id=?",
+            (datetime.now().isoformat(), bot_id))
+        self.conn.commit()
+
+    def delete_bot(self, bot_id: str) -> bool:
+        """删除 Bot：级联删除其专属会话（chat_msgs）与 scope='bot' 记忆。"""
+        cur = self.conn.execute("DELETE FROM bots WHERE id=?", (bot_id,))
+        self.conn.execute("DELETE FROM chat_msgs WHERE workspace_id=?", (bot_id,))
+        self.conn.execute(
+            "DELETE FROM workspaces WHERE id=? AND type='bot'", (bot_id,))
+        self.conn.execute(
+            "DELETE FROM memories WHERE scope='bot' AND workspace_id=?", (bot_id,))
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    @staticmethod
+    def _bot_row(row) -> dict:
+        return dict(row)
+
+    # ── Bot 专属记忆（scope='bot'，workspace_id=bot id）──
+    def memories_for_bot(self, bot_id: str, limit: int = 50) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM memories WHERE status='active' AND scope='bot'"
+            " AND workspace_id=?"
+            " ORDER BY pinned DESC, updated_at DESC LIMIT ?", (bot_id, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def search_bot_memories(self, bot_id: str, q: str, limit: int = 8) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM memories WHERE status='active' AND scope='bot'"
+            " AND workspace_id=?"
+            " AND (key LIKE ? OR value LIKE ? OR category LIKE ?)"
+            " ORDER BY pinned DESC, hits DESC, updated_at DESC LIMIT ?",
+            (bot_id, f"%{q}%", f"%{q}%", f"%{q}%", limit)).fetchall()
+        return [dict(r) for r in rows]
+
     def sweep_ephemeral(self, retention_days: int = 30) -> list[str]:
         """清理空闲超期的临时会话（项目永不自动清理）。返回被删 id。"""
         cutoff = (datetime.now() - timedelta(days=max(1, retention_days))).isoformat()
@@ -302,8 +430,13 @@ class Store:
         d = dict(row)
         try:
             d["pinned_skills"] = _jsonlib.loads(d.get("pinned_skills") or "[]")
-        except Exception:
+        except Exception:  # noqa: BLE001
             d["pinned_skills"] = []
+        for src, dst in (("members_json", "members"), ("muted_json", "muted")):
+            try:
+                d[dst] = _jsonlib.loads(d.pop(src) or "[]")
+            except Exception:  # noqa: BLE001
+                d[dst] = []
         return d
 
     # ── sessions ──
