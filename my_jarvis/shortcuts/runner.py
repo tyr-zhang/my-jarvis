@@ -30,7 +30,7 @@ import uuid
 from pathlib import Path
 
 from my_jarvis.params import coerce_params
-from my_jarvis.shortcuts.registry import ShortcutDef
+from my_jarvis.shortcuts.registry import _EXT, ShortcutDef
 from my_jarvis.tools.base import ExecSpec, file_run_command
 from my_jarvis.tools.embedded_shell import embedded_shell_text
 from my_jarvis.workflow.engine import render
@@ -94,26 +94,39 @@ def prepared_spec(sc: ShortcutDef, params: dict,
 
     文件类脚本的 {{params.x}} 渲染与临时文件语义见模块 docstring。
     """
+    return prepared_spec_from_text(sc, sc.script_text(), params, run_env=run_env)
+
+
+def prepared_spec_from_text(sc: ShortcutDef, body: str, params: dict,
+                            run_env: dict | None = None
+                            ) -> tuple[ExecSpec, str | None, str]:
+    """同 prepared_spec，但脚本正文以给定文本为准（AI 修复提案的验证执行）。
+
+    - python 脚本执行前恢复失败现场捕获（录制注入的辅助代码可能在
+      修复写回时被丢掉——见 record_browser.ensure_failure_capture）；
+    - 文件类正文一律写临时文件执行（提案脚本未落盘，跑完即删）。
+    """
     kind = sc.script_kind
     if kind == "prompt":
         raise ValueError(
             "prompt 类型快捷指令不经 ExecSpec 执行（见 run_shortcut_def 分支）"
         )
     variables = {f"params.{k}": v for k, v in params.items()}
-    text = sc.script_text()
-    rendered = render(text, variables)
+    rendered = render(body, variables)
+    if kind == "python":
+        from my_jarvis.shortcuts.record_browser import ensure_failure_capture
+        rendered = ensure_failure_capture(rendered)
     if kind not in _FILE_KINDS:
         return ExecSpec(kind=kind, script_text=rendered,
                         timeout=sc.timeout, env=run_env or None), None, \
             _classify_text(kind, rendered)
-    path = sc.script_path
-    tmp: str | None = None
-    if rendered != text:
-        fd, tmp = tempfile.mkstemp(suffix=path.suffix, prefix="jarvis-run-")
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(rendered)
-        path = Path(tmp)
-    return ExecSpec(kind="shell", script_text=file_run_command(path, params),
+    suffix = Path(
+        sc.script.get("file") or f"script{_EXT.get(kind, '.py')}"
+    ).suffix or ".py"
+    fd, tmp = tempfile.mkstemp(suffix=suffix, prefix="jarvis-run-")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(rendered)
+    return ExecSpec(kind="shell", script_text=file_run_command(Path(tmp), params),
                     timeout=sc.timeout, env=run_env or None), tmp, None
 
 

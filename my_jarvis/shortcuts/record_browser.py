@@ -79,6 +79,31 @@ def codegen_argv(out_file: Path, url: str = "") -> list[str]:
     return argv
 
 
+def ensure_failure_capture(text: str) -> str:
+    """保证 playwright 脚本带失败现场捕获（AI 修复的输入）。
+
+    - 已含捕获辅助（_jarvis_dump_failure）→ 原样返回（幂等）；
+    - 含 sync_playwright 样板 → 注入捕获辅助 + try/except 包装；
+    - 其余脚本（非 playwright 的 python 等）→ 原样返回。
+
+    修复建议写回（fix apply / 一键修复）会把脚本整个替换成 LLM 的产出，
+    录制时注入的捕获代码经常被丢掉——写回与验证执行前都调这里恢复。
+    """
+    if "_jarvis_dump_failure" in text:
+        return text
+    if "with sync_playwright() as playwright:" in text:
+        text = text.replace(
+            "with sync_playwright() as playwright:\n    run(playwright)",
+            "with sync_playwright() as playwright:\n"
+            "    try:\n"
+            "        run(playwright)\n"
+            "    except Exception as _exc:\n"
+            "        _jarvis_dump_failure(playwright, _exc)\n"
+            "        raise", 1)
+        return _PREAMBLE + text
+    return text
+
+
 def collect(out_file: Path) -> tuple[str, dict, list[str]]:
     """读取 codegen 产物并清洗。返回 (脚本文本, 新增参数, 告警)。"""
     from my_jarvis.shortcuts.secrets import scrub_script, scrub_warning
@@ -94,13 +119,4 @@ def collect(out_file: Path) -> tuple[str, dict, list[str]]:
         warnings.append(warn)
     text = res.text
     # 注入失败现场捕获：run(playwright) 异常时先落现场再重抛（AI 修复的输入）
-    if "with sync_playwright() as playwright:" in text:
-        text = text.replace(
-            "with sync_playwright() as playwright:\n    run(playwright)",
-            "with sync_playwright() as playwright:\n"
-            "    try:\n"
-            "        run(playwright)\n"
-            "    except Exception as _exc:\n"
-            "        _jarvis_dump_failure(playwright, _exc)\n"
-            "        raise", 1)
-    return _PREAMBLE + text, res.params, warnings
+    return ensure_failure_capture(text), res.params, warnings

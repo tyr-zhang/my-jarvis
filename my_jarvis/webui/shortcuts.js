@@ -288,8 +288,8 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
 
   
   function openRun(s) {
+    var isPrompt = s.script_kind === "prompt";
     var names = Object.keys(s.params || {});
-    var executed = false;
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body style='max-width:720px'>" +
      "<div class=drawer-head><h2>" + t("运行 ") + esc(s.name) + "</h2>" +
@@ -421,7 +421,8 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
           (r.duration_ms ? " · " + Math.round(r.duration_ms / 1000) + "s" : "") + "</span>" +
           "<span class=spacer></span>" +
           (r.status !== "ok" && r.kind !== "prompt" ?
-           "<button class='btn sm primary' data-rhfix='" + esc(r.run_id) + "'>🔧 " + t("AI 修复") + "</button>" : "") +
+           "<button class='btn sm primary' data-rhfix='" + esc(r.run_id) +
+           "' data-rkind='" + esc(r.kind) + "'>🔧 " + t("AI 修复") + "</button>" : "") +
           "</div>" +
           "<div class=out style='margin-top:6px;font-size:11px;max-height:120px;overflow:auto;white-space:pre-wrap'>" +
           esc(String(r.output || r.error || "").slice(-400)) + "</div></div>";
@@ -429,7 +430,7 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
       box.querySelectorAll("[data-rhfix]").forEach(function (b) {
         b.onclick = function () {
           var rid = b.dataset.rhfix;
-          var sc = {id: s.id, name: s.name, script_kind: "python"};
+          var sc = {id: s.id, name: s.name, script_kind: b.dataset.rkind || "python"};
           openFixChat(sc, rid, null);
         };
       });
@@ -442,9 +443,10 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
     w.innerHTML = "<div class=drawer-body style='max-width:860px'>" +
      "<div class=drawer-head><h2>" + t("AI 交互修复") + "</h2>" +
      "<button class='btn' id=fc-close>" + t("关闭") + "</button></div>" +
-     '<div class=meta>' + t("失败现场（截图/URL/元素）已注入 AI；对话纠正到满意后点「应用修复并重跑」。") + '</div>' +
+     '<div class=meta>' + t("失败现场（截图/URL/元素）已注入 AI；AI 会自动重跑验证，也可随时对话纠正（人工提示）。") + '</div>' +
      '<div id=fc-scene style="margin-top:10px"></div>' +
-     '<div id=fc-status class=meta style="margin-top:8px">' + t("AI 分析中…") + '</div>' +
+     '<div id=fc-status class=meta style="margin-top:8px">' + t("AI 分析中（提案 → 自动重跑验证，浏览器窗口会弹出）…") + '</div>' +
+     '<div id=fc-validation style="margin-top:8px"></div>' +
      '<div id=fc-msgs style="margin-top:10px"></div>' +
      '<div><label>' + t("修复后脚本（可直接手改）") + '</label>' +
      '<textarea id=fc-script rows=10 class=mono spellcheck=false></textarea></div>' +
@@ -458,6 +460,28 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
     var busy = false, started = false;
     w.querySelector("#fc-close").onclick = function () { w.remove(); };
     function esc2(x) { return esc(String(x == null ? "" : x)); }
+    function renderValidation(v) {
+      var box = w.querySelector("#fc-validation");
+      if (!box) return;
+      if (!v || !v.rounds || !v.rounds.length) { box.innerHTML = ""; return; }
+      var rows = v.rounds.map(function (rd) {
+        var cls = rd.ok ? "active" : "destructive";
+        var label = rd.denied ? t("权限拒绝") : (rd.ok ? t("通过") : t("失败"));
+        return "<span class='badge " + cls + "'>" + t("第") + rd.round + t("轮 ") +
+          label + "</span> <span class=meta>exit=" + esc(rd.exit_code) +
+          (rd.duration_ms ? " · " + Math.round(rd.duration_ms / 1000) + "s" : "") + "</span>";
+      }).join(" ");
+      var verdict = v.verified ?
+        "<span class='badge active'>" + t("自动验证通过") + "</span>" :
+        "<span class='badge destructive'>" + t("自动验证未通过") + "</span>";
+      box.innerHTML = "<div style='margin:6px 0'>" + verdict + " " + rows + "</div>" +
+        (v.error ? "<div class=meta>" + esc(v.error) + "</div>" : "") +
+        (v.screenshot_b64 ? '<img src="data:image/png;base64,' + v.screenshot_b64 +
+          '" style="max-width:100%;border:1px solid var(--line);border-radius:6px;margin-top:6px">' +
+          '<div class=meta>' + t("最近一轮验证失败时的页面截图") + '</div>' : "") +
+        (!v.verified && !v.error ?
+          "<div class=meta>" + t("可继续对话纠正（人工提示），AI 会重新提案并再验证。") + "</div>" : "");
+    }
     async function load() {
       var d = await api("GET", "/api/shortcuts/" + s.id + "/fix-chat/" + runId)
         .catch(function () { return null; });
@@ -473,6 +497,7 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
           (d.scene_info && d.scene_info.error ? "<br>" + esc(d.scene_info.error) : "") + "</div>";
       }
       renderMsgs(d.messages || []);
+      renderValidation(d.validation);
       if (d.proposal && d.proposal.fixed_script && w.querySelector("#fc-script").value === "") {
         w.querySelector("#fc-script").value = d.proposal.fixed_script;
         w.querySelector("#fc-status").innerHTML = "<b>" + esc(d.proposal.explanation || "") + "</b>";
@@ -493,10 +518,10 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
       if (busy) return;
       busy = true;
       var st = w.querySelector("#fc-status");
-      if (message) st.textContent = t("AI 重新分析中…");
+      if (message) st.textContent = t("AI 重新分析中（提案 → 自动重跑验证）…");
       try {
         var r = await api("POST", "/api/shortcuts/" + s.id + "/fix-chat/" + runId,
-                          {message: message || ""});
+                          {message: message || "", auto_validate: true});
         if (!r.ok) { st.innerHTML = "<span style='color:var(--bad)'>" + esc(r.error || "失败") + "</span>"; return; }
         started = true;
         await load();

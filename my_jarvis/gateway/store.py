@@ -696,6 +696,12 @@ class Store:
             (shortcut_id, limit)).fetchall()
         return [dict(r) for r in rows]
 
+    def get_shortcut_run(self, run_id: str) -> dict | None:
+        """按 run_id 取单条执行记录（AI 修复验证要复用失败那次的参数）。"""
+        row = self.conn.execute(
+            "SELECT * FROM shortcut_runs WHERE run_id=?", (run_id,)).fetchone()
+        return dict(row) if row else None
+
     def append_shortcut_chat(self, shortcut_id: str, role: str, text: str) -> None:
         self.conn.execute(
             "INSERT INTO shortcut_chats (shortcut_id, role, text, ts)"

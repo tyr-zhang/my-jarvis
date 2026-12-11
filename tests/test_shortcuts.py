@@ -1106,3 +1106,218 @@ def test_fix_endpoint_applies_fixed_script(client, monkeypatch):
     assert r2["ok"] is True and "无需修复" in r2.get("message", "")
     doc2 = c.get("/api/shortcuts/fixme", headers=h).json()
     assert doc2["script_text"] == "echo fixed-version"
+
+
+# ── AI 修复：失败现场捕获保持 + 自动验证循环 ──
+
+_PLAYWRIGHT_BODY = (
+    "from playwright.sync_api import Playwright, sync_playwright\n"
+    "\n"
+    "\n"
+    "def run(playwright: Playwright) -> None:\n"
+    "    page = playwright.chromium.launch().new_page()\n"
+    "    page.goto('https://example.com')\n"
+    "\n"
+    "\n"
+    "with sync_playwright() as playwright:\n"
+    "    run(playwright)\n"
+)
+
+
+class TestFailureCapture:
+    def test_ensure_failure_capture_injects_and_idempotent(self):
+        from my_jarvis.shortcuts.record_browser import ensure_failure_capture
+        out = ensure_failure_capture(_PLAYWRIGHT_BODY)
+        assert "_jarvis_dump_failure" in out
+        assert "except Exception as _exc" in out
+        # 幂等：再注入不叠加（模板只出现一次）
+        assert ensure_failure_capture(out) == out
+        assert out.count("def _jarvis_dump_failure") == 1
+        # 非 playwright 脚本原样返回
+        assert ensure_failure_capture("print('hi')") == "print('hi')"
+
+    def test_run_recovers_capture_for_existing_script(self, sc_dir):
+        """存量脚本（AI 修复写回丢了捕获辅助）构造执行 spec 时自动恢复。"""
+        from my_jarvis.shortcuts import create_shortcut, get_shortcut
+        from my_jarvis.shortcuts.runner import (
+            cleanup_prepared,
+            prepared_spec,
+            prepared_spec_from_text,
+        )
+
+        create_shortcut({
+            "id": "pw-legacy", "name": "遗留 playwright", "description": "d",
+            "category": "网页", "subcategory": "",
+            "script": {"kind": "python", "risk": "readonly", "timeout": 60},
+            "script_text": _PLAYWRIGHT_BODY, "params": {}, "triggers": []})
+        s = get_shortcut("pw-legacy")
+        assert "_jarvis_dump_failure" not in s.script_text()
+        _spec, tmp, _ = prepared_spec(s, {})
+        s2text = ""
+        try:
+            assert tmp is not None
+            s2text = Path(tmp).read_text(encoding="utf-8")
+            assert "_jarvis_dump_failure" in s2text
+        finally:
+            cleanup_prepared(tmp)
+        # 已带捕获辅助的脚本 → 幂等，不重复注入
+        _spec2, tmp2, _ = prepared_spec_from_text(s, s2text, {})
+        try:
+            assert tmp2 is not None
+            body = Path(tmp2).read_text(encoding="utf-8")
+            assert body.count("def _jarvis_dump_failure") == 1
+        finally:
+            cleanup_prepared(tmp2)
+
+    def test_prepared_spec_from_text_writes_tempfile(self, sc_dir):
+        """验证执行：文件类正文一律写临时文件（提案脚本未落盘）。"""
+        from my_jarvis.shortcuts import create_shortcut, get_shortcut
+        from my_jarvis.shortcuts.runner import (
+            cleanup_prepared,
+            prepared_spec_from_text,
+        )
+
+        create_shortcut({
+            "id": "pw-tmp", "name": "t", "description": "d",
+            "category": "网页", "subcategory": "",
+            "script": {"kind": "python", "risk": "readonly", "timeout": 60},
+            "script_text": "print('stored')\n", "params": {}, "triggers": []})
+        s = get_shortcut("pw-tmp")
+        spec, tmp, _ = prepared_spec_from_text(s, "print('proposal')", {})
+        try:
+            assert tmp is not None
+            assert "proposal" in Path(tmp).read_text(encoding="utf-8")
+            assert "JARVIS_PARAMS" in spec.script_text
+        finally:
+            cleanup_prepared(tmp)
+
+
+class TestFixChatAutoValidate:
+    def _make_llm(self, monkeypatch, scripts):
+        """按序返回修复提案的假 LLM（_fix_llm_call）。"""
+        import my_jarvis.shortcuts.refine as refine_mod
+        calls = []
+
+        async def fake_llm(messages):
+            calls.append(messages)
+            script = scripts[min(len(calls) - 1, len(scripts) - 1)]
+            return json.dumps({"explanation": f"思路{len(calls)}",
+                               "fixed_script": script})
+
+        monkeypatch.setattr(refine_mod, "_fix_llm_call", fake_llm)
+        return calls
+
+    def _make_runner(self, monkeypatch, exits):
+        """按序返回退出码的假执行器（exec_guarded 最底层的 run_spec）。"""
+        import my_jarvis.tools.base as base_mod
+        from my_jarvis.tools.base import ExecResult
+        seen = []
+
+        async def fake_run_spec(spec):
+            seen.append(spec)
+            code = exits[min(len(seen) - 1, len(exits) - 1)]
+            return ExecResult(ok=code == 0, stdout="out", stderr="",
+                              exit_code=code, duration_ms=7)
+
+        monkeypatch.setattr(base_mod, "run_spec", fake_run_spec)
+        return seen
+
+    def test_auto_validate_two_rounds_then_verified(self, client, monkeypatch):
+        """第 1 轮失败 → 现场回灌会话 → LLM 再提案 → 第 2 轮通过。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.post("/api/shortcuts", headers=h, json=_data(
+            id="fixme", script_text="echo original")).status_code == 200
+
+        self._make_llm(monkeypatch, ["echo bad-fix", "echo good-fix"])
+        self._make_runner(monkeypatch, [1, 0])
+
+        run_id = "deadbeef01"
+        r = c.post(f"/api/shortcuts/fixme/fix-chat/{run_id}",
+                   headers=h, json={}).json()
+        assert r["ok"] is True, r
+        v = r["validation"]
+        assert v["verified"] is True and len(v["rounds"]) == 2, v
+        assert [x["ok"] for x in v["rounds"]] == [False, True]
+        assert v["rounds"][0]["exit_code"] == 1
+        assert "good-fix" in r["proposal"]["fixed_script"]
+
+        # 会话文档：验证轮次反馈进对话 + 汇总落盘
+        doc = c.get(f"/api/shortcuts/fixme/fix-chat/{run_id}", headers=h).json()
+        assert doc["validation"]["verified"] is True
+        texts = [m["text"] for m in doc["messages"] if m["role"] == "user"]
+        assert any("第 1 轮自动验证失败" in x for x in texts)
+
+        # 每轮验证都是一条执行记录（执行记录抽屉可见、可单独再修）
+        v1 = app_mod.store.get_shortcut_run(f"{run_id}-v1")
+        v2 = app_mod.store.get_shortcut_run(f"{run_id}-v2")
+        assert v1 and v1["status"] == "failed" and v1["kind"] == "shell"
+        assert v2 and v2["status"] == "ok"
+
+    def test_manual_hint_feeds_back_and_revalidates(self, client, monkeypatch):
+        """人工提示走同一条会话历史：提示 → 再提案 → 再验证（轮次续编号）。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.post("/api/shortcuts", headers=h, json=_data(
+            id="fixme2", script_text="echo original")).status_code == 200
+
+        self._make_llm(monkeypatch, ["echo bad-1", "echo bad-2", "echo better-fix"])
+        self._make_runner(monkeypatch, [1, 1, 0])
+
+        run_id = "deadbeef02"
+        r = c.post(f"/api/shortcuts/fixme2/fix-chat/{run_id}",
+                   headers=h, json={}).json()
+        assert r["ok"] is True
+        # 两轮都失败 → 未通过，等人工提示
+        assert r["validation"]["verified"] is False
+        assert [x["round"] for x in r["validation"]["rounds"]] == [1, 2]
+        # 人工提示：再提案 → 新一轮验证（第 3 轮，run_id 续编号不冲突）
+        r2 = c.post(f"/api/shortcuts/fixme2/fix-chat/{run_id}",
+                    headers=h, json={"message": "下拉框要先点开再选"}).json()
+        assert r2["ok"] is True and r2["validation"]["verified"] is True, r2
+        assert r2["validation"]["rounds"][0]["round"] == 3
+        assert "better-fix" in r2["proposal"]["fixed_script"]
+        doc = c.get(f"/api/shortcuts/fixme2/fix-chat/{run_id}", headers=h).json()
+        assert any("下拉框要先点开再选" in m["text"]
+                   for m in doc["messages"] if m["role"] == "user")
+        # 三条验证记录各自独立
+        assert app_mod.store.get_shortcut_run(f"{run_id}-v3")["status"] == "ok"
+        assert app_mod.store.get_shortcut_run(f"{run_id}-v1")["status"] == "failed"
+
+    def test_apply_reinjects_failure_capture(self, client):
+        """应用修复写回：playwright 脚本恢复失败捕获辅助（否则下次失败无现场）。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.post("/api/shortcuts", headers=h, json=_data(
+            id="pwfix", script_kind="python", script_text=_PLAYWRIGHT_BODY,
+            script={"kind": "python", "risk": "write", "timeout": 300},
+        )).status_code == 200
+        run_id = "deadbeef03"
+        r = c.post(f"/api/shortcuts/pwfix/fix-chat/{run_id}/apply",
+                   headers=h, json={"script": _PLAYWRIGHT_BODY}).json()
+        assert r["ok"] is True, r.text
+        doc = c.get("/api/shortcuts/pwfix", headers=h).json()
+        assert "_jarvis_dump_failure" in doc["script_text"]
+        assert "except Exception as _exc" in doc["script_text"]
+
+    def test_quick_fix_apply_reinjects_failure_capture(self, client, monkeypatch):
+        """一键修复（/fix?apply=true）写回同样恢复捕获辅助。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.post("/api/shortcuts", headers=h, json=_data(
+            id="pwquick", script_kind="python",
+            script_text=_PLAYWRIGHT_BODY,
+            script={"kind": "python", "risk": "write", "timeout": 300},
+        )).status_code == 200
+
+        import my_jarvis.shortcuts.refine as refine_mod
+
+        async def fake_fix(script_text, failing, error, kind):
+            return {"fixed_script": _PLAYWRIGHT_BODY, "explanation": "重写"}
+
+        monkeypatch.setattr(refine_mod, "fix_script", fake_fix)
+        r = c.post("/api/shortcuts/pwquick/fix", headers=h,
+                   json={"apply": True, "failing": "line", "error": "boom"}).json()
+        assert r["ok"] is True and r["applied"] is True, r
+        doc = c.get("/api/shortcuts/pwquick", headers=h).json()
+        assert "_jarvis_dump_failure" in doc["script_text"]

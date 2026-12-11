@@ -1255,29 +1255,25 @@ async def shortcut_chat_post(sc_id: str, body: _ChatIn,
 class _FixChatIn(BaseModel):
     message: str = ""
     script: str = ""
+    params: dict = {}
+    auto_validate: bool = True
+    max_rounds: int = 2
 
 
 def _fix_chat_doc(sc_id: str, run_id: str) -> dict:
-    from my_jarvis.shortcuts.refine import _failure_scene, _load_fix_chat
+    from my_jarvis.shortcuts.refine import _failure_scene, _load_fix_doc
     scene = _failure_scene(run_id)
-    chat = _load_fix_chat(run_id)
-    proposal = {}
-    try:
-        import json as _json
-        from my_jarvis.shortcuts.refine import _fix_chat_path
-        f = _fix_chat_path(run_id)
-        if f.is_file():
-            proposal = _json.loads(f.read_text(encoding="utf-8")).get(
-                "proposal", {})
-    except Exception:
-        pass
+    doc = _load_fix_doc(run_id)
+    proposal = doc.get("proposal") or {}
+    validation = doc.get("validation") or {}
     msgs = [{"role": m["role"], "text": _content_text(m["content"])}
-            for m in chat]
+            for m in doc.get("messages", [])]
     return {"run_id": run_id, "shortcut_id": sc_id,
             "has_screenshot": "screenshot_b64" in scene,
             "screenshot_b64": scene.get("screenshot_b64"),
             "scene_info": scene.get("info") or {},
-            "messages": msgs, "proposal": proposal}
+            "messages": msgs, "proposal": proposal,
+            "validation": validation}
 
 
 def _content_text(content) -> str:
@@ -1304,30 +1300,189 @@ async def fix_chat_get(sc_id: str, run_id: str,
 @app.post("/api/shortcuts/{sc_id}/fix-chat/{run_id}")
 async def fix_chat_post(sc_id: str, run_id: str, body: _FixChatIn,
                         _: None = Depends(auth)) -> dict:
-    """人工纠正：用户消息进会话 → LLM 重新出提案。"""
+    """修复会话：开启（失败现场 → 提案）或人工纠正 → LLM 重新出提案。
+
+    提案产出后默认自动验证（auto_validate）：提案脚本走权限引擎真跑一遍，
+    失败则把新现场（截图/错误）回灌会话让 LLM 再提案，最多 max_rounds 轮。
+    人工提示（message）与自动验证共用同一条会话历史。
+    """
     from my_jarvis.shortcuts import get_shortcut
-    from my_jarvis.shortcuts.refine import fix_chat_start, fix_chat_turn
+    from my_jarvis.shortcuts.refine import _load_fix_doc, fix_chat_start, fix_chat_turn
+    from my_jarvis.tools.context import CURRENT_CTX, ToolContext
     s = get_shortcut(sc_id)
     if s is None:
         raise HTTPException(404, "shortcut not found")
-    from my_jarvis.shortcuts.refine import _load_fix_chat
-    started = bool(_load_fix_chat(run_id))
+    started = bool(_load_fix_doc(run_id).get("messages"))
+    ctx = ToolContext(
+        entrance=Entrance.web, session_id=f"shortcut-{sc_id}", engine=engine,
+        store=store, send=broadcast,
+        confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)),
+        workspace_id="")
+    token = CURRENT_CTX.set(ctx)
     try:
         if started:
             if not body.message.strip():
                 # 已开始 + 空消息：返回现有状态（不重置会话、不再调 LLM）
-                from my_jarvis.gateway.app import _fix_chat_doc
                 return _fix_chat_doc(sc_id, run_id)
             # 人工纠正：消息进会话 → LLM 重新出提案
             r = await fix_chat_turn(s, run_id, body.message.strip())
-            return {"ok": True, "proposal": r["proposal"]}
-        # 会话未开启 → 开启：失败现场（含截图）→ LLM 提案
-        r = await fix_chat_start(s, run_id)
-        return {"ok": True, "proposal": r["proposal"]}
+        else:
+            # 会话未开启 → 开启：失败现场（含截图）→ LLM 提案
+            r = await fix_chat_start(s, run_id)
+            if body.message.strip():
+                # 开启后用户已带了纠正：立刻作为人工提示处理
+                r = await fix_chat_turn(s, run_id, body.message.strip())
+        proposal = (r or {}).get("proposal") or {}
+        validation = None
+        if body.auto_validate and s.script_kind != "prompt" \
+                and (proposal.get("fixed_script") or "").strip():
+            validation = await _fix_chat_auto_validate(
+                s, run_id, body.params, max_rounds=max(1, body.max_rounds))
+            # 验证循环可能已让 LLM 重新提案——返回最新一份
+            proposal = _load_fix_doc(run_id).get("proposal") or proposal
+        return {"ok": True, "proposal": proposal, "validation": validation}
     except ValueError as e:
         raise HTTPException(400, str(e))
     except RuntimeError as e:
         return {"ok": False, "error": str(e)}
+    finally:
+        CURRENT_CTX.reset(token)
+
+
+async def _fix_chat_auto_validate(s, run_id: str, params: dict | None = None,
+                                  max_rounds: int = 2) -> dict:
+    """修复提案的自动验证循环：提案脚本真跑 → 失败现场回灌 → LLM 再提案。
+
+    - 执行走 exec_guarded（权限引擎 + 审计），与「运行」是同一判定路径；
+    - 每轮失败现场落 shortcut_failures/<run_id>-v<N>/（截图 + JSON），
+      并作为一条执行记录入库（执行记录抽屉可对验证失败单独再开修复）；
+    - 参数复用失败那次运行的 params_json（同现场复现），body.params 可覆盖；
+    - 通过（verified）或轮数用尽即返回，人工提示可随时进会话继续纠正。
+    """
+    from my_jarvis.gateway.paths import DATA_DIR
+    from my_jarvis.params import coerce_params
+    from my_jarvis.shortcuts.refine import (
+        _failure_scene,
+        _load_fix_doc,
+        _save_validation,
+        fix_chat_round,
+    )
+    from my_jarvis.shortcuts.runner import (
+        cleanup_prepared,
+        prepared_spec_from_text,
+        tool_call_for,
+    )
+    from my_jarvis.tools.context import (
+        CURRENT_CTX,
+        PermissionDenied,
+        exec_guarded,
+    )
+
+    ctx = CURRENT_CTX.get()
+    if ctx is None:
+        return {"verified": False, "error": "无权限上下文，无法自动验证"}
+    base: dict = {}
+    if store is not None:
+        rec = store.get_shortcut_run(run_id)
+        if rec and rec.get("params_json"):
+            try:
+                base = json.loads(rec["params_json"]) or {}
+            except Exception:
+                base = {}
+    merged = {**base, **(params or {})}
+    given, errs = coerce_params(s.params, s.fill_defaults(merged))
+    if errs:
+        return {"verified": False, "error": f"参数不合法: {'; '.join(errs)}"}
+
+    rounds: list[dict] = []
+    verified = False
+    verified_run = ""
+    last_scene: dict = {}
+    # 跨会话续编号：人工提示后再验证时，新轮次接在上次之后（run_id 不冲突）
+    prev = _load_fix_doc(run_id).get("validation") or {}
+    offset = len(prev.get("rounds") or [])
+    for r in range(1, max_rounds + 1):
+        doc = _load_fix_doc(run_id)
+        script = ((doc.get("proposal") or {}).get("fixed_script") or "").strip()
+        if not script:
+            break
+        seq = offset + r
+        vrun = f"{run_id}-v{seq}"
+        failure_dir = DATA_DIR / "shortcut_failures" / vrun
+        spec, tmp, classify = prepared_spec_from_text(
+            s, script, given,
+            run_env={"JARVIS_RUN_ID": vrun,
+                     "JARVIS_FAILURE_DIR": str(failure_dir)})
+        if store is not None:
+            try:
+                store.create_shortcut_run({
+                    "run_id": vrun, "shortcut_id": s.id,
+                    "kind": s.script_kind,
+                    "params_json": json.dumps(given, ensure_ascii=False),
+                    "session": f"shortcut-{s.id}",
+                    "started_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                })
+            except Exception:
+                log.warning("fix-chat validation run record failed", exc_info=True)
+        t0 = time.monotonic()
+        denied_text = ""
+        try:
+            result = await exec_guarded(
+                tool_call_for(s, given, classify),
+                f"[AI修复验证 第{seq}轮] 重跑《{s.name}》的修复脚本",
+                spec)
+        except PermissionDenied as e:
+            denied_text = str(e)
+            result = None
+        finally:
+            cleanup_prepared(tmp)
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        if result is None:
+            rounds.append({"round": seq, "ok": False, "denied": True,
+                           "error": denied_text[:300]})
+            if store is not None:
+                try:
+                    store.finish_shortcut_run(vrun, "failed", "",
+                                              f"权限拒绝：{denied_text[:200]}",
+                                              duration_ms)
+                except Exception:
+                    pass
+            break
+        status = "ok" if result.ok else "failed"
+        has_scene = (failure_dir / "failure.json").is_file()
+        if store is not None:
+            try:
+                store.finish_shortcut_run(
+                    vrun, status, result.brief(limit=4000),
+                    "" if not has_scene else "failure-scene captured",
+                    result.duration_ms)
+            except Exception:
+                log.warning("fix-chat validation finish failed", exc_info=True)
+        rounds.append({"round": seq, "ok": result.ok,
+                       "exit_code": result.exit_code,
+                       "duration_ms": result.duration_ms})
+        if result.ok:
+            verified = True
+            verified_run = vrun
+            break
+        scene = _failure_scene(vrun)
+        last_scene = scene
+        try:
+            await fix_chat_round(s, run_id, scene,
+                                 result.brief(limit=2500), round_no=seq)
+        except RuntimeError as e:
+            # 再提案的 LLM 调用失败：保留已完成的轮次，验证到此为止
+            validation = {"verified": False, "rounds": rounds,
+                          "error": str(e)[:300]}
+            _save_validation(run_id, validation)
+            return validation
+    validation = {"verified": verified, "rounds": rounds}
+    if verified:
+        validation["verified_run"] = verified_run
+    elif last_scene.get("screenshot_b64"):
+        validation["screenshot_b64"] = last_scene["screenshot_b64"]
+    _save_validation(run_id, validation)
+    return validation
 
 
 @app.post("/api/shortcuts/{sc_id}/fix-chat/{run_id}/apply")
@@ -1340,12 +1495,18 @@ async def fix_chat_apply(sc_id: str, run_id: str, body: _FixChatIn,
         raise HTTPException(404, "shortcut not found")
     if not body.script.strip():
         raise HTTPException(400, "脚本内容为空")
+    script_text = body.script
+    if s.script_kind == "python":
+        # 修复写回常把录制注入的失败捕获辅助丢掉——恢复它，否则下一次失败
+        # 没有现场（截图/元素）可看，AI 修复退化成盲修
+        from my_jarvis.shortcuts.record_browser import ensure_failure_capture
+        script_text = ensure_failure_capture(script_text)
     data = {
         "name": s.name, "description": s.description,
         "category": s.category, "subcategory": s.subcategory,
         "script": {"kind": s.script_kind, "risk": s.risk,
                    "timeout": s.timeout},
-        "script_text": body.script,
+        "script_text": script_text,
         "params": s.params, "triggers": s.triggers, "status": s.status,
     }
     updated = update_shortcut(sc_id, data)
@@ -2203,6 +2364,10 @@ async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
     fixed = result.get("fixed_script") or ""
     applied = False
     if (body or _FixIn()).apply and fixed:
+        if s.script_kind == "python":
+            # 写回前恢复失败现场捕获（见 ensure_failure_capture docstring）
+            from my_jarvis.shortcuts.record_browser import ensure_failure_capture
+            fixed = ensure_failure_capture(fixed)
         # 一键修复：修复建议直接写回（走 update_shortcut 的完整校验）
         from my_jarvis.shortcuts import update_shortcut as _update
         data = {

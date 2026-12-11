@@ -152,11 +152,31 @@ def _load_fix_chat(run_id: str) -> list[dict]:
         return []
 
 
+def _load_fix_doc(run_id: str) -> dict:
+    """完整会话文档（messages / proposal / validation）。无文件 → 空。"""
+    p = _fix_chat_path(run_id)
+    if not p.is_file():
+        return {}
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def _save_fix_chat(run_id: str, messages: list[dict], proposal: dict) -> None:
+    doc = _load_fix_doc(run_id)
+    doc["messages"] = messages
+    doc["proposal"] = proposal
     _fix_chat_path(run_id).write_text(
-        json.dumps({"messages": messages, "proposal": proposal}, ensure_ascii=False),
-        encoding="utf-8",
-    )
+        json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+
+
+def _save_validation(run_id: str, validation: dict) -> None:
+    """自动验证汇总落盘（验证轮次状态供 GET 文档与前端展示）。"""
+    doc = _load_fix_doc(run_id)
+    doc["validation"] = validation
+    _fix_chat_path(run_id).write_text(
+        json.dumps(doc, ensure_ascii=False), encoding="utf-8")
 
 
 def _parse_fix_json(raw: str) -> dict:
@@ -209,7 +229,13 @@ def _fix_scene_messages(script_text: str, script_kind: str, run_id: str) -> list
 {json.dumps(info.get("elements", []), ensure_ascii=False)[:3000]}
 
 请结合截图修复脚本。只输出 JSON：
-{{"explanation": "失败原因与修复思路（中文，一两句话）", "fixed_script": "修复后的完整脚本"}}"""
+{{"explanation": "失败原因与修复思路（中文，一两句话）", "fixed_script": "修复后的完整脚本"}}
+
+规则：
+- 若脚本包含 my-jarvis 注入的失败捕获辅助（_jarvis_dump_failure 及
+  with sync_playwright 处的 try/except 包装），修复后的脚本必须原样保留；
+- 下拉控件（select2 / antd Select）先点开下拉框、等选项可见，再点选项；
+  选项点不到就先截图诊断是哪个下拉没展开；"""
     parts: list[dict] = [{"type": "text", "text": text}]
     if scene.get("screenshot_b64"):
         parts.append(
@@ -242,6 +268,46 @@ async def fix_chat_turn(sc, run_id: str, message: str) -> dict:
     if not messages:
         raise ValueError("修复会话不存在（从失败的运行进入）")
     messages.append({"role": "user", "content": message})
+    content = await _fix_llm_call(messages)
+    proposal = _parse_fix_json(content)
+    messages.append({"role": "assistant", "content": content})
+    _save_fix_chat(run_id, messages, proposal)
+    return {"proposal": proposal}
+
+
+async def fix_chat_round(sc, run_id: str, scene: dict, output: str,
+                         round_no: int) -> dict:
+    """自动验证失败：新现场（截图/错误/输出）反馈进会话 → LLM 重新出提案。"""
+    messages = _load_fix_chat(run_id)
+    if not messages:
+        raise ValueError("修复会话不存在（从失败的运行进入）")
+    info = scene.get("info") or {}
+    text = f"""第 {round_no} 轮自动验证失败——上一版修复脚本跑完仍有错误。
+
+执行输出（stdout+stderr 末段）：
+```
+{(output or "(无输出)")[:2500]}
+```
+
+失败信息：{(info.get("error") or "(未知)")[:500]}
+失败时的页面 URL：{info.get("url") or "(未知)"}
+
+失败时页面上可见的可交互元素（截断）：
+{json.dumps(info.get("elements", []), ensure_ascii=False)[:2500]}
+"""
+    if scene.get("screenshot_b64"):
+        text += "\n本轮失败时的页面截图见附图。"
+    parts: list[dict] = [{"type": "text", "text": text}]
+    if scene.get("screenshot_b64"):
+        parts.append(
+            {
+                "type": "image_url",
+                "image_url": {
+                    "url": f"data:image/png;base64,{scene['screenshot_b64']}"
+                },
+            }
+        )
+    messages.append({"role": "user", "content": parts})
     content = await _fix_llm_call(messages)
     proposal = _parse_fix_json(content)
     messages.append({"role": "assistant", "content": content})
