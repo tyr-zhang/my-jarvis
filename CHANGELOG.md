@@ -332,6 +332,13 @@ All notable changes to this project are documented here. The format follows
   like the other five skills from that repo. The bundle carries its
   `canvas-fonts/` directory (80 bundled open-license fonts, ~8 MB) which the
   installer copies verbatim as attachments — no special casing.
+- **Skills page filtering.** The installed-skills list gains a keyword search
+  (name / description / triggers, case-insensitive) and a source filter
+  (self-built / marketplace / bundled) alongside the existing status tabs,
+  with an N / M count and a dedicated no-match empty state; the marketplace
+  panel gets the same treatment — keyword search plus a per-source dropdown
+  (options from the configured sources) and a count. All client-side over the
+  existing list payloads — no new endpoints.
 - **Compaction splits history into memory + carry (two destinations).** Compact
   no longer produces a single summary: one LLM call (light route, structured
   JSON output) classifies the transcript by rules — stable, cross-session facts

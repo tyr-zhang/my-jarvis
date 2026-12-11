@@ -12,11 +12,24 @@ register("skills",{title:t("技能"),render:async function(el){
    '<div class="sub">'+t("技能 = 方法论包（SKILL.md + 附件）。只做管理：新建/启停/删除/上传/从仓库安装。<b>可执行编排请用工作流</b>。")+'</div></div>'+
    '<div class=page-body>' +
    '<div id="sk-market" class="panel hidden"><h3>'+t("技能市场")+'</h3>'+
+   '<div style="display:flex;gap:10px;align-items:center;margin:8px 0;flex-wrap:wrap">'+
+   '<input type="text" id="sk-market-search" placeholder="'+t("搜索市场技能…")+'" style="flex:1;min-width:200px">'+
+   '<select id="sk-market-src"><option value="all">'+t("全部来源")+'</option></select>'+
+   '<span class="meta" id="sk-market-count"></span></div>'+
    '<div id="sk-market-sources">'+t("加载中…")+'</div>'+
    '<div id="sk-market-list" style="margin-top:10px"></div></div>'+
    '<div class="tabs" id="sk-tabs">'+
    '<button data-f="all" class="on">'+t("全部")+'</button><button data-f="active">'+t("启用")+'</button>'+
    '<button data-f="disabled">'+t("禁用")+'</button></div>'+
+   '<div style="display:flex;gap:10px;align-items:center;margin:10px 0;flex-wrap:wrap">'+
+   '<input type="text" id="sk-search" placeholder="'+t("搜索（名称/描述/触发词）")+'" style="flex:1;min-width:200px">'+
+   '<select id="sk-src">'+
+   '<option value="all">'+t("全部来源")+'</option>'+
+   '<option value="user">'+t("用户自建")+'</option>'+
+   '<option value="market">'+t("市场来源")+'</option>'+
+   '<option value="builtin">'+t("内置")+'</option>'+
+   '</select>'+
+   '<span class="meta" id="sk-count"></span></div>'+
    '<div id="sk-list"></div>' + '</div>';
 
   el.querySelector("#sk-new").onclick=function(){openEditor(null)};
@@ -35,19 +48,36 @@ register("skills",{title:t("技能"),render:async function(el){
   el.querySelector("#sk-market-toggle").onclick=function(){
     var m=el.querySelector("#sk-market");m.classList.toggle("hidden");
     if(!m.classList.contains("hidden"))loadMarket();};
-  var filter="all";
+  var filter="all", kw="", srcf="all";
   el.querySelectorAll("#sk-tabs button").forEach(function(b){
     b.onclick=function(){filter=b.dataset.f;
       el.querySelectorAll("#sk-tabs button").forEach(function(x){x.classList.toggle("on",x===b)});
       load();};
   });
+  el.querySelector("#sk-search").oninput=function(){kw=this.value;load()};
+  el.querySelector("#sk-src").onchange=function(){srcf=this.value;load()};
 
   
   async function load(){
     var skills=await api("GET","/api/skills").catch(function(){return[]});
-    var rows=filter==="all"?skills:skills.filter(function(s){return s.status===filter});
+    var needle=kw.trim().toLowerCase();
+    var rows=skills.filter(function(s){
+      if(filter!=="all"&&s.status!==filter)return false;
+      var fromMkt=!!(s.market_source||s.git_url);
+      if(srcf==="builtin"&&s.source!=="builtin")return false;
+      if(srcf==="market"&&!fromMkt)return false;
+      if(srcf==="user"&&!(s.source==="user"&&!fromMkt))return false;
+      if(needle){
+        var hay=(s.name+" "+(s.description||"")+" "+(s.triggers||[]).join(" ")).toLowerCase();
+        if(hay.indexOf(needle)<0)return false;
+      }
+      return true;
+    });
+    el.querySelector("#sk-count").textContent=
+      rows.length===skills.length?skills.length+t(" 个"):rows.length+" / "+skills.length+t(" 个");
     el.querySelector("#sk-list").innerHTML=rows.length?rows.map(card).join(""):
-      "<div class=empty>"+t("(无技能——新建、从 Git 创建或上传技能包)")+"</div>";
+      (skills.length?"<div class=empty>"+t("(无匹配技能——调整搜索或过滤条件)")+"</div>":
+       "<div class=empty>"+t("(无技能——新建、从 Git 创建或上传技能包)")+"</div>");
     bind();
     skills.filter(function(s){return s.git_url}).forEach(async function(s){
       try{
@@ -291,9 +321,67 @@ register("skills",{title:t("技能"),render:async function(el){
   }
 
   
+  var marketData=null;
+  function renderMarket(){
+    var d=marketData;if(!d)return;
+    var sel=el.querySelector("#sk-market-src");
+    if(sel.options.length<=1){
+      d.sources.forEach(function(x){
+        var o=document.createElement("option");o.value=x.name;o.textContent=x.name;sel.appendChild(o);
+      });
+    }
+    var needle=(el.querySelector("#sk-market-search").value||"").trim().toLowerCase();
+    var srcSel=sel.value;
+    var rows=d.skills.filter(function(k){
+      if(srcSel!=="all"&&k.source!==srcSel)return false;
+      if(needle){
+        var hay=(k.name+" "+(k.description||"")).toLowerCase();
+        if(hay.indexOf(needle)<0)return false;
+      }
+      return true;
+    });
+    el.querySelector("#sk-market-count").textContent=rows.length+" / "+d.skills.length+t(" 个");
+    el.querySelector("#sk-market-list").innerHTML=rows.length?rows.map(function(k){
+      return "<div class=item><b>"+esc(k.name)+"</b>"+
+        (k.installed?" <span class='badge active'>"+t("已安装")+"</span>":"")+
+        (k.updatable?" <span class='badge disabled' style='color:var(--warn);border-color:var(--warn)'>"+t("有更新")+"</span>":"")+
+        " <span class=meta>"+esc(k.source)+(k.files.length?" · "+k.files.length+t(" 附件"):"")+"</span><br>"+
+        esc(k.description)+
+        "<div class=actions>"+
+        (k.installed?
+          "<button class='btn sm' data-mup='"+esc(k.name)+"'>"+t("更新")+"</button>"+
+          "<button class='btn sm danger' data-mun='"+esc(k.name)+"'>"+t("卸载")+"</button>":
+          "<button class='btn sm primary' data-minst='"+esc(k.name)+"' data-msrc='"+esc(k.source)+"'>"+t("安装")+"</button>")+
+        "</div></div>";
+    }).join(""):(d.skills.length?"<div class=empty>"+t("(无匹配市场技能——调整搜索或来源)")+"</div>":
+      "<div class=empty>"+t("(市场源为空——git 源需先刷新，或在配置-技能市场添加源)")+"</div>");
+    el.querySelectorAll("[data-minst]").forEach(function(b){
+      b.onclick=async function(){
+        try{await api("POST","/api/market/install",{name:b.dataset.minst,source:b.dataset.msrc});
+          toast(t("已安装 ")+b.dataset.minst);loadMarket();load()}
+        catch(e){toast(e.message,true)}
+      };
+    });
+    el.querySelectorAll("[data-mup]").forEach(function(b){
+      b.onclick=async function(){
+        try{await api("POST","/api/market/update",{name:b.dataset.mup});
+          toast(t("已更新 ")+b.dataset.mup);loadMarket()}
+        catch(e){toast(e.message,true)}
+      };
+    });
+    el.querySelectorAll("[data-mun]").forEach(function(b){
+      b.onclick=async function(){
+        if(!confirm(t("卸载技能 ")+b.dataset.mun+t("？")))return;
+        try{await api("DELETE","/api/skills/"+b.dataset.mun);toast(t("已卸载"));loadMarket();load()}
+        catch(e){toast(e.message,true)}
+      };
+    });
+  }
+
   async function loadMarket(){
     try{
       var d=await api("GET","/api/market");
+      marketData=d;
       el.querySelector("#sk-market-sources").innerHTML=d.sources.map(function(x){
         return "<span class='badge "+(x.enabled?"active":"disabled")+"'>"+esc(x.name)+"</span> "+
           (x.curated?"<span class='badge info'>"+t("内置源")+"</span> ":"")+
@@ -309,42 +397,12 @@ register("skills",{title:t("技能"),render:async function(el){
           b.textContent=t("刷新");b.disabled=false;loadMarket();
         };
       });
-      el.querySelector("#sk-market-list").innerHTML=d.skills.length?d.skills.map(function(k){
-        return "<div class=item><b>"+esc(k.name)+"</b>"+
-          (k.installed?" <span class='badge active'>"+t("已安装")+"</span>":"")+
-          (k.updatable?" <span class='badge disabled' style='color:var(--warn);border-color:var(--warn)'>"+t("有更新")+"</span>":"")+
-          " <span class=meta>"+esc(k.source)+(k.files.length?" · "+k.files.length+t(" 附件"):"")+"</span><br>"+
-          esc(k.description)+
-          "<div class=actions>"+
-          (k.installed?
-            "<button class='btn sm' data-mup='"+esc(k.name)+"'>"+t("更新")+"</button>"+
-            "<button class='btn sm danger' data-mun='"+esc(k.name)+"'>"+t("卸载")+"</button>":
-            "<button class='btn sm primary' data-minst='"+esc(k.name)+"' data-msrc='"+esc(k.source)+"'>"+t("安装")+"</button>")+
-          "</div></div>";
-      }).join(""):"<div class=empty>"+t("(市场源为空——git 源需先刷新，或在配置-技能市场添加源)")+"</div>";
-      el.querySelectorAll("[data-minst]").forEach(function(b){
-        b.onclick=async function(){
-          try{await api("POST","/api/market/install",{name:b.dataset.minst,source:b.dataset.msrc});
-            toast(t("已安装 ")+b.dataset.minst);loadMarket();load()}
-          catch(e){toast(e.message,true)}
-        };
-      });
-      el.querySelectorAll("[data-mup]").forEach(function(b){
-        b.onclick=async function(){
-          try{await api("POST","/api/market/update",{name:b.dataset.mup});
-            toast(t("已更新 ")+b.dataset.mup);loadMarket()}
-          catch(e){toast(e.message,true)}
-        };
-      });
-      el.querySelectorAll("[data-mun]").forEach(function(b){
-        b.onclick=async function(){
-          if(!confirm(t("卸载技能 ")+b.dataset.mun+t("？")))return;
-          try{await api("DELETE","/api/skills/"+b.dataset.mun);toast(t("已卸载"));loadMarket();load()}
-          catch(e){toast(e.message,true)}
-        };
-      });
+      renderMarket();
     }catch(e){el.querySelector("#sk-market-sources").textContent=t("市场加载失败: ")+e.message}
   }
+
+  el.querySelector("#sk-market-search").oninput=renderMarket;
+  el.querySelector("#sk-market-src").onchange=renderMarket;
 
   load();
 }});
