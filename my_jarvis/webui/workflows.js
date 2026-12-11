@@ -36,9 +36,19 @@ register("workflows",{title:t("工作流"),render:async function(el){
 
   async function load(){
     var wfs=await api("GET","/api/workflows").catch(function(){return[]});
-    var rows=filter==="all"?wfs:wfs.filter(function(w){return w.status===filter});
-    el.querySelector("#wf-list").innerHTML=rows.length?rows.map(card).join(""):
+    // 内置脚本库成员（仓库 scripts/，随包发布）单独折叠展示：可禁用、不可删，
+    // 主列表只留用户自己的流程
+    var mine=wfs.filter(function(w){return w.source!=="builtin"});
+    var builtin=wfs.filter(function(w){return w.source==="builtin"});
+    var rows=filter==="all"?mine:mine.filter(function(w){return w.status===filter});
+    var html=rows.length?rows.map(card).join(""):
       "<div class=empty>"+esc(t("(无流程——点「新建流程」开始编排)"))+"</div>";
+    if(builtin.length){
+      html+="<details class=builtin-group><summary class=meta>"+
+        esc(t("内置脚本库（")+builtin.length+t(" 个，随包发布：可禁用，不可删）"))+
+        "</summary>"+builtin.map(card).join("")+"</details>";
+    }
+    el.querySelector("#wf-list").innerHTML=html;
     bind();
   }
 
