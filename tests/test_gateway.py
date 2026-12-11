@@ -43,7 +43,7 @@ class TestPermissionEngine:
         assert v.decision == Decision.confirm
 
     def test_script_allow(self):
-        v = self.eng.judge({"tool": "run_script", "kind": "script", "script_id": "cleanup_downloads"}, Entrance.cli)
+        v = self.eng.judge({"tool": "run_script", "kind": "script", "script_id": "is_workday"}, Entrance.cli)
         assert v.decision == Decision.allow
 
     def test_windows_dialect(self):
@@ -94,17 +94,17 @@ class TestStore:
 class TestRegistry:
     def test_load_builtin_script(self):
         import my_jarvis.scripts.registry as reg
-        reg_scripts = [s for s in reg.load_scripts() if s.id == "cleanup_downloads"]
-        assert reg_scripts, "builtin cleanup_downloads script should load"
+        reg_scripts = [s for s in reg.load_scripts() if s.id == "is_workday"]
+        assert reg_scripts, "builtin is_workday script should load"
         s = reg_scripts[0]
         assert s.is_active()
-        assert s.fill_defaults({})["dry_run"] is True
+        assert s.fill_defaults({})["date"] == "today"
 
     def test_match(self):
         import my_jarvis.scripts.registry as reg
         scripts = reg.load_scripts()
-        hit = reg.match_script("帮我整理一下下载文件夹", scripts)
-        assert hit is not None and hit.id == "cleanup_downloads"
+        hit = reg.match_script("明天上班吗", scripts)
+        assert hit is not None and hit.id == "is_workday"
 
 
 

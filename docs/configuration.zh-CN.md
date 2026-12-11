@@ -204,7 +204,7 @@ rules:
   - match: {type: path, pattern: "~/Downloads/**"}
     policy: allow
     action: move_organize
-  - match: {type: script, id: "cleanup_downloads"}
+  - match: {type: script, id: "is_workday"}
     policy: allow
     # expires: "2026-12-31"
   - match: {type: shortcut, id: "disk-*"}                  # 快捷指令 id，支持通配

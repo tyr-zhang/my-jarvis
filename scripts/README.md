@@ -35,5 +35,4 @@
 
 | 路径 | 用途 |
 | --- | --- |
-| `is_workday/is_workday.sh` | 判断日期是否为工作日（法定节假日 + 调休，chinese-calendar） |
-| `cleanup_downloads/run.py` | 整理下载目录（按类型归类，可指定保留天数） |
+| `is_workday/is_workday.sh` | 日期分类：工作日(0) / 休息日(1) / 调休上班(2)；参数错误(3) / 无法判定(4)。chinese-calendar，可按退出码在工作流 exclusive 网关分流 |

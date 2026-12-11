@@ -257,27 +257,26 @@ async def run_spec(spec: ExecSpec) -> ExecResult:
 ### 6.1 目录与 manifest schema
 
 ```
-scripts/cleanup_downloads/
+scripts/is_workday/
   manifest.yaml
-  run.py            # 或 run.sh（playwright 固化脚本为 .sh）
+  is_workday.sh     # 或 run.py（python/playwright 固化脚本为 .py）
 ```
 
 ```yaml
-id: cleanup_downloads
+id: is_workday
 version: 1
-description: "整理下载目录：按类型归类文件，可指定保留天数"
-trigger_examples: ["整理一下下载文件夹", "下载目录太乱了，清清"]
+description: "判断日期属于工作日/休息日/调休上班（按退出码 0/1/2 区分）"
+trigger_examples: ["明天上班吗", "2026-02-07 是不是工作日"]
 params:                        # JSON Schema
-  keep_days: { type: integer, default: 7, description: "最近 N 天内的文件不处理" }
-  dry_run:   { type: boolean, default: true, description: "演练模式，不实际移动/删除" }
+  date: { type: string, default: today, description: "日期（YYYY-MM-DD 或 today/tomorrow/yesterday）" }
 permissions:
-  category: write              # 收敛到 permissions.yaml 类别
-  paths: ["~/Downloads/**"]
-  commands: []                 # 脚本内部命令白名单
-timeout: 300
-entry: run.py
+  category: readonly           # 收敛到 permissions.yaml 类别
+  paths: []
+  commands: []
+timeout: 30
+entry: is_workday.sh
 status: candidate | active | disabled
-created_from: "session:abc123"
+created_from: "builtin"
 ```
 
 ### 6.2 生命周期

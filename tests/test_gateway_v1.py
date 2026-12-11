@@ -130,19 +130,19 @@ class TestScriptsAPI:
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
         scripts = c.get("/api/scripts", headers=h).json()
-        assert any(s["id"] == "cleanup_downloads" for s in scripts)
+        assert any(s["id"] == "is_workday" for s in scripts)
         # 禁用（内置 → 拷贝用户副本）
-        r = c.post("/api/scripts/cleanup_downloads/status", headers=h,
+        r = c.post("/api/scripts/is_workday/status", headers=h,
                    json={"status": "disabled"})
         assert r.status_code == 200
         scripts = c.get("/api/scripts", headers=h).json()
-        row = next(s for s in scripts if s["id"] == "cleanup_downloads")
+        row = next(s for s in scripts if s["id"] == "is_workday")
         assert row["status"] == "disabled" and row["source"] == "user"
         # 启用回来
-        assert c.post("/api/scripts/cleanup_downloads/status", headers=h,
+        assert c.post("/api/scripts/is_workday/status", headers=h,
                       json={"status": "active"}).status_code == 200
         # 非法状态 / 未知脚本
-        assert c.post("/api/scripts/cleanup_downloads/status", headers=h,
+        assert c.post("/api/scripts/is_workday/status", headers=h,
                       json={"status": "hacked"}).status_code == 400
         assert c.post("/api/scripts/nope/status", headers=h,
                       json={"status": "active"}).status_code == 404
@@ -252,12 +252,12 @@ class TestSetScriptStatus:
         monkeypatch.setattr(paths, "SCRIPTS_DIR", tmp_path / "scripts")
         from my_jarvis.scripts.registry import load_scripts, set_script_status
         # 禁用内置脚本 → 拷贝到用户目录
-        s = set_script_status("cleanup_downloads", "disabled")
+        s = set_script_status("is_workday", "disabled")
         assert s is not None and not s.is_active()
         # 用户副本覆盖内置（同 id 只加载一份）
-        got = [x for x in load_scripts() if x.id == "cleanup_downloads"]
+        got = [x for x in load_scripts() if x.id == "is_workday"]
         assert len(got) == 1 and not got[0].is_active()
         # 启用
-        assert set_script_status("cleanup_downloads", "active").is_active()
+        assert set_script_status("is_workday", "active").is_active()
         # 未知脚本
         assert set_script_status("nonexistent", "active") is None

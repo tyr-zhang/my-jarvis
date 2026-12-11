@@ -217,18 +217,24 @@ def _run_is_workday(*argv, env_extra=None):
 @pytest.mark.skipif(sys.platform == "win32" or shutil.which("bash") is None,
                     reason="bash 解释执行的 POSIX 专属脚本")
 class TestIsWorkdayScript:
-    def test_known_workday_and_holiday(self):
+    def test_known_workday_holiday_and_makeup(self):
         assert _run_is_workday("2025-06-03").returncode == 0      # 普通工作日
         r = _run_is_workday("2025-10-01")                          # 国庆
         assert r.returncode == 1 and "2025-10-01" in r.stdout
+        r = _run_is_workday("2025-09-28")                          # 国庆调休补班（周日）
+        assert r.returncode == 2 and "调休上班" in r.stdout
 
     def test_today_within_lib_range_or_reported(self):
         r = _run_is_workday("today")
-        assert r.returncode in (0, 1, 3)  # 超出库支持范围时退出 3 并提示补充
+        assert r.returncode in (0, 1, 2, 4)  # 超出库支持范围时退出 4 并提示补充
 
-    def test_bad_format_exit_2(self):
+    def test_bad_format_exit_3(self):
         r = _run_is_workday("2025/10/01")
-        assert r.returncode == 2 and "YYYY-MM-DD" in r.stderr
+        assert r.returncode == 3 and "YYYY-MM-DD" in r.stderr
+
+    def test_undeterminable_exit_4(self):
+        r = _run_is_workday(env_extra={"JARVIS_PYTHON": "/nonexistent/python"})
+        assert r.returncode == 4
 
     def test_jarvis_params_fallback(self):
         r = _run_is_workday(env_extra={
@@ -243,10 +249,11 @@ class TestIsWorkdayScript:
             "# 注释行\nrest 2025-06-03\n", encoding="utf-8")
         r = _run_is_workday("2025-06-03")
         assert r.returncode == 1 and "本地配置" in r.stdout
+        # work 行归入调休上班类型（退出码 2）
         (tmp_path / "etc" / "holidays.local").write_text(
             "work 2025-10-01\n", encoding="utf-8")
         r = _run_is_workday("2025-10-01")
-        assert r.returncode == 0 and "本地配置" in r.stdout
+        assert r.returncode == 2 and "本地配置" in r.stdout
 
     def test_real_builtin_script_via_engine(self, monkeypatch, tmp_path):
         """端到端：真实库里的 is_workday.sh 经 builtin 节点执行。"""

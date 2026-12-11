@@ -22,7 +22,7 @@ rules:
   - match: { type: path, pattern: "~/Downloads/**" }
     policy: allow
     action: move_organize
-  - match: { type: script, id: "cleanup_downloads" }
+  - match: { type: script, id: "is_workday" }
     policy: allow
     # expires: "2026-12-31"
   # 快捷指令按 id 放行（支持通配）：
