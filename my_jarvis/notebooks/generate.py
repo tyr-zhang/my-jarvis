@@ -322,12 +322,18 @@ _EXECUTION_HINT = (
 )
 # 页面需要图示时引导执行 agent 用预装的画图技能（use_skill 按需取方法论）
 _DIAGRAM_SKILLS_GUIDANCE = (
-    "- 图示（按需）：当某页需要架构图/流程图/时序图/部署图/ER 图等图示时，"
-    "先用 use_skill 取用已预装的画图技能并按其方法论产出，把导出的 PNG/SVG 放系统临时目录，"
+    "- 图示与数据（尽量配图/配数据）：内容页优先改造成图示页或数据页——"
+    "每 3-4 个内容页至少一页是图示或图表；能画成图的列表不要堆文字。"
+    "需要图示时先 use_skill 取用已预装的画图技能并按其方法论产出，把导出的 PNG/SVG 放系统临时目录，"
     "再嵌入对应页（.pptx 把图片插入页面；HTML 单文件要求图片内联 base64，禁止外部文件引用）。"
-    "可选技能：drawio-skill（可编辑 .drawio 图）、mermaid-skill（流程/时序/类图，代码渲染）、"
-    "plantuml-skill（UML/组件/部署图）、excalidraw（手绘风格图）、"
-    "fireworks-tech-graph（科技风 SVG/PNG 架构图）；简单示意可用文字/列表代替，不强制配图。"
+    "按内容类型选技能："
+    "架构图/部署图/拓扑 → drawio-skill（可编辑 .drawio）或 fireworks-tech-graph（科技风成品）；"
+    "流程/时序/状态/类图 → mermaid-skill（代码渲染最快）；UML/组件图 → plantuml-skill；"
+    "手绘风示意 → excalidraw；"
+    "封面主视觉/章节页情绪图/抽象概念插画 → canvas-design（设计哲学→画布管线，产出 .png 艺术级视觉；"
+    "每个 deck 最多 2-3 张，只用于封面与章节页，不用于流程图）。"
+    "数据表达：关键数字大字号强调并在页脚标来源；对比用双栏/表格，趋势用折线，构成用占比，排名用条形；"
+    "严禁编造精确数据——没有数据就用定性示意图形并明确标注「示意」。"
 )
 _KIND_LABELS = {"ppt": "PPT（.pptx）", "html_ppt": "HTML 幻灯片（单文件 .html）"}
 

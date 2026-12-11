@@ -40,10 +40,15 @@ NotebookLM 式的资料工作台：把**资料来源**收进笔记本，**与来
 - **HTML 幻灯片** → `html-pptx-writer` 技能；agent 写出**单文件自包含**
   HTML（`deck-<笔记本>.html`，不引用任何外部 http(s) 资源，方向键/点击
   翻页，浏览器直接打开可离线放映）。
-- **图示** —— 页面需要架构图/流程图/时序图时，任务提示词会引导 agent 用
-  `use_skill` 取用预装的画图技能（`drawio-skill`、`mermaid-skill`、
-  `plantuml-skill`、`excalidraw`、`fireworks-tech-graph`），把导出的图放
-  临时目录再嵌入幻灯片（单文件 HTML 要求图片内联 base64）。
+- **图示与数据** —— deck 智能体按**编写规范**工作：内容页优先改造成图示页或
+  数据页（每 3-4 个内容页至少一页是图示/图表），标题写结论、关键数字大字号
+  强调并标来源、没有的数据不编造（定性示意并标注）。页面需要架构图/流程图/
+  时序图时，任务提示词会引导 agent 按内容类型用 `use_skill` 取用预装画图技能
+  （架构/部署/拓扑 → `drawio-skill`、`fireworks-tech-graph`；流程/时序/状态 →
+  `mermaid-skill`；UML/组件 → `plantuml-skill`；手绘风 → `excalidraw`；
+  **封面主视觉/章节页情绪图 → `canvas-design`**——设计哲学→画布管线，产出
+  艺术级 .png，每个 deck 最多 2-3 张），把导出的图放临时目录再嵌入幻灯片
+  （单文件 HTML 要求图片内联 base64）。
 
 完整技能方法论全文内联进任务提示词，资料一并附上（单篇截断 1.2 万字符，
 总量 6 万上限）——提示词要求只用资料、不编造，资料没覆盖的如实留白。提交

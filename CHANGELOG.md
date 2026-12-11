@@ -480,6 +480,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A written deck standard for the deck designer.** The deck_execute agent
+  now carries professional PPTX-writing rules alongside the engine pipeline:
+  visual-first (convert list-style pages into diagram/data pages — at least
+  one per 3-4 content pages), assertion titles, a diagram-selection table by
+  content type (architecture → drawio/fireworks, flow/sequence → mermaid,
+  UML → plantuml, sketch → excalidraw, cover/section hero art → the new
+  canvas-design philosophy→canvas pipeline, capped at 2-3 art pieces per
+  deck), data-forward rules (hero figures with units + source, honest
+  illustrative marks instead of invented numbers) and a density guard
+  (≤7 visual blocks per slide). The QA contract now also checks that
+  embedded images actually render, diagram text stays legible, and charts
+  carry units + source. The notebook task prompt mirrors the same routing
+  and data rules; both docs (en+zh) updated.
+
 - **Shortcut runs are conversational popups with human-in-the-loop.** The run
   drawer is now a session view from the start (workspace-chat style): the
   message history, the permission-confirmation area and the input box are all
@@ -489,6 +503,12 @@ All notable changes to this project are documented here. The format follows
   (execution request + output, secrets never logged — prompt kind already
   logged there), so execution, confirmation and follow-up questions share one
   thread. Params collapse after a run; 重新执行 and 展开参数 stay available.
+- **Run history can be cleared.** The run-history drawer has a 清空 button
+  (with confirmation) that wipes all recorded runs for that shortcut
+  (`DELETE /api/shortcuts/{id}/runs`); other shortcuts' history is untouched.
+  Only the list data is removed — failure-scene files and fix-chat sessions
+  stay on disk, so an AI-fix conversation already opened keeps working.
+
 
 ### Fixed
 

@@ -50,10 +50,17 @@ the product's native agent dispatch: the orchestrator hands the task to
   **self-contained** HTML file (`deck-<notebook>.html`, no external
   http(s) assets, keyboard/click navigation) that opens offline in any
   browser.
-- **Diagrams** — when slides need architecture/flow/sequence diagrams, the
-  task prompt tells the agent to reach for the pre-installed diagram skills
-  via `use_skill` (`drawio-skill`, `mermaid-skill`, `plantuml-skill`,
-  `excalidraw`, `fireworks-tech-graph`), export images to a temp dir and
+- **Diagrams & data** — the deck agent works to a written **deck standard**:
+  content slides are preferably converted into diagram or data slides (at
+  least one diagram/chart per 3-4 content pages), titles carry conclusions,
+  key figures get large type with sources, and missing data is never invented
+  (qualitative shapes marked as illustrative). When slides need diagrams, the
+  task prompt routes by content type to the pre-installed skills via
+  `use_skill` (architecture/deployment/topology → `drawio-skill` /
+  `fireworks-tech-graph`; flow/sequence/state → `mermaid-skill`; UML →
+  `plantuml-skill`; sketch style → `excalidraw`; **cover hero art / section
+  visuals → `canvas-design`** — the philosophy→canvas pipeline producing
+  art-grade .png, at most 2-3 per deck), export images to a temp dir and
   embed them in the slides (base64-inlined for the single-file HTML deck).
 
 The full skill playbook is inlined into the task prompt, and the sources are
