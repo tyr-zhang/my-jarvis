@@ -2987,64 +2987,6 @@ async def schedules_add(body: ScheduleIn, _: None = Depends(auth)) -> dict:
     return {"ok": True, "id": sid}
 
 
-class NlScheduleIn(BaseModel):
-    text: str
-
-
-@app.post("/api/schedules/draft-from-nl")
-async def schedule_draft_from_nl(body: NlScheduleIn,
-                                 _: None = Depends(auth)) -> dict:
-    """自然语言 → 定时任务草稿（LLM 解析 cron + kind + payload，不保存）。"""
-    import httpx as _httpx
-
-    from my_jarvis.agent.core import _client_for, _resolve_route
-    from my_jarvis.gateway.scheduler import KINDS
-    name, base_url, api_key, _, _env = _resolve_route("light")
-    client = _client_for(base_url, api_key)
-    skills = [s["name"] for s in store.conn.execute(
-        "SELECT DISTINCT name FROM (SELECT name FROM sqlite_master WHERE type='table')"
-    ).fetchall()]
-
-    from my_jarvis.shortcuts import load_shortcuts
-    from my_jarvis.skills.registry import load_skills
-    from my_jarvis.workflow import load_workflows
-    skill_list = [s.name for s in load_skills() if s.is_active()]
-    wf_list = [w.id for w in load_workflows() if w.is_active()]
-    sc_list = [sc.id for sc in load_shortcuts() if sc.is_active()]
-
-    prompt = f"""把用户的定时任务描述转成 JSON。只输出 JSON，不要解释。
-
-可用目标：
-- 技能: {", ".join(skill_list[:20])}
-- 工作流: {", ".join(wf_list[:20])}
-- 快捷指令: {", ".join(sc_list[:20])}
-- LLM 推理（任意提示词）
-
-JSON 结构：
-{{"cron": "标准 5 字段 cron", "kind": "skill|workflow|shortcut|llm", "name": "任务名",
- "payload": {{"skill": "技能名"}} 或 {{"workflow": "工作流id"}} 或 {{"shortcut": "快捷指令id"}} 或 {{"prompt": "提示词"}}}}
-
-用户描述: {body.text}"""
-
-    resp = await client.chat.completions.create(
-        model=name, temperature=0.2,
-        messages=[{"role": "user", "content": prompt}])
-    raw = (resp.choices[0].message.content or "").strip()
-    raw = re.sub(r"^```[\w]*\n?|\n?```$", "", raw)
-    try:
-        draft = json.loads(raw)
-    except Exception:
-        return {"ok": False, "error": f"LLM 返回的不是合法 JSON: {raw[:200]}"}
-    if draft.get("kind") not in KINDS:
-        return {"ok": False, "error": f"未知 kind: {draft.get('kind')}"}
-    try:
-        from apscheduler.triggers.cron import CronTrigger
-        CronTrigger.from_crontab(draft.get("cron", ""))
-    except Exception:
-        return {"ok": False, "error": f"cron 无效: {draft.get('cron')}"}
-    return {"ok": True, "draft": draft}
-
-
 @app.put("/api/schedules/{sid}")
 async def schedules_update(sid: str, body: ScheduleIn,
                            _: None = Depends(auth)) -> dict:

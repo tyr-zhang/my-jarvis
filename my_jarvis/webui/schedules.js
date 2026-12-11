@@ -14,6 +14,7 @@ register("schedules",{title:t("定时任务"),render:async function(el){
   var flows=await api("GET","/api/workflows").catch(function(){return[]});
   var shortcuts=await api("GET","/api/shortcuts").catch(function(){return[]});
   var botGroups=await api("GET","/api/bot-groups").catch(function(){return[]});
+  var editing=null;   // 正在编辑的任务 id（null=新建）
   var form=el.querySelector("#sc-form");
   form.innerHTML=
    '<div class="form-row">'+
@@ -71,7 +72,6 @@ register("schedules",{title:t("定时任务"),render:async function(el){
   renderPayload();
 
   el.querySelector("#sc-add").onclick=async function(){
-    if(!editing)editing=null;
     var kind=form.querySelector("#sc-kind").value,payload={};
     try{
       if(kind==="llm")payload={prompt:form.querySelector("#sc-p-prompt").value.trim()};
@@ -87,10 +87,12 @@ register("schedules",{title:t("定时任务"),render:async function(el){
         risk:form.querySelector("#sc-p-risk").value,
         text:form.querySelector("#sc-p-text").value.trim()};
     }catch(e){toast(t("参数 JSON 不合法"),true);return}
+    // body 只构建一次、只发一次请求——旧逻辑先 POST 一次正确的请求再 POST/PUT
+    // 一个未定义的 body，导致每次添加都报错、每次编辑都误建一条重复任务
+    var body={name:form.querySelector("#sc-name").value.trim(),
+      cron:form.querySelector("#sc-cron").value.trim(),kind:kind,payload:payload,
+      push_entrance:"web"};
     try{
-      await api("POST","/api/schedules",{name:form.querySelector("#sc-name").value.trim(),
-        cron:form.querySelector("#sc-cron").value.trim(),kind:kind,payload:payload,
-        push_entrance:"web"});
       if(editing){await api("PUT","/api/schedules/"+editing,body);toast(t("已更新"));editing=null}
       else{await api("POST","/api/schedules",body);toast(t("已添加"))}
       load();
@@ -155,30 +157,6 @@ register("schedules",{title:t("定时任务"),render:async function(el){
       };});
     el.querySelectorAll("[data-logs]").forEach(function(b){
       b.onclick=function(){openRuns(b.dataset.logs)};});
-
-    el.querySelector("#sc-nl").onclick=async function(){
-      var text=prompt(t("描述你的定时任务（如：每天早上8点跑磁盘巡检）"));
-      if(!text)return;
-      try{
-        var r=await api("POST","/api/schedules/draft-from-nl",{text:text});
-        if(!r.ok){toast(r.error,true);return}
-        var d=r.draft;
-        editing=null;
-        form.querySelector("#sc-name").value=d.name||"";
-        form.querySelector("#sc-cron").value=d.cron||"";
-        var k=form.querySelector("#sc-kind");k.value=d.kind;
-        renderPayload();
-        var p=d.payload||{};
-        if(d.kind==="llm"){var el2=form.querySelector("#sc-p-prompt");if(el2)el2.value=p.prompt||""}
-        else if(d.kind==="skill"){var sel=form.querySelector("#sc-p-skill");if(sel)sel.value=p.skill||""}
-        else if(d.kind==="workflow"){var sel2=form.querySelector("#sc-p-wf");if(sel2)sel2.value=p.workflow||""}
-        else if(d.kind==="shortcut"){var sel3=form.querySelector("#sc-p-sc");if(sel3)sel3.value=p.shortcut||""}
-        else if(d.kind==="bot_group"){var sel5=form.querySelector("#sc-p-grp");if(sel5)sel5.value=p.group_id||"";
-          var ta5=form.querySelector("#sc-p-gmsg");if(ta5)ta5.value=p.message||""}
-        toast(t("草稿已生成，确认后点「添加任务」"));
-        form.scrollIntoView({behavior:"smooth"});
-      }catch(e){toast(e.message,true)}
-    };
   }
 
   function openRuns(sid){
