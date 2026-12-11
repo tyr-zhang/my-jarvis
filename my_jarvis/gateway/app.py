@@ -453,12 +453,14 @@ async def workspace_context_clear(ws_id: str, _: None = Depends(auth)) -> dict:
 
 @app.post("/api/workspaces/{ws_id}/context/compact")
 async def workspace_context_compact(ws_id: str, _: None = Depends(auth)) -> dict:
-    """压缩上下文：全部历史 → LLM 摘要一条（有损；返回压缩前后规模）。"""
+    """压缩上下文：LLM 按规则分流——稳定事实存入长期记忆（upsert），连续状态
+    以单条摘要替换全部历史（有损；返回压缩前后规模与已存记忆清单）。"""
     if store.workspace(ws_id) is None:
         raise HTTPException(404, "workspace not found")
     from my_jarvis.agent.context import compact_session
     try:
-        return await compact_session(router.sessions.get(ws_id))
+        return await compact_session(
+            router.sessions.get(ws_id), store=store, workspace_id=ws_id)
     except RuntimeError as e:
         return {"ok": False, "error": str(e)}
 

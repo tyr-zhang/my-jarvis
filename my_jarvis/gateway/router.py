@@ -128,7 +128,7 @@ class MessageRouter:
         session = self.sessions.get(workspace_id)
         try:
             from my_jarvis.agent.context import maybe_auto_compact
-            await maybe_auto_compact(ws, session)
+            await maybe_auto_compact(ws, session, store=self.store)
         except Exception:
             log.warning("auto-compact pre-check failed", exc_info=True)
         try:

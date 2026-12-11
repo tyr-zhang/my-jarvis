@@ -74,7 +74,7 @@ socket. Any number of clients may connect; pushes go to all of them.
 | DELETE | `/api/workspaces/{id}` | — | `{ok}` |
 | GET | `/api/workspaces/{id}/history?limit=` | persisted chat messages (ascending) | `[{role, text, created_at}]` |
 | POST | `/api/workspaces/{id}/context/clear` | — | `{ok}` — wipes the agent's session memory (agent_sessions.db); the visible chat log is kept |
-| POST | `/api/workspaces/{id}/context/compact` | — | `{ok, before, after, summary}` — the whole history is replaced by ONE LLM summary item (lossy, like Claude Code's /compact); `{ok: false, error}` on LLM failure with the session untouched |
+| POST | `/api/workspaces/{id}/context/compact` | — | `{ok, before, after, summary, memory_saved[{scope, key}]}` — the LLM SPLITS the history by rules: stable facts go into long-term memory via `upsert_memory` (workspace scope rides with the workspace, global for user prefs; ≤ 8 entries, invalid ones dropped, upsert idempotent), and the continuation state replaces the whole history as ONE summary item that names the saved memory keys. `{ok: false, error}` on LLM/parse failure with the session untouched |
 
 Every workspace payload also carries `context: {items, chars, tokens, window,
 percent}` — the size of the agent session history backing that workspace

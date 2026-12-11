@@ -65,7 +65,7 @@ token 无效时握手直接关闭（代码 `4401`）。发送入站消息：
 | DELETE | `/api/workspaces/{id}` | — | `{ok}` |
 | GET | `/api/workspaces/{id}/history?limit=` | 持久化的对话历史（按时间升序） | `[{role, text, created_at}]` |
 | POST | `/api/workspaces/{id}/context/clear` | — | `{ok}`——清空 agent 会话记忆（agent_sessions.db）；可见聊天记录保留 |
-| POST | `/api/workspaces/{id}/context/compact` | — | `{ok, before, after, summary}`——全部历史换成一条 LLM 摘要（有损，同 Claude Code 的 /compact）；LLM 失败返回 `{ok: false, error}`，会话原样保留 |
+| POST | `/api/workspaces/{id}/context/compact` | — | `{ok, before, after, summary, memory_saved[{scope, key}]}`——LLM 按规则**分流**历史：稳定事实经 `upsert_memory` 存入长期记忆（workspace 作用域随工作区注入、global 全局；≤ 8 条，坏条目丢弃，同键幂等覆盖），连续状态以单条摘要替换全部历史（摘要中点名已存记忆键，供 search_memory 检索）。LLM/解析失败返回 `{ok: false, error}`，会话原样保留 |
 
 每个工作区载荷都带 `context: {items, chars, tokens, window, percent}`——该工作区背后
 agent 会话历史的规模（token 为启发式估算：CJK ≈ 1 tok/字，其余 ≈ 4 字符/tok；

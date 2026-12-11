@@ -127,8 +127,13 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
         var r=await api("POST","/api/workspaces/"+w.id+"/context/compact");
         if(r.ok===false){toast(r.error||t("压缩失败"),true);return}
         if(r.skipped){toast(t("上下文很短，无需压缩"));return}
-        add("debug","["+t("上下文已压缩 ")+fmtTok(r.before.tokens)+" → "+fmtTok(r.after.tokens)+" tok]");
-        toast(t("已压缩 ")+fmtTok(r.before.tokens)+" → "+fmtTok(r.after.tokens)+" tok");
+        var memN=(r.memory_saved||[]).length;
+        var memTxt=memN?t("已存记忆 ")+memN+t(" 条")+"（"+
+          (r.memory_saved.map(function(m){return m.key}).join("、")).slice(0,60)+"）":"";
+        add("debug","["+t("上下文已压缩 ")+fmtTok(r.before.tokens)+" → "+
+          fmtTok(r.after.tokens)+" tok]"+(memTxt?" "+esc(memTxt):""));
+        toast(t("已压缩 ")+fmtTok(r.before.tokens)+" → "+fmtTok(r.after.tokens)+
+          " tok"+(memN?" · "+t("已存记忆 ")+memN+t(" 条"):""));
         await loadList();renderHead();
       }catch(e){toast(e.message,true)}finally{b.disabled=false}
     };

@@ -88,13 +88,23 @@ class TestWorkspaces:
         assert len(items) == 1 and items[0]["message_count"] >= 2
 
     def test_context_size_clear_and_compact(self, client, monkeypatch):
-        """上下文规模随会话增长；清除归零；压缩=历史换摘要一条。"""
+        """上下文规模随会话增长；清除归零；压缩=LLM 分流（记忆+carry）。"""
         from my_jarvis.agent import context as ctx
 
-        def fake_summarize(prompt):
-            return "用户在讨论部署流程；已确认目标是网银项目；下一步跑回归。"
+        def fake_split(prompt):
+            return json.dumps({
+                "memory": [
+                    {"scope": "workspace", "key": "proj-网银-约定",
+                     "value": "先跑测试再发布", "category": "约定"},
+                    {"scope": "global", "key": "pref/部署",
+                     "value": "用户偏好先看流水线再发布"},
+                    {"scope": "bogus", "key": "坏作用域", "value": "x"},
+                    {"scope": "workspace", "key": "", "value": "空键"},
+                ],
+                "carry": "正在看部署流水线；下一步跑回归测试。",
+                "dropped_note": "丢弃了工具原始输出"})
 
-        monkeypatch.setattr(ctx, "_summarize_llm", fake_summarize)
+        monkeypatch.setattr(ctx, "_summarize_llm", fake_split)
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
         wid = c.post("/api/workspaces", headers=h, json={
@@ -114,13 +124,20 @@ class TestWorkspaces:
         # 清除 → 归零
         assert c.post(f"/api/workspaces/{wid}/context/clear", headers=h).json()["ok"]
         assert c.get(f"/api/workspaces/{wid}", headers=h).json()["context"]["items"] == 0
-        # 压缩：≥2 条才调 LLM；历史换成单条摘要
+        # 压缩：≥2 条才调 LLM；坏条目被清洗，好条目写记忆（workspace/global 两作用域）
         asyncio.run(sess.add_items([item, item, item]))
         r = c.post(f"/api/workspaces/{wid}/context/compact", headers=h).json()
         assert r["ok"] and r["before"]["items"] == 3 and r["after"]["items"] == 1
+        assert {m["key"] for m in r["memory_saved"]} == {"proj-网银-约定", "pref/部署"}
+        mem = {m["key"]: m for m in app_mod.store.list_memories()}
+        assert mem["proj-网银-约定"]["scope"] == "workspace"
+        assert mem["proj-网银-约定"]["workspace_id"] == wid
+        assert mem["pref/部署"]["scope"] == "global"
+        assert mem["pref/部署"]["created_from"].startswith("compact:")
         kept = asyncio.run(app_mod.router.sessions.get(wid).get_items())
         assert len(kept) == 1 and "前情摘要" in json.dumps(kept[0], ensure_ascii=False)
-        assert "网银项目" in kept[0]["content"][0]["text"]
+        assert "下一步跑回归" in kept[0]["content"][0]["text"]
+        assert "proj-网银-约定" in kept[0]["content"][0]["text"]   # carry 提及已存记忆键
         # LLM 失败 → 结构化 error，会话原样保留（先补足 ≥2 条，否则走 skipped 短路）
         asyncio.run(sess.add_items([item, item]))
         def boom(prompt):
@@ -128,6 +145,11 @@ class TestWorkspaces:
         monkeypatch.setattr(ctx, "_summarize_llm", boom)
         r = c.post(f"/api/workspaces/{wid}/context/compact", headers=h).json()
         assert r["ok"] is False and "no key" in r["error"]
+        assert len(asyncio.run(app_mod.router.sessions.get(wid).get_items())) == 3
+        # 输出非 JSON → 同样结构化 error 且会话原样
+        monkeypatch.setattr(ctx, "_summarize_llm", lambda p: "这不是JSON")
+        r = c.post(f"/api/workspaces/{wid}/context/compact", headers=h).json()
+        assert r["ok"] is False and "JSON" in r["error"]
         assert len(asyncio.run(app_mod.router.sessions.get(wid).get_items())) == 3
 
     def test_auto_compact_toggle(self, client):
@@ -191,7 +213,8 @@ class TestContextHelpers:
         assert asyncio.run(ctx.maybe_auto_compact({"id": "x", "auto_compact": 0}, s)) is None
         assert len(s.items) == 2
         # 开启 + 超阈值 → 压缩
-        monkeypatch.setattr(ctx, "_summarize_llm", lambda p: "摘要：部署约定。")
+        monkeypatch.setattr(ctx, "_summarize_llm", lambda p: json.dumps(
+            {"memory": [], "carry": "摘要：部署约定。"}))
         r = asyncio.run(ctx.maybe_auto_compact({"id": "x", "auto_compact": 1}, s))
         assert r["ok"] and r["after"]["items"] == 1 and len(s.items) == 1
         # 低于阈值 → 不压缩
@@ -209,8 +232,10 @@ class TestContextHelpers:
         """路由钩子：auto_compact 工作区发消息前超阈值 → 会话先被压缩。"""
         from my_jarvis.agent import context as ctx
         monkeypatch.setattr(ctx, "auto_compact_threshold", lambda: 1)
-        monkeypatch.setattr(ctx, "_summarize_llm",
-                            lambda p: "摘要：此前讨论了部署。")
+        monkeypatch.setattr(ctx, "_summarize_llm", lambda p: json.dumps(
+            {"memory": [{"scope": "workspace", "key": "proj-x-决定",
+                         "value": "用方案A"}],
+             "carry": "此前讨论了部署。"}))
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
         wid = c.post("/api/workspaces", headers=h, json={

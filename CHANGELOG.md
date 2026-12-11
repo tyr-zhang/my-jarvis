@@ -285,6 +285,21 @@ All notable changes to this project are documented here. The format follows
   like the other five skills from that repo. The bundle carries its
   `canvas-fonts/` directory (80 bundled open-license fonts, ~8 MB) which the
   installer copies verbatim as attachments — no special casing.
+- **Compaction splits history into memory + carry (two destinations).** Compact
+  no longer produces a single summary: one LLM call (light route, structured
+  JSON output) classifies the transcript by rules — stable, cross-session facts
+  (explicitly requested preferences, project decisions, key resources: paths/
+  URLs/ids/commands, user identity → `global` scope) are written into the
+  memory store via the same upsert semantics as the save_memory tool (≤ 8
+  entries, value ≤ 1000 chars, invalid entries dropped, per-entry failure
+  never blocks), while the continuation state (open items, in-flight task
+  status, current focus) replaces the session history as ONE item that names
+  the saved memory keys so the next round can reach them via search_memory.
+  Tool outputs, reasoning traces and superseded content are dropped. Order
+  guarantees atomicity: LLM result → memory writes → clear+replace last, so
+  any failure leaves the session untouched. Auto-compact shares the same
+  path. Response carries `memory_saved[{scope, key}]`; the console toast and
+  the chat-area notice list what was remembered.
 - **Workspace context size, clear / compact, and auto-compact.** Both ephemeral
   sessions and projects now surface the size of their agent session memory:
   every workspace payload carries `context: {items, chars, tokens, window,
