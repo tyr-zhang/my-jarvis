@@ -157,7 +157,8 @@ function sendWS(payload){
 }
 
 
-function confirmWatch(el, sessionId){
+function confirmWatch(el, sessionId, opts){
+  opts = opts || {};
   var timer=null, stopped=false, seen={};
   async function tick(){
     if(stopped)return;
@@ -168,6 +169,8 @@ function confirmWatch(el, sessionId){
     }catch(e){return}
     if(stopped)return;
     if(!mine.length){
+      // silentEmpty：调用方自绘运行状态（避免一行灰字占住版面）
+      if(opts.silentEmpty){el.innerHTML="";return}
       var had=Object.keys(seen).length>0;
       el.innerHTML="<div class=meta style='margin-top:12px'>"+
         (had?t("已批准，正在执行…（脚本含延时与界面搜索，长流程请稍候）")

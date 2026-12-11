@@ -210,26 +210,48 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
      "<button class='btn' id=scr-close>" + t("关闭") + "</button></div>" +
      "<div class=meta style='flex-shrink:0;margin-bottom:10px'>" +
      t("对话式运行：执行、权限确认与追问都在本会话里，执行结果与最近输出作为上下文。") + "</div>" +
+     (names.length ?
      '<div id=scr-params class=sc-params style="flex-shrink:0">' +
-     (names.length ? names.map(function (n) {
+     names.map(function (n) {
        var p = s.params[n] || {};
        return "<label>" + esc(n) + (p.required ? " *" : "") +
          (p.description ? "（" + esc(p.description) + "）" : "") + "</label>" +
          "<input type=text data-p='" + esc(n) + "' value='" +
          esc(p.default === undefined ? "" : String(p.default)) + "'>";
      }).join("") + '<div style="margin-top:8px">' +
-       "<button class='btn sm' id=scr-ptoggle>" + t("收起参数") + "</button></div>" : "") +
-     '</div>' +
+       "<button class='btn sm' id=scr-ptoggle>" + t("收起参数") + "</button></div>" +
+     '</div>' : "") +
      '<div id=scr-confirms style="flex-shrink:0"></div>' +
+     '<div id=scr-status style="flex-shrink:0"></div>' +
      '<div id=scr-msgs style="flex:1;overflow-y:auto;padding:8px 2px"></div>' +
      '<div class=chat-form style="flex-shrink:0;border-radius:8px;border:1px solid var(--line);margin-top:8px">' +
      '<input id=scr-inp placeholder="' + t("对话：执行后的追问、纠正，或让 AI 再跑一次…") + '" autocomplete="off">' +
      '<button class="btn primary" id=scr-send style="border-radius:0 8px 8px 0">' + t("发送") + '</button></div>' +
      '</div>';
     document.body.appendChild(w);
-    var watch = confirmWatch(w.querySelector("#scr-confirms"), "shortcut-" + s.id);
+    var watch = confirmWatch(w.querySelector("#scr-confirms"), "shortcut-" + s.id,
+                             {silentEmpty: true});
+    // 执行期状态条：旋转指示 + 秒数计时——批准确认后页面不再是灰蒙蒙一片
+    var stTimer = null, stT0 = 0;
+    function setRunning(on) {
+      var st = w.querySelector("#scr-status");
+      if (!st) return;
+      if (stTimer) { clearInterval(stTimer); stTimer = null; }
+      if (!on) { st.innerHTML = ""; return; }
+      stT0 = Date.now();
+      var tick = function () {
+        var sec = Math.floor((Date.now() - stT0) / 1000);
+        st.innerHTML = "<div class='panel sc-status'>" +
+          "<span class='spin'></span><b>" + t("执行中…") + "</b>" +
+          "<span class=meta>" + t("已 ") + sec + "s · " +
+          t("需要确认时按钮会出现在这里，结果将回到下方对话") + "</span></div>";
+      };
+      tick();
+      stTimer = setInterval(tick, 1000);
+    }
     w.querySelector("#scr-close").onclick = function () {
       watch.stop();
+      if (stTimer) clearInterval(stTimer);
       w.remove();
     };
     function collect() {
@@ -255,9 +277,12 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
       renderMsgs(d.messages || []);
     }
     var ptoggle = w.querySelector("#scr-ptoggle");
+    var paramCard = w.querySelector("#scr-params");
     var paramInputs = function () { return w.querySelectorAll("#scr-params label, #scr-params input[data-p]"); };
     var collapseParams = function (hide) {
       paramInputs().forEach(function (n) { n.style.display = hide ? "none" : ""; });
+      // 折叠态把卡片收紧成一行小条——避免一个空盒子占着版面
+      if (paramCard) paramCard.classList.toggle("collapsed", !!hide);
       if (ptoggle) ptoggle.textContent = hide ? t("展开参数") : t("收起参数");
     };
     if (ptoggle) {
@@ -268,6 +293,7 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
     w.querySelector("#scr-run").onclick = async function () {
       var btn = w.querySelector("#scr-run");
       btn.disabled = true; btn.textContent = t("执行中…");
+      setRunning(true);
       try {
         var r = await api("POST", "/api/shortcuts/" + s.id + "/run",
                           {params: collect(), dry: false});
@@ -276,10 +302,12 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
         if (r && r.ok === false && r.output) toast((r.output || "").slice(0, 160), true);
       } catch (e) {
         btn.disabled = false; btn.textContent = t("执行");
+        setRunning(false);
         toast(e.message, true);
         return;
       }
       btn.disabled = false;
+      setRunning(false);
       await loadChat();   // 结果已由后端落对话——执行、确认与追问同一条流
     };
     loadChat();

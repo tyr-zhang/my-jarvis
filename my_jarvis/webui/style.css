@@ -235,9 +235,16 @@ td .mono{font-family:var(--mono,monospace);font-size:11.5px}
 /* 快捷指令运行弹窗：参数置顶卡片 */
 .sc-params{border:1px solid var(--line);background:var(--panel);border-radius:8px;
   padding:12px 14px;margin-bottom:10px}
+.sc-params.collapsed{padding:6px 14px}
 .sc-params label{margin-top:9px}
 .sc-params label:first-of-type{margin-top:0}
 .sc-params input{background:var(--bg2)}
+/* 执行期状态条：活着的计时指示，替代灰蒙蒙的空抽屉 */
+.sc-status{display:flex;align-items:center;gap:10px;padding:10px 14px;margin-bottom:8px;
+  border-color:var(--accent-dim)}
+.spin{width:14px;height:14px;border:2px solid var(--accent-dim);border-top-color:var(--accent);
+  border-radius:50%;animation:sc-spin .8s linear infinite;flex-shrink:0}
+@keyframes sc-spin{to{transform:rotate(360deg)}}
 
 /* drawers & editors */
 .drawer{position:fixed;inset:0;background:color-mix(in srgb, var(--bg) 60%, transparent);
