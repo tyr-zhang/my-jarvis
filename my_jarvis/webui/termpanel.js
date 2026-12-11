@@ -3,14 +3,15 @@
 
 
 var _tp_poller = null, _tp_term = null, _tp_fit = null, _tp_ws = null;
-var _tp_winResize = null;
+var _tp_winResize = null, _tp_ro = null;
 
 function _tp_cleanup() {
   if (_tp_poller) clearInterval(_tp_poller);
   if (_tp_winResize) window.removeEventListener("resize", _tp_winResize);
+  if (_tp_ro) { try { _tp_ro.disconnect(); } catch (e) {} }
   if (_tp_ws) { try { _tp_ws.onclose = null; _wsCloseQuiet(_tp_ws); } catch (e) {} }
   if (_tp_term) { try { _tp_term.dispose(); } catch (e) {} }
-  _tp_poller = _tp_term = _tp_fit = _tp_ws = _tp_winResize = null;
+  _tp_poller = _tp_term = _tp_fit = _tp_ws = _tp_winResize = _tp_ro = null;
 }
 
 function _wsCloseQuiet(ws) {
@@ -187,6 +188,17 @@ function mountTermPanel(box, opts) {
     if (_tp_winResize) window.removeEventListener("resize", _tp_winResize);
     _tp_winResize = onWin;
     window.addEventListener("resize", onWin);
+    // 容器尺寸观察器：进出全屏/窗口缩放/面板布局变化都会触发 fit + PTY 同步。
+    // 全屏切换靠一次性双 rAF re-fit 会在布局未稳定时拿到旧尺寸（终端不自适应），
+    // 观察器在任何尺寸变化落地后都会再校正一次（防抖合并连续触发）。
+    if (_tp_ro) { try { _tp_ro.disconnect(); } catch (e) {} }
+    var tbodyEl = box.querySelector("#dzta-term");
+    _tp_ro = new ResizeObserver(function () {
+      if (_tp_fit !== fit || !term || ws.readyState !== 1) return;
+      clearTimeout(_tp_ro._t);
+      _tp_ro._t = setTimeout(onWin, 120);
+    });
+    _tp_ro.observe(tbodyEl);
     renderTabs();
   }
 

@@ -346,6 +346,7 @@ input.bad,textarea.bad,select.bad{border-color:var(--bad)}
 .dz-input{padding:4px 8px}
 .dz-wide{width:100%}
 .dz-term-tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px}
+#dz-term{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
 .dz-term-box{background:#000;border:1px solid var(--line2);border-radius:5px;min-height:480px;flex:1;
   overflow:hidden}
 .dz-term-box .xterm{padding:6px}
