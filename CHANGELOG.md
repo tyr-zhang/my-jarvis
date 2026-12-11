@@ -285,6 +285,28 @@ All notable changes to this project are documented here. The format follows
   like the other five skills from that repo. The bundle carries its
   `canvas-fonts/` directory (80 bundled open-license fonts, ~8 MB) which the
   installer copies verbatim as attachments — no special casing.
+- **Workspace context size, clear / compact, and auto-compact.** Both ephemeral
+  sessions and projects now surface the size of their agent session memory:
+  every workspace payload carries `context: {items, chars, tokens, window,
+  percent}` (heuristic token estimate over the session history in
+  agent_sessions.db — CJK ≈ 1 token/char, rest ≈ 4 chars/token; excludes system
+  prompt and tool schemas). The chat-area head shows 上下文 ≈N tok · P% with
+  percent = tokens / `agent.context_window_tokens` (default 200k, set it to the
+  configured model's real window) and turns warn-colored past 80%; the sidebar
+  shows the token estimate per workspace. The head gains three controls next
+  to 调试: 清除上下文 (wipe the agent's session memory — the visible chat log
+  is kept, the agent starts remembering from zero), 压缩上下文 (the whole
+  history is replaced by ONE LLM summary via the light route, same semantics
+  as Claude Code's /compact; returns before/after sizes, structured error
+  with the session untouched on LLM failure), and an 自动压缩 toggle persisted
+  per workspace (`workspaces.auto_compact`). With auto-compact on, the router
+  measures the session before each dispatch and compacts first when the
+  estimate exceeds `agent.auto_compact_tokens` (default 50000, read live from
+  jarvis.yaml) — measure/compact failures degrade to running uncompacted and
+  never block the message. SDK-version-proof: session calls unwrap both sync
+  and async forms (agents 0.26 made SQLiteSession methods coroutines). List
+  stats are cached per (count, max_id) so the sidebar refresh costs one SQL
+  aggregate in steady state.
 - **Workflow export & import (导出/导入) for backup and migration.** Same
   interaction as shortcuts: the page header gains 导出/导入 buttons.
   Export ticks workflows in a drawer (all checked = full export) and downloads
@@ -521,7 +543,6 @@ All notable changes to this project are documented here. The format follows
   (`DELETE /api/shortcuts/{id}/runs`); other shortcuts' history is untouched.
   Only the list data is removed — failure-scene files and fix-chat sessions
   stay on disk, so an AI-fix conversation already opened keeps working.
-
 
 ### Fixed
 

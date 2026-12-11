@@ -182,6 +182,13 @@ latency or the error — use it before blaming the agent.
 
 Expired confirmations become `rejected`, never silently `allowed`.
 
+### `agent`
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `auto_compact_tokens` | 50000 | estimated-token threshold for workspace auto-compact: a workspace with its 自动压缩 toggle on has its session history replaced by one LLM summary before dispatch when the estimate exceeds this |
+| `context_window_tokens` | 200000 | reference context window for the 已用百分比 display in the chat-area head — set it to your configured model's real window |
+
 ### `heartbeat`
 
 A single built-in recurring agent task. Equivalent to creating a schedule with

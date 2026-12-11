@@ -125,10 +125,15 @@ class MessageRouter:
         token = CURRENT_CTX.set(ctx)
         log.info("msg in: entrance=%s workspace=%s text=%r",
                  msg.entrance.value, workspace_id, agent_text[:80])
+        session = self.sessions.get(workspace_id)
+        try:
+            from my_jarvis.agent.context import maybe_auto_compact
+            await maybe_auto_compact(ws, session)
+        except Exception:
+            log.warning("auto-compact pre-check failed", exc_info=True)
         try:
             reply = await run_agent(agent_text, script_tools=self._script_tools,
-                                    session=self.sessions.get(workspace_id),
-                                    workspace=ws)
+                                    session=session, workspace=ws)
         except Exception as e:  # noqa: BLE001
             log.exception("agent run failed")
             reply = f"任务执行失败：{e}。已中止，未完成的确认可在管理台处理。"

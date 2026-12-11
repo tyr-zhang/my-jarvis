@@ -359,17 +359,39 @@ class WorkspaceIn(BaseModel):
     workdir: str = ""
     notes: str = ""
     pinned_skills: list[str] = []
+    auto_compact: bool | None = None   # None=不改动；True=上下文超阈值自动压缩
 
 
 def _ws_brief(ws: dict) -> dict:
     return {k: ws.get(k) for k in ("id", "name", "type", "description", "workdir",
                                     "notes", "pinned_skills", "status", "message_count",
-                                    "created_at", "last_active_at")}
+                                    "auto_compact", "created_at", "last_active_at")}
+
+
+def _attach_ctx(brief: dict, usage: dict | None = None) -> dict:
+    """附上下文规模（agent 会话历史，token 为启发式估算）。
+
+    usage=sessions_usage() 一次全量聚合；列表传共享结果避免逐条重查。
+    """
+    from my_jarvis.agent.context import context_window_tokens, sessions_usage
+    from my_jarvis.gateway.session import sanitize_session_id
+
+    if usage is None:
+        usage = sessions_usage()
+    ctx = usage.get(sanitize_session_id(str(brief["id"]))) or {
+        "items": 0, "chars": 0, "tokens": 0}
+    window = context_window_tokens()
+    ctx["window"] = window
+    ctx["percent"] = round(ctx["tokens"] / window * 100, 1) if window else 0
+    brief["context"] = ctx
+    return brief
 
 
 @app.get("/api/workspaces")
 async def workspaces_list(type: str | None = None, _: None = Depends(auth)) -> list:
-    return [_ws_brief(w) for w in store.list_workspaces(type)]
+    from my_jarvis.agent.context import sessions_usage
+    usage = sessions_usage()
+    return [_attach_ctx(_ws_brief(w), usage) for w in store.list_workspaces(type)]
 
 
 @app.post("/api/workspaces")
@@ -379,8 +401,9 @@ async def workspace_create(body: WorkspaceIn, _: None = Depends(auth)) -> dict:
     ws = store.create_workspace(
         body.name or ("新项目" if body.type == "project" else "新会话"),
         body.type, description=body.description, workdir=body.workdir,
-        notes=body.notes, pinned_skills=body.pinned_skills, entrance="web")
-    return {"ok": True, "workspace": _ws_brief(ws)}
+        notes=body.notes, pinned_skills=body.pinned_skills, entrance="web",
+        auto_compact=int(bool(body.auto_compact)))
+    return {"ok": True, "workspace": _attach_ctx(_ws_brief(ws))}
 
 
 @app.get("/api/workspaces/{ws_id}")
@@ -388,7 +411,7 @@ async def workspace_get(ws_id: str, _: None = Depends(auth)) -> dict:
     ws = store.workspace(ws_id)
     if ws is None:
         raise HTTPException(404, "workspace not found")
-    return _ws_brief(ws)
+    return _attach_ctx(_ws_brief(ws))
 
 
 @app.put("/api/workspaces/{ws_id}")
@@ -396,10 +419,12 @@ async def workspace_update(ws_id: str, body: WorkspaceIn, _: None = Depends(auth
     ws = store.update_workspace(
         ws_id, name=body.name or None, description=body.description or None,
         workdir=body.workdir or None, notes=body.notes or None,
-        pinned_skills=body.pinned_skills or None)
+        pinned_skills=body.pinned_skills or None,
+        auto_compact=(int(body.auto_compact)
+                      if body.auto_compact is not None else None))
     if ws is None:
         raise HTTPException(404, "workspace not found")
-    return {"ok": True, "workspace": _ws_brief(ws)}
+    return {"ok": True, "workspace": _attach_ctx(_ws_brief(ws))}
 
 
 @app.delete("/api/workspaces/{ws_id}")
@@ -414,6 +439,28 @@ async def workspace_history(ws_id: str, limit: int = 200,
                             _: None = Depends(auth)) -> list:
     """工作区对话历史（聊天页回放；按时间升序）。"""
     return store.chat_history(ws_id, limit=max(1, min(limit, 500)))
+
+
+@app.post("/api/workspaces/{ws_id}/context/clear")
+async def workspace_context_clear(ws_id: str, _: None = Depends(auth)) -> dict:
+    """清除上下文：agent 会话历史清空（聊天记录保留，agent 从零开始记）。"""
+    if store.workspace(ws_id) is None:
+        raise HTTPException(404, "workspace not found")
+    from my_jarvis.agent.context import _maybe_await
+    await _maybe_await(router.sessions.get(ws_id).clear_session())
+    return {"ok": True}
+
+
+@app.post("/api/workspaces/{ws_id}/context/compact")
+async def workspace_context_compact(ws_id: str, _: None = Depends(auth)) -> dict:
+    """压缩上下文：全部历史 → LLM 摘要一条（有损；返回压缩前后规模）。"""
+    if store.workspace(ws_id) is None:
+        raise HTTPException(404, "workspace not found")
+    from my_jarvis.agent.context import compact_session
+    try:
+        return await compact_session(router.sessions.get(ws_id))
+    except RuntimeError as e:
+        return {"ok": False, "error": str(e)}
 
 
 class ConfirmIn(BaseModel):

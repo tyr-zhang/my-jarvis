@@ -87,6 +87,142 @@ class TestWorkspaces:
                  if w["id"] == "tmp-default-web"]
         assert len(items) == 1 and items[0]["message_count"] >= 2
 
+    def test_context_size_clear_and_compact(self, client, monkeypatch):
+        """上下文规模随会话增长；清除归零；压缩=历史换摘要一条。"""
+        from my_jarvis.agent import context as ctx
+
+        def fake_summarize(prompt):
+            return "用户在讨论部署流程；已确认目标是网银项目；下一步跑回归。"
+
+        monkeypatch.setattr(ctx, "_summarize_llm", fake_summarize)
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        wid = c.post("/api/workspaces", headers=h, json={
+            "name": "上下文会话", "type": "ephemeral"}).json()["workspace"]["id"]
+        item = {"role": "user", "content": [
+            {"type": "input_text", "text": "帮我看看部署流水线，约定：先跑测试再发布"}]}
+        sess = app_mod.router.sessions.get(wid)
+        asyncio.run(sess.add_items([item, dict(item), dict(item)]))
+        # 列表与详情都带规模
+        lst = [w for w in c.get("/api/workspaces", headers=h).json() if w["id"] == wid]
+        assert lst[0]["context"]["items"] == 3
+        assert lst[0]["context"]["tokens"] > 0
+        got = c.get(f"/api/workspaces/{wid}", headers=h).json()
+        assert got["context"]["chars"] > 0
+        assert got["context"]["window"] > 0        # 参考窗口（百分比基准）
+        assert 0 <= got["context"]["percent"] <= 100
+        # 清除 → 归零
+        assert c.post(f"/api/workspaces/{wid}/context/clear", headers=h).json()["ok"]
+        assert c.get(f"/api/workspaces/{wid}", headers=h).json()["context"]["items"] == 0
+        # 压缩：≥2 条才调 LLM；历史换成单条摘要
+        asyncio.run(sess.add_items([item, item, item]))
+        r = c.post(f"/api/workspaces/{wid}/context/compact", headers=h).json()
+        assert r["ok"] and r["before"]["items"] == 3 and r["after"]["items"] == 1
+        kept = asyncio.run(app_mod.router.sessions.get(wid).get_items())
+        assert len(kept) == 1 and "前情摘要" in json.dumps(kept[0], ensure_ascii=False)
+        assert "网银项目" in kept[0]["content"][0]["text"]
+        # LLM 失败 → 结构化 error，会话原样保留（先补足 ≥2 条，否则走 skipped 短路）
+        asyncio.run(sess.add_items([item, item]))
+        def boom(prompt):
+            raise RuntimeError("no key")
+        monkeypatch.setattr(ctx, "_summarize_llm", boom)
+        r = c.post(f"/api/workspaces/{wid}/context/compact", headers=h).json()
+        assert r["ok"] is False and "no key" in r["error"]
+        assert len(asyncio.run(app_mod.router.sessions.get(wid).get_items())) == 3
+
+    def test_auto_compact_toggle(self, client):
+        """auto_compact 经 PUT 持久化并在 brief 里可见。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        wid = c.post("/api/workspaces", headers=h, json={
+            "name": "自动压缩", "type": "project", "auto_compact": True
+        }).json()["workspace"]["id"]
+        assert c.get(f"/api/workspaces/{wid}", headers=h).json()["auto_compact"] in (1, True)
+        c.put(f"/api/workspaces/{wid}", headers=h, json={"auto_compact": False})
+        assert not c.get(f"/api/workspaces/{wid}", headers=h).json()["auto_compact"]
+
+
+# ── 上下文估算与自动压缩 ──
+
+class TestContextHelpers:
+    def test_estimate_tokens(self):
+        from my_jarvis.agent.context import estimate_tokens
+        assert estimate_tokens("你好世界") == 4          # CJK 逐字计
+        assert estimate_tokens("abcdefgh") == 2          # 4 字符计 1
+        assert estimate_tokens("你好abc") == 3           # 2 + ceil(3/4)
+        assert estimate_tokens("") == 0
+
+    def test_sessions_usage_and_cache(self, tmp_path):
+        import my_jarvis.gateway.session as session_mod
+        from my_jarvis.agent.context import sessions_usage
+        db = tmp_path / "s.db"
+        sm = session_mod.SessionManager(db)
+        sid = sm.get("tmp-abc").session_id
+        assert sessions_usage(str(db)).get(sid, {"items": 0})["items"] == 0
+        item = {"role": "user", "content": [{"type": "input_text", "text": "你好呀"}]}
+        asyncio.run(sm.get("tmp-abc").add_items([item, item]))
+        u1 = sessions_usage(str(db))[sid]
+        assert u1["items"] == 2 and u1["tokens"] > 0
+        assert sessions_usage(str(db))[sid] == u1       # 缓存命中（键未变）
+        asyncio.run(sm.get("tmp-abc").add_items([item]))
+        assert sessions_usage(str(db))[sid]["items"] == 3   # 键变 → 重算
+
+    def test_maybe_auto_compact(self, tmp_path, monkeypatch):
+        from my_jarvis.agent import context as ctx
+
+        class FakeSess:
+            def __init__(self):
+                self.items = []
+
+            async def get_items(self):
+                return list(self.items)
+
+            def add_items(self, xs):
+                self.items.extend(xs)
+
+            def clear_session(self):
+                self.items = []
+
+        big = {"role": "user", "content": [
+            {"type": "input_text", "text": "内容" * 400}]}   # ≈800 tok
+        monkeypatch.setattr(ctx, "auto_compact_threshold", lambda: 100)
+        # 未开启开关 → 不压缩
+        s = FakeSess(); s.add_items([big, big])
+        assert asyncio.run(ctx.maybe_auto_compact({"id": "x", "auto_compact": 0}, s)) is None
+        assert len(s.items) == 2
+        # 开启 + 超阈值 → 压缩
+        monkeypatch.setattr(ctx, "_summarize_llm", lambda p: "摘要：部署约定。")
+        r = asyncio.run(ctx.maybe_auto_compact({"id": "x", "auto_compact": 1}, s))
+        assert r["ok"] and r["after"]["items"] == 1 and len(s.items) == 1
+        # 低于阈值 → 不压缩
+        s2 = FakeSess(); s2.add_items(big)
+        assert asyncio.run(ctx.maybe_auto_compact({"id": "x", "auto_compact": 1}, s2)) is None
+        # LLM 失败 → 降级（返回 None，会话原样）
+        s3 = FakeSess(); s3.add_items([big, big])
+        def boom(p):
+            raise RuntimeError("down")
+        monkeypatch.setattr(ctx, "_summarize_llm", boom)
+        assert asyncio.run(ctx.maybe_auto_compact({"id": "x", "auto_compact": 1}, s3)) is None
+        assert len(s3.items) == 2
+
+    def test_chat_triggers_auto_compact(self, client, monkeypatch):
+        """路由钩子：auto_compact 工作区发消息前超阈值 → 会话先被压缩。"""
+        from my_jarvis.agent import context as ctx
+        monkeypatch.setattr(ctx, "auto_compact_threshold", lambda: 1)
+        monkeypatch.setattr(ctx, "_summarize_llm",
+                            lambda p: "摘要：此前讨论了部署。")
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        wid = c.post("/api/workspaces", headers=h, json={
+            "name": "钩子", "type": "ephemeral", "auto_compact": True
+        }).json()["workspace"]["id"]
+        item = {"role": "user", "content": [
+            {"type": "input_text", "text": "历史" * 50}]}
+        asyncio.run(app_mod.router.sessions.get(wid).add_items([item, item]))
+        c.post("/api/chat", headers=h, json={"text": "继续", "workspace_id": wid})
+        kept = asyncio.run(app_mod.router.sessions.get(wid).get_items())
+        assert len(kept) == 1 and "前情摘要" in json.dumps(kept[0], ensure_ascii=False)
+
 
 # ── 流程引擎（节点图）──
 

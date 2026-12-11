@@ -111,6 +111,7 @@ class Store:
                 if col not in have:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
 
+        add_cols("workspaces", [("auto_compact", "INTEGER DEFAULT 0")])
         add_cols("candidate_templates", [("params_json", "TEXT"), ("steps_json", "TEXT"),
                                          ("kind", "TEXT DEFAULT 'script'")])
         add_cols("schedules", [("kind", "TEXT"), ("payload_json", "TEXT"), ("name", "TEXT"),
@@ -167,15 +168,18 @@ class Store:
 
     def create_workspace(self, name: str, ws_type: str = "ephemeral", description: str = "",
                          workdir: str = "", notes: str = "", pinned_skills: list | None = None,
-                         entrance: str = "web", ws_id: str | None = None) -> dict:
+                         entrance: str = "web", ws_id: str | None = None,
+                         auto_compact: int = 0) -> dict:
         wid = ws_id or f"{'proj' if ws_type == 'project' else 'tmp'}-{uuid.uuid4().hex[:8]}"
         now = datetime.now().isoformat()
         self.conn.execute(
             "INSERT INTO workspaces (id, name, type, description, workdir, notes,"
-            " pinned_skills, status, entrance, message_count, created_at, last_active_at)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            " pinned_skills, status, entrance, message_count, created_at,"
+            " last_active_at, auto_compact)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (wid, name, ws_type, description, workdir, notes,
-             _json(pinned_skills or []), "active", entrance, 0, now, now))
+             _json(pinned_skills or []), "active", entrance, 0, now, now,
+             int(bool(auto_compact))))
         self.conn.commit()
         return self.workspace(wid)
 
@@ -195,7 +199,7 @@ class Store:
 
     def update_workspace(self, ws_id: str, **fields) -> Optional[dict]:
         allowed = {"name", "description", "workdir", "notes", "pinned_skills",
-                   "status", "type"}
+                   "status", "type", "auto_compact"}
         sets, args = [], []
         for k, v in fields.items():
             if k not in allowed or v is None:
@@ -702,7 +706,6 @@ class Store:
             "SELECT * FROM shortcut_runs WHERE run_id=?", (run_id,)).fetchone()
         return dict(row) if row else None
 
-
     def clear_shortcut_runs(self, shortcut_id: str) -> int:
         """清空该快捷指令的执行记录。返回删除的行数。
 
@@ -713,6 +716,7 @@ class Store:
             "DELETE FROM shortcut_runs WHERE shortcut_id=?", (shortcut_id,))
         self.conn.commit()
         return cur.rowcount
+
     def append_shortcut_chat(self, shortcut_id: str, role: str, text: str) -> None:
         self.conn.execute(
             "INSERT INTO shortcut_chats (shortcut_id, role, text, ts)"

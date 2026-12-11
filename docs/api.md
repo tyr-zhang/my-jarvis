@@ -73,6 +73,18 @@ socket. Any number of clients may connect; pushes go to all of them.
 | PUT | `/api/workspaces/{id}` | same as POST, empty fields ignored | `{workspace}` |
 | DELETE | `/api/workspaces/{id}` | — | `{ok}` |
 | GET | `/api/workspaces/{id}/history?limit=` | persisted chat messages (ascending) | `[{role, text, created_at}]` |
+| POST | `/api/workspaces/{id}/context/clear` | — | `{ok}` — wipes the agent's session memory (agent_sessions.db); the visible chat log is kept |
+| POST | `/api/workspaces/{id}/context/compact` | — | `{ok, before, after, summary}` — the whole history is replaced by ONE LLM summary item (lossy, like Claude Code's /compact); `{ok: false, error}` on LLM failure with the session untouched |
+
+Every workspace payload also carries `context: {items, chars, tokens, window,
+percent}` — the size of the agent session history backing that workspace
+(heuristic token estimate: CJK ≈ 1 token/char, rest ≈ 4 chars/token; excludes
+system prompt and tool schemas), with `percent` = tokens / `window` — the
+reference context window (`agent.context_window_tokens`, default 200k), shown
+in the chat-area head and turning warn-colored past 80% — and
+`auto_compact` (bool). With `auto_compact` on, the message router compacts the session
+automatically before dispatch when the estimate exceeds `agent.auto_compact_tokens`
+(default 50000); compaction failure degrades to running uncompacted.
 
 ## Confirmations
 

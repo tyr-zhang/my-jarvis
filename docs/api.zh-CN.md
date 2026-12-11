@@ -64,6 +64,14 @@ token 无效时握手直接关闭（代码 `4401`）。发送入站消息：
 | PUT | `/api/workspaces/{id}` | 同 POST，空字段忽略 | `{workspace}` |
 | DELETE | `/api/workspaces/{id}` | — | `{ok}` |
 | GET | `/api/workspaces/{id}/history?limit=` | 持久化的对话历史（按时间升序） | `[{role, text, created_at}]` |
+| POST | `/api/workspaces/{id}/context/clear` | — | `{ok}`——清空 agent 会话记忆（agent_sessions.db）；可见聊天记录保留 |
+| POST | `/api/workspaces/{id}/context/compact` | — | `{ok, before, after, summary}`——全部历史换成一条 LLM 摘要（有损，同 Claude Code 的 /compact）；LLM 失败返回 `{ok: false, error}`，会话原样保留 |
+
+每个工作区载荷都带 `context: {items, chars, tokens, window, percent}`——该工作区背后
+agent 会话历史的规模（token 为启发式估算：CJK ≈ 1 tok/字，其余 ≈ 4 字符/tok；
+不含系统提示词与工具 schema），`percent` = tokens / `window`——参考上下文窗口
+（`agent.context_window_tokens`，缺省 20 万），显示在对话区头部，超 80% 变警示色——以及 `auto_compact`（bool）。开启后，路由在派发消息前发现估算 tokens 超过
+`agent.auto_compact_tokens`（缺省 50000）即自动压缩；压缩失败降级为不压缩继续。
 
 ## 确认
 
