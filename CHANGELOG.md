@@ -347,37 +347,6 @@ All notable changes to this project are documented here. The format follows
   any failure leaves the session untouched. Auto-compact shares the same
   path. Response carries `memory_saved[{scope, key}]`; the console toast and
   the chat-area notice list what was remembered.
-- **Bots (机器人) — custom persona assistants (M1).** A new 机器人 nav page
-  (design: `docs/design/bots.md`). A bot is a named persona with its own
-  dedicated `type='bot'` workspace (id == bot id, hidden from the default
-  workspace list) and bot-scoped long-term memory (`memories.scope='bot'`);
-  chats flow through the same router as workspace chats (WebSocket) with
-  `POST /api/bots/{id}/chat` as the HTTP fallback. Profile fields: name
-  (unique), title, description (required — the persona contract), greeting,
-  avatar (emoji/color or an uploaded png/jpg/webp ≤ 5 MB), `model_id` (must
-  exist in Config → Models; blank = default model), status, and `is_primary`
-  — the chief-of-staff, globally unique and enforced server-side. Six preset
-  role templates seed new bots (以此创建 copies fields). Capability tiers gate
-  tools: `chat` gets bot-scoped memory only (`save_memory`/`search_memory`),
-  `skilled` adds `use_skill`/`read_skill_file`; calls pass the permission
-  engine and are audited with `subagent=bot:<name>`. Profile-only
-  export/import (`GET /api/bots/export`, `POST /api/bots/import` with
-  skip/overwrite mode and per-entry errors). Deleting a bot cascades: session,
-  bot memories, avatar file.
-- **Bot group chats (机器人群聊) — M2.** Two to six bots share one visible
-  chat area: `@name` mentions pick the speaker; with no mention, the group's
-  自动接力 scheduler decides who speaks next (per-bot 禁言 mutes respected);
-  `max_rounds` (1–10) caps the total speeches one message may trigger, and
-  every reply streams over the WebSocket with `sender: {kind: "bot", id,
-  name}` while the HTTP reply carries the last bot message. Group settings
-  cover members, relay mode, round cap and mutes; disbanding removes the
-  chat history. A new schedule kind `bot_group` posts a message into a group
-  on a cron as if from the user (the host dispatches normally).
-- **Bots: deep interaction (M3).** Group runs gain `send_to_bot`: a bot can
-  address another member or speak into a group itself, so conversations
-  develop between bots instead of only answering the user. When nobody is
-  mentioned and the relay scheduler cannot decide, the 幕僚长 (chief-of-staff,
-  `is_primary`) is the fallback speaker.
 - **Workspace context size, clear / compact, and auto-compact.** Both ephemeral
   sessions and projects now surface the size of their agent session memory:
   every workspace payload carries `context: {items, chars, tokens, window,
