@@ -318,10 +318,30 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
       inp.value = "";
       var sendBtn = w.querySelector("#scr-send");
       sendBtn.disabled = true; sendBtn.textContent = "…";
+      // 乐观气泡 + AI 处理中指示条：/chat 分发是长阻塞（agent 推理数十秒），
+      // 只有按钮变 … 会像假死——用户消息立即上屏，秒数计时直到回复落库
+      var box = w.querySelector("#scr-msgs");
+      var pend = document.createElement("div");
+      pend.innerHTML = "<div class='msg user'>" + esc(text) + "</div>" +
+        "<div class='panel sc-status'><span class='spin'></span><b>" +
+        t("AI 处理中…") + "</b><span class=meta>" + t("已 ") +
+        "<span id=scr-ai-elapsed>0</span>s</span></div>";
+      box.appendChild(pend);
+      box.scrollTop = box.scrollHeight;
+      var aiT0 = Date.now();
+      var aiTimer = setInterval(function () {
+        var e2 = pend.querySelector("#scr-ai-elapsed");
+        if (e2) e2.textContent = Math.floor((Date.now() - aiT0) / 1000);
+      }, 1000);
       try {
         await api("POST", "/api/shortcuts/" + s.id + "/chat", {message: text});
-        await loadChat();
-      } catch (e) { toast(e.message, true); }
+        await loadChat();   // 权威历史覆盖乐观气泡（含 AI 回复）
+      } catch (e) {
+        pend.remove();      // 失败：撤回气泡，原文放回输入框可重试
+        inp.value = text;
+        toast(e.message, true);
+      }
+      if (aiTimer) clearInterval(aiTimer);
       sendBtn.disabled = false; sendBtn.textContent = t("发送");
     };
     w.querySelector("#scr-inp").addEventListener("keydown", function (e) {
