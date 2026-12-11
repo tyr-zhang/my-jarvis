@@ -15,6 +15,9 @@
 #      is_workday.sh              # 判断今天
 #      is_workday.sh 2026-02-07   # 判断指定日期
 #      is_workday.sh tomorrow     # 支持 today/tomorrow/yesterday（可缩写 t/tm/y）
+#      is_workday.sh --kind 2026-02-07   # 机器友好：只输出 work|rest|makeup
+#                                        #（判定成功一律 exit 0，标记在 stdout，
+#                                        #  异常仍按 3/4；供工作流按串精确分流）
 #
 # 退出码（工作流 exclusive 网关可按码分流）：
 #   0 - 工作日（普通上班日）
@@ -32,6 +35,13 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# --kind：机器友好输出（work|rest|makeup 单标记）；其后的参数仍是日期
+KIND_ONLY=0
+if [ "${1:-}" = "--kind" ]; then
+    KIND_ONLY=1
+    shift
+fi
+
 # 本地补充配置：JARVIS_HOME（用户数据目录，随包升级不丢）优先，回落脚本同级 etc/
 LOCAL_FILE=""
 if [ -n "${JARVIS_HOME:-}" ] && [ -f "${JARVIS_HOME}/etc/holidays.local" ]; then
@@ -42,16 +52,18 @@ fi
 
 # 日期解析（argv → JARVIS_PARAMS.date → today）、本地配置、库判定都收口在一个
 # python 块里：避免 bash 解析 JSON，Windows/macOS/Linux 行为一致。
-# 输出约定：work;;<描述> / rest;;<描述> / makeup;;<描述> / BAD;;<原因>
-#           / OUT_OF_RANGE;;<日期> / NO_MODULE
+# 输出约定（默认人类可读）：work;;<描述> / rest;;<描述> / makeup;;<描述>
+#   / BAD;;<原因> / OUT_OF_RANGE;;<日期> / NO_MODULE
+#   --kind 模式只输出单标记：work | rest | makeup
 PY_RESULT=$(PYTHONUTF8=1 PYTHONPATH="${SCRIPT_DIR}/../lib" \
-    "${JARVIS_PYTHON:-python3}" - "${1:-}" "$LOCAL_FILE" <<'PY' 2>/dev/null || true
+    "${JARVIS_PYTHON:-python3}" - "${1:-}" "$LOCAL_FILE" "$KIND_ONLY" <<'PY' 2>/dev/null || true
 import json
 import os
 import sys
 from datetime import date, timedelta
 
 raw = (sys.argv[1] or "").strip()
+kind_only = str(sys.argv[3] if len(sys.argv) > 3 else "0") == "1"
 if not raw:
     try:
         raw = str((json.loads(os.environ.get("JARVIS_PARAMS") or "{}")
@@ -85,9 +97,10 @@ if local_file:
                 if (len(parts) >= 2 and parts[1] == d.isoformat()
                         and parts[0] in ("work", "rest")):
                     if parts[0] == "work":
-                        print(f"makeup;;工作日（本地配置：调休补班） {d}")
+                        token, desc = "makeup", "工作日（本地配置：调休补班）"
                     else:
-                        print(f"rest;;休息日（本地配置：法定假日） {d}")
+                        token, desc = "rest", "休息日（本地配置：法定假日）"
+                    print(token if kind_only else f"{token};;{desc} {d}")
                     sys.exit(0)
     except OSError:
         pass
@@ -111,13 +124,14 @@ _weekday = f"周{_week[d.weekday()]}"
 if is_work:
     # chinese-calendar 的调休补班日：on_holiday=False 但带节假日名
     if name:
-        print(f"makeup;;调休上班（{name}，{_weekday}） {d}")
+        token, desc = "makeup", f"调休上班（{name}，{_weekday}）"
     else:
-        print(f"work;;工作日（{_weekday}） {d}")
+        token, desc = "work", f"工作日（{_weekday}）"
 elif on_holiday:
-    print(f"rest;;节假日（{name or '法定假日'}） {d}")
+    token, desc = "rest", f"节假日（{name or '法定假日'}）"
 else:
-    print(f"rest;;休息日（周末） {d}")
+    token, desc = "rest", "休息日（周末）"
+print(token if kind_only else f"{token};;{desc} {d}")
 PY
 )
 
@@ -141,11 +155,11 @@ case "$PY_RESULT" in
         ;;
     makeup*)
         echo "${PY_RESULT#*;;}"
-        exit 2
+        exit $((KIND_ONLY == 1 ? 0 : 2))
         ;;
     rest*)
         echo "${PY_RESULT#*;;}"
-        exit 1
+        exit $((KIND_ONLY == 1 ? 0 : 1))
         ;;
     *)
         echo "错误：判定失败 - ${PY_RESULT:-python 未输出}" >&2

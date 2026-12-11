@@ -236,6 +236,19 @@ class TestIsWorkdayScript:
         r = _run_is_workday(env_extra={"JARVIS_PYTHON": "/nonexistent/python"})
         assert r.returncode == 4
 
+    def test_kind_mode_tokens(self):
+        """--kind 机器友好模式：stdout 只含单标记；判定成功一律 exit 0（异常仍 3/4）。"""
+        for date, token in (("2025-06-03", "work"), ("2025-10-01", "rest"),
+                            ("2025-09-28", "makeup")):
+            r = _run_is_workday("--kind", date)
+            assert r.returncode == 0 and r.stdout.strip() == token, (date, r)
+
+    def test_human_mode_exit_codes(self):
+        """人类可读模式：0 工作日 / 1 休息日 / 2 调休上班。"""
+        assert _run_is_workday("2025-06-03").returncode == 0
+        assert _run_is_workday("2025-10-01").returncode == 1
+        assert _run_is_workday("2025-09-28").returncode == 2
+
     def test_jarvis_params_fallback(self):
         r = _run_is_workday(env_extra={
             "JARVIS_PARAMS": json.dumps({"date": "2025-10-01"})})
