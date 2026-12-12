@@ -542,9 +542,9 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
         };
       } else if (kind === "file") {
         body.innerHTML =
-         '<button class="btn primary nb-wide" id=as-pick>' + t("选择文件（.md / .txt，≤ 2MB）") + '</button>' +
-         '<input type=file id=as-file accept=".md,.txt,.markdown,text/plain" style="display:none">' +
-         '<div class=meta style="margin-top:8px">' + t("文件内容原样入库；标题取文件名。") + '</div>';
+         '<button class="btn primary nb-wide" id=as-pick>' + t("选择文件（md / txt / PDF / Word / Excel / PPT / HTML，≤ 10MB）") + '</button>' +
+         '<input type=file id=as-file accept=".md,.txt,.markdown,.csv,.log,.json,.html,.htm,.pdf,.docx,.pptx,.xlsx,.xlsm,text/plain" style="display:none">' +
+         '<div class=meta style="margin-top:8px">' + t("文档格式服务端抽取文本入库（纯文本 ≤ 2MB，文档 ≤ 10MB）；旧版 .doc/.xls 请先另存为新格式；标题取文件名。") + '</div>';
         body.querySelector("#as-pick").onclick = function () { body.querySelector("#as-file").click(); };
         body.querySelector("#as-file").onchange = async function () {
           var f = body.querySelector("#as-file").files[0];

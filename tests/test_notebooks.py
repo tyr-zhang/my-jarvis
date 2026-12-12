@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import io
 import json
 import re
 
@@ -802,3 +803,106 @@ async def test_generate_no_continuation_without_turn_marker(nb_with_source, monk
     fresh = nb_with_source.artifact_entry(art["id"])
     assert fresh["job"]["status"] == "failed"
     assert len(calls) == 1
+
+
+class TestSourceExtract:
+    def _nb(self, client):
+        c, app_mod, _paths = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        r = c.post("/api/notebooks", headers=h, json={"name": "抽取测试"}).json()
+        return c, h, r["id"]
+
+    def _uploaded_text(self, c, h, nid, r):
+        sid = r["source"]["id"]
+        got = c.get(f"/api/notebooks/{nid}/sources/{sid}", headers=h).json()
+        return got["text"]
+
+    def test_docx_extraction(self, client):
+        """docx：zip+XML 抽取段落文本。"""
+        import zipfile
+        from xml.etree import ElementTree as ET
+        W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        body = ET.Element(W + "document")
+        b = ET.SubElement(body, W + "body")
+        for line in ["第一段：充值流程", "第二段：需要确认"]:
+            p = ET.SubElement(b, W + "p")
+            ET.SubElement(ET.SubElement(p, W + "r"), W + "t").text = line
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("word/document.xml", ET.tostring(body, encoding="unicode"))
+        c, h, nid = self._nb(client)
+        r = c.post(f"/api/notebooks/{nid}/sources/upload", headers=h,
+                   files={"file": ("doc.docx", buf.getvalue(),
+                                   "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+                   data={"title": ""}).json()
+        assert r["ok"] is True and r["source"]["chars"] > 0, r
+        text = self._uploaded_text(c, h, nid, r)
+        assert "第一段：充值流程" in text and "第二段：需要确认" in text
+
+    def test_pptx_extraction(self, client):
+        """pptx：python-pptx 抽取幻灯片文本。"""
+        from pptx import Presentation
+        prs = Presentation()
+        slide = prs.slides.add_slide(prs.slide_layouts[1])
+        slide.shapes.title.text = "架构总览"
+        slide.placeholders[1].text = "三层架构\n微服务拆分"
+        buf = io.BytesIO()
+        prs.save(buf)
+        c, h, nid = self._nb(client)
+        r = c.post(f"/api/notebooks/{nid}/sources/upload", headers=h,
+                   files={"file": ("deck.pptx", buf.getvalue(),
+                                   "application/vnd.openxmlformats-officedocument.presentationml.presentation")}).json()
+        assert r["ok"] is True and r["source"]["chars"] > 0, r
+        text = self._uploaded_text(c, h, nid, r)
+        assert "Slide 1" in text and "架构总览" in text and "微服务拆分" in text
+
+    def test_xlsx_extraction(self, client):
+        """xlsx：openpyxl 按工作表抽取行列。"""
+        import openpyxl
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "余额"
+        ws.append(["账号", "币种", "金额"])
+        ws.append(["6222", "HKD", "100000"])
+        buf = io.BytesIO()
+        wb.save(buf)
+        c, h, nid = self._nb(client)
+        r = c.post(f"/api/notebooks/{nid}/sources/upload", headers=h,
+                   files={"file": ("data.xlsx", buf.getvalue(),
+                                   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}).json()
+        assert r["ok"] is True and r["source"]["chars"] > 0, r
+        text = self._uploaded_text(c, h, nid, r)
+        assert "Sheet: 余额" in text and "6222" in text and "100000" in text
+
+    def test_html_extraction(self, client):
+        """html：剥标签保结构，script/style 内容剔除。"""
+        c, h, nid = self._nb(client)
+        html = ("<html><head><style>body{color:red}</style></head><body>"
+                "<h1>发布说明</h1><p>第一版内容</p>"
+                "<script>alert('skip me')</script></body></html>")
+        r = c.post(f"/api/notebooks/{nid}/sources/upload", headers=h,
+                   files={"file": ("page.html", html.encode("utf-8"), "text/html")}).json()
+        assert r["ok"] is True and r["source"]["chars"] > 0, r
+        text = self._uploaded_text(c, h, nid, r)
+        assert "发布说明" in text and "第一版内容" in text
+        assert "alert" not in text and "color:red" not in text
+
+    def test_legacy_doc_rejected(self, client):
+        """旧二进制格式明确报错引导另存。"""
+        c, h, nid = self._nb(client)
+        resp = c.post(f"/api/notebooks/{nid}/sources/upload", headers=h,
+                      files={"file": ("old.doc", b"\xd0\xcf\x11\xe0binary", "application/msword")})
+        assert resp.status_code == 400 and ".docx" in resp.text
+
+    def test_pdf_text_extraction(self, client):
+        """pdf：pypdf 抽取文本页。"""
+        from pypdf import PdfWriter
+        w = PdfWriter()
+        w.add_blank_page(width=72, height=72)
+        buf = io.BytesIO()
+        w.write(buf)
+        c, h, nid = self._nb(client)
+        resp = c.post(f"/api/notebooks/{nid}/sources/upload", headers=h,
+                      files={"file": ("empty.pdf", buf.getvalue(), "application/pdf")})
+        # 空白 PDF → 抽不到文本 → 明确报错（非 500）
+        assert resp.status_code == 400 and "PDF" in resp.text

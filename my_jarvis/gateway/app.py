@@ -3591,18 +3591,24 @@ async def notebook_source_add(nid: str, body: SourceIn,
 async def notebook_source_upload(nid: str, file: UploadFile = File(...),
                                  title: str = Form(""),
                                  _: None = Depends(auth)) -> dict:
-    """上传文本来源（.md / .txt / 其它文本文件，≤2MB，utf-8 解码）。"""
+    """上传来源：纯文本 + 文档格式（docx/pptx/xlsx/pdf/html，服务端抽文本）。"""
     from my_jarvis.notebooks import NotebookError, get_notebook
+    from my_jarvis.notebooks.extract import extract_text, max_bytes_for
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
+    fname = file.filename or ""
     data = await file.read()
     if not data:
         raise HTTPException(400, "空文件")
-    if len(data) > 2_000_000:
-        raise HTTPException(400, "文件过大（上限 2MB）")
-    text = data.decode("utf-8", errors="replace")
-    default_title = Path(file.filename or "").stem or "上传来源"
+    limit = max_bytes_for(fname)
+    if len(data) > limit:
+        raise HTTPException(400, f"文件过大（上限 {limit // 1_000_000}MB）")
+    try:
+        text = extract_text(fname, data)
+    except NotebookError as e:
+        raise HTTPException(400, str(e))
+    default_title = Path(fname).stem or "上传来源"
     try:
         entry = nb.add_source(title or default_title, text)
     except NotebookError as e:
