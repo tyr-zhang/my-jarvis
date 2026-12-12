@@ -23,6 +23,7 @@ readonly。演练返回渲染后的提示词预览。
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
 import time as _time
@@ -34,6 +35,8 @@ from my_jarvis.shortcuts.registry import _EXT, ShortcutDef
 from my_jarvis.tools.base import ExecSpec, file_run_command
 from my_jarvis.tools.embedded_shell import embedded_shell_text
 from my_jarvis.workflow.engine import render
+
+log = logging.getLogger("jarvis.shortcuts")
 
 _FILE_KINDS = ("python", "playwright")
 _SESSIONS = None   # 惰性 SessionManager 单例（与网关共用 agent_sessions.db）
@@ -50,6 +53,17 @@ def _sessions():
     return _SESSIONS
 
 
+def _mask_secret_params(sc, params: dict) -> dict:
+    """执行记录脱敏：manifest 参数标了 secret:true 的值不落 shortcut_runs。
+
+    运行时内存里仍是真值（脚本执行需要），只对落库快照脱敏。"""
+    out = {}
+    for k, v in (params or {}).items():
+        spec = (getattr(sc, "params", None) or {}).get(k)
+        out[k] = "****" if isinstance(spec, dict) and spec.get("secret") else v
+    return out
+
+
 def _record_run_start(ctx, run_id: str, sc, kind: str,
                       params: dict) -> None:
     """执行记录落库（无 store 上下文时跳过）。"""
@@ -60,7 +74,8 @@ def _record_run_start(ctx, run_id: str, sc, kind: str,
     try:
         ctx.store.create_shortcut_run({
             "run_id": run_id, "shortcut_id": sc.id, "kind": kind,
-            "params_json": json.dumps(params, ensure_ascii=False),
+            "params_json": json.dumps(_mask_secret_params(sc, params),
+                                      ensure_ascii=False),
             "session": f"shortcut-{sc.id}",
             "started_at": _time.strftime("%Y-%m-%dT%H:%M:%S"),
         })

@@ -1429,3 +1429,23 @@ class TestRunHistoryClear:
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
         assert c.delete("/api/shortcuts/no-such/runs", headers=h).status_code == 404
+
+
+class TestSecretParamMasking:
+    def test_secret_param_masked_in_run_records(self, client):
+        """manifest 参数标 secret:true → 执行记录 params_json 落库脱敏。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        data = _data(id="sc-secret", name="带密钥参数",
+                     script_text="echo done",
+                     params={"password": {"type": "string", "default": "",
+                                          "secret": True},
+                             "plain": {"type": "string", "default": ""}})
+        assert c.post("/api/shortcuts", headers=h, json=data).status_code == 200
+        r = c.post("/api/shortcuts/sc-secret/run", headers=h,
+                   json={"params": {"password": "s3cret-value!", "plain": "hello"}}).json()
+        assert r.get("ok") is True, r
+        runs = c.get("/api/shortcuts/sc-secret/runs", headers=h).json()
+        pj = json.loads(runs[0]["params_json"])
+        assert pj["password"] == "****" and pj["plain"] == "hello"
+        assert "s3cret-value!" not in json.dumps(runs)  # 记录全文无明文
