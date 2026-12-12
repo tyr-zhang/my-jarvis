@@ -53,7 +53,7 @@ class Recording:
     rid: str
     mode: str
     root: Path
-    proc: "asyncio.subprocess.Process | None" = None
+    proc: asyncio.subprocess.Process | None = None
     pid: int | None = None
     grouped: bool = False
     url: str = ""
@@ -146,7 +146,7 @@ async def _wait_exit(rec: Recording, timeout: float) -> bool:
         try:
             await asyncio.wait_for(rec.proc.wait(), timeout=timeout)
             return True
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return False
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -166,7 +166,7 @@ async def _terminate_and_wait(rec: Recording) -> None:
 
 
 def _root_for(rid: str) -> Path:
-    import my_jarvis.gateway.paths as paths
+    from my_jarvis.gateway import paths
     p = paths.RECORDINGS_DIR / rid
     p.mkdir(parents=True, exist_ok=True)
     return p
@@ -178,7 +178,7 @@ def _save_meta(rec: Recording) -> None:
             {"rid": rec.rid, "mode": rec.mode, "url": rec.url,
              "started_at": rec.started_at, "pid": rec.pid,
              "grouped": rec.grouped}, ensure_ascii=False), encoding="utf-8")
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.warning("recording meta write failed: %s", rec.rid, exc_info=True)
 
 
@@ -372,9 +372,9 @@ def save_as_shortcut(rid: str, data: dict):
     fill apply → python 子进程读 env），录制脚本本体落为同级 script.py；
     明文不再经运行参数/执行记录流转。"""
     import sys as _sys
+    from urllib.parse import urlsplit
 
     from my_jarvis.shortcuts.registry import create_shortcut
-    from urllib.parse import urlsplit
     rec = _SESSIONS.get(rid)
     if rec is None:
         raise KeyError(rid)
@@ -402,7 +402,7 @@ def save_as_shortcut(rid: str, data: dict):
         if isinstance(v, dict) and v.get("secret"))
     python_text = merged.get("script_text") or rec.script_text
     if rec.mode == "browser" and secret_fields and python_text:
-        import my_jarvis.gateway.paths as paths
+        from my_jarvis.gateway import paths
         host = urlsplit(rec.url or "").hostname or "cred"
         label = str(data.get("vault_label") or "").strip() or host
         sc_dir = str(paths.SHORTCUTS_DIR / sc.id)
@@ -423,7 +423,7 @@ def save_as_shortcut(rid: str, data: dict):
 
 async def recover() -> list[Recording]:
     """重挂磁盘上的录制会话：进程活着 → running；已退出 → 采集草稿。"""
-    import my_jarvis.gateway.paths as paths
+    from my_jarvis.gateway import paths
     base = paths.RECORDINGS_DIR
     if not base.exists():
         return []
@@ -433,7 +433,7 @@ async def recover() -> list[Recording]:
             continue
         try:
             rec = _recover_dir(d)
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.warning("recording dir %s recover failed", d, exc_info=True)
             continue
         if rec is None:
@@ -450,7 +450,7 @@ async def recover() -> list[Recording]:
     return out
 
 
-def _recover_dir(d: Path) -> "Recording | None":
+def _recover_dir(d: Path) -> Recording | None:
     meta_path = d / _SESSION_FILE
     if meta_path.exists():
         try:
@@ -477,7 +477,7 @@ def _recover_dir(d: Path) -> "Recording | None":
     return Recording(rid=d.name, mode=mode or "browser", root=d, pid=pid)
 
 
-def _mode_from_files(d: Path) -> "str | None":
+def _mode_from_files(d: Path) -> str | None:
     if (d / "recorded.py").exists():
         return "browser"
     if (d / "events.jsonl").exists():
@@ -485,7 +485,7 @@ def _mode_from_files(d: Path) -> "str | None":
     return None
 
 
-def _find_orphan_pid(d: Path) -> "int | None":
+def _find_orphan_pid(d: Path) -> int | None:
     """ps 扫描命令行含该目录的录制子进程，取子树最顶端（python 包装进程）。
 
     codegen 的 node 子进程命令行同样含该目录（-o 参数），杀顶端即可连带退出。

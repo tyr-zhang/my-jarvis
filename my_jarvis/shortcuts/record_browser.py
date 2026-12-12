@@ -184,14 +184,6 @@ def apply_persistent_launch(text: str, profile_name: str) -> str:
     if pdir is None:
         return text
     rel = f"~/.my-jarvis/browser-profiles/{profile_name}"
-    block = (
-        f"import os as _os\n"
-        f"_PROFILE = _os.path.expanduser({rel!r})\n"
-        f"_os.makedirs(_PROFILE, exist_ok=True)\n"
-        f"context = playwright.chromium.launch_persistent_context("
-        f"_PROFILE, headless=False)\n"
-        f"page = context.pages[0] if context.pages else context.new_page()"
-    )
     m = re.search(
         r"(?m)^(\s*)browser = playwright\.chromium\.launch\([^)]*\)\n"
         r"\s*context = browser\.new_context\([^)]*\)\n"
@@ -203,8 +195,8 @@ def apply_persistent_launch(text: str, profile_name: str) -> str:
         "import os as _os",
         f"_PROFILE = _os.path.expanduser({rel!r})",
         "_os.makedirs(_PROFILE, exist_ok=True)",
-        "context = playwright.chromium.launch_persistent_context("
-        "_PROFILE, headless=False)",
+        ("context = playwright.chromium.launch_persistent_context("
+        "_PROFILE, headless=False)"),
         "page = context.pages[0] if context.pages else context.new_page()",
     )
     out = text[:m.start()] + "\n".join(ind + ln for ln in lines) + text[m.end():]

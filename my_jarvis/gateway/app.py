@@ -78,7 +78,6 @@ from my_jarvis.gateway.paths import (
     CONFIG_DIR,
     DATA_DIR,
     LOG_DIR,
-    SCRIPTS_DIR,
     TOKEN_PATH,
     ensure_dirs,
 )
@@ -166,7 +165,7 @@ async def _lifespan(app: FastAPI):
     for ent in ("web", "cli", "wecom", "whatsapp"):
         try:
             store.default_workspace(ent)
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.warning("default workspace init failed for %s", ent, exc_info=True)
     hb = CFG.get("heartbeat") or {}
     if hb.get("enabled") and hb.get("prompt") and hb.get("cron"):
@@ -178,28 +177,28 @@ async def _lifespan(app: FastAPI):
     from my_jarvis.shortcuts import recording as _recording
     try:
         await _recording.recover()
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.warning("recording recover failed", exc_info=True)
     from my_jarvis.devzones.runner import RUNNER as _agent_runner
     try:
         await _agent_runner.recover(store)
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.warning("agent run recover failed", exc_info=True)
     from my_jarvis.entrances.wecom import WECOM_BOT
     try:
         if WECOM_BOT.maybe_start(router):
             log.info("wecom bot long-connection starting")
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.warning("wecom bot start failed", exc_info=True)
     from my_jarvis.entrances.whatsapp import WA_BRIDGE
     try:
         WA_BRIDGE.maybe_start(router)
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.warning("whatsapp bridge start failed", exc_info=True)
     from my_jarvis.connectors.manager import MANAGER
     try:
         await MANAGER.start()
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.warning("connector startup failed", exc_info=True)
     try:
         from my_jarvis.skills.market import seed_curated_skills
@@ -954,7 +953,7 @@ async def promote_candidate(cid: str, _: None = Depends(auth)) -> dict:
     router.reload_scripts()
     try:
         scheduler.sync_workflow_triggers()
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.warning("workflow trigger sync skipped", exc_info=True)
     return {"ok": True, "script_id": s.id, "kind": s.kind,
             "description": s.description, "status": s.manifest.get("status")}
@@ -1226,7 +1225,7 @@ async def market_update(body: MarketUpdateIn, _: None = Depends(auth)) -> dict:
 
 
 @app.post("/api/skills/upload")
-async def skill_upload(file: "UploadFile" = File(...), _: None = Depends(auth)) -> dict:
+async def skill_upload(file: UploadFile = File(...), _: None = Depends(auth)) -> dict:
     """上传 zip 技能包安装（根或唯一顶层目录须含 SKILL.md；附件随包入库）。"""
     import tempfile
     from pathlib import Path as _P
@@ -1253,7 +1252,7 @@ async def skill_upload(file: "UploadFile" = File(...), _: None = Depends(auth)) 
 
 
 @app.post("/api/skills/{name}/files")
-async def skill_add_file(name: str, file: "UploadFile" = File(...),
+async def skill_add_file(name: str, file: UploadFile = File(...),
                          path: str = Form(""), _: None = Depends(auth)) -> dict:
     """向技能包添加附件（脚本/参考资料）。path 留空用上传文件名。"""
     from my_jarvis.skills.market import add_bundle_file
@@ -1537,8 +1536,13 @@ async def record_start(body: RecordStartIn, _: None = Depends(auth)) -> dict:
             m = re.search(r"browser-profiles/([A-Za-z0-9._-]+)", sc.script_text())
             if m:
                 body.profile = m.group(1)
-        from my_jarvis.tools.context import CURRENT_CTX, ToolContext
         import uuid as _uuid
+
+        from my_jarvis.tools.context import (
+            CURRENT_CTX,
+            PermissionDenied,
+            ToolContext,
+        )
         ctx = ToolContext(entrance=Entrance.web, session_id=f"record-login-{_uuid.uuid4().hex[:8]}",
                           engine=engine, store=store, send=broadcast, workspace_id="")
         token = CURRENT_CTX.set(ctx)
@@ -1673,7 +1677,6 @@ class _ChatIn(BaseModel):
 @app.get("/api/shortcuts/{sc_id}/chat")
 async def shortcut_chat_get(sc_id: str, _: None = Depends(auth)) -> dict:
     """提示词快捷指令的对话记录（对话模式展示用）。"""
-    from my_jarvis.gateway.store import Store
     return {"session": f"shortcut-{sc_id}", "messages": store.list_shortcut_chat(sc_id)}
 
 
@@ -1681,6 +1684,9 @@ async def shortcut_chat_get(sc_id: str, _: None = Depends(auth)) -> dict:
 async def shortcut_chat_post(sc_id: str, body: _ChatIn,
                              _: None = Depends(auth)) -> dict:
     """对话模式续聊：用户消息 → 同会话 run_agent（跨轮记忆），回复落库。"""
+    import time as _time
+    import uuid as _uuid
+
     from my_jarvis.agent.core import run_agent
     from my_jarvis.shortcuts import get_shortcut
     from my_jarvis.shortcuts.runner import (
@@ -1695,8 +1701,6 @@ async def shortcut_chat_post(sc_id: str, body: _ChatIn,
         ToolContext,
         guard,
     )
-    import time as _time
-    import uuid as _uuid
 
     s = get_shortcut(sc_id)
     if s is None:
@@ -2287,8 +2291,7 @@ async def devzone_goal_create(zid: str, body: GoalIn,
     """创建并后台启动一个目标循环：每轮 one-shot 编码代理执行，
     输出含结束标志即完成；用户只填目标 / 结束标志 / 轮数（默认 5）。"""
     _require_devzones()
-    from my_jarvis.devzones import get_zone
-    from my_jarvis.devzones import goals
+    from my_jarvis.devzones import get_zone, goals
     z = get_zone(zid)
     if z is None:
         raise HTTPException(404, "devzone not found")
@@ -2358,7 +2361,7 @@ async def devzone_goal_delete(zid: str, gid: str,
 
 
 @app.get("/api/channels")
-async def channels_list(request: "Request", _: None = Depends(auth)) -> list:
+async def channels_list(request: Request, _: None = Depends(auth)) -> list:
     """通道类型清单 + 绑定状态 + 回调地址（回调地址按请求 host 生成，
     供粘贴到企微管理后台——本地部署需内网穿透）。"""
     from my_jarvis.channels import channels_overview
@@ -2475,11 +2478,11 @@ async def _restart_wecom_bot() -> None:
     from my_jarvis.entrances.whatsapp import WA_BRIDGE
     try:
         await WECOM_BOT.restart(router)
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.warning("wecom bot restart failed", exc_info=True)
     try:
         await WA_BRIDGE.restart(router)
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.warning("whatsapp bridge restart failed", exc_info=True)
 
 
@@ -2524,7 +2527,7 @@ class TermSessionIn(BaseModel):
 
 
 @app.post("/api/term/sessions")
-async def term_open(body: "TermSessionIn", _: None = Depends(auth)) -> dict:
+async def term_open(body: TermSessionIn, _: None = Depends(auth)) -> dict:
     """开一个交互终端会话。走完整权限路径（写级默认确认）。
 
     - 通用命令：command 数组 + cwd；无日志（pty 回显会把输入也记进日志）
@@ -2789,6 +2792,7 @@ async def shortcut_fix_turn(sc_id: str, body: _FixTurnIn,
     无状态：会话历史由前端持有，服务端只做 LLM 调用。消息支持 vision parts。
     """
     from my_jarvis.agent.core import _client_for, _resolve_route
+    from my_jarvis.shortcuts import get_shortcut
 
     s = get_shortcut(sc_id)
     if s is None:
@@ -3964,7 +3968,7 @@ async def reload_all(_: None = Depends(auth)) -> dict:
     router.reload_scripts()
     try:
         scheduler.sync_workflow_triggers()
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.warning("workflow trigger sync failed", exc_info=True)
     router.confirm_timeout_min = int(CFG.get("confirm", {}).get("default_timeout_min", 10))
     reloaded = ["permissions", "models", "scripts", "shortcuts",
@@ -3973,7 +3977,7 @@ async def reload_all(_: None = Depends(auth)) -> dict:
     try:
         state = await MANAGER.reload()
         reloaded.append("connectors")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         log.warning("connector reload failed", exc_info=True)
         state = {"error": str(e)[:200]}
     return {"ok": True, "reloaded": reloaded, "connectors": state}
@@ -4043,7 +4047,7 @@ async def status(x_jarvis_token: str | None = Header(default=None)) -> dict:
             "ws_clients": len(_ws_clients)}
 
 
-from fastapi.staticfiles import StaticFiles  # noqa: E402
+from fastapi.staticfiles import StaticFiles
 
 
 class NoCacheStatic(StaticFiles):
