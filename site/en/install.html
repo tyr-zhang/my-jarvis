@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Install — my jarvis</title>
+<meta name="description" content="Install my jarvis: one-line script, from source, model configuration, starting the gateway, FAQ.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">v1.0.0</span>
+    <nav class="links">
+      <a href="index.html">Product</a>
+      <a class="on" href="install.html">Install</a>
+      <a href="features.html">Features</a>
+      <a href="resources.html">Resources</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a class="on" href="index.html">English</a>
+          <a href="../index.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="hero" style="padding-bottom:40px">
+    <span class="h-status"><span class="dot"></span>INSTALL · ~5 MINUTES</span>
+    <h1>Install</h1>
+    <p class="h-desc">From a clean checkout to a running assistant in about five minutes; then try one conversation, one skill, one workflow.</p>
+    <div class="toc">
+      <a href="#req">Requirements</a><a href="#script">One-line install</a><a href="#source">From source</a>
+      <a href="#model">Model config</a><a href="#run">Run</a><a href="#daemon">Daemon</a>
+      <a href="#data">Data layout</a><a href="#faq">FAQ</a><a href="#limitations">Limitations</a>
+    </div>
+  </section>
+
+  <!-- requirements -->
+  <section class="sec" id="req">
+    <div class="kicker">REQUIREMENTS</div>
+    <h2>Environment <em>requirements</em></h2>
+    <table class="tbl">
+      <tr><th>Requirement</th><th>Notes</th></tr>
+      <tr><td>Python 3.12+</td><td><code>python3 --version</code></td></tr>
+      <tr><td>macOS 11+ or Windows 10+</td><td>Desktop UI automation supported on both (macOS via JXA/Accessibility, Windows via UIA)</td></tr>
+      <tr><td>Model endpoint</td><td>Official OpenAI, or any OpenAI-compatible gateway (<code>OPENAI_BASE_URL</code>)</td></tr>
+      <tr><td>git</td><td>Needed to clone the repo and install skills from Git sources</td></tr>
+      <tr><td>Optional: agent-browser CLI</td><td>Only for web automation</td></tr>
+      <tr><td>Optional: Accessibility grant</td><td>Only for macOS desktop UI automation (Windows needs none)</td></tr>
+    </table>
+  </section>
+
+  <!-- one-liner -->
+  <section class="sec" id="script">
+    <div class="kicker">ONE-LINE INSTALL</div>
+    <h2>One-line <em>install</em></h2>
+    <p class="lead">The script clones into <code>~/.my-jarvis-src</code>, installs dependencies, generates a token, and prints the console URL and token.</p>
+    <p class="lead" style="margin-top:14px"><b>macOS / Linux:</b></p>
+    <pre class="code">curl -fsSL https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.sh | bash</pre>
+    <p class="lead" style="margin-top:14px"><b>Windows (PowerShell):</b></p>
+    <pre class="code">irm https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.ps1 | iex</pre>
+  </section>
+
+  <!-- source -->
+  <section class="sec" id="source">
+    <div class="kicker">FROM SOURCE</div>
+    <h2>Install <em>from source</em></h2>
+    <p class="lead">To read the code or contribute, run from source directly (<code>uv</code> recommended):</p>
+    <pre class="code">git clone https://github.com/tyr-zhang/my-jarvis &amp;&amp; cd my-jarvis
+uv venv --python 3.12 .venv
+uv pip install -p .venv/bin/python -e ".[dev]"
+
+.venv/bin/python -m my_jarvis.gateway.app   <span class="c"># first run creates ~/.my-jarvis/</span>
+.venv/bin/jarvis                            <span class="c"># interactive REPL</span>
+.venv/bin/jarvis "show the 5 largest files in ~/Downloads"</pre>
+  </section>
+
+  <!-- model -->
+  <section class="sec" id="model">
+    <div class="kicker">MODEL CONFIG</div>
+    <h2>Configure the <em>model</em> — in the console UI</h2>
+    <div class="steps">
+      <div class="step"><h3>Open the model page</h3><p>Console → <b>Configuration → Model</b>. For the official endpoint leave Base URL empty; for a relay or private deployment fill in your <b>Base URL</b> (https://…/v1).</p></div>
+      <div class="step"><h3>Paste your API key</h3><p>The key lives <b>only in the system keychain</b> — never in config files, logs or subprocesses. Alternatively set the <code>OPENAI_API_KEY</code> environment variable (simplest, good for a first run).</p></div>
+      <div class="step"><h3>Test the connection</h3><p>Hit <b>Test</b> for a real round-trip; <code>jarvis config</code> in the terminal shows the active route and key source any time.</p></div>
+    </div>
+  </section>
+
+  <!-- run -->
+  <section class="sec" id="run">
+    <div class="kicker">RUN</div>
+    <h2>Start the <em>gateway</em> and console</h2>
+    <div class="steps">
+      <div class="step"><h3>Start the gateway</h3><p><code>.venv/bin/python -m my_jarvis.gateway.app</code> — first start creates <code>~/.my-jarvis/</code> (config templates, a 0600 token file, empty databases). The gateway listens on <b>127.0.0.1:8080</b> only; LAN access requires changing <code>server.host</code> explicitly and should sit behind TLS + an auth proxy (the API is plain HTTP + a single token).</p></div>
+      <div class="step"><h3>Open the console</h3><p>Visit <code>http://127.0.0.1:8080/jarvis</code> and paste the token from <code>jarvis token</code>. Thirteen pages: Workspaces · Notebooks · Bots · Dev zones · Skills · Shortcuts · Connectors · Workflows · Schedules · Memory · Channels · Audit · Configuration.</p></div>
+      <div class="step"><h3>Or stay in the terminal</h3><p><code>jarvis</code> opens an interactive REPL (y/n confirmations); <code>jarvis "list the 5 largest files in ~/Downloads"</code> runs a one-off task. Write operations trigger confirmation: y/n in the REPL, a button in the console, a card reply in chat channels.</p></div>
+    </div>
+  </section>
+
+  <!-- daemon -->
+  <section class="sec" id="daemon">
+    <div class="kicker">DAEMON</div>
+    <h2>Run as a <em>daemon</em></h2>
+    <pre class="code">jarvis install     <span class="c"># macOS launchd: start at boot, restart on crash</span>
+jarvis status
+jarvis uninstall   <span class="c"># when you need to remove it</span></pre>
+    <p class="lead" style="margin-top:14px">On Windows, register as a service via NSSM — <code>jarvis install</code> prints the exact command.</p>
+  </section>
+
+  <!-- data -->
+  <section class="sec" id="data">
+    <div class="kicker">DATA LAYOUT</div>
+    <h2>Where the data lives</h2>
+    <pre class="code">~/.my-jarvis/
+├── config/
+│   ├── jarvis.yaml           <span class="c"># settings (models, confirmations, heartbeat, market…)</span>
+│   └── permissions.yaml      <span class="c"># permission rules</span>
+├── skills/&lt;name&gt;/SKILL.md    <span class="c"># user skills (+ package attachments)</span>
+├── workflows/&lt;id&gt;/           <span class="c"># user workflows</span>
+├── market/&lt;source&gt;/          <span class="c"># git market clones</span>
+├── jarvis.db                 <span class="c"># audit, confirmation queue, workspaces, runs</span>
+├── agent_sessions.db         <span class="c"># per-workspace conversation memory</span>
+├── logs/gateway.log          <span class="c"># daily rotation (kept 14 days)</span>
+└── token                     <span class="c"># local API token (0600)</span></pre>
+  </section>
+
+  <!-- faq -->
+  <section class="sec" id="faq">
+    <div class="kicker">FAQ</div>
+    <h2>Frequently asked <em>questions</em></h2>
+    <table class="tbl">
+      <tr><th>Symptom</th><th>Cause / fix</th></tr>
+      <tr><td><code>401 invalid token</code></td><td>Token rotates on restart? Copy a fresh one from <code>jarvis token</code>. The console stores its token in localStorage.</td></tr>
+      <tr><td>Port 8080 in use</td><td><code>JARVIS_PORT=8888 jarvis status</code>; or change <code>server.port</code> in <code>jarvis.yaml</code> (restart required).</td></tr>
+      <tr><td>"Missing credentials" in replies</td><td>No key in env vars or keychain. Check the key source via <code>jarvis config</code>.</td></tr>
+      <tr><td><code>agent-browser CLI not installed</code></td><td>Web automation depends on that CLI; everything else is unaffected.</td></tr>
+      <tr><td><code>ui_click</code> asks for Accessibility</td><td>Grant the terminal running the gateway: System Settings → Privacy &amp; Security → Accessibility.</td></tr>
+      <tr><td>Workflow needs confirmation but nobody can click</td><td>Unattended runs have no approver; the human node times out and fails, handled per <code>on_failure</code>.</td></tr>
+      <tr><td>Console looks stale</td><td>Static assets already send no-cache; if it persists, check the gateway log.</td></tr>
+    </table>
+  </section>
+
+  <!-- limitations -->
+  <section class="sec" id="limitations">
+    <div class="kicker">KNOWN LIMITATIONS</div>
+    <h2>Known <em>limitations</em> — stated honestly</h2>
+    <div class="grid g2">
+      <div class="card"><h3>Desktop UI automation</h3><p>Supported on macOS (JXA/Accessibility) and Windows (UIA); on Windows text input goes through clipboard paste (overwrites the clipboard).</p></div>
+      <div class="card"><h3>Single-user, local-only</h3><p>No multi-user auth — do not expose port 8080 to the public internet.</p></div>
+      <div class="card"><h3>Web automation</h3><p>Depends on the external agent-browser CLI; missing it leaves everything else unaffected.</p></div>
+      <div class="card"><h3>Workflows are acyclic</h3><p>Loop nodes are not supported yet; a human node blocks its run, so unattended runs cannot approve themselves.</p></div>
+    </div>
+    <p class="lead" style="margin-top:24px">Fuller references: the <a href="https://github.com/tyr-zhang/my-jarvis/blob/main/docs/getting-started.md" target="_blank" rel="noopener">Getting started doc</a> and the <a href="resources.html">resources page</a>.</p>
+  </section>
+
+  <!-- cta -->
+  <section class="sec">
+    <div class="cta-band">
+      <h2>Installed? See what it can do</h2>
+      <a class="btn" href="index.html#features">Feature tour</a>
+      <a class="btn ghost" href="resources.html" style="margin-left:10px">Resources &amp; docs</a>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · local-first personal AI assistant · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis/blob/main/docs/index.md" target="_blank" rel="noopener">Docs index</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a>
+      <a href="../install.html">中文</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

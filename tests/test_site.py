@@ -1,0 +1,235 @@
+"""官网静态站(site/)的内容完整性:
+
+- 结构齐备:6 个页面 + 共享样式 + 截图资产
+- 每页:UTF-8 声明、lang 正确、标题与描述存在
+- 链接完整性:站内 href/src 都解析到真实文件;跨页锚点(#id)在目标页真实存在
+- 双语互链:zh ↔ en 对应页互相指向
+- 导航一致:每页都有 产品/安装/资源/GitHub 与语言切换
+- 自包含:站内资源不外借(不指向 ../docs/)
+
+纯 HTML/文本解析,零网络请求。
+"""
+
+from __future__ import annotations
+
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+
+SITE = Path(__file__).resolve().parent.parent / "site"
+
+ZH_PAGES = ("index.html", "install.html", "features.html", "resources.html")
+EN_PAGES = tuple(f"en/{p}" for p in ZH_PAGES)
+ALL_PAGES = (*ZH_PAGES, *EN_PAGES)
+
+IMAGES = (
+    "assets/img/workspaces.png",
+    "assets/img/notebooks.png",
+    "assets/img/bots.png",
+    "assets/img/workflow-canvas.png",
+    "assets/img/skills.png",
+    "assets/img/devzones.png",
+    "assets/img/channels.png",
+    "assets/img/schedules.png",
+    "assets/img/audit.png",
+)
+
+GITHUB = "https://github.com/tyr-zhang/my-jarvis"
+
+
+class _Refs(HTMLParser):
+    """收集 href/src 与 charset/lang/title/description 等头部事实。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.refs: list[str] = []
+        self.lang = ""
+        self.charset = ""
+        self.title = ""
+        self._in_title = False
+        self.has_description = False
+        self.ids: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        d = {k: (v or "") for k, v in attrs}
+        if tag in ("a", "link", "img") and (d.get("href") or d.get("src")):
+            self.refs.append(d.get("href") or d.get("src") or "")
+        if tag == "html" and d.get("lang"):
+            self.lang = d["lang"]
+        if tag == "meta" and d.get("charset"):
+            self.charset = d["charset"]
+        if tag == "meta" and d.get("name") == "description" and d.get("content"):
+            self.has_description = True
+        if tag == "title":
+            self._in_title = True
+        if d.get("id"):
+            self.ids.add(d["id"])
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.title += data
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "title":
+            self._in_title = False
+
+
+def _page(rel: str) -> tuple[Path, _Refs]:
+    path = SITE / rel
+    parser = _Refs()
+    parser.feed(path.read_text(encoding="utf-8"))
+    return path, parser
+
+
+def _resolve(page_rel: str, ref: str) -> Path | None:
+    """站内引用解析为 site/ 下的绝对路径;外链/纯锚点返回 None。"""
+    target = ref.split("#", 1)[0]
+    if not target or target.startswith(("http://", "https://", "mailto:", "//")):
+        return None
+    base = (SITE / page_rel).parent
+    return (base / target).resolve()
+
+
+def test_site_structure_is_complete():
+    for rel in ALL_PAGES:
+        assert (SITE / rel).is_file(), rel
+    assert (SITE / "assets" / "style.css").is_file()
+    for img in IMAGES:
+        assert (SITE / img).is_file(), img
+
+
+def test_every_page_declares_utf8_lang_title_description():
+    for rel in ALL_PAGES:
+        _, p = _page(rel)
+        assert p.charset.upper() == "UTF-8", rel
+        assert p.lang == ("en" if rel.startswith("en/") else "zh-CN"), rel
+        assert p.title.strip(), rel
+        assert p.has_description, rel
+
+
+def test_internal_links_resolve_and_anchors_exist():
+    for rel in ALL_PAGES:
+        _, p = _page(rel)
+        for ref in p.refs:
+            resolved = _resolve(rel, ref)
+            if resolved is None:
+                continue
+            assert not resolved.is_relative_to(SITE / "docs"), (
+                f"{rel}: 站内资源不得外借 docs/ — {ref}"
+            )
+            assert resolved.is_file(), f"{rel}: 引用不存在 — {ref}"
+            fragment = ref.split("#", 1)[1] if "#" in ref else ""
+            if fragment and resolved.suffix == ".html":
+                target = _Refs()
+                target.feed(resolved.read_text(encoding="utf-8"))
+                assert fragment in target.ids, f"{rel}: 锚点缺失 — {ref}"
+
+
+def test_zh_en_pages_link_to_each_other():
+    for zh, en in zip(ZH_PAGES, EN_PAGES):
+        _, zp = _page(zh)
+        assert en in zp.refs, f"{zh} 应精确链接 {en}(导航下拉)"
+        _, ep = _page(en)
+        assert f"../{zh}" in ep.refs, f"{en} 应精确链接 {zh}(导航下拉)"
+
+
+def test_console_page_count_matches_webui_routes():
+    """安装/首页宣称的控制台页数与 webui 实际导航路由数一致,防文案滞后。"""
+    ui = (SITE.parent / "my_jarvis/webui/index.html").read_text(encoding="utf-8")
+    routes = re.findall(r'data-route="[a-z-]+"', ui)
+    assert len(routes) == 13, routes  # 变化时同步官网文案
+    zh_install = (SITE / "install.html").read_text(encoding="utf-8")
+    en_install = (SITE / "en/install.html").read_text(encoding="utf-8")
+    zh_index = (SITE / "index.html").read_text(encoding="utf-8")
+    assert "十三页" in zh_install and "Thirteen pages" in en_install
+    assert "笔记本" in zh_install and "机器人" in zh_install  # 新页在列
+    assert "Notebooks" in en_install and "Bots" in en_install
+    assert "十三页" in zh_index
+
+
+def test_nav_and_github_on_every_page():
+    for rel in ALL_PAGES:
+        _, p = _page(rel)
+        for needed in ("index.html", "install.html", "features.html", "resources.html"):
+            assert any(r.split("#", 1)[0].endswith(needed) for r in p.refs), (
+                f"{rel}: 导航缺 {needed}"
+            )
+        assert GITHUB in p.refs, rel
+
+
+def test_install_pages_surface_one_line_installer():
+    for rel in ("install.html", "en/install.html"):
+        text = (SITE / rel).read_text(encoding="utf-8")
+        assert "scripts/install.sh" in text and "scripts/install.ps1" in text
+        # 源码安装走 uv,python 版本口径统一 3.12+
+        assert "uv venv --python 3.12" in text and "Python 3.12+" in text
+
+
+def test_model_config_is_ui_first():
+    """配置模型章节以控制台 UI 为准(key 只存钥匙串);CLI keyring 写法已移除。"""
+    zh = (SITE / "install.html").read_text(encoding="utf-8")
+    en = (SITE / "en/install.html").read_text(encoding="utf-8")
+    assert "配置 → 模型" in zh and "钥匙串" in zh
+    assert "Configuration → Model" in en and "keychain" in en
+    assert "keyring.set_password" not in zh + en
+
+
+def test_features_page_covers_console_modules():
+    """功能详解页逐个介绍控制台主要模块,新增模块时这里应同步。"""
+    zh = (SITE / "features.html").read_text(encoding="utf-8")
+    en = (SITE / "en/features.html").read_text(encoding="utf-8")
+    for name in (
+        "工作区",
+        "笔记本",
+        "机器人",
+        "技能",
+        "快捷指令",
+        "连接器",
+        "开发区",
+        "通道",
+        "工作流",
+        "定时任务",
+    ):
+        assert name in zh, name
+    for name in (
+        "Workspaces",
+        "Notebooks",
+        "Bots",
+        "Skills",
+        "Shortcuts",
+        "Connectors",
+        "Dev zones",
+        "Channels",
+        "Workflows",
+        "Scheduled",
+    ):
+        assert name in en, name
+
+
+def test_resources_page_lists_curated_sources_matching_market_py():
+    """资源页的精选源数量与市场常量一致(7 源 16 技能),防止文案滞后。"""
+    from my_jarvis.skills.market import CURATED_SKILLS
+
+    sources = len(CURATED_SKILLS)
+    skills = sum(len(v) for v in CURATED_SKILLS.values())
+    for rel in ("resources.html", "en/resources.html"):
+        text = (SITE / rel).read_text(encoding="utf-8")
+        assert f"{sources} " in text and f"{skills} " in text, rel
+        for source_name in CURATED_SKILLS:
+            assert source_name in text, (rel, source_name)
+        for skill_name in CURATED_SKILLS.get("design", ()):
+            assert skill_name in text, (rel, skill_name)
+
+
+def test_pages_do_not_drift_from_repo_facts():
+    """首页宣称的执行 agent 名单与 jarvis-core 的实际 subagents 清单一致。"""
+    core = (SITE.parent / "my_jarvis/subagents/builtin/jarvis-core.yaml").read_text(
+        encoding="utf-8"
+    )
+    m = re.search(r"^subagents:\n((?:- [a-z_]+\n)+)", core, re.MULTILINE)
+    assert m, "jarvis-core.yaml 应有 subagents 块"
+    names = re.findall(r"- ([a-z_]+)", m.group(1))
+    text = (SITE / "index.html").read_text(encoding="utf-8")
+    for name in names:
+        tool = "execute_" + name.removesuffix("_execute")
+        assert tool in text, (tool, "应出现在首页架构图")

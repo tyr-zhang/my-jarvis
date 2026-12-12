@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>资源 — my jarvis</title>
+<meta name="description" content="my jarvis 资源:代码仓库、文档、发布版本、技能市场、安全与贡献指南。">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">v1.0.0</span>
+    <nav class="links">
+      <a href="index.html">产品</a>
+      <a href="install.html">安装</a>
+      <a href="features.html">功能</a>
+      <a class="on" href="resources.html">资源</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a class="on" href="resources.html">中文</a>
+          <a href="en/resources.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="hero" style="padding-bottom:40px">
+    <span class="h-status"><span class="dot"></span>RESOURCES</span>
+    <h1>资<b>源</b></h1>
+    <p class="h-desc">代码、文档、版本、技能市场与参与方式——所有入口从这里出发。</p>
+  </section>
+
+  <!-- code -->
+  <section class="sec" id="code">
+    <div class="kicker">SOURCE CODE</div>
+    <h2>代码<em>仓库</em></h2>
+    <p class="lead">主仓库托管在 GitHub,MIT 许可,<b>main</b> 分支为开发主线。</p>
+    <pre class="code">git clone https://github.com/tyr-zhang/my-jarvis
+cd my-jarvis</pre>
+    <div class="grid g3" style="margin-top:22px">
+      <a class="card" href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener"><div class="glyph">▦</div><h3>仓库主页</h3><p>github.com/tyr-zhang/my-jarvis</p></a>
+      <a class="card" href="https://github.com/tyr-zhang/my-jarvis/releases" target="_blank" rel="noopener"><div class="glyph">⬇</div><h3>发布版本</h3><p>Releases——稳定版下载与发布说明</p></a>
+      <a class="card" href="https://github.com/tyr-zhang/my-jarvis/issues" target="_blank" rel="noopener"><div class="glyph">◉</div><h3>问题反馈</h3><p>Issues——bug 报告与功能建议</p></a>
+    </div>
+  </section>
+
+  <!-- docs -->
+  <section class="sec" id="docs">
+    <div class="kicker">DOCUMENTATION</div>
+    <h2>文档</h2>
+    <p class="lead">仓库内 <code>docs/</code> 提供中英双语文档树,以下为常用入口:</p>
+    <div class="grid g3">
+      <a class="card" href="https://github.com/tyr-zhang/my-jarvis/blob/main/docs/getting-started.zh-CN.md" target="_blank" rel="noopener"><div class="glyph">▶</div><h3>快速上手</h3><p>环境要求、安装、配置模型、第一个技能与工作流</p></a>
+      <a class="card" href="https://github.com/tyr-zhang/my-jarvis/blob/main/docs/concepts.zh-CN.md" target="_blank" rel="noopener"><div class="glyph">◈</div><h3>核心概念</h3><p>工作区 / 技能 / 工作流背后的模型</p></a>
+      <a class="card" href="https://github.com/tyr-zhang/my-jarvis/blob/main/docs/architecture.zh-CN.md" target="_blank" rel="noopener"><div class="glyph">⌗</div><h3>架构</h3><p>网关、调度中心、执行底座与权限引擎</p></a>
+      <a class="card" href="https://github.com/tyr-zhang/my-jarvis/blob/main/docs/configuration.zh-CN.md" target="_blank" rel="noopener"><div class="glyph">⚙</div><h3>配置</h3><p>全部配置项与权限规则</p></a>
+      <a class="card" href="https://github.com/tyr-zhang/my-jarvis/blob/main/docs/api.zh-CN.md" target="_blank" rel="noopener"><div class="glyph">⇄</div><h3>API</h3><p>HTTP 接口参考(token 鉴权)</p></a>
+      <a class="card" href="https://github.com/tyr-zhang/my-jarvis/blob/main/docs/index.zh-CN.md" target="_blank" rel="noopener"><div class="glyph">☰</div><h3>文档索引</h3><p>全部主题:技能 / 工作流 / 定时 / 通道 / 连接器 / 开发区…</p></a>
+    </div>
+  </section>
+
+  <!-- skills -->
+  <section class="sec" id="skills">
+    <div class="kicker">SKILLS MARKET</div>
+    <h2>技能<em>市场</em></h2>
+    <p class="lead">内置多源技能市场(git / local),<b>7 个精选源、16 个精选技能</b>首次启动自动预装,市场页一键更新;也可以从任意 Git 仓库安装技能,或上传 zip 技能包。</p>
+    <table class="tbl">
+      <tr><th>精选源</th><th>预装技能</th></tr>
+      <tr><td>anthropic-skills</td><td>pptx · pdf · xlsx · docx · frontend-design · canvas-design</td></tr>
+      <tr><td>design</td><td>html-pptx-writer · pptx-writer · agent-pwd</td></tr>
+      <tr><td>365-skills</td><td>mermaid-skill · plantuml-skill · excalidraw</td></tr>
+      <tr><td>diagram-design</td><td>diagram-design(54 种图型的图表设计方法论)</td></tr>
+      <tr><td>agent-browser</td><td>agent-browser(网页自动化)</td></tr>
+      <tr><td>drawio-skill</td><td>drawio-skill(可编辑 .drawio 图)</td></tr>
+      <tr><td>fireworks-tech-graph</td><td>fireworks-tech-graph(科技风成品图)</td></tr>
+    </table>
+  </section>
+
+  <!-- release -->
+  <section class="sec" id="release">
+    <div class="kicker">RELEASES</div>
+    <h2>版本与<em>变更</em></h2>
+    <p class="lead">当前稳定版 <b>v1.0.0</b>(2026-11-30 发布)。版本遵循 Semantic Versioning,变更记录见 CHANGELOG。</p>
+    <div class="grid g2" style="margin-top:22px">
+      <a class="card" href="https://github.com/tyr-zhang/my-jarvis/releases" target="_blank" rel="noopener"><div class="glyph">⬇</div><h3>Releases</h3><p>下载稳定版、查看发布说明</p></a>
+      <a class="card" href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener"><div class="glyph">☰</div><h3>CHANGELOG</h3><p>Keep a Changelog 格式的完整变更史</p></a>
+    </div>
+  </section>
+
+  <!-- security & contributing -->
+  <section class="sec" id="community">
+    <div class="kicker">SECURITY · CONTRIBUTING</div>
+    <h2>安全与<em>参与贡献</em></h2>
+    <div class="grid g3">
+      <a class="card" href="https://github.com/tyr-zhang/my-jarvis/blob/main/SECURITY.md" target="_blank" rel="noopener"><div class="glyph">⛨</div><h3>安全</h3><p>威胁模型与漏洞上报流程</p></a>
+      <a class="card" href="https://github.com/tyr-zhang/my-jarvis/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><div class="glyph">⊕</div><h3>贡献指南</h3><p>issue 与 PR 约定;单元测试无需 API key</p></a>
+      <a class="card" href="https://github.com/tyr-zhang/my-jarvis/blob/main/LICENSE" target="_blank" rel="noopener"><div class="glyph">§</div><h3>许可</h3><p>MIT License</p></a>
+    </div>
+    <pre class="code" style="margin-top:26px">.venv/bin/python -m pytest tests/ -q                    <span class="c"># 单元测试,无需 API key</span>
+JARVIS_E2E=1 .venv/bin/python -m pytest tests/e2e/ -v   <span class="c"># 真实 LLM 回归</span></pre>
+  </section>
+
+  <!-- cta -->
+  <section class="sec">
+    <div class="cta-band">
+      <h2>还装不上?先看安装指南</h2>
+      <a class="btn" href="install.html">安装页</a>
+      <a class="btn ghost" href="https://github.com/tyr-zhang/my-jarvis/issues" target="_blank" rel="noopener" style="margin-left:10px">提个 Issue</a>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · 本地优先的个人 AI 助手 · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis/blob/main/docs/index.zh-CN.md" target="_blank" rel="noopener">文档索引</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a>
+      <a href="en/resources.html">English</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

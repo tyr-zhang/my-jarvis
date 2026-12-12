@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>my jarvis — 本地优先的个人 AI 助手</title>
+<meta name="description" content="my jarvis:真正替你操作电脑的本地优先个人 AI 助手——内置权限引擎、审计日志,以及可复用的 SOP 工作流。">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">v1.0.0</span>
+    <nav class="links">
+      <a class="on" href="index.html">产品</a>
+      <a href="install.html">安装</a>
+      <a href="features.html">功能</a>
+      <a href="resources.html">资源</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a class="on" href="index.html">中文</a>
+          <a href="en/index.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- hero -->
+  <section class="hero">
+    <span class="h-status"><span class="dot"></span>LOCAL-FIRST · RUNS ON YOUR MACHINE</span>
+    <h1>my<b>·</b>jarvis</h1>
+    <div class="h-sub">Local-first personal AI assistant</div>
+    <p class="h-desc">本地优先的个人 AI 助手:<strong>真正替你操作电脑</strong>——权限引擎、审计日志、可复用的 SOP 工作流,全部跑在你自己的机器上。聊天助手告诉你"怎么做",my jarvis 直接做。</p>
+    <div class="h-cta">
+      <a class="btn" href="install.html">五分钟安装</a>
+      <a class="btn ghost" href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub 仓库</a>
+      <a class="btn ghost" href="resources.html">资源与文档</a>
+    </div>
+    <div class="oneliner">
+      <div class="lbl">macOS / Linux 一键安装</div>
+      <pre class="code">curl -fsSL https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.sh | bash</pre>
+    </div>
+    <div class="h-badges">
+      <span>license <b>MIT</b></span>
+      <span>python <b>3.12+</b></span>
+      <span>platform <b>macOS · Windows</b></span>
+      <span>network <b>127.0.0.1 only</b></span>
+    </div>
+    <div class="hero-shot">
+      <div class="frame">
+        <div class="frame-bar"><i></i><i></i><i></i><span class="url">127.0.0.1:8080/jarvis</span></div>
+        <img src="assets/img/workspaces.png" alt="my jarvis 工作区控制台">
+      </div>
+      <div class="shot-cap"><span class="m">CONSOLE</span><p>工作区控制台:多会话、项目上下文注入、按工作区隔离的记忆。控制台共十三页,四套主题(含明暗)。</p></div>
+    </div>
+  </section>
+
+  <!-- why -->
+  <section class="sec" id="why">
+    <div class="kicker">WHY ANOTHER ASSISTANT</div>
+    <h2>为什么是<em>另一个</em>助手</h2>
+    <p class="lead">六个设计决定,把它和聊天机器人区分开。</p>
+    <div class="grid g3">
+      <div class="card"><div class="glyph">▣</div><h3>本地优先</h3><p>全部运行在 <b>127.0.0.1</b>,没有云端后端,文件不出本机。</p></div>
+      <div class="card"><div class="glyph">⌁</div><h3>真正能动手</h3><p>Orchestrator 委派执行 agent 干活,全部由 <b>YAML 定义</b>——扩展无需改代码。</p></div>
+      <div class="card"><div class="glyph">⛨</div><h3>有护栏</h3><p>每次工具调用都判定 allow / confirm / deny,<b>破坏性操作永不可降级</b>。</p></div>
+      <div class="card"><div class="glyph">☰</div><h3>可审计</h3><p>每次调用(参数、判定、耗时)落 SQLite,控制台可查。</p></div>
+      <div class="card"><div class="glyph">∞</div><h3>可组合</h3><p>技能教"怎么做",工作流定"按什么顺序、哪里要人确认"。</p></div>
+      <div class="card"><div class="glyph">↑</div><h3>会成长</h3><p>成功会话提炼为候选工作流,转正后免确认重放。</p></div>
+    </div>
+  </section>
+
+  <!-- features -->
+  <section class="sec" id="features">
+    <div class="kicker">FEATURES</div>
+    <h2>功能<em>一览</em></h2>
+    <p class="lead">十三页控制台——下面是概览,每个模块的详细介绍见<a href="features.html">功能详解页</a>。</p>
+    <div class="grid g3">
+      <div class="card"><div class="glyph">▦</div><h3>工作区</h3><p>多会话与项目两种形态;项目注入工作目录、笔记与固定技能,记忆按工作区隔离。</p></div>
+      <div class="card"><div class="glyph">▤</div><h3>笔记本</h3><p>收集来源、与来源对话;一键生成演示文稿或思维导图,产物继续打磨。</p></div>
+      <div class="card"><div class="glyph">◑</div><h3>机器人</h3><p>表单创建自定义 Bot,独立会话与记忆;群聊空间里由调度决定谁发言。</p></div>
+      <div class="card"><div class="glyph">◈</div><h3>技能</h3><p>SKILL.md 方法论包,可从 Git 安装、上传 zip、在线编辑;市场预装精选技能。</p></div>
+      <div class="card"><div class="glyph">▶</div><h3>快捷指令</h3><p>起名存档的脚本,可录制桌面/网页操作与 AI 修复;密码录制即脱敏。</p></div>
+      <div class="card"><div class="glyph">⇄</div><h3>连接器</h3><p>一个连接器一个 MCP Server,凭据存钥匙串,每次调用过权限引擎留审计。</p></div>
+      <div class="card"><div class="glyph">⌘</div><h3>开发区</h3><p>驱动你已有的编码 CLI 受管运行;内嵌真 PTY 网页终端。</p></div>
+      <div class="card"><div class="glyph">✉</div><h3>通道</h3><p>企微(长连接免公网)与 WhatsApp(扫码配对);聊天里回「确认」即可批准。</p></div>
+      <div class="card"><div class="glyph">⌗</div><h3>工作流</h3><p>画布式编排,人工审批与网关节点;支持自然语言生成与内置脚本库。</p></div>
+      <div class="card"><div class="glyph">◔</div><h3>定时任务</h3><p>cron 调度技能/脚本/工作流/LLM,结果推送到任意入口。</p></div>
+      <div class="card"><div class="glyph">▥</div><h3>控制台</h3><p>十三页,四套主题(含明暗),token 鉴权,配置热重载。</p></div>
+      <div class="card"><div class="glyph">⛨</div><h3>安全与运维</h3><p>确认队列、演练模式、全量审计;一条命令装成常驻。</p></div>
+    </div>
+    <div class="grid g3" style="margin-top:28px">
+      <div class="frame"><img src="assets/img/workflow-canvas.png" alt="工作流画布"></div>
+      <div class="frame"><img src="assets/img/devzones.png" alt="开发区与内嵌终端"></div>
+      <div class="frame"><img src="assets/img/skills.png" alt="技能与技能市场"></div>
+    </div>
+    <div class="shot-cap"><span class="m">GALLERY</span><p>左:工作流画布编辑器——拖拽节点、拉线连接、属性面板。中:开发区——受管编码代理与内嵌 PTY 终端。右:技能市场——预装精选技能,一键更新。</p></div>
+  </section>
+
+  <!-- architecture -->
+  <section class="sec" id="architecture">
+    <div class="kicker">ARCHITECTURE</div>
+    <h2>一切动作,同一个<em>执行原语</em></h2>
+    <p class="lead">所有动作收敛到<b>同一个执行原语、同一个权限判定点、同一条审计记录</b>——这是可预期、可复核的根基。调度中心始终掌控流程,执行 agent 作为工具运行并把结果交回。</p>
+<pre class="diagram">CLI / Web 控制台 / 企微  ──►  <b>Gateway</b>(FastAPI · 127.0.0.1:8080 · token 鉴权)
+                              │  工作区 · 消息路由 · 会话
+                              │  权限引擎 · 确认队列
+                              │  调度器 · 审计日志
+                              ▼
+                         <b>jarvis-core</b>(OpenAI Agents SDK)
+                           ├─ execute_skill       一个明确任务
+                           ├─ execute_shortcuts   执行快捷指令
+                           ├─ execute_workflow    执行工作流
+                           ├─ execute_task        通用任务兜底
+                           └─ execute_deck        演示文稿设计师
+                              │
+             ┌────────────────┼────────────────┐
+             ▼                ▼                ▼
+        技能(SKILL.md)   工作流(节点图)   定时任务(cron)
+             └────────► <b>统一执行底座</b>(ExecSpec → 子进程 → 审计) ◄────────┘</pre>
+  </section>
+
+  <!-- security -->
+  <section class="sec" id="security">
+    <div class="kicker">SECURITY</div>
+    <h2>它会在你的机器上<em>执行命令</em>——请按此对待</h2>
+    <div class="grid g2">
+      <div class="card"><h3>只听本机</h3><p>网关只监听 127.0.0.1,请求全部校验 token;WebSocket 要求同源。</p></div>
+      <div class="card"><h3>破坏性操作不可降级</h3><p>destructive 类别永远需要确认;复合命令拆段逐条判定。</p></div>
+      <div class="card"><h3>key 不落盘</h3><p>API key 只来自环境变量或系统钥匙串,不进配置、数据库、日志与子进程。</p></div>
+      <div class="card"><h3>全量审计</h3><p>每条可执行路径各留一行审计;演练模式可安全预演。</p></div>
+    </div>
+    <p class="lead" style="margin-top:24px">威胁模型与漏洞上报见仓库中的 SECURITY.md。</p>
+  </section>
+
+  <!-- cta -->
+  <section class="sec">
+    <div class="cta-band">
+      <h2>五分钟,从干净检出到跑起来</h2>
+      <p class="lead" style="margin:0 auto">安装、配置模型、启动网关、打开控制台——四步。</p>
+      <a class="btn" href="install.html">开始安装</a>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · 本地优先的个人 AI 助手 · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis/blob/main/docs/index.zh-CN.md" target="_blank" rel="noopener">文档索引</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a>
+      <a href="en/index.html">English</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

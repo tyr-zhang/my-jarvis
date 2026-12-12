@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>安装 — my jarvis</title>
+<meta name="description" content="安装 my jarvis:一键脚本、源码安装、配置模型、启动网关、常见问题。">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">v1.0.0</span>
+    <nav class="links">
+      <a href="index.html">产品</a>
+      <a class="on" href="install.html">安装</a>
+      <a href="features.html">功能</a>
+      <a href="resources.html">资源</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a class="on" href="install.html">中文</a>
+          <a href="en/install.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="hero" style="padding-bottom:40px">
+    <span class="h-status"><span class="dot"></span>INSTALL · ~5 MINUTES</span>
+    <h1>安<b>装</b></h1>
+    <p class="h-desc">从干净的代码检出到跑起来的助手大约五分钟;随后依次体验一次对话、一个技能、一个工作流。</p>
+    <div class="toc">
+      <a href="#req">环境要求</a><a href="#script">一键安装</a><a href="#source">源码安装</a>
+      <a href="#model">配置模型</a><a href="#run">启动</a><a href="#daemon">常驻运行</a>
+      <a href="#data">数据目录</a><a href="#faq">常见问题</a><a href="#limitations">已知限制</a>
+    </div>
+  </section>
+
+  <!-- requirements -->
+  <section class="sec" id="req">
+    <div class="kicker">REQUIREMENTS</div>
+    <h2>环境<em>要求</em></h2>
+    <table class="tbl">
+      <tr><th>要求</th><th>说明</th></tr>
+      <tr><td>Python 3.12+</td><td><code>python3 --version</code></td></tr>
+      <tr><td>macOS 11+ 或 Windows 10+</td><td>两平台均支持桌面 UI 自动化(macOS 走 JXA/辅助功能,Windows 走 UIA)</td></tr>
+      <tr><td>模型端点</td><td>官方 OpenAI,或任意 OpenAI 兼容网关(<code>OPENAI_BASE_URL</code>)</td></tr>
+      <tr><td>git</td><td>克隆仓库与安装技能市场所需</td></tr>
+      <tr><td>可选:agent-browser CLI</td><td>仅网页自动化需要</td></tr>
+      <tr><td>可选:辅助功能授权</td><td>仅 macOS 桌面 UI 自动化需要(Windows 无需授权)</td></tr>
+    </table>
+  </section>
+
+  <!-- one-liner -->
+  <section class="sec" id="script">
+    <div class="kicker">ONE-LINE INSTALL</div>
+    <h2>一键<em>安装</em></h2>
+    <p class="lead">脚本克隆到 <code>~/.my-jarvis-src</code>、装依赖、生成 Token,并打印控制台地址与 Token。</p>
+    <p class="lead" style="margin-top:14px"><b>macOS / Linux:</b></p>
+    <pre class="code">curl -fsSL https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.sh | bash</pre>
+    <p class="lead" style="margin-top:14px"><b>Windows(PowerShell):</b></p>
+    <pre class="code">irm https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.ps1 | iex</pre>
+  </section>
+
+  <!-- source -->
+  <section class="sec" id="source">
+    <div class="kicker">FROM SOURCE</div>
+    <h2>从源码<em>安装</em></h2>
+    <p class="lead">想看代码或参与开发,直接从源码跑(推荐用 <code>uv</code> 管理环境):</p>
+    <pre class="code">git clone https://github.com/tyr-zhang/my-jarvis &amp;&amp; cd my-jarvis
+uv venv --python 3.12 .venv
+uv pip install -p .venv/bin/python -e ".[dev]"
+
+.venv/bin/python -m my_jarvis.gateway.app   <span class="c"># 首次运行创建 ~/.my-jarvis/</span>
+.venv/bin/jarvis                            <span class="c"># 交互 REPL</span>
+.venv/bin/jarvis "看看磁盘都被什么占满了"    <span class="c"># 单次任务</span></pre>
+  </section>
+
+  <!-- model -->
+  <section class="sec" id="model">
+    <div class="kicker">MODEL CONFIG</div>
+    <h2>配置<em>模型</em>——在控制台 UI 里完成</h2>
+    <div class="steps">
+      <div class="step"><h3>打开配置页</h3><p>控制台 → <b>配置 → 模型</b>。用官方端点时 Base URL 留空即可;中转/私有部署填自己的 <b>Base URL</b>(https://…/v1)。</p></div>
+      <div class="step"><h3>填入 API Key</h3><p>在 UI 里粘贴 key——<b>只存系统钥匙串</b>,不写配置文件、不进日志、不传给子进程。也可改用环境变量 <code>OPENAI_API_KEY</code>(最简单,适合先跑起来)。</p></div>
+      <div class="step"><h3>测试连接</h3><p>点 <b>测试</b> 按钮做一次真实往返,确认模型可达;终端里 <code>jarvis config</code> 可随时查看生效路由与 key 来源。</p></div>
+    </div>
+  </section>
+
+  <!-- run -->
+  <section class="sec" id="run">
+    <div class="kicker">RUN</div>
+    <h2>启动<em>网关</em>与控制台</h2>
+    <div class="steps">
+      <div class="step"><h3>启动网关</h3><p><code>.venv/bin/python -m my_jarvis.gateway.app</code>——首次启动会创建 <code>~/.my-jarvis/</code>(配置模板、权限 0600 的 token 文件、空数据库)。网关默认只监听 <b>127.0.0.1:8080</b>;局域网访问需显式改 <code>server.host</code>,且应放在 TLS + 鉴权代理之后(API 是明文 HTTP + 单一 token)。</p></div>
+      <div class="step"><h3>打开控制台</h3><p>访问 <code>http://127.0.0.1:8080/jarvis</code>,粘贴 <code>jarvis token</code> 输出的 token。十三页:工作区 · 笔记本 · 机器人 · 开发区 · 技能 · 快捷指令 · 连接器 · 工作流 · 定时 · 记忆 · 通道 · 审计 · 配置。</p></div>
+      <div class="step"><h3>或者用终端</h3><p><code>jarvis</code> 交互 REPL(y/n 确认);<code>jarvis "列出 ~/Downloads 里最大的 5 个文件"</code> 单次任务。写操作会触发确认:REPL 里回 y/n,控制台点按钮,聊天通道里回卡片。</p></div>
+    </div>
+  </section>
+
+  <!-- daemon -->
+  <section class="sec" id="daemon">
+    <div class="kicker">DAEMON</div>
+    <h2>常驻<em>运行</em></h2>
+    <pre class="code">jarvis install     <span class="c"># macOS launchd:开机自启、崩溃拉起</span>
+jarvis status
+jarvis uninstall   <span class="c"># 需要卸载时</span></pre>
+    <p class="lead" style="margin-top:14px">Windows 上可用 NSSM 注册为服务——<code>jarvis install</code> 会打印对应命令。</p>
+  </section>
+
+  <!-- data -->
+  <section class="sec" id="data">
+    <div class="kicker">DATA LAYOUT</div>
+    <h2>数据在哪</h2>
+    <pre class="code">~/.my-jarvis/
+├── config/
+│   ├── jarvis.yaml           <span class="c"># 设置(模型、确认、心跳、市场…)</span>
+│   └── permissions.yaml      <span class="c"># 权限规则</span>
+├── skills/&lt;name&gt;/SKILL.md    <span class="c"># 用户技能(+ 包内附件)</span>
+├── workflows/&lt;id&gt;/           <span class="c"># 用户工作流</span>
+├── market/&lt;source&gt;/          <span class="c"># git 市场克隆</span>
+├── jarvis.db                 <span class="c"># 审计、确认队列、工作区、运行记录</span>
+├── agent_sessions.db         <span class="c"># 按工作区隔离的对话记忆</span>
+├── logs/gateway.log          <span class="c"># 按天滚动(保留 14 天)</span>
+└── token                     <span class="c"># 本地 API token(0600)</span></pre>
+  </section>
+
+  <!-- faq -->
+  <section class="sec" id="faq">
+    <div class="kicker">FAQ</div>
+    <h2>常见<em>问题</em></h2>
+    <table class="tbl">
+      <tr><th>现象</th><th>原因 / 处理</th></tr>
+      <tr><td><code>401 invalid token</code></td><td>重启后 token 变了?重新 <code>jarvis token</code> 复制。控制台 token 存在 localStorage。</td></tr>
+      <tr><td>端口 8080 被占用</td><td><code>JARVIS_PORT=8888 jarvis status</code>;或改 <code>jarvis.yaml</code> 的 <code>server.port</code>(需重启)。</td></tr>
+      <tr><td>回复里出现 "Missing credentials"</td><td>环境变量与钥匙串都没有 key。<code>jarvis config</code> 看 key 来源。</td></tr>
+      <tr><td><code>agent-browser CLI not installed</code></td><td>网页自动化依赖该 CLI;其余功能不受影响。</td></tr>
+      <tr><td><code>ui_click</code> 提示辅助功能授权</td><td>给运行网关的终端授予「系统设置 → 隐私与安全性 → 辅助功能」。</td></tr>
+      <tr><td>工作流要确认但没人能点</td><td>定时/无人值守运行没有审批人;人工节点超时失败,按 on_failure 处置。</td></tr>
+      <tr><td>控制台界面旧</td><td>静态资源已带 no-cache;若仍异常,查网关日志。</td></tr>
+    </table>
+  </section>
+
+  <!-- limitations -->
+  <section class="sec" id="limitations">
+    <div class="kicker">KNOWN LIMITATIONS</div>
+    <h2>已知<em>限制</em>——如实说明边界</h2>
+    <div class="grid g2">
+      <div class="card"><h3>桌面 UI 自动化</h3><p>支持 macOS(JXA/辅助功能)与 Windows(UIA);Windows 上文本输入走剪贴板粘贴(会覆盖剪贴板)。</p></div>
+      <div class="card"><h3>单用户、仅本地</h3><p>没有多用户鉴权,不要把 8080 暴露到公网。</p></div>
+      <div class="card"><h3>网页自动化</h3><p>依赖外部 agent-browser CLI;缺装时其余功能不受影响。</p></div>
+      <div class="card"><h3>工作流为无环图</h3><p>暂不支持循环节点;人工节点会阻塞该次运行,无人值守运行无法自我批准。</p></div>
+    </div>
+    <p class="lead" style="margin-top:24px">更完整的参考见 <a href="https://github.com/tyr-zhang/my-jarvis/blob/main/docs/getting-started.zh-CN.md" target="_blank" rel="noopener">快速上手文档</a> 与 <a href="resources.html">资源页</a>。</p>
+  </section>
+
+  <!-- cta -->
+  <section class="sec">
+    <div class="cta-band">
+      <h2>装好了?看看它能做什么</h2>
+      <a class="btn" href="index.html#features">功能一览</a>
+      <a class="btn ghost" href="resources.html" style="margin-left:10px">资源与文档</a>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · 本地优先的个人 AI 助手 · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis/blob/main/docs/index.zh-CN.md" target="_blank" rel="noopener">文档索引</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a>
+      <a href="en/install.html">English</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

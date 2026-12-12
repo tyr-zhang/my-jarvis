@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>my jarvis — Local-first personal AI assistant</title>
+<meta name="description" content="my jarvis: a local-first personal AI assistant that actually operates your computer — with a permission engine, audit logs, and reusable SOP workflows.">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">v1.0.0</span>
+    <nav class="links">
+      <a class="on" href="index.html">Product</a>
+      <a href="install.html">Install</a>
+      <a href="features.html">Features</a>
+      <a href="resources.html">Resources</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a class="on" href="index.html">English</a>
+          <a href="../index.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- hero -->
+  <section class="hero">
+    <span class="h-status"><span class="dot"></span>LOCAL-FIRST · RUNS ON YOUR MACHINE</span>
+    <h1>my<b>·</b>jarvis</h1>
+    <div class="h-sub">Local-first personal AI assistant</div>
+    <p class="h-desc">A local-first personal AI assistant that <strong>actually operates your computer</strong> — permission engine, audit log, reusable SOP workflows, all on your own machine. A chat assistant tells you "how"; my jarvis just does it.</p>
+    <div class="h-cta">
+      <a class="btn" href="install.html">Install in 5 minutes</a>
+      <a class="btn ghost" href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub repository</a>
+      <a class="btn ghost" href="resources.html">Resources &amp; docs</a>
+    </div>
+    <div class="oneliner">
+      <div class="lbl">One-line install (macOS / Linux)</div>
+      <pre class="code">curl -fsSL https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.sh | bash</pre>
+    </div>
+    <div class="h-badges">
+      <span>license <b>MIT</b></span>
+      <span>python <b>3.12+</b></span>
+      <span>platform <b>macOS · Windows</b></span>
+      <span>network <b>127.0.0.1 only</b></span>
+    </div>
+    <div class="hero-shot">
+      <div class="frame">
+        <div class="frame-bar"><i></i><i></i><i></i><span class="url">127.0.0.1:8080/jarvis</span></div>
+        <img src="../assets/img/workspaces.png" alt="my jarvis workspace console">
+      </div>
+      <div class="shot-cap"><span class="m">CONSOLE</span><p>Workspace console: multi-session, project context injection, per-workspace memory. Thirteen console pages, four themes (light and dark included).</p></div>
+    </div>
+  </section>
+
+  <!-- why -->
+  <section class="sec" id="why">
+    <div class="kicker">WHY ANOTHER ASSISTANT</div>
+    <h2>Why <em>another</em> assistant</h2>
+    <p class="lead">Six design decisions that separate it from "a chatbot".</p>
+    <div class="grid g3">
+      <div class="card"><div class="glyph">▣</div><h3>Local-first</h3><p>Everything runs on <b>127.0.0.1</b> — no cloud backend, no files leaving your machine.</p></div>
+      <div class="card"><div class="glyph">⌁</div><h3>Actually acts</h3><p>An Orchestrator delegates to executor agents, all defined in <b>YAML</b> — extend without touching code.</p></div>
+      <div class="card"><div class="glyph">⛨</div><h3>Guardrails</h3><p>Every tool call is judged allow / confirm / deny; <b>destructive ops can never be downgraded</b>.</p></div>
+      <div class="card"><div class="glyph">☰</div><h3>Auditable</h3><p>Every call (params, verdict, duration) lands in SQLite, browsable in the console.</p></div>
+      <div class="card"><div class="glyph">∞</div><h3>Composable</h3><p>Skills teach "how"; workflows define "in what order, where a human confirms".</p></div>
+      <div class="card"><div class="glyph">↑</div><h3>Grows with you</h3><p>Successful sessions become candidate workflows; approved, they replay without confirmation.</p></div>
+    </div>
+  </section>
+
+  <!-- features -->
+  <section class="sec" id="features">
+    <div class="kicker">FEATURES</div>
+    <h2>Feature <em>tour</em></h2>
+    <p class="lead">Thirteen console pages — an overview below, the full <a href="features.html">feature tour</a> covers each one in depth.</p>
+    <div class="grid g3">
+      <div class="card"><div class="glyph">▦</div><h3>Workspaces</h3><p>Ad-hoc sessions and projects; projects inject directory, notes and pinned skills; memory isolated per workspace.</p></div>
+      <div class="card"><div class="glyph">▤</div><h3>Notebooks</h3><p>Collect sources, chat with them; generate presentations or mind maps in one click.</p></div>
+      <div class="card"><div class="glyph">◑</div><h3>Bots</h3><p>Form-created custom bots with their own sessions and memory; a scheduler moderates group chats.</p></div>
+      <div class="card"><div class="glyph">◈</div><h3>Skills</h3><p>SKILL.md methodology packages; install from Git, upload zip, edit online; market preinstall.</p></div>
+      <div class="card"><div class="glyph">▶</div><h3>Shortcuts</h3><p>Named scripts; record desktop/web actions with AI cleanup and repair; passwords sanitized on capture.</p></div>
+      <div class="card"><div class="glyph">⇄</div><h3>Connectors</h3><p>One connector = one MCP Server; keychain credentials; every call passes the permission engine.</p></div>
+      <div class="card"><div class="glyph">⌘</div><h3>Dev zones</h3><p>Drive your existing coding CLIs, managed; embedded real-PTY web terminal.</p></div>
+      <div class="card"><div class="glyph">✉</div><h3>Channels</h3><p>WeCom (persistent connection) and WhatsApp (QR pairing); reply "confirm" to approve.</p></div>
+      <div class="card"><div class="glyph">⌗</div><h3>Workflows</h3><p>Canvas editing with approvals and gateways; natural-language drafts and a builtin script library.</p></div>
+      <div class="card"><div class="glyph">◔</div><h3>Scheduled tasks</h3><p>cron for skills / scripts / workflows / LLM; results pushed to any entry point.</p></div>
+      <div class="card"><div class="glyph">▥</div><h3>Console</h3><p>Thirteen pages, four themes (light &amp; dark), token-authenticated, hot config reload.</p></div>
+      <div class="card"><div class="glyph">⛨</div><h3>Security &amp; ops</h3><p>Confirmation queue, dry-run mode, full audit; one command installs a daemon.</p></div>
+    </div>
+    <div class="grid g3" style="margin-top:28px">
+      <div class="frame"><img src="../assets/img/workflow-canvas.png" alt="Workflow canvas"></div>
+      <div class="frame"><img src="../assets/img/devzones.png" alt="Dev zones with embedded terminal"></div>
+      <div class="frame"><img src="../assets/img/skills.png" alt="Skills and market"></div>
+    </div>
+    <div class="shot-cap"><span class="m">GALLERY</span><p>Left: workflow canvas editor — drag nodes, wire edges, property panel. Middle: dev zones — managed coding agents and the embedded PTY terminal. Right: skills market — curated preinstalled skills, one-click update.</p></div>
+  </section>
+
+  <!-- architecture -->
+  <section class="sec" id="architecture">
+    <div class="kicker">ARCHITECTURE</div>
+    <h2>Every action, one <em>execution primitive</em></h2>
+    <p class="lead">All actions converge onto <b>one execution primitive, one permission decision point, one audit record</b> — the foundation of a predictable, reviewable system. The orchestrator always stays in control: executors run as tools and hand results back.</p>
+<pre class="diagram">CLI / Web console / WeCom  ──►  <b>Gateway</b>(FastAPI · 127.0.0.1:8080 · token auth)
+                              │  workspaces · message routing · sessions
+                              │  permission engine · confirmation queue
+                              │  scheduler · audit log
+                              ▼
+                         <b>jarvis-core</b>(OpenAI Agents SDK)
+                           ├─ execute_skill       a well-defined task
+                           ├─ execute_shortcuts   run a shortcut
+                           ├─ execute_workflow    run a workflow
+                           ├─ execute_task        general-task fallback
+                           └─ execute_deck        deck designer
+                              │
+             ┌────────────────┼────────────────┐
+             ▼                ▼                ▼
+        Skills(SKILL.md)  Workflows(dag)   Schedules(cron)
+             └────────► <b>Unified exec base</b>(ExecSpec → subprocess → audit) ◄────────┘</pre>
+  </section>
+
+  <!-- security -->
+  <section class="sec" id="security">
+    <div class="kicker">SECURITY</div>
+    <h2>It runs <em>commands on your machine</em> — treat it accordingly</h2>
+    <div class="grid g2">
+      <div class="card"><h3>Local-only by default</h3><p>The gateway listens on 127.0.0.1 only; every request is token-checked; WebSocket handshakes require same origin.</p></div>
+      <div class="card"><h3>Destructive ops can't be downgraded</h3><p>The destructive category always requires confirmation; compound commands are judged segment by segment.</p></div>
+      <div class="card"><h3>Keys never hit disk</h3><p>API keys come only from env vars or the system keychain — never config, database, logs or subprocesses.</p></div>
+      <div class="card"><h3>Full audit</h3><p>Every executable path leaves its own audit row; dry-run mode rehearses safely.</p></div>
+    </div>
+    <p class="lead" style="margin-top:24px">Threat model and vulnerability reporting: see SECURITY.md in the repository.</p>
+  </section>
+
+  <!-- cta -->
+  <section class="sec">
+    <div class="cta-band">
+      <h2>Five minutes from clean checkout to running</h2>
+      <p class="lead" style="margin:0 auto">Install, configure the model, start the gateway, open the console — four steps.</p>
+      <a class="btn" href="install.html">Start installing</a>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · local-first personal AI assistant · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis/blob/main/docs/index.md" target="_blank" rel="noopener">Docs index</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a>
+      <a href="../index.html">中文</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
