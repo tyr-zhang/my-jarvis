@@ -833,7 +833,7 @@ class TestHTTP:
         good = c.get("/api/status", headers={"X-Jarvis-Token": app_mod.TOKEN}).json()
         assert good["authenticated"] is True and "token_hint" not in good
         assert app_mod.TOKEN not in str(good)
-        assert good["ui_version"] == app_mod._WEBUI_VERSION  # 前端自动刷新依据
+        assert good["ui_version"] == app_mod._webui_version()  # 前端自动刷新依据（每请求现算）
 
     def test_confirm_ignores_decided_action(self, client):
         c, app_mod = client
