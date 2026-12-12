@@ -83,6 +83,11 @@ function mountTermPanel(box, opts) {
       if (n) n.style.display = on ? "none" : "";
     });
     // 全屏放大字体（13px→20px）：大屏上 13px 太密、人眼难以分辨；
+    // 行数由 fit 自动适配，退出后恢复。新会话由 connect 按 isFull 建档。
+    if (_tp_term) {
+      try { _tp_term.updateOptions({fontSize: on ? 20 : 13}); } catch (e) {}
+    }
+    // 全屏放大字体（13px→20px）：大屏上 13px 太密、人眼难以分辨；
     // 行数由 fit 自动适配（约 101x36），退出后恢复
     if (_tp_term) {
       try { _tp_term.updateOptions({fontSize: on ? 20 : 13}); } catch (e) {}
@@ -158,8 +163,10 @@ function mountTermPanel(box, opts) {
     current = sid;
     var s = zoneSessions().find(function (x) { return x.sid === sid; }) || {};
     var term = new Terminal({
-      fontFamily: "var(--mono, ui-monospace, monospace)",
-      fontSize: 13, cursorBlink: true,
+      // 具体字体栈（不能传 var()——xterm 用 canvas 测量字宽，canvas 不支持
+      // CSS 变量，度量会用错误回退字体，导致行列数与渲染字形不匹配）
+      fontFamily: 'ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Monaco, "Cascadia Mono", "Courier New", monospace',
+      fontSize: isFull ? 20 : 13, cursorBlink: true,
       theme: { background: "#000000", foreground: "#e8e8e8" }
     });
     var fit = new FitAddon.FitAddon();

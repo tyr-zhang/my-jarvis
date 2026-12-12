@@ -3,6 +3,7 @@
    系统方案渲染原生控件内部（select 按钮/下拉、数字框旋钮、滚动条、
    光标），深色主题下出现深底深字、肉眼难辨。 */
 :root, [data-theme="night"]{
+  --mono:ui-monospace,"SF Mono","SFMono-Regular",Menlo,Monaco,"Cascadia Mono","Courier New",monospace;
   color-scheme: dark;
   --bg:#04070d; --bg2:#070d18; --panel:#0a1220; --panel2:#0c1828; --input:#03060b;
   --line:#122741; --line2:#1e4a66; --text:#c9d8ea; --bright:#eaf4ff; --dim:#5f7492;
