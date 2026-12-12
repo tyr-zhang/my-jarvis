@@ -1565,3 +1565,34 @@ class TestLoginReference:
             id="biz-self", name="自引用", script_text="echo x",
             login="biz-self"))
         assert r.status_code == 400 and "自身" in r.json().get("detail", "")
+
+
+class TestRecordingLoginRef:
+    def test_save_as_shortcut_passes_login_ref(self, tmp_path, monkeypatch):
+        """录制保存：登录引用随 body 透传到 manifest（录制时选择登录指令）。"""
+        import my_jarvis.gateway.paths as paths
+        import my_jarvis.shortcuts.recording as recording
+        from my_jarvis.shortcuts.registry import get_shortcut
+
+        monkeypatch.setattr(paths, "SHORTCUTS_DIR", tmp_path / "shortcuts")
+
+        class _FakeRec:
+            mode = "browser"
+            script_text = "print('recorded flow')"
+            params = {}
+
+            def stop(self):
+                return None
+
+        rid = "rec-login-test"
+        monkeypatch.setattr(recording, "_SESSIONS", {rid: _FakeRec()})
+        monkeypatch.setattr(recording, "discard", lambda x: True)
+        data = {"id": "recorded-biz", "name": "录制的业务流程",
+                "description": "看需求列表",
+                "script_text": "print('x')",
+                "login": "login-ceb-project-platform",
+                "login_when": "登录|401"}
+        recording.save_as_shortcut(rid, data)
+        s = get_shortcut("recorded-biz")
+        assert s is not None and s.manifest.get("login") == "login-ceb-project-platform"
+        assert s.manifest.get("login_when") == "登录|401"

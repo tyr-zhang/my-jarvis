@@ -688,7 +688,11 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
         "<div><label>" + t("风险级") + "</label><select id=rc-risk>" +
           ["readonly", "write", "destructive", "network"].map(function (x) {
             return "<option" + (x === "write" ? " selected" : "") + ">" + x + "</option>";
-          }).join("") + "</select></div></div>" +
+          }).join("") + "</select></div>" +
+        "<div><label>" + t("登录引用（失败且命中特征时自动执行的快捷指令）") + "</label>" +
+        "<select id=rc-login><option value=''>" + t("（不引用）") + "</option></select></div>" +
+        "<div><label>" + t("触发特征（正则；业务输出命中才触发登录）") + "</label>" +
+        "<input type=text id=rc-login-when value='" + esc("登录|401|未登录") + "'></div></div>" +
         "<label>" + t("脚本草稿（") + esc(r.script_kind) + t("，可直接改）") + "</label>" +
         "<textarea id=rc-text rows=16>" + esc(r.script_text) + "</textarea>" +
         "<label>" + t("参数（可空。jxa 脚本里写 {{params.名}}；python 脚本自行解析 JARVIS_PARAMS）") + "</label>" +
@@ -701,6 +705,19 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
         try { await api("DELETE", "/api/shortcuts/record/" + rid); } catch (e) {}
         rid = null; w.remove();
       };
+      // 登录引用下拉：填充现有快捷指令清单（录制完的业务流程常需要先登录某平台）
+      var rcLoginSel = w.querySelector("#rc-login");
+      if (rcLoginSel) {
+        api("GET", "/api/shortcuts").then(function (list) {
+          if (!rcLoginSel.isConnected) return;
+          (list || []).forEach(function (x) {
+            var o = document.createElement("option");
+            o.value = x.id;
+            o.textContent = x.id + (x.name ? " · " + x.name : "");
+            rcLoginSel.appendChild(o);
+          });
+        }).catch(function () {});
+      }
       var refineBtn = w.querySelector("#rc-refine");
       if (refineBtn) {
         refineBtn.onclick = async function () {
@@ -745,7 +762,9 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
             subcategory: w.querySelector("#rc-sub").value.trim(),
             script: {risk: w.querySelector("#rc-risk").value, timeout: 300},
             script_text: w.querySelector("#rc-text").value,
-            params: params
+            params: params,
+            login: (rcLoginSel || {}).value || "",
+            login_when: (w.querySelector("#rc-login-when") || {}).value || ""
           };
           await api("POST", "/api/shortcuts/record/" + rid + "/save", body);
           toast(t("已保存为快捷指令"));
