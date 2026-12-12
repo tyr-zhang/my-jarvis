@@ -94,8 +94,12 @@ _STARTED_AT = time.time()
 
 
 def _webui_version() -> str:
-    """webui 静态资源指纹（相对路径 + mtime 的哈希）：网关更新后，已打开的
-    控制台页面轮询 /api/status 发现指纹变化即自动刷新一次（旧 JS 不再残留）。"""
+    """webui 静态资源指纹（相对路径 + mtime 的哈希）。
+
+    每次 /api/status 现算（几十次 stat，开销可忽略）——此前在启动时算一次
+    并缓存：网关进程不重启时 JS 落盘更新不反映到指纹，已打开的页面永远
+    等不到自动刷新，用户在旧页面上验证新修复全部落空。
+    """
     import hashlib
 
     root = Path(__file__).parent.parent / "webui"
@@ -109,8 +113,6 @@ def _webui_version() -> str:
         pass
     return h.hexdigest()[:12]
 
-
-_WEBUI_VERSION = _webui_version()
 
 log = logging.getLogger("jarvis.gateway")
 
@@ -3975,7 +3977,7 @@ async def status(x_jarvis_token: str | None = Header(default=None)) -> dict:
     from my_jarvis.gateway.sysconfig import debug_enabled, devzones_enabled
 
     return {"status": "online", "version": __version__, "authenticated": True,
-            "ui_version": _WEBUI_VERSION,
+            "ui_version": _webui_version(),
             "uptime_s": int(time.time() - _STARTED_AT),
             "pending": len(store.pending_list()),
             "scripts_active": sum(1 for s in scripts if s.is_active()),

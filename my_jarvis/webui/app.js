@@ -102,7 +102,8 @@ async function pollStatus(){
     if(!s.authenticated){pill.textContent="v"+s.version+t(" · 未登录")}
     else pill.textContent=
       "v"+s.version+t(" · 待确认 ")+s.pending+t(" · 指令 ")+(s.shortcuts_active||0)+
-      t(" · 流程 ")+s.scripts_active+t(" · 连接器 ")+(s.connectors_online||0)+t(" · 定时 ")+s.schedules;
+      t(" · 流程 ")+(s.scripts_active||0)+t(" · 连接器 ")+(s.connectors_online||0)+t(" · 定时 ")+s.schedules;
+    if(s.ui_version)pill.title="ui build: "+s.ui_version;
     document.getElementById("ver").textContent="v"+s.version;
   }catch(e){document.getElementById("pill").textContent=t("离线")}
 }
