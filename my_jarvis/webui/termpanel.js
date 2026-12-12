@@ -50,23 +50,42 @@ function mountTermPanel(box, opts) {
     await launch({shell: true, cwd: opts.workdir});
   };
   var isFull = false;
+  function notifyPtySize() {
+    try {
+      if (_tp_ws && _tp_ws.readyState === 1 && _tp_term) {
+        _tp_ws.send(JSON.stringify({t: "r", c: _tp_term.cols, w: _tp_term.rows}));
+      }
+    } catch (e) {}
+  }
   function toggleFull(on) {
     var el = box.querySelector("#dzta-term");
-    var fullBtn = box.querySelector("#dzta-full");
+    var bar = box.querySelector(".dz-term-bar");
+    var tabs = box.querySelector("#dzta-tabs");
     isFull = on;
-    // 全屏作用于整个容器（工具栏 + 会话页签 + 终端盒一起放大）——
-    // 旧行为只放大终端盒并藏掉工具栏，全屏里无法启动/切换会话
-    box.classList.toggle("fullscreen", on);
-    if (fullBtn) fullBtn.textContent = on ? t("⤡ 退出全屏") : t("⤢ 全屏");
-    requestAnimationFrame(function () {
-      requestAnimationFrame(function () {
-        try { if (_tp_fit) _tp_fit.fit(); } catch (e) {}
-        try {
-          if (_tp_ws && _tp_ws.readyState === 1 && _tp_term) {
-            _tp_ws.send(JSON.stringify({t: "r", c: _tp_term.cols, w: _tp_term.rows}));
-          }
-        } catch (e) {}
-      });
+    // 全屏 = 只有终端盒 + 一个悬浮退出按钮；工具栏与页签全部隐藏
+    el.classList.toggle("fullscreen", on);
+    if (on) {
+      var exitBtn = document.createElement("button");
+      exitBtn.className = "btn sm dz-full-exit";
+      exitBtn.textContent = t("⤡ 退出全屏");
+      exitBtn.onclick = function () { toggleFull(false); };
+      document.body.appendChild(exitBtn);
+      el._exitBtn = exitBtn;
+      bar.style.display = "none";
+      tabs.style.display = "none";
+    } else {
+      if (el._exitBtn) { el._exitBtn.remove(); el._exitBtn = null; }
+      bar.style.display = "";
+      tabs.style.display = "";
+    }
+    // 多轮 fit：真实浏览器里布局稳定时机不定，一次性 fit 会拿到过渡态
+    // 尺寸（终端行数不匹配——提示符悬在屏幕中间）。0/150/500ms 逐次
+    // 校正 + PTY 尺寸同步；之后由 ResizeObserver 兜底后续变化。
+    [0, 150, 500].forEach(function (delay) {
+      setTimeout(function () {
+        try { if (_tp_fit && _tp_term) _tp_fit.fit(); } catch (e) {}
+        notifyPtySize();
+      }, delay);
     });
   }
   box.querySelector("#dzta-full").onclick = function () {
