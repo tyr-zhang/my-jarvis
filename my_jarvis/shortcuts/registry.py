@@ -13,7 +13,6 @@
       category / subcategory          # 一级预置（CATEGORIES）+ 二级自由
       script: {kind, file, risk, timeout}
       params: {name: {type, default, required, description}}
-      triggers: [触发说法…]
       status: active|disabled
       recorded_from: manual|browser|ui
     script.sh | script.js | script.py | script.applescript
@@ -97,10 +96,6 @@ class ShortcutDef:
     @property
     def params(self) -> dict:
         return self.manifest.get("params") or {}
-
-    @property
-    def triggers(self) -> list:
-        return self.manifest.get("triggers") or []
 
     @property
     def status(self) -> str:
@@ -304,7 +299,6 @@ def write_shortcut(sc_id: str, data: dict) -> ShortcutDef:
             "timeout": int(script_in.get("timeout") or 120),
         },
         "params": data.get("params") or {},
-        "triggers": data.get("triggers") or [],
         "status": data.get("status", "active"),
         "recorded_from": data.get("recorded_from", "manual"),
     }
@@ -356,9 +350,6 @@ def update_shortcut(sc_id: str, data: dict) -> ShortcutDef | None:
         "subcategory": data.get("subcategory", s.subcategory),
         "script": script,
         "params": data.get("params") if data.get("params") is not None else s.params,
-        "triggers": data.get("triggers")
-        if data.get("triggers") is not None
-        else s.triggers,
         "status": data.get("status", s.status),
         "recorded_from": s.recorded_from,
         # 登录引用：UI 传空串 = 清除；不传 = 维持原值

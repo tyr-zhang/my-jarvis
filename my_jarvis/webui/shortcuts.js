@@ -94,7 +94,6 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
      (s.subcategory ? " / " + esc(s.subcategory) : "") + " · " + esc(s.source) + "</span><br>" +
      esc(String(s.description || "").split("\n").slice(0, 2).join("\n")) +
      (ps.length ? "<div class=meta>" + t("参数: ") + esc(ps.join("、")) + "</div>" : "") +
-     (s.triggers && s.triggers.length ? "<div class=meta>" + t("触发: ") + esc(s.triggers.join("、")) + "</div>" : "") +
      "<div class=actions>" +
      "<button class='btn sm' data-act=edit>" + t("编辑") + "</button>" +
      "<button class='btn sm' data-act=run>" + t("运行") + "</button>" +
@@ -130,7 +129,7 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
   
   function openEditor(s) {
     var isNew = !s;
-    s = s || {category: "其他", subcategory: "", status: "active", params: {}, triggers: [],
+    s = s || {category: "其他", subcategory: "", status: "active", params: {},
               script_kind: "shell", risk: "write", timeout: 120, script_text: ""};
     var w = document.createElement("div"); w.className = "drawer";
     w.innerHTML = "<div class=drawer-body>" +
@@ -167,8 +166,6 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
      "<textarea id=sce-text rows=14>" + esc(s.script_text || "") + "</textarea>" +
      "<label>" + t("参数定义 JSON，如 ") + "{\"path\": {\"type\":\"string\",\"default\":\"~\",\"required\":false}}</label>" +
      "<textarea id=sce-params rows=5>" + esc(JSON.stringify(s.params || {}, null, 2)) + "</textarea>" +
-     "<label>" + t("触发说法（逗号分隔，帮助 agent 命中）") + "</label>" +
-     "<input type=text id=sce-trig value='" + esc((s.triggers || []).join("，")) + "'>" +
      "<div class=form-row>" +
      "<div><label>" + t("登录引用（失败时自动执行的快捷指令 id）") + "</label>" +
      "<input type=text id=sce-login value='" + esc(s.login || "") + "' placeholder='" + t("如 login-ceb-project-platform") + "'></div>" +
@@ -193,8 +190,6 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
                  timeout: parseInt(w.querySelector("#sce-to").value || 120)},
         script_text: w.querySelector("#sce-text").value,
         params: params,
-        triggers: w.querySelector("#sce-trig").value.split(/[,，]/)
-          .map(function (x) { return x.trim(); }).filter(Boolean),
         login: w.querySelector("#sce-login").value.trim(),
         login_when: w.querySelector("#sce-login-when").value.trim(),
         status: s.status || "active"
@@ -389,7 +384,7 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
         .catch(function () { return []; });
       var box = w.querySelector("#rh-list");
       if (!box) return;
-      box.innerHTML = runs.length ? runs.map(function (r) {
+      box.innerHTML = runs.length ? runs.map(function (r, i) {
         var cls = r.status === "ok" ? "active" :
           (r.status === "running" ? "info" : "destructive");
         return "<div class=item style='padding:8px 12px;margin:6px 0'>" +
@@ -398,7 +393,7 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
           "<span class=meta>" + esc(fmtTime(r.started_at).slice(5, 16)) +
           (r.duration_ms ? " · " + Math.round(r.duration_ms / 1000) + "s" : "") + "</span>" +
           "<span class=spacer></span>" +
-          (r.status !== "ok" && r.kind !== "prompt" ?
+          (i === 0 && r.kind !== "prompt" ?
            "<button class='btn sm primary' data-rhfix='" + esc(r.run_id) +
            "' data-rkind='" + esc(r.kind) + "'>🔧 " + t("AI 修复") + "</button>" : "") +
           "</div>" +
@@ -418,26 +413,21 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
 
   async function openFixChat(s, runId, onApply) {
     var w = document.createElement("div"); w.className = "drawer";
-    w.innerHTML = "<div class=drawer-body style='max-width:860px'>" +
-     "<div class=drawer-head><h2>" + t("AI 交互修复") + "</h2>" +
+    w.innerHTML = "<div class=drawer-body style='max-width:720px;display:flex;flex-direction:column;overflow:hidden'>" +
+     "<div class=drawer-head style='flex-shrink:0'><h2>" + t("🔧 AI 修复") + " · " + esc(s.name) + "</h2>" +
      "<button class='btn' id=fc-close>" + t("关闭") + "</button></div>" +
-     '<div class=meta>' + t("失败现场（截图/URL/元素）已注入 AI；AI 会自动重跑验证，也可随时对话纠正（人工提示）。") + '</div>' +
-     '<div id=fc-scene style="margin-top:10px"></div>' +
-     '<div id=fc-status class=meta style="margin-top:8px">' + t("AI 分析中（提案 → 自动重跑验证，浏览器窗口会弹出）…") + '</div>' +
-     '<div id=fc-validation style="margin-top:8px"></div>' +
-     '<div id=fc-msgs style="margin-top:10px"></div>' +
-     '<div><label>' + t("修复后脚本（可直接手改）") + '</label>' +
-     '<textarea id=fc-script rows=10 class=mono spellcheck=false></textarea></div>' +
-     '<div class=actions style="margin-top:10px">' +
-     '<button class="btn primary" id=fc-apply>' + t("应用修复并重跑") + '</button></div>' +
-     '<div class=nb-chat-form style="margin-top:12px;display:flex;gap:8px">' +
-     '<input id=fc-inp style="flex:1" placeholder="' + t("对话纠正：告诉 AI 哪里不对、该怎么改") + '" autocomplete="off">' +
-     '<button class="btn sm primary" id=fc-send>' + t("发送") + '</button></div>' +
+     '<div class=meta style="flex-shrink:0;margin-bottom:8px">' + t("失败现场（截图/URL/元素）已注入 AI；对话纠正，AI 自动重跑验证，通过即写回脚本。") + '</div>' +
+     '<div id=fc-scene style="flex-shrink:0"></div>' +
+     '<div id=fc-validation style="flex-shrink:0"></div>' +
+     '<div id=fc-status style="flex-shrink:0"></div>' +
+     '<div id=fc-msgs style="flex:1;overflow-y:auto;padding:8px 2px"></div>' +
+     '<div class=chat-form style="flex-shrink:0;border-radius:8px;border:1px solid var(--line);margin-top:8px">' +
+     '<input id=fc-inp placeholder="' + t("对话纠正：告诉 AI 哪里不对、该怎么改") + '" autocomplete="off">' +
+     '<button class="btn primary" id=fc-send style="border-radius:0 8px 8px 0">' + t("发送") + '</button></div>' +
      '</div>';
     document.body.appendChild(w);
-    var busy = false, started = false;
+    var busy = false;
     w.querySelector("#fc-close").onclick = function () { w.remove(); };
-    function esc2(x) { return esc(String(x == null ? "" : x)); }
     function renderValidation(v) {
       var box = w.querySelector("#fc-validation");
       if (!box) return;
@@ -460,6 +450,30 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
         (!v.verified && !v.error ?
           "<div class=meta>" + t("可继续对话纠正（人工提示），AI 会重新提案并再验证。") + "</div>" : "");
     }
+    function renderMsgs(msgs) {
+      var box = w.querySelector("#fc-msgs");
+      if (!box) return;
+      box.innerHTML = msgs.length ? msgs.map(function (m) {
+        return "<div class='msg " + (m.role === "user" ? "user" : "") +
+          "' style='max-height:220px;overflow:auto'>" + esc(m.text) + "</div>";
+      }).join("") : "<div class=nb-chat-empty style='padding-top:8vh'>" +
+        t("AI 正在分析脚本与失败现场…") + "</div>";
+      box.scrollTop = box.scrollHeight;
+    }
+    function setBusyPanel() {
+      var st = w.querySelector("#fc-status");
+      if (!st) return null;
+      var t0 = Date.now();
+      var tick = function () {
+        if (!st.isConnected) return;
+        var sec = Math.floor((Date.now() - t0) / 1000);
+        st.innerHTML = "<div class='panel sc-status'><span class='spin'></span><b>" +
+          t("AI 处理中…") + "</b><span class=meta>" + t("已 ") + sec + "s · " +
+          t("提案 → 自动重跑验证") + "</span></div>";
+      };
+      tick();
+      return setInterval(tick, 1000);
+    }
     async function load() {
       var d = await api("GET", "/api/shortcuts/" + s.id + "/fix-chat/" + runId)
         .catch(function () { return null; });
@@ -476,40 +490,53 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
       }
       renderMsgs(d.messages || []);
       renderValidation(d.validation);
-      if (d.proposal && d.proposal.fixed_script && w.querySelector("#fc-script").value === "") {
-        w.querySelector("#fc-script").value = d.proposal.fixed_script;
-        w.querySelector("#fc-status").innerHTML = "<b>" + esc(d.proposal.explanation || "") + "</b>";
-      }
-      started = (d.messages || []).length > 0;
-    }
-    function renderMsgs(msgs) {
-      var box = w.querySelector("#fc-msgs");
-      box.innerHTML = msgs.length ? msgs.map(function (m) {
-        return "<div style='margin:6px 0'><span class='badge " +
-          (m.role === "user" ? "info" : "readonly") + "'>" +
-          (m.role === "user" ? t("我") : t("AI")) + "</span>" +
-          "<div class=out style='margin-top:4px;white-space:pre-wrap;max-height:140px;overflow:auto'>" +
-          esc(m.text) + "</div></div>";
-      }).join("") : "";
+      return d;
     }
     async function call(message) {
       if (busy) return;
       busy = true;
       var st = w.querySelector("#fc-status");
-      if (message) st.textContent = t("AI 重新分析中（提案 → 自动重跑验证）…");
+      var box = w.querySelector("#fc-msgs");
+      var pend = null;
+      if (message) {
+        // 乐观气泡：/fix-chat 是长阻塞（提案 → 自动重跑验证），立即上屏防假死
+        pend = document.createElement("div");
+        pend.innerHTML = "<div class='msg user'>" + esc(message) + "</div>";
+        box.appendChild(pend);
+        box.scrollTop = box.scrollHeight;
+      }
+      var timer = setBusyPanel();
       try {
         var r = await api("POST", "/api/shortcuts/" + s.id + "/fix-chat/" + runId,
                           {message: message || "", auto_validate: true});
-        if (!r.ok) { st.innerHTML = "<span style='color:var(--bad)'>" + esc(r.error || "失败") + "</span>"; return; }
-        started = true;
-        await load();
-        var scriptBox = w.querySelector("#fc-script");
-        if (r.proposal && r.proposal.fixed_script) {
-          scriptBox.value = r.proposal.fixed_script;
-          st.innerHTML = "<b>" + esc(r.proposal.explanation || "") + "</b>";
+        if (!r.ok) {
+          st.innerHTML = "<span style='color:var(--bad)'>" + esc(r.error || "失败") + "</span>";
+          if (pend) { pend.remove(); w.querySelector("#fc-inp").value = message; }
+          return;
         }
-      } catch (e) { st.innerHTML = "<span style='color:var(--bad)'>" + esc(e.message) + "</span>"; }
-      finally { busy = false; }
+        await load();   // 权威历史覆盖乐观气泡（含 AI 回复）
+        if (r.proposal && r.validation && r.validation.verified &&
+            (r.proposal.fixed_script || "").trim()) {
+          // 验证通过即自动写回——会话里不再有「应用修复」按钮
+          await api("POST", "/api/shortcuts/" + s.id + "/fix-chat/" + runId + "/apply",
+                    {script: r.proposal.fixed_script});
+          toast(t("已应用修复，自动重跑"));
+          st.innerHTML = "<b>" + esc(r.proposal.explanation || "") + "</b>" +
+            "<span class=meta> · " + t("已应用修复，自动重跑") + "</span>";
+          if (onApply) onApply();
+        } else if (r.proposal) {
+          st.innerHTML = "<b>" + esc(r.proposal.explanation || "") + "</b>";
+        } else {
+          st.innerHTML = "";
+        }
+      } catch (e) {
+        st.innerHTML = "<span style='color:var(--bad)'>" + esc(e.message) + "</span>";
+        if (pend) { pend.remove(); w.querySelector("#fc-inp").value = message; }
+        return;
+      } finally {
+        if (timer) clearInterval(timer);
+        busy = false;
+      }
     }
     w.querySelector("#fc-send").onclick = async function () {
       var inp = w.querySelector("#fc-inp");
@@ -521,18 +548,8 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
     w.querySelector("#fc-inp").addEventListener("keydown", function (e) {
       if (e.key === "Enter") w.querySelector("#fc-send").click();
     });
-    w.querySelector("#fc-apply").onclick = async function () {
-      var script = w.querySelector("#fc-script").value;
-      if (!script.trim()) { toast(t("脚本内容为空"), true); return; }
-      try {
-        await api("POST", "/api/shortcuts/" + s.id + "/fix-chat/" + runId + "/apply",
-                  {script: script});
-        toast(t("已应用修复，自动重跑"));
-        w.remove();
-        if (onApply) onApply();
-      } catch (e) { toast(e.message, true); }
-    };
-    await call("");   // 开启会话：失败现场注入 → AI 提案
+    var d0 = await load();   // 已有会话直接恢复（不触发新一轮提案/验证）
+    if (!d0 || !(d0.messages || []).length) await call("");   // 新会话：失败现场注入 → AI 提案
   }
 
   async function openRecord(mode) {

@@ -17,7 +17,7 @@ JSON 结构：
 {
   "id": "短横线小写英文 slug（如 check-disk-usage）",
   "name": "中文简短名字（如：查看磁盘占用）",
-  "description": "Step By Step 操作说明，每步一行，从脚本行为推导（如：\\n1. 扫描指定目录\\n2. 按大小排序\\n3. 取前 10 项"),
+  "description": "Step By Step 操作说明，每步一行，按用户的实际操作过程逐步描述（如：\\n1. 打开 {{params.url}} 报表页\\n2. 在「开始日期」输入 {{params.start}}\\n3. 点击「导出」按钮，等待文件下载"),
   "script_text": "清理后的脚本（去掉冗余等待/调试代码/无意义行，保持参数占位符不变）",
   "params": {"参数名": {"type": "string", "description": "这个参数做什么用", "default": "合理默认值"}},
   "category": "办公|文件|系统|网页|开发|其他",
@@ -27,7 +27,8 @@ JSON 结构：
 规则：
 - {{params.xxx}} 占位符保持原样（已由录制器清洗产生）
 - 不要发明参数——只整理已有占位符
-- description 必须是 Step By Step 格式（编号列表）
+- description 必须是 Step By Step 格式（编号列表），写成用户的操作序列：打开哪个 url、点击哪个按钮/菜单、输入什么内容——类似 playwright-cli 一步步的操作指令
+- description 只写有业务含义的操作；打开浏览器/新建标签页、等待页面加载、清理上下文/重置状态、关闭浏览器这类机械步骤一律省略
 - script_text 只做清理（删无用行），不改逻辑
 - id 用英文小写+连字符，从 name 的含义推导"""
 

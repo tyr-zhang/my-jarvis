@@ -1463,7 +1463,7 @@ def _sc_brief(s) -> dict:
     return {"id": s.id, "name": s.name, "description": s.description,
             "category": s.category, "subcategory": s.subcategory,
             "script_kind": s.script_kind, "risk": s.risk, "timeout": s.timeout,
-            "params": s.params, "triggers": s.triggers, "status": s.status,
+            "params": s.params, "status": s.status,
             "recorded_from": s.recorded_from,
             "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin"}
 
@@ -1496,7 +1496,6 @@ class ShortcutIn(BaseModel):
     script: dict = {}                # {kind, risk, timeout}
     script_text: str = ""
     params: dict = {}
-    triggers: list[str] = []
     status: str = "active"
     login: str = ""                  # 登录引用：失败且命中 login_when 时自动执行的快捷指令
     login_when: str = ""             # 触发特征正则（不填 = 不触发）
@@ -2012,7 +2011,7 @@ async def fix_chat_apply(sc_id: str, run_id: str, body: _FixChatIn,
         "script": {"kind": s.script_kind, "risk": s.risk,
                    "timeout": s.timeout},
         "script_text": script_text,
-        "params": s.params, "triggers": s.triggers, "status": s.status,
+        "params": s.params, "status": s.status,
     }
     updated = update_shortcut(sc_id, data)
     if updated is None:
@@ -2915,7 +2914,7 @@ async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
             "script": {"kind": s.script_kind, "risk": s.risk,
                        "timeout": s.timeout},
             "script_text": fixed,
-            "params": s.params, "triggers": s.triggers,
+            "params": s.params,
             "status": s.status,
         }
         updated = _update(sc_id, data)

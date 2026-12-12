@@ -64,8 +64,7 @@ def _data(**kw) -> dict:
             "category": "系统", "subcategory": "巡检",
             "script": {"kind": "shell", "risk": "readonly", "timeout": 30},
             "script_text": "echo {{params.path}}",
-            "params": {"path": {"type": "string", "default": "/tmp"}},
-            "triggers": ["看看磁盘"]}
+            "params": {"path": {"type": "string", "default": "/tmp"}}}
     base.update(kw)
     return base
 
@@ -202,7 +201,7 @@ class TestExportImport:
         assert s.script_text() == "echo {{params.path}}"
         assert s.name == "磁盘占用" and s.category == "系统" and s.subcategory == "巡检"
         assert s.params == {"path": {"type": "string", "default": "/tmp"}}
-        assert s.triggers == ["看看磁盘"] and s.risk == "readonly"
+        assert s.risk == "readonly"
 
     def test_import_skip_and_overwrite(self, sc_dir):
         from my_jarvis.shortcuts import (
@@ -954,7 +953,6 @@ def _prompt_shortcut(tmp_path, monkeypatch, body="清理 {{params.env}} 的参�
     data = {
         "id": "clear-cache", "name": "清理参数缓存", "category": "办公",
         "description": "清理 Redis 参数缓存",
-        "triggers": ["清理参数缓存"],
         "params": {"env": {"type": "string", "required": True},
                    "key": {"type": "string", "required": False}},
         "script": {"kind": "prompt", "risk": "readonly", "timeout": 120},
@@ -1084,7 +1082,7 @@ def test_fix_endpoint_applies_fixed_script(client, monkeypatch):
         "category": "开发", "subcategory": "",
         "script": {"kind": "shell", "risk": "write", "timeout": 10},
         "script_text": "echo old-version\nexit 1",
-        "params": {}, "triggers": []})
+        "params": {}})
     assert r.status_code == 200, r.text
 
     import my_jarvis.shortcuts.refine as refine_mod
@@ -1207,7 +1205,7 @@ class TestFailureCapture:
             "id": "pw-legacy", "name": "遗留 playwright", "description": "d",
             "category": "网页", "subcategory": "",
             "script": {"kind": "python", "risk": "readonly", "timeout": 60},
-            "script_text": _PLAYWRIGHT_BODY, "params": {}, "triggers": []})
+            "script_text": _PLAYWRIGHT_BODY, "params": {}})
         s = get_shortcut("pw-legacy")
         assert "_jarvis_dump_failure" not in s.script_text()
         _spec, tmp, _ = prepared_spec(s, {})
@@ -1239,7 +1237,7 @@ class TestFailureCapture:
             "id": "pw-tmp", "name": "t", "description": "d",
             "category": "网页", "subcategory": "",
             "script": {"kind": "python", "risk": "readonly", "timeout": 60},
-            "script_text": "print('stored')\n", "params": {}, "triggers": []})
+            "script_text": "print('stored')\n", "params": {}})
         s = get_shortcut("pw-tmp")
         spec, tmp, _ = prepared_spec_from_text(s, "print('proposal')", {})
         try:
