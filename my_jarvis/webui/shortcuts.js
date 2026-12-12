@@ -549,11 +549,33 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
        t("取不到才退回坐标）。完成后点「停止录制」。macOS 需 <b>辅助功能</b> 与 <b>输入监控</b> ") +
        t("两项系统授权；Windows 无需授权。") + "</div>") +
      "<div id=rc-sessions></div>" +
+     "<div class=form-row style='margin-top:12px'>" +
+     "<div><label>" + t("登录引用（失败且命中特征时自动执行的快捷指令）") + "</label>" +
+     "<select id=rc-login-pre><option value=''>" + t("（不引用）") + "</option></select></div>" +
+     "<div><label>" + t("触发特征（正则；业务输出命中才触发登录）") + "</label>" +
+     "<input type=text id=rc-login-when-pre value='" + esc("登录|401|未登录") + "'></div></div>" +
      "<div class=actions style='margin-top:14px'>" +
      "<button class='btn primary' id=rc-start>" + t("开始录制") + "</button>" +
      "<button class='btn danger hidden' id=rc-stop>" + t("停止录制") + "</button></div>" +
      "<div id=rc-state></div></div>";
     document.body.appendChild(w);
+    // 录制启动界面即可选择登录引用——保存时带入草稿表单（仍可改）
+    var preLogin = "", preLoginWhen = "登录|401|未登录";
+    var preSel = w.querySelector("#rc-login-pre");
+    if (preSel) {
+      api("GET", "/api/shortcuts").then(function (list) {
+        if (!preSel.isConnected) return;
+        (list || []).forEach(function (x) {
+          var o = document.createElement("option");
+          o.value = x.id;
+          o.textContent = x.id + (x.name ? " · " + x.name : "");
+          preSel.appendChild(o);
+        });
+      }).catch(function () {});
+      preSel.onchange = function () { preLogin = preSel.value; };
+      var preWhen = w.querySelector("#rc-login-when-pre");
+      if (preWhen) preWhen.oninput = function () { preLoginWhen = preWhen.value.trim(); };
+    }
     var rid = null, timer = null;
     function cleanup() { if (timer) clearInterval(timer); timer = null; }
     w.querySelector("#rc-close").onclick = async function () {
@@ -692,7 +714,7 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
         "<div><label>" + t("登录引用（失败且命中特征时自动执行的快捷指令）") + "</label>" +
         "<select id=rc-login><option value=''>" + t("（不引用）") + "</option></select></div>" +
         "<div><label>" + t("触发特征（正则；业务输出命中才触发登录）") + "</label>" +
-        "<input type=text id=rc-login-when value='" + esc("登录|401|未登录") + "'></div></div>" +
+        "<input type=text id=rc-login-when value='" + esc(preLoginWhen) + "'></div></div>" +
         "<label>" + t("脚本草稿（") + esc(r.script_kind) + t("，可直接改）") + "</label>" +
         "<textarea id=rc-text rows=16>" + esc(r.script_text) + "</textarea>" +
         "<label>" + t("参数（可空。jxa 脚本里写 {{params.名}}；python 脚本自行解析 JARVIS_PARAMS）") + "</label>" +
@@ -716,6 +738,7 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
             o.textContent = x.id + (x.name ? " · " + x.name : "");
             rcLoginSel.appendChild(o);
           });
+          if (preLogin) rcLoginSel.value = preLogin;  // 启动界面的选择带入
         }).catch(function () {});
       }
       var refineBtn = w.querySelector("#rc-refine");
