@@ -51,7 +51,9 @@ jobs:
       - name: Stage artifact (marketing at root, docs under /docs/)
         run: |
           mkdir -p staging/docs
-          cp -r site/. staging/
+          # site/ is the untracked marketing page — deploy it only once it is
+          # committed to the repo; the docs site deploys regardless.
+          if [ -d site ]; then cp -r site/. staging/; fi
           cp -r docs_site/. staging/docs/
           touch staging/.nojekyll
 
