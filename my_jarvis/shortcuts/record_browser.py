@@ -134,12 +134,74 @@ def available() -> tuple[bool, str]:
     return True, ""
 
 
-def codegen_argv(out_file: Path, url: str = "") -> list[str]:
+def codegen_argv(out_file: Path, url: str = "",
+                 load_storage: Path | None = None) -> list[str]:
     argv = [sys.executable, "-m", "playwright", "codegen",
             "--target", "python", "-o", str(out_file)]
+    if load_storage is not None:
+        # 预载登录态（persistent profile 导出的 storage state）——录制时
+        # 直接带会话操作，不再跳登录页
+        argv.append(f"--load-storage={load_storage}")
     if url:
         argv.append(url)
     return argv
+
+
+def profile_dir(name: str) -> Path | None:
+    """浏览器 profile 目录：~/.my-jarvis/browser-profiles/<name>（JARVIS_HOME 下）。
+
+    与业务快捷指令 persistent context 使用的目录同一约定；name 非法/为空返回 None。"""
+    if not name or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}", str(name)):
+        return None
+    from my_jarvis.gateway.paths import DATA_DIR
+    return DATA_DIR / "browser-profiles" / str(name)
+
+
+def export_storage_state(profile_name: str, out_file: Path) -> Path | None:
+    """从 persistent profile 导出 storage state（cookies + localStorage）供
+    codegen --load-storage 预载——录制窗口因此带着登录态启动。profile 不存在
+    或被占用（其他进程持锁）返回 None（录制退化为无预载）。"""
+    pdir = profile_dir(profile_name)
+    if pdir is None or not pdir.is_dir() or not any(pdir.iterdir()):
+        return None
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            ctx = pw.chromium.launch_persistent_context(str(pdir), headless=True)
+            try:
+                ctx.storage_state(path=str(out_file))
+            finally:
+                ctx.close()
+        return out_file if out_file.exists() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def apply_persistent_launch(text: str, profile_name: str) -> str:
+    """把 codegen 生成的 launch/new_context 样板改写为 persistent context
+    （脚本运行时与录制时使用同一 profile——登录态跨运行复用）。"""
+    pdir = profile_dir(profile_name)
+    if pdir is None:
+        return text
+    rel = f"~/.my-jarvis/browser-profiles/{profile_name}"
+    block = (
+        f"import os as _os\n"
+        f"_PROFILE = _os.path.expanduser({rel!r})\n"
+        f"_os.makedirs(_PROFILE, exist_ok=True)\n"
+        f"context = playwright.chromium.launch_persistent_context("
+        f"_PROFILE, headless=False)\n"
+        f"page = context.pages[0] if context.pages else context.new_page()"
+    )
+    out = re.sub(
+        r"browser = playwright\.chromium\.launch\([^)]*\)\n"
+        r"context = browser\.new_context\([^)]*\)\n"
+        r"page = context\.new_page\(\)",
+        block, text, count=1)
+    if out == text:
+        return text  # 样板与预期不符（codegen 版本差异）——保持原样
+    out = out.replace("    context.close()\n    browser.close()",
+                      "    context.close()", 1)
+    return out
 
 
 def ensure_failure_capture(text: str) -> str:
@@ -177,8 +239,11 @@ def ensure_failure_capture(text: str) -> str:
     return text
 
 
-def collect(out_file: Path) -> tuple[str, dict, list[str]]:
-    """读取 codegen 产物并清洗。返回 (脚本文本, 新增参数, 告警)。"""
+def collect(out_file: Path, profile: str = "") -> tuple[str, dict, list[str]]:
+    """读取 codegen 产物并清洗。返回 (脚本文本, 新增参数, 告警)。
+
+    profile 非空时把 launch 样板改写为 persistent context（与录制预载的
+    登录态同一 profile——运行时复用登录态）。"""
     from my_jarvis.shortcuts.secrets import scrub_script, scrub_warning
     if not out_file.exists():
         return "", {}, ["codegen 未生成脚本（录制窗口可能被直接关闭）"]
@@ -192,4 +257,10 @@ def collect(out_file: Path) -> tuple[str, dict, list[str]]:
         warnings.append(warn)
     text = res.text
     # 注入失败现场捕获：run(playwright) 异常时先落现场再重抛（AI 修复的输入）
-    return ensure_failure_capture(text), res.params, warnings
+    text = ensure_failure_capture(text)
+    if profile:
+        text = apply_persistent_launch(text, profile)
+        if "_PROFILE" not in text:
+            warnings.append("脚本启动样板未改写为 persistent context"
+                            "（codegen 产物与预期不符）")
+    return text, res.params, warnings

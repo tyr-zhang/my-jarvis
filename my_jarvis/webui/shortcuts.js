@@ -553,7 +553,9 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
      "<div><label>" + t("登录引用（失败且命中特征时自动执行的快捷指令）") + "</label>" +
      "<select id=rc-login-pre><option value=''>" + t("（不引用）") + "</option></select></div>" +
      "<div><label>" + t("触发特征（正则；业务输出命中才触发登录）") + "</label>" +
-     "<input type=text id=rc-login-when-pre value='" + esc("登录|401|未登录") + "'></div></div>" +
+     "<input type=text id=rc-login-when-pre value='" + esc("登录|401|未登录") + "'></div>" +
+     "<div><label>" + t("浏览器 profile（复用登录态；留空=临时会话）") + "</label>" +
+     "<input type=text id=rc-profile value='' placeholder='" + t("如 ceb-portal") + "'></div></div>" +
      "<div class=actions style='margin-top:14px'>" +
      "<button class='btn primary' id=rc-start>" + t("开始录制") + "</button>" +
      "<button class='btn danger hidden' id=rc-stop>" + t("停止录制") + "</button></div>" +
@@ -641,7 +643,8 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
     }
 
     w.querySelector("#rc-start").onclick = async function () {
-      var body = {mode: mode, url: isBrowser ? (w.querySelector("#rc-url").value.trim()) : ""};
+      var body = {mode: mode, url: isBrowser ? (w.querySelector("#rc-url").value.trim()) : "",
+                  profile: (w.querySelector("#rc-profile") || {}).value || ""};
       try {
         var r = await api("POST", "/api/shortcuts/record", body);
         attach(r.rid);

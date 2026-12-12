@@ -57,6 +57,7 @@ class Recording:
     pid: int | None = None
     grouped: bool = False
     url: str = ""
+    profile: str = ""               # 浏览器 profile 名（复用登录态；空=临时会话）
     started_at: float = field(default_factory=time.time)
     script_text: str = ""
     params: dict = field(default_factory=dict)
@@ -191,7 +192,7 @@ def sweep() -> None:
         _SESSIONS.pop(rid, None)
 
 
-async def start(mode: str, url: str = "") -> Recording:
+async def start(mode: str, url: str = "", profile: str = "") -> Recording:
     if mode not in MODES:
         raise ValueError(f"mode 须为 {'/'.join(MODES)}")
     sweep()
@@ -213,10 +214,25 @@ async def start(mode: str, url: str = "") -> Recording:
             raise RuntimeError(hint)
 
     rid = uuid.uuid4().hex[:12]
-    rec = Recording(rid=rid, mode=mode, root=_root_for(rid), url=url)
+    rec = Recording(rid=rid, mode=mode, root=_root_for(rid), url=url,
+                    profile=str(profile or "").strip())
     if mode == "browser":
-        from my_jarvis.shortcuts.record_browser import codegen_argv
-        argv = codegen_argv(rec.out_file, url)
+        from my_jarvis.shortcuts.record_browser import (
+            codegen_argv,
+            export_storage_state,
+        )
+        load_storage = None
+        if rec.profile:
+            # 预载登录态：profile 导出 storage state → codegen 带会话启动
+            ss = rec.root / "prelogin-storage.json"
+            try:
+                load_storage = await asyncio.to_thread(
+                    export_storage_state, rec.profile, ss)
+            except Exception:  # noqa: BLE001
+                load_storage = None
+            if load_storage is None:
+                log.info("recording %s: profile %s 无登录态可预载", rid, rec.profile)
+        argv = codegen_argv(rec.out_file, url, load_storage)
     else:
         argv = [sys.executable, "-m", recorder_mod, str(rec.out_file)]
     log.info("recording start: %s mode=%s", rid, mode)
@@ -268,7 +284,7 @@ async def _collect(rec: Recording) -> None:
             stderr = b""
     if rec.mode == "browser":
         from my_jarvis.shortcuts.record_browser import collect
-        rec.script_text, rec.params, rec.warnings = collect(rec.out_file)
+        rec.script_text, rec.params, rec.warnings = collect(rec.out_file, rec.profile)
     else:
         from my_jarvis.platform import ADAPTER
         if ADAPTER.is_mac:

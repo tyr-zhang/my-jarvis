@@ -1515,6 +1515,7 @@ async def record_list(_: None = Depends(auth)) -> list:
 class RecordStartIn(BaseModel):
     mode: str = "browser"            # browser | ui
     url: str = ""
+    profile: str = ""                # 浏览器 profile 名（预载登录态 + 产物复用）
 
 
 @app.post("/api/shortcuts/record")
@@ -1522,7 +1523,7 @@ async def record_start(body: RecordStartIn, _: None = Depends(auth)) -> dict:
     """开始录制。browser 开 playwright codegen 窗口；ui 挂 macOS 事件监听。"""
     from my_jarvis.shortcuts import recording
     try:
-        rec = await recording.start(body.mode, body.url)
+        rec = await recording.start(body.mode, body.url, body.profile)
     except ValueError as e:
         raise HTTPException(400, str(e))
     except RuntimeError as e:
