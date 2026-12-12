@@ -866,6 +866,13 @@ class Store:
             (shortcut_id, limit)).fetchall()
         return [dict(r) for r in rows]
 
+    def clear_shortcut_chat(self, shortcut_id: str) -> int:
+        """清空快捷指令对话记录，返回删除条数。"""
+        cur = self.conn.execute(
+            "DELETE FROM shortcut_chats WHERE shortcut_id=?", (shortcut_id,))
+        self.conn.commit()
+        return cur.rowcount
+
     def list_agent_runs(self, zone_id: str | None = None,
                         limit: int = 50) -> list[dict]:
         if zone_id:

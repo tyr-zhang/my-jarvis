@@ -29,6 +29,8 @@ def client(tmp_path, monkeypatch):
     importlib.reload(router_mod)
     import my_jarvis.gateway.app as app_mod
     importlib.reload(app_mod)
+    import my_jarvis.shortcuts.runner as runner_mod
+    runner_mod._SESSIONS = None  # 会话管理器单例重绑新 DATA_DIR（不清会串测试）
     # 确认闸口的 API 测试需要挂起语义：模板 cli/web trust:full 会把 write
     # 降级放行。剥掉 contexts（入口信任 + 夜间窗口）恢复纯 category 判定
     app_mod.engine.contexts = {}
@@ -1449,3 +1451,40 @@ class TestSecretParamMasking:
         pj = json.loads(runs[0]["params_json"])
         assert pj["password"] == "****" and pj["plain"] == "hello"
         assert "s3cret-value!" not in json.dumps(runs)  # 记录全文无明文
+
+
+class TestChatClear:
+    def test_chat_clear_resets_messages_and_session(self, client, monkeypatch):
+        """清空对话：聊天记录删除，agent 持久会话一并重置。"""
+        import asyncio
+
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.post("/api/shortcuts", headers=h, json=_data(
+            script_text="echo run-clear-ok")).status_code == 200
+        r = c.post("/api/shortcuts/disk-usage/run", headers=h, json={}).json()
+        assert r.get("ok") is True, r
+        d = c.get("/api/shortcuts/disk-usage/chat", headers=h).json()
+        assert len(d["messages"]) == 2
+        # 清空端点必须重置 agent 持久会话（spy 验证）
+        from my_jarvis.agent.context import _maybe_await
+        from my_jarvis.shortcuts.runner import _sessions
+        sess = _sessions().get("shortcut-disk-usage")
+        spy_calls = []
+        orig_clear = sess.clear_session
+
+        async def spy_clear():
+            spy_calls.append(1)
+            return await orig_clear()
+
+        monkeypatch.setattr(sess, "clear_session", spy_clear)
+        # 未知名 404
+        assert c.delete("/api/shortcuts/no-such/chat", headers=h).status_code == 404
+        assert spy_calls == []
+        # 清空：聊天记录删除 + 会话重置被调用
+        r = c.delete("/api/shortcuts/disk-usage/chat", headers=h).json()
+        assert r["ok"] is True and r["cleared"] == 2
+        d = c.get("/api/shortcuts/disk-usage/chat", headers=h).json()
+        assert d["messages"] == []
+        assert spy_calls, "清空必须重置 agent 持久会话"
+        assert asyncio.run(_maybe_await(sess.get_items())) == []

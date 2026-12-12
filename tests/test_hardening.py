@@ -89,6 +89,9 @@ class TestClassifier:
             # 无法可靠切分 → 未识别（write），绝不判成只读
             ('echo "unbalanced', "write"),
             ("", "write"),
+            # 连字符内嵌的 clear/remove 不是独立 cmdlet token——不再误判 destructive
+            ("echo run-clear-ok", "readonly"),
+            ("echo my-remove-item-arg", "readonly"),
         ],
     )
     def test_darwin_compound(self, command, expected):

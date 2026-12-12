@@ -225,6 +225,7 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
      '<div id=scr-status style="flex-shrink:0"></div>' +
      '<div id=scr-msgs style="flex:1;overflow-y:auto;padding:8px 2px"></div>' +
      '<div class=chat-form style="flex-shrink:0;border-radius:8px;border:1px solid var(--line);margin-top:8px">' +
+     '<button class="btn sm" id=scr-chat-clear title="' + t("清空对话与 agent 记忆") + '">' + t("清空") + '</button>' +
      '<input id=scr-inp placeholder="' + t("对话：执行后的追问、纠正，或让 AI 再跑一次…") + '" autocomplete="off">' +
      '<button class="btn primary" id=scr-send style="border-radius:0 8px 8px 0">' + t("发送") + '</button></div>' +
      '</div>';
@@ -276,6 +277,15 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
       if (!d) return;
       renderMsgs(d.messages || []);
     }
+    var chatClear = w.querySelector("#scr-chat-clear");
+    if (chatClear) chatClear.onclick = async function () {
+      if (!confirm(t("清空该快捷指令的对话与 agent 记忆？此操作不可撤销。"))) return;
+      try {
+        await api("DELETE", "/api/shortcuts/" + s.id + "/chat");
+        renderMsgs([]);
+        toast(t("已清空"));
+      } catch (e) { toast(e.message, true); }
+    };
     var ptoggle = w.querySelector("#scr-ptoggle");
     var paramCard = w.querySelector("#scr-params");
     var paramInputs = function () { return w.querySelectorAll("#scr-params label, #scr-params input[data-p]"); };

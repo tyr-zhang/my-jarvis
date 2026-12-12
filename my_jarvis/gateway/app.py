@@ -1708,6 +1708,19 @@ async def shortcut_chat_post(sc_id: str, body: _ChatIn,
         CURRENT_CTX.reset(token)
 
 
+@app.delete("/api/shortcuts/{sc_id}/chat")
+async def shortcut_chat_clear(sc_id: str, _: None = Depends(auth)) -> dict:
+    """清空对话：聊天记录删除，agent 持久会话一并重置（下次对话从零开始）。"""
+    from my_jarvis.agent.context import _maybe_await
+    from my_jarvis.shortcuts import get_shortcut
+    from my_jarvis.shortcuts.runner import _sessions
+    if get_shortcut(sc_id) is None:
+        raise HTTPException(404, "shortcut not found")
+    cleared = store.clear_shortcut_chat(sc_id)
+    await _maybe_await(_sessions().get(f"shortcut-{sc_id}").clear_session())
+    return {"ok": True, "cleared": cleared}
+
+
 class _FixChatIn(BaseModel):
     message: str = ""
     script: str = ""

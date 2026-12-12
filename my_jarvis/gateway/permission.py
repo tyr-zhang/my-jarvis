@@ -200,9 +200,11 @@ ANYWHERE_DESTRUCTIVE = (
     r"\brm\b",
     r"\brmdir\b",
     r"\bdd\b",
-    r"\bRemove-\w+",
-    r"\bClear-\w+",
-    r"\bStop-Process\b",
+    # PowerShell cmdlet 形态（大小写不敏感）；否定环视排除连字符拼接词——
+    # 否则 "echo run-clear-ok" 里的 "-clear-ok" 会被误判为 Clear-* cmdlet
+    r"(?<![-\w])Remove-\w+",
+    r"(?<![-\w])Clear-\w+",
+    r"(?<![-\w])Stop-Process\b",
     r"\bFormat-Volume\b",
 )
 
