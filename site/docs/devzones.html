@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>开发区 — my jarvis 文档</title>
+<meta name="description" content="my jarvis 开发区 — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../index.html">产品</a><a href="../install.html">安装</a><a href="../features.html">功能</a><a class="on" href="index.html">文档</a><a href="../resources.html">资源</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a class="on" href="devzones.html">中文</a>
+          <a href="../en/docs/devzones.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">快速上手</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>快速上手</a>
+<a href="install.html"><span class="g">↓</span>安装</a>
+</div>
+<div class="aside-sec">核心概念</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">能力</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>技能</a>
+<a href="shortcuts.html"><span class="g">⌘</span>快捷指令</a>
+<a href="connectors.html"><span class="g">⇄</span>连接器</a>
+<a href="channels.html"><span class="g">✉</span>通道</a>
+<a class="on" href="devzones.html"><span class="g">⌗</span>开发区</a>
+<a href="workflows.html"><span class="g">⌗</span>工作流</a>
+<a href="notebooks.html"><span class="g">▤</span>笔记本</a>
+<a href="subagents.html"><span class="g">⑃</span>子 agent</a>
+</div>
+<div class="aside-sec">参考</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>配置</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">帮助</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">发布</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>发布记录</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">能力</div>
+      <h1 class="doc-title">开发区</h1>
+<p>一个开发区 = <strong>一个命名的代码目录 + 在其中运行的编码代理历史</strong>。my-jarvis 把你
+已有的编码 CLI——CodeBuddy、Claude Code、Codex、opencode、Cursor Agent——当作
+受管子进程来驱动：启动过权限引擎、输出落日志、完成后推送回来。</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>回答的问题</th>
+<th>存放位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>开发区</strong></td>
+<td>在哪个代码目录干活？</td>
+<td><code>~/.my-jarvis/devzones/&lt;id&gt;/manifest.yaml</code></td>
+</tr>
+<tr>
+<td><strong>代理档案</strong></td>
+<td>用哪个 CLI、怎么调？</td>
+<td><code>~/.my-jarvis/agents/&lt;name&gt;.yaml</code></td>
+</tr>
+<tr>
+<td><strong>代理运行</strong></td>
+<td>干得怎么样？</td>
+<td><code>jarvis.db</code>（<code>agent_runs</code> 表）+ 每次运行的日志</td>
+</tr>
+</tbody>
+</table>
+<p>开发区刻意保持轻量——就是一个命名目录。它<strong>不是</strong>工作区子类型：对话住在工作区，
+开发区住代码。任何对话里点名某个区干活，都不需要切换什么。</p>
+<h2 id="代理档案">代理档案</h2>
+<p>档案是可编辑的命令模板，以数组存储（直接 exec，不经 shell，没有注入面），
+<code>{prompt}</code> 是唯一占位符：</p>
+<pre><code class="language-yaml"># ~/.my-jarvis/agents/codebuddy.yaml（或随包内置的同名模板）
+name: codebuddy
+description: 腾讯 CodeBuddy Code（-p 非交互输出）
+command: [&quot;codebuddy&quot;, &quot;-p&quot;, &quot;{prompt}&quot;, &quot;--output-format&quot;, &quot;text&quot;]
+detect: codebuddy          # which() 探测安装
+timeout_min: 30
+risk: write
+</code></pre>
+<p>随包内置 <code>codebuddy</code>、<code>cursor-agent</code>、<code>opencode</code>、<code>claude</code>、<code>codex</code> 五个模板
+（按各 CLI 的真实参数核对过）。编辑保存的是用户目录副本，覆盖同名内置档案——
+随包文件永不动。装了的 CLI 在控制台里自动点亮。</p>
+<h2 id="代理的两种跑法">代理的两种跑法</h2>
+<p>区页是左右布局（左=区列表，仿工作区页）；选中区的右侧有两个 tab，代理
+档案在页头「新建开发区」旁的按钮里（抽屉，仿工作区新建项目的做法）：</p>
+<ul>
+<li><strong>终端</strong> —— 区目录里的交互 PTY 会话：点「启动代理」以 TUI 形态拉起
+  （和在自己终端里跑一样——颜色、按键、窗口尺寸同步，xterm.js 渲染），
+  或「Shell」起纯 shell。关掉页面只是断开，会话后台继续，可随时接回。
+  <strong>Windows</strong> 经 pywinpty 使用 ConPTY 真终端（旧版本回落 winpty），同一套
+  界面和 TUI 照常工作；仅当 pywinpty 不可用时才退化为管道。</li>
+<li><strong>任务</strong> —— 一次性派发：代理的 <code>-p</code> 单发形态 + 任务描述，后台执行、
+  完成推送，下方是全部运行历史。</li>
+<li><strong>目标（Goals）</strong> —— 后台目标循环（对齐 Claude Code 的 ralph-loop）：
+  只填<strong>目标</strong>和<strong>轮数</strong>（默认 5）；结束标志内置为 <code>DONE</code>。每轮把目标
+  （+ 上一轮输出尾部）one-shot 派发给代理，轮结束后检查日志尾部是否出现结束
+  标志——出现即<strong>完成</strong>，否则继续下一轮直到轮数用尽（<strong>轮数用尽</strong>）。
+  claude 代理的目标以单条 <code>/ralph-loop:ralph-loop</code> 命令派发
+  （<code>--completion-promise DONE --max-iterations &lt;n&gt;</code>，循环由插件在会话内驱动），
+  插件缺失时自动安装。每轮启动
+  都过权限引擎（确认面 <code>goal-&lt;id&gt;</code> 直接渲染在目标卡片上，「始终允许」学到的
+  规则会让后续轮次免确认）；取消会停掉循环并进行中的一轮。每张目标卡带
+  <strong>输出</strong>查看器：最新输出全文 + 各轮运行行（状态/exit/尾部预览，可点进
+  完整日志），运行中自动轮询。目标存
+  <code>&lt;zone&gt;/runs/goals.json</code>；网关重启会把运行中的目标标记中断。
+从对话或 CLI：</li>
+</ul>
+<pre><code class="language-bash">jarvis zones list
+jarvis zones run my-repo codebuddy &quot;修复登录页在 Safari 下错位的问题，跑通测试&quot;
+jarvis zones attach &lt;run_id&gt;     # 附加到进行中的运行
+jarvis zones log &lt;run_id&gt;
+jarvis zones stop &lt;run_id&gt;
+</code></pre>
+<p><code>zones run</code> <strong>实时跟随代理输出</strong>——靠运行端点的 <code>?since=</code> 字节偏移增量，
+输出落地即打印，结束给一行状态/exit 汇总。<code>Ctrl+C</code> 会问你是否停止运行：
+自己启动的（<code>run</code>）默认<strong>停</strong>，只是附加观看的（<code>attach</code>）默认<strong>留</strong>——
+中断后随时可以再 attach 回来。</p>
+<p>一次运行：</p>
+<ol>
+<li><strong>过权限引擎</strong>。任务和终端会话都过——而且<strong>所有交互终端一律按写级判定</strong>，
+   与档案的 risk 标签无关：PTY 本身就是任意执行（里面的程序随时可以起 shell），
+   readonly 对它没有意义。批准框就地在发起处弹出。</li>
+<li><strong>永不阻塞</strong>。任务启动即返回、完成推送摘要；终端会话在页面里实时流。
+   都以独立进程组运行（停止时整组终止）。</li>
+<li><strong>输出落文件</strong>（<code>devzones/&lt;区&gt;/runs/&lt;run_id&gt;.log</code>）——stdout/stderr 直写磁盘，
+   网关重启运行也不断。</li>
+<li><strong>完成即推送</strong>：状态、exit code、耗时与末 20 行输出，推回发起它的对话或控制台。</li>
+</ol>
+<p>交互式代理会话和其他运行一样记入区的运行历史（状态、exit、日志文件）；
+通用 shell 不落日志——PTY 会回显你敲的字符，日志等于把密码记下来。</p>
+<p>对话侧 agent 有 <code>run_code_agent(zone, agent, task)</code>（立即返回、过闸门）和
+<code>code_agent_status(run_id)</code>（只读）。系统提示词里列着你的开发区和<strong>已安装</strong>的
+代理档案，模型会把编码任务路由过去："在支付服务里让 codebuddy 看看测试为什么挂"
+直接可用。</p>
+<h2 id="环境策略与连接器刻意相反">环境策略：与连接器刻意相反</h2>
+<p>MCP 连接器的子进程拿<strong>最小</strong>环境——它们是任意的第三方 server，不能看到网关的
+模型 key。编码代理<strong>相反</strong>：那是你自己的 CLI，用你 shell 里的自有凭据工作。
+因此代理运行继承完整环境，与 <code>run_command</code> 同策略。权限引擎管住<strong>启动</strong>这一下；
+代理进程内部做什么由它自己的治理负责（这些 CLI 有各自的权限体系）。</p>
+<h2 id="崩溃恢复">崩溃恢复</h2>
+<p>代理子进程日志直写文件、自成进程组，网关挂掉后仍活着。启动时对 <code>running</code> 状态
+的运行按 pid 校验：还活着 → 重挂监控，进程退出时收尾记录（无推送——发起上下文
+已丢）；死了 → 标记 <code>interrupted</code>。</p>
+<h2 id="本期没有的roadmap">本期没有的（roadmap）</h2>
+<ul>
+<li>工作流还没有代理运行节点（<code>devagent</code> 节点——"先跑测试，挂了让代理修，人工审
+  diff"——是规划的下一步）。</li>
+<li>没有 diff 审查界面：代理干活，diff 照常在你的编辑器里看。</li>
+</ul>
+      <div class="pn-row"><a class="pn" href="channels.html"><span>‹ 上一篇</span>通道</a><a class="pn" href="workflows.html"><span>下一篇 ›</span>工作流</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← 文档索引</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · 本地优先的个人 AI 助手 · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">文档索引</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../en/docs/index.html">English</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

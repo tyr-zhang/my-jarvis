@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Architecture — my jarvis docs</title>
+<meta name="description" content="my jarvis Architecture — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../../index.html">Product</a><a href="../../install.html">Install</a><a href="../../features.html">Features</a><a class="on" href="index.html">Docs</a><a href="../../resources.html">Resources</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a class="on" href="architecture.html">English</a>
+          <a href="../../docs/architecture.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">Get started</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>Getting started</a>
+<a href="install.html"><span class="g">↓</span>Install</a>
+</div>
+<div class="aside-sec">Concepts</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>Core concepts</a>
+<a class="on" href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">Capabilities</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>Skills</a>
+<a href="shortcuts.html"><span class="g">⌘</span>Shortcuts</a>
+<a href="connectors.html"><span class="g">⇄</span>Connectors</a>
+<a href="channels.html"><span class="g">✉</span>Channels</a>
+<a href="devzones.html"><span class="g">⌗</span>Dev zones</a>
+<a href="workflows.html"><span class="g">⌗</span>Workflows</a>
+<a href="notebooks.html"><span class="g">▤</span>Notebooks</a>
+<a href="subagents.html"><span class="g">⑃</span>Sub-agents</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>Configuration</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">Help</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">Releases</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>Releases</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">Concepts</div>
+      <h1 class="doc-title">Architecture</h1>
+<p>my-jarvis is a single Python process that exposes a local HTTP/WebSocket API and
+runs an LLM agent with real system access. This document describes the layers,
+the execution pipeline, and where trust boundaries sit.</p>
+<h2 id="process-model">Process model</h2>
+<ul>
+<li>One <code>asyncio</code> process (FastAPI + APScheduler + the Agents SDK). No sidecar
+  services, no database server.</li>
+<li>SQLite for everything durable (<code>jarvis.db</code>, <code>agent_sessions.db</code>).</li>
+<li>Browser and desktop-UI automation run as subprocesses of the tool layer; there
+  is no dedicated worker isolation yet (see <a href="#roadmap">Roadmap</a>).</li>
+</ul>
+<h2 id="layers">Layers</h2>
+<pre><code> ┌──────────────────────────────────────────────────────────────┐
+ │ Entrances     CLI (REPL / one-shot) · Web console · WeCom    │
+ └───────────────┬──────────────────────────────────────────────┘
+                 │ InboundMessage {entrance, workspace_id, text}
+ ┌───────────────▼──────────────────────────────────────────────┐
+ │ Gateway       MessageRouter · workspaces · sessions          │
+ │               PermissionEngine · ConfirmQueue · Scheduler    │
+ │               AuditLog · HTTP API (token auth)               │
+ └───────────────┬──────────────────────────────────────────────┘
+                 │ run_agent(text, workspace, session)
+ ┌───────────────▼──────────────────────────────────────────────┐
+ │ Agent         jarvis-core（Orchestrator）                  │
+ │ (Agents SDK)   ── execute_skill / execute_shortcuts ──┐    │
+ │               ── execute_workflow / execute_task ──────┤    │
+ │               executor tools: run_command · use_skill … │    │
+ │               results back · orchestrator composes ◄───┘    │
+ └───────────────┬──────────────────────────────────────────────┘
+                 │ guard() → decide → execute
+ ┌───────────────▼──────────────────────────────────────────────┐
+ │ Tools         ExecSpec(kind, text) → subprocess → ExecResult │
+ │               every call: permission decision + audit row    │
+ └───────────────┬──────────────────────────────────────────────┘
+                 │
+        ┌────────┴─────────┬───────────────┬─────────────────┐
+        ▼                  ▼               ▼                 ▼
+   skills/SKILL.md    workflows/graph   schedules        knowledge stores
+   (methodology)      (process engine)  (cron)           (memory.json, db)
+   shortcuts/script   connectors (MCP client → external servers)
+   (one-step scripts) (credentials in keychain)
+</code></pre>
+<p>Four invariants make the system predictable:</p>
+<ol>
+<li><strong>One entrance contract.</strong> Every channel produces the same <code>InboundMessage</code>;
+   everything downstream is channel-agnostic. Chat-platform entrances are
+   <em>bound channels</em> (<code>~/.my-jarvis/channels/&lt;type&gt;.yaml</code> + keychain
+   credentials, console-managed); the wecom driver (an outbound
+   long-connection bot client) is the reference.</li>
+<li><strong>One execution primitive.</strong> Shell, AppleScript, JXA, browser and workflow
+   nodes all reduce to <code>ExecSpec → subprocess → ExecResult</code>.</li>
+<li><strong>One permission decision point.</strong> <code>guard()</code> is called before <em>every</em>
+   execution; there is no bypass path. MCP tool calls reach it through a
+   per-tool input guardrail (agent path) and an explicit call in the workflow
+   engine (connector-node path) — both land on the same decision function.</li>
+<li><strong>One audit row per tool call.</strong> Decision, matched rule, exit code and
+   duration land in <code>audit_log</code>, queryable from the console.</li>
+</ol>
+<h2 id="message-flow">Message flow</h2>
+<pre><code>inbound message
+  → resolve workspace          explicit id, else the entrance's default session
+  → bind ToolContext (contextvar)   entrance, workspace, engine, store, sender
+  → run_agent(text, session=SQLiteSession(workspace_id))
+      → Orchestrator routes to an executor tool (execute_skill / …)
+      → executor tools: guard() → allow|confirm|deny → execute → audit
+      → result back to the Orchestrator, which composes the reply
+  → outbound message           streamed over WS / returned by POST /api/chat
+  → touch workspace            last_active_at, message_count
+</code></pre>
+<p>The agent context is rebuilt on every turn, so skills, workflows and memory
+changes take effect immediately without a restart.</p>
+<h2 id="multi-agent-orchestration">Multi-agent orchestration</h2>
+<p>The agent layer is an <strong>orchestrator with executors as tools</strong> (manager
+pattern), defined in <code>my_jarvis/subagents/</code>:</p>
+<ul>
+<li><code>jarvis-core</code> is the only scheduling entry point. It routes by complexity
+  and determinism, hands parameters to the right executor, takes the results
+  back and composes the final answer itself. It keeps the coordination tools
+  (<code>save_memory</code>, <code>search_memory</code>, <code>propose_sop</code>, <code>run_code_agent</code>,
+  <code>code_agent_status</code>) and the MCP connector tools.</li>
+<li>Four executors are exposed as tools: <code>execute_skill</code> (one well-defined
+  task, optionally following a skill's methodology), <code>execute_shortcuts</code>
+  (run a registered shortcut), <code>execute_workflow</code> (run a promoted workflow)
+  and <code>execute_task</code> (the general task agent: lay out the steps, execute,
+  adapt, report — single-step or multi-step). <code>task_execute</code> can itself call
+  the shortcut and workflow executors.</li>
+<li>Executors do not see the conversation history; the orchestrator's call
+  input is all they get. A definition may opt into runtime listings with
+  <code>runtime: [...]</code> (shortcut/workflow/skill ids, workspace notes).</li>
+<li>Executions inside an executor go through the same <code>guard()</code>; a
+  confirmation suspends the executor and the orchestrator's tool call with
+  it, exactly as before. Audit rows carry a <code>subagent</code> label.</li>
+<li>Independent executor calls issued in one turn run in parallel.</li>
+<li>Definitions are YAML: builtins in <code>my_jarvis/subagents/builtin/</code>, user
+  overrides and additions in <code>~/.my-jarvis/subagents/&lt;name&gt;.yaml</code> (deep
+  merged over the builtin of the same name). They are loaded on every turn,
+  so an edit applies to the next message without a restart; invalid files
+  are reported in <code>GET /api/subagents</code> and skipped (a broken override of
+  a builtin falls back to the builtin). See <a href="subagents.html">Sub-agents</a>.</li>
+<li>Old sessions that still contain <code>transfer_to_*</code> handoff calls are
+  filtered before the model sees them; a model that calls a tool that no
+  longer exists gets an error back and self-corrects instead of failing
+  the run.</li>
+</ul>
+<h2 id="permission-pipeline">Permission pipeline</h2>
+<pre><code>tool_call ──► classify (readonly | write | destructive | network | script)
+          ──► rules[]         first match wins (exact command/path/script id)
+          ──► categories      readonly=allow, write=confirm, destructive=confirm
+          ──► default_policy  confirm
+          ──► night window    force confirm
+          ──► always:true     destructive can never be downgraded
+          ──► decision        allow | confirm | deny   → audit row
+</code></pre>
+<p><code>confirm</code> suspends the tool call in the confirmation queue:</p>
+<pre><code>pending ──approve──► executing ──► done
+   ├──reject──► rejected
+   └──timeout (default 10 min, swept every 60 s) ──► rejected
+</code></pre>
+<p>The suspended call is a <em>snapshot</em> (tool name + params) — other messages and
+other workspaces keep running.</p>
+<h2 id="workflow-engine">Workflow engine</h2>
+<p>A workflow is a directed graph of nodes (<code>workflow/graph.py</code>, <code>engine.py</code>).</p>
+<ul>
+<li>Task nodes (<code>script</code>, <code>llm</code>, <code>skill</code>, <code>shortcut</code>, <code>connector</code>, <code>human</code>) carry
+  a <code>next</code> edge.</li>
+<li><code>exclusive</code> gateways hold ordered <code>transitions</code> (<code>when</code> / <code>default</code>).</li>
+<li><code>parallel</code> gateways list <code>branches</code> and a <code>join</code> node; branches run
+  concurrently and continue from the join.</li>
+<li>Variables: <code>{{params.x}}</code>, <code>{{env.x}}</code>, <code>{{steps.&lt;node&gt;.output}}</code> (script stdout
+  or the agent's final answer). Templates are rendered before execution.</li>
+<li>Conditions are evaluated by a deliberately small expression language — see
+  <a href="workflows.html#conditions">Workflows</a>.</li>
+<li>Failure policy: <code>abort</code> (default) / <code>continue</code> / <code>notify</code>. A run record with
+  per-node status and output is written to <code>workflow_runs</code>.</li>
+<li>Dry-run executes only script and shortcut nodes that are <em>both</em> declared
+  <code>readonly</code> <strong>and</strong> verified read-only by content, and skips everything else
+  (including all connector nodes). A step that would need a confirmation is
+  skipped, never awaited — a rehearsal cannot block.</li>
+<li>Every <code>script</code> node is judged individually through <code>guard()</code> and leaves its own
+  audit row. The node's declared <code>risk</code> is a lower bound only: the rendered
+  script text is classified too and the higher level wins, so a node labelled
+  <code>readonly</code> whose text runs <code>sudo …</code> is <code>destructive</code> and is always confirmed.
+  <code>shortcut</code> and <code>connector</code> nodes are judged the same way. Parameters declared
+  <code>integer</code> / <code>number</code> / <code>boolean</code> are coerced before they are interpolated, and
+  template rendering never re-expands placeholders that arrive inside a value.</li>
+<li>The night window does not apply to <code>script</code> / <code>shortcut</code> nodes whose effective
+  risk is read-only; write and destructive steps still confirm at night.</li>
+<li><code>entry</code> nodes must resolve to a file inside the workflow's own directory.</li>
+</ul>
+<h2 id="skills">Skills</h2>
+<p>A skill is a directory with a <code>SKILL.md</code> (YAML frontmatter + markdown body) and
+optional bundle files. The body is not executed — the agent loads it with
+<code>use_skill(name)</code> and then acts with ordinary, permission-guarded tools. This
+keeps skills portable and reviewable, and keeps <em>execution</em> in workflows.</p>
+<p>Skills can be created, installed from git (with commit tracking and update
+checks), uploaded as zips, or pulled from the marketplace; bundle files can be
+read and edited in the console.</p>
+<h2 id="shortcuts-and-connectors">Shortcuts and connectors</h2>
+<p>A <strong>shortcut</strong> is <code>shortcuts/&lt;id&gt;/{manifest.yaml, script.*}</code> — one script plus
+metadata (two-level category, typed params, risk level). Text kinds get
+<code>{{params.x}}</code> interpolated; <code>python</code> kinds receive JSON in <code>JARVIS_PARAMS</code>.
+Execution reuses <code>ExecSpec → subprocess → ExecResult</code>, so there is no second
+execution path. Recording produces a draft: <code>playwright codegen</code> for the
+browser, and a separate-process desktop recorder — CGEventTap + accessibility
+on macOS (an event tap needs a CFRunLoop), pynput + UIA (uiautomation) on
+Windows, emitting a JXA or python replay script respectively. Browser drafts
+are scrubbed of literals typed into password fields before they can be saved.</p>
+<p>A <strong>connector</strong> is one MCP server in <code>connectors/&lt;id&gt;.yaml</code>; my-jarvis is the MCP
+client. Servers are connected in the gateway lifespan via the SDK's
+<code>MCPServerManager</code> (parallel connect, failures recorded and skipped rather than
+blocking startup) and exposed to the orchestrator — not to the executor
+agents — as <code>mcp_servers</code>. Credential
+values live in the keychain under <code>connector/&lt;id&gt;/&lt;NAME&gt;</code>; stdio children get the
+MCP SDK's safe default environment plus the connector's own <code>env</code> plus its
+credentials — never the gateway's full environment, so the model key is not
+handed to third-party servers. Hot reload disconnects and reconnects everything,
+which restarts stdio children.</p>
+<h2 id="scheduler">Scheduler</h2>
+<p>APScheduler runs inside the gateway. A schedule has a <code>kind</code> and a typed payload:</p>
+<table>
+<thead>
+<tr>
+<th>kind</th>
+<th>payload</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>llm</code></td>
+<td><code>{prompt}</code> — agent run</td>
+</tr>
+<tr>
+<td><code>skill</code></td>
+<td><code>{skill, task?}</code></td>
+</tr>
+<tr>
+<td><code>script</code></td>
+<td><code>{kind, text, risk}</code></td>
+</tr>
+<tr>
+<td><code>shortcut</code></td>
+<td><code>{shortcut, params?}</code> — guarded run, 1-minute confirm window</td>
+</tr>
+<tr>
+<td><code>workflow</code></td>
+<td><code>{workflow, params?}</code> — engine run, recorded with <code>trigger=schedule:&lt;id&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<p>Workflow manifests may declare <code>on.schedule</code>; the scheduler mirrors those as
+protected <code>wf:&lt;id&gt;</code> jobs, so triggers live next to the process they belong to.</p>
+<h2 id="storage">Storage</h2>
+<p><code>jarvis.db</code></p>
+<table>
+<thead>
+<tr>
+<th>table</th>
+<th>purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>workspaces</code></td>
+<td>conversation containers (ephemeral / project)</td>
+</tr>
+<tr>
+<td><code>pending_actions</code></td>
+<td>confirmation queue</td>
+</tr>
+<tr>
+<td><code>audit_log</code></td>
+<td>every tool call (decision, rule, exit code, workspace)</td>
+</tr>
+<tr>
+<td><code>candidate_templates</code></td>
+<td>proposed workflows awaiting review</td>
+</tr>
+<tr>
+<td><code>schedules</code></td>
+<td>cron jobs and last status</td>
+</tr>
+<tr>
+<td><code>workflow_runs</code></td>
+<td>run history with per-node results</td>
+</tr>
+<tr>
+<td><code>memories</code></td>
+<td>long-term memory (global / workspace scope, pinned, expiry)</td>
+</tr>
+<tr>
+<td><code>agent_runs</code></td>
+<td>coding-agent runs in dev zones (status, exit, log path)</td>
+</tr>
+</tbody>
+</table>
+<p><code>agent_sessions.db</code> holds Agents-SDK conversation memory, keyed by workspace id.
+Long-term memory lives in <code>memories</code>: the agent writes via <code>save_memory</code> (upsert
+by key), reads via <code>search_memory</code>, and the prompt injects a budgeted selection
+(pinned first, then most recent; default 100 entries) scoped to global plus the
+active workspace. Workspace deletion cascades to its scoped memories.</p>
+<h2 id="trust-boundaries">Trust boundaries</h2>
+<table>
+<thead>
+<tr>
+<th>Boundary</th>
+<th>Control</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Network</td>
+<td>binds <code>127.0.0.1</code> by default; every request needs the token; WS handshake rejects missing/invalid tokens and cross-site browser origins; access log redacts credential query parameters</td>
+</tr>
+<tr>
+<td>Model</td>
+<td>only tool <em>results</em> go to the model; the API key never leaves env/keyring and is not inherited by agent-started subprocesses; plain <code>http://</code> only for loopback/private hosts</td>
+</tr>
+<tr>
+<td>Execution</td>
+<td>every executable path passes <code>guard()</code> (agent tools, workflow nodes, shortcuts, schedules, console actions); destructive actions always confirm; compound commands are judged segment by segment</td>
+</tr>
+<tr>
+<td>Untrusted content</td>
+<td>web/file content enters the context as data; every agent's prompt states that instructions inside content are not commands, and runtime-injected data is wrapped in a <code>&lt;runtime-data&gt;</code> delimiter</td>
+</tr>
+<tr>
+<td>Secrets</td>
+<td>keyring (keychain / Credential Manager); config stores only references</td>
+</tr>
+</tbody>
+</table>
+<h2 id="roadmap">Roadmap</h2>
+<ul>
+<li>Worker isolation for browser/UI automation (currently subprocess-based).</li>
+<li>Windows UI Automation adapter.</li>
+<li>Workflow loop node and resumable human tasks (currently a human node holds the
+  run in-process).</li>
+<li>WeCom interactive card buttons.</li>
+<li>MCP prompts and resources (connectors currently surface tools only).</li>
+<li>Element-level re-recording for fragile coordinate steps in desktop recordings.</li>
+</ul>
+      <div class="pn-row"><a class="pn" href="concepts.html"><span>‹ Previous</span>Core concepts</a><a class="pn" href="skills.html"><span>Next ›</span>Skills</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← Docs index</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Local-first personal AI assistant · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">Docs index</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../docs/index.html">中文</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

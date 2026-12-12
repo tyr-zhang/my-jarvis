@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Shortcuts — my jarvis docs</title>
+<meta name="description" content="my jarvis Shortcuts — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../../index.html">Product</a><a href="../../install.html">Install</a><a href="../../features.html">Features</a><a class="on" href="index.html">Docs</a><a href="../../resources.html">Resources</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a class="on" href="shortcuts.html">English</a>
+          <a href="../../docs/shortcuts.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">Get started</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>Getting started</a>
+<a href="install.html"><span class="g">↓</span>Install</a>
+</div>
+<div class="aside-sec">Concepts</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">Capabilities</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>Skills</a>
+<a class="on" href="shortcuts.html"><span class="g">⌘</span>Shortcuts</a>
+<a href="connectors.html"><span class="g">⇄</span>Connectors</a>
+<a href="channels.html"><span class="g">✉</span>Channels</a>
+<a href="devzones.html"><span class="g">⌗</span>Dev zones</a>
+<a href="workflows.html"><span class="g">⌗</span>Workflows</a>
+<a href="notebooks.html"><span class="g">▤</span>Notebooks</a>
+<a href="subagents.html"><span class="g">⑃</span>Sub-agents</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>Configuration</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">Help</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">Releases</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>Releases</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">Capabilities</div>
+      <h1 class="doc-title">Shortcuts</h1>
+<p>A shortcut is <strong>one script you saved and gave a name</strong> — the small, one-step
+thing you want to run again: check a disk, append a note, query a site you had
+to log into. You invoke it by talking ("check my disk"), from the console, from a
+workflow node, or on a cron schedule.</p>
+<p>The artifact on disk is a script. my-jarvis adds a manifest around it: a name,
+a two-level category, typed parameters, and a risk level the permission engine
+reads. Multi-step procedures with human gates belong in a
+<a href="workflows.html">workflow</a>; methodology the agent should read belongs in a
+<a href="skills.html">skill</a>.</p>
+<p><img alt="Shortcuts page" src="../../assets/img/shortcuts.png" /></p>
+<h2 id="anatomy">Anatomy</h2>
+<pre><code>~/.my-jarvis/shortcuts/disk-usage/
+├── manifest.yaml
+└── script.sh            # .sh | .applescript | .js (JXA) | .py
+</code></pre>
+<pre><code class="language-yaml">id: disk-usage
+kind: shortcut
+version: 1
+name: Disk usage
+description: List the ten largest entries in a directory
+category: 系统            # one of the six preset top-level categories
+subcategory: 巡检         # free text, you invent these
+script:
+  kind: shell             # shell | applescript | jxa | python | playwright
+  file: script.sh
+  risk: readonly          # readonly | write | destructive | network
+  timeout: 30
+params:
+  path:
+    type: string
+    default: ~/Downloads
+    description: Target directory
+triggers:
+  - check my disk
+status: active            # active | disabled
+recorded_from: manual     # manual | browser | ui
+</code></pre>
+<h3 id="categories">Categories</h3>
+<p>Top level is a fixed set — <code>办公</code> <code>文件</code> <code>系统</code> <code>网页</code> <code>开发</code> <code>其他</code> (office,
+files, system, web, dev, other). Second level is free text; the console groups
+whatever values exist into a tree. A fixed top level keeps the list navigable;
+a free second level means you never have to ask permission to invent a grouping.</p>
+<h3 id="parameters">Parameters</h3>
+<p>Text kinds (<code>shell</code>, <code>applescript</code>, <code>jxa</code>) get <code>{{params.x}}</code> interpolated into
+the script body before execution. File kinds (<code>python</code>, <code>playwright</code>) receive
+the parameters as JSON in the <code>JARVIS_PARAMS</code> environment variable:</p>
+<pre><code class="language-python">import json, os
+PARAMS = json.loads(os.environ.get(&quot;JARVIS_PARAMS&quot;) or &quot;{}&quot;)
+</code></pre>
+<p>File kinds also honor <code>{{params.x}}</code> placeholders (the recording scrubber emits
+exactly these): the script is rendered before execution into a temp file that is
+deleted after the run — the stored script is never rewritten with values.</p>
+<p>A parameter with <code>required: true</code> and no default blocks execution until supplied;
+the agent is told to ask you for it rather than guess.</p>
+<h2 id="permissions">Permissions</h2>
+<p>Every run goes through the same three-layer engine as any other tool call. The
+<code>risk</code> in the manifest <em>is</em> the risk the engine judges, so a <code>readonly</code> shortcut
+runs without interruption while a <code>destructive</code> one always asks.</p>
+<p>To exempt a specific shortcut, add a rule in <code>~/.my-jarvis/config/permissions.yaml</code>
+(the id supports globs):</p>
+<pre><code class="language-yaml">rules:
+  - match: { type: shortcut, id: &quot;disk-*&quot; }
+    policy: allow
+</code></pre>
+<p>Every run lands in the audit log under tool name <code>run_shortcut</code>, with the
+shortcut id, decision, matched rule, exit code and duration.</p>
+<h2 id="recording-a-manual-operation">Recording a manual operation</h2>
+<p>You do not have to write the script. Record yourself doing the thing once.</p>
+<h3 id="browser-recording">Browser recording</h3>
+<p>Opens a real browser via <code>playwright codegen</code>. Log in, click, query — close the
+window and the generated Python becomes your draft.</p>
+<pre><code class="language-bash">uv pip install -p .venv/bin/python -e &quot;.[record]&quot;
+playwright install chromium
+</code></pre>
+<p><strong>Credentials you type are scrubbed before saving.</strong> codegen writes what you
+typed verbatim, including passwords. my-jarvis rewrites any value filled into a
+password-ish field (selector or label containing <code>password</code>, <code>pwd</code>, <code>密码</code>, …)
+into a <code>{{params.secretN}}</code> placeholder and tells you which ones it replaced.
+Fill those in as parameters, or have a <a href="connectors.html">connector</a> supply them
+from the system keychain. Do not paste the password back into the script — the
+shortcuts directory is plain text on disk.</p>
+<h3 id="llm-post-processing-after-recording">LLM post-processing after recording</h3>
+<p>Once a draft exists, an <strong>✨ Smart Clean</strong> button sends the recorded script to
+the LLM, which returns a step-by-step description, a cleaned script (redundant
+waits and debug lines removed), extracted parameters, and a suggested id —
+all pre-filled into the form for you to review and save. Clicks record
+<strong>window-relative</strong> coordinates (plus the absolute ones) so moving the window
+no longer breaks the replay, and backspace corrections are folded into the
+final text rather than producing delete-then-retype noise.</p>
+<h3 id="ai-fix">AI fix</h3>
+<p>Failed entries in run history carry a <strong>🔧 AI Fix</strong> button that opens an
+<strong>interactive fix session</strong>: the failure scene (page screenshot, URL,
+interactive elements) is injected into the conversation and the LLM proposes a
+fix, which is then <strong>verified automatically</strong> — the proposed script runs for
+real through the permission engine, and on failure the new scene (screenshot +
+error output) is fed back into the same conversation for a revised proposal,
+up to 2 rounds by default with a per-round pass/fail badge in the drawer.</p>
+<p>You can interject <strong>manual hints</strong> at any time (what's wrong, how to change
+it); the AI re-proposes and re-verifies on the same conversation history. Each
+validation round is recorded in run history, and a failed round can be re-fixed
+independently. Applying the fix writes the script back (the failure-capture
+instrumentation is kept automatically, so the next failure still has a scene).</p>
+<h3 id="desktop-recording-macos-windows">Desktop recording (macOS / Windows)</h3>
+<p>Records your clicks and keystrokes and emits a script that replays them: <strong>JXA
+(System Events) on macOS</strong>, a <strong>python script (uiautomation) on Windows</strong> — the
+same path the <code>ui_click</code> / <code>ui_type</code> tools use on each platform.</p>
+<p>Each click is resolved to a UI element (<code>role:name</code> — accessibility role on
+macOS, UIA ControlType on Windows) so replay survives window moves. When no
+element can be read, it falls back to screen coordinates and <strong>marks that step
+as fragile</strong> — coordinate steps break when the resolution or window position
+changes. That is the ceiling of the method, not a bug: prefer re-recording such
+a step, or hand-edit it to an element selector. Typed text is replayed via the
+clipboard on Windows (paste), which handles CJK input that per-key simulation
+cannot.</p>
+<p>Requires the <code>record</code> extra. On macOS you also need two permissions:
+<strong>Accessibility</strong> (read the element tree) and <strong>Input Monitoring</strong> (observe
+events), both under System Settings → Privacy &amp; Security. On Windows no special
+permission is needed; stopping the recorder is a hard kill, so keystrokes are
+flushed after ~1.2s of idle typing — only the last unfinished word could be
+lost.</p>
+<p>The click that stops the recording is not kept as a step (it is part of the
+recording UI, not your flow), and special keys — delete, escape, arrows — are
+recorded as key presses, not pasted into the typed text.</p>
+<p>Both recorders produce a <strong>draft</strong>. Nothing lands on disk until you review it,
+name it, pick a category and risk level, and save.</p>
+<h3 id="surviving-restarts">Surviving restarts</h3>
+<p>Recording sessions survive a gateway restart. Each session writes a descriptor
+to <code>recordings/&lt;rid&gt;/session.json</code>; on startup the gateway re-attaches to a
+recorder that is still running (your browser window stays usable), or collects
+the draft if the process has exited — the recorder never dies with the gateway,
+so before this existed a restart would orphan it and "stop" would 404. The
+record drawer lists existing sessions, so a <strong>page refresh</strong> mid-recording
+recovers the same way. Stopping a browser recording closes the browser window
+as well (the recorder runs in its own process group).</p>
+<h2 id="managing-shortcuts">Managing shortcuts</h2>
+<p>Console → <strong>Shortcuts</strong>: create, edit (script editor in-page with AI fix),
+enable/disable, delete, run, and the two record buttons. Or from the CLI:</p>
+<pre><code class="language-bash">jarvis shortcuts list
+jarvis shortcuts list --category 系统
+jarvis shortcuts run disk-usage --params '{&quot;path&quot;: &quot;/tmp&quot;}'
+jarvis shortcuts run disk-usage --dry            # readonly only (CLI keeps it)
+jarvis shortcuts record browser --url https://example.com/login
+jarvis shortcuts record ui                       # press Enter to stop
+</code></pre>
+<p><code>--dry</code> executes only <code>readonly</code> shortcuts — same semantics as a workflow
+rehearsal, and never triggers a confirmation.</p>
+<p>A run that needs confirmation doesn't send you hunting elsewhere: <strong>running a
+shortcut opens a conversational session popup</strong> (the workspace temp-session
+experience). While the run is in flight the confirmation queue is polled in
+place and <strong>approve / reject buttons render right in the popup</strong>; the run
+result lands in the same conversation thread (human-in-the-loop: wait for
+confirmation, ask follow-ups, or have the AI re-run it — all in one window).
+Params collapse after a run; 重新执行 and 展开参数 stay available.</p>
+<h2 id="export-import">Export &amp; import</h2>
+<p>The <strong>Export / Import</strong> buttons on the page header handle backups and
+machine-to-machine migration:</p>
+<ul>
+<li><strong>Export</strong>: tick the entries in the drawer (all checked by default = full
+  export; untick to export a subset) to get a
+  <code>my-jarvis-shortcuts-&lt;date&gt;.json</code>. The file holds <code>{format, version,
+  exported_at, shortcuts[]}</code> where each entry is the full manifest plus the
+  script body — self-contained and portable.</li>
+<li><strong>Import</strong>: pick an export file; the drawer previews each entry as
+  <strong>new</strong> or <strong>already exists</strong>, then you choose the conflict policy (skip /
+  overwrite). Entries are validated one by one — an invalid entry is listed
+  with its error and doesn't block the rest.</li>
+</ul>
+<p>Imports always land in the user directory (<code>~/.my-jarvis/shortcuts/</code>):
+bundled shortcuts, once imported, become user copies you can freely edit or
+delete. At the API level these are <code>POST /api/shortcuts/export</code> and
+<code>POST /api/shortcuts/import</code> (see <a href="api.html">api.md</a>).</p>
+<h2 id="using-shortcuts-elsewhere">Using shortcuts elsewhere</h2>
+<p><strong>In conversation.</strong> Active shortcuts are listed in the system prompt, grouped
+by category. On a match the orchestrator hands the id and parameters to the
+shortcuts executor, which calls <code>run_shortcut(id, params_json)</code>.
+Hit a shortcut and a workflow at once and the shortcut wins — one step is
+cheaper than a graph.</p>
+<p><strong>As a workflow node.</strong> Add a <code>shortcut</code> node, pick the shortcut, pass
+parameters (values may reference <code>{{params.x}}</code> or
+<code>{{steps.&lt;nodeId&gt;.output}}</code>). Unlike a raw <code>script</code> node, a shortcut node is
+judged by the permission engine on its own risk level, so it can still ask for
+confirmation mid-flow.</p>
+<p><strong>On a schedule.</strong> <code>kind: shortcut</code> with payload <code>{shortcut, params}</code>. Nobody is
+watching a cron job, so the confirmation window is one minute — a shortcut that
+needs approval and does not get it is recorded as failed rather than hanging.</p>
+<pre><code class="language-bash">jarvis schedule add &quot;0 8 * * *&quot; shortcut disk-usage --name &quot;Morning check&quot;
+</code></pre>
+<h2 id="relationship-to-the-other-concepts">Relationship to the other concepts</h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Skill</th>
+<th>Shortcut</th>
+<th>Workflow</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Form</td>
+<td>markdown + attachments</td>
+<td>one script + manifest</td>
+<td>node graph</td>
+</tr>
+<tr>
+<td>Answers</td>
+<td><em>how</em> is this done</td>
+<td><em>do this one thing</em></td>
+<td><em>do these, in order, with gates</em></td>
+</tr>
+<tr>
+<td>Execution</td>
+<td>agent's judgement</td>
+<td>engine runs the script</td>
+<td>engine walks the graph</td>
+</tr>
+<tr>
+<td>Permissions</td>
+<td>via ordinary guarded tools</td>
+<td>own risk level, one check</td>
+<td>once at entry, plus per-node for shortcut/connector</td>
+</tr>
+<tr>
+<td>Best for</td>
+<td>judgement, variable inputs</td>
+<td>repeatable one-steppers</td>
+<td>multi-step SOPs, approvals, branching</td>
+</tr>
+</tbody>
+</table>
+      <div class="pn-row"><a class="pn" href="skills.html"><span>‹ Previous</span>Skills</a><a class="pn" href="connectors.html"><span>Next ›</span>Connectors</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← Docs index</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Local-first personal AI assistant · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">Docs index</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../docs/index.html">中文</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

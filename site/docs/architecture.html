@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Architecture — my jarvis 文档</title>
+<meta name="description" content="my jarvis Architecture — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../index.html">产品</a><a href="../install.html">安装</a><a href="../features.html">功能</a><a class="on" href="index.html">文档</a><a href="../resources.html">资源</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a class="on" href="architecture.html">中文</a>
+          <a href="../en/docs/architecture.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">快速上手</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>快速上手</a>
+<a href="install.html"><span class="g">↓</span>安装</a>
+</div>
+<div class="aside-sec">核心概念</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>核心概念</a>
+<a class="on" href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">能力</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>技能</a>
+<a href="shortcuts.html"><span class="g">⌘</span>快捷指令</a>
+<a href="connectors.html"><span class="g">⇄</span>连接器</a>
+<a href="channels.html"><span class="g">✉</span>通道</a>
+<a href="devzones.html"><span class="g">⌗</span>开发区</a>
+<a href="workflows.html"><span class="g">⌗</span>工作流</a>
+<a href="notebooks.html"><span class="g">▤</span>笔记本</a>
+<a href="subagents.html"><span class="g">⑃</span>子 agent</a>
+</div>
+<div class="aside-sec">参考</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>配置</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">帮助</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">发布</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>发布记录</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">核心概念</div>
+      <h1 class="doc-title">Architecture</h1>
+<p>我的贾维斯（my-jarvis）是单个 Python 进程：对外暴露本地 HTTP/WebSocket API，内部运行一个拥有真实系统权限的 LLM agent。本文说明分层、执行链路与信任边界。</p>
+<h2 id="进程模型">进程模型</h2>
+<ul>
+<li>一个 <code>asyncio</code> 进程（FastAPI + APScheduler + Agents SDK），没有旁路服务，没有数据库服务器。</li>
+<li>持久化全部走 SQLite（<code>jarvis.db</code>、<code>agent_sessions.db</code>）。</li>
+<li>浏览器与桌面 UI 自动化在工具层以子进程运行；目前尚无独立的 worker 隔离（见<a href="#路线图">路线图</a>）。</li>
+</ul>
+<h2 id="分层">分层</h2>
+<pre><code> ┌──────────────────────────────────────────────────────────────┐
+ │ 入口层       CLI（REPL / 单发）· Web 控制台 · 企微            │
+ └───────────────┬──────────────────────────────────────────────┘
+                 │ InboundMessage {entrance, workspace_id, text}
+ ┌───────────────▼──────────────────────────────────────────────┐
+ │ Gateway      消息路由 · 工作区 · 会话                         │
+ │              权限引擎 · 确认队列 · 调度器 · 审计日志          │
+ │              HTTP API（token 鉴权）                            │
+ └───────────────┬──────────────────────────────────────────────┘
+                 │ run_agent(text, workspace, session)
+ ┌───────────────▼──────────────────────────────────────────────┐
+ │ Agent         jarvis-core（Orchestrator）                  │
+ │ (Agents SDK)   ── execute_skill / execute_shortcuts ──┐    │
+ │               ── execute_workflow / execute_task ──────┤    │
+ │               执行 agent 调 run_command · use_skill …  │    │
+ │               结果回传 · Orchestrator 合成答复 ◄─────┘    │
+ └───────────────┬──────────────────────────────────────────────┘
+                 │ guard() → 判定 → 执行
+ ┌───────────────▼──────────────────────────────────────────────┐
+ │ 工具层        ExecSpec(kind, text) → 子进程 → ExecResult      │
+ │              每次调用：权限判定 + 审计记录                     │
+ └───────────────┬──────────────────────────────────────────────┘
+        ┌────────┴─────────┬───────────────┬─────────────────┐
+        ▼                  ▼               ▼                 ▼
+   技能 SKILL.md      工作流节点图      定时任务          知识存储
+   （方法论）         （流程引擎）       （cron）         （memory.json、DB）
+   快捷指令 script    连接器（MCP 客户端 → 外部 server）
+   （单步脚本）       （凭据在钥匙串）
+</code></pre>
+<p>四条不变量让系统可预期：</p>
+<ol>
+<li><strong>一个入口契约</strong>：所有渠道产生相同的 <code>InboundMessage</code>，下游与渠道无关。聊天平台入口即<em>已绑定的通道</em>（<code>~/.my-jarvis/channels/&lt;type&gt;.yaml</code> + 钥匙串凭据，控制台管理）；wecom 驱动（外发长连接机器人客户端）是参考实现。</li>
+<li><strong>一个执行原语</strong>：shell、AppleScript、JXA、浏览器、工作流节点统一收敛为 <code>ExecSpec → 子进程 → ExecResult</code>。</li>
+<li><strong>一个权限判定点</strong>：<strong>每次</strong>执行前都经过 <code>guard()</code>，没有旁路。MCP 工具调用有两条
+   抵达它的路：agent 侧经逐工具的 input guardrail，工作流 connector 节点侧由引擎显式
+   调用——两条路落在同一个判定函数上。</li>
+<li><strong>一条审计记录</strong>：判定、命中规则、退出码、耗时全部落 <code>audit_log</code>，控制台可查。</li>
+</ol>
+<h2 id="消息链路">消息链路</h2>
+<pre><code>入站消息
+  → 解析工作区            显式 id，否则用入口默认会话
+  → 绑定 ToolContext      （contextvar：入口、工作区、引擎、存储、发送器）
+  → run_agent(text, session=SQLiteSession(workspace_id))
+      → Orchestrator 按路由调用执行工具（execute_skill / …）
+      → 执行 agent 内的 tools：guard() → allow|confirm|deny → 执行 → 审计
+      → 结果回传 Orchestrator，由它合成答复
+  → 出站消息              WS 推送 / POST /api/chat 返回
+  → 更新工作区            last_active_at、message_count
+</code></pre>
+<p>agent 上下文<strong>每轮重建</strong>，因此技能、工作流、长期记忆的改动无需重启即刻生效。</p>
+<h2 id="多-agent-编排">多 Agent 编排</h2>
+<p>Agent 层是<strong>"Orchestrator + 执行 agent 即工具"（Manager 模式）</strong>，定义在 <code>my_jarvis/subagents/</code>：</p>
+<ul>
+<li><code>jarvis-core</code> 是唯一调度入口。它按复杂度与确定性选执行 agent、补齐参数、收回结果后
+  自己合成最终答复；记忆、流程沉淀与开发区派发这类协调性工具（<code>save_memory</code>、
+  <code>search_memory</code>、<code>propose_sop</code>、<code>run_code_agent</code>、<code>code_agent_status</code>）与
+  MCP 连接器工具留在它手上。</li>
+<li>四个执行 agent 以工具形式暴露：<code>execute_skill</code>（一个明确任务，可按技能方法论执行）、
+  <code>execute_shortcuts</code>（执行一条已注册快捷指令）、<code>execute_workflow</code>（执行一条已转正工作流）、
+  <code>execute_task</code>（通用任务 agent：没命中结构化入口的执行类任务，理清步骤后执行、
+  按结果调整并汇报，单步多步都行）。<code>task_execute</code> 自己
+  还可以调用快捷指令与工作流执行 agent。</li>
+<li>执行 agent 看不到对话历史，调度方传来的入参就是它的全部输入；定义里可用
+  <code>runtime: [...]</code> 选择注入运行时清单（快捷指令/工作流/技能 id、工作区说明）。</li>
+<li>执行 agent 内部的工具调用照常经 <code>guard()</code>：需要确认时，执行 agent 连同调度方的
+  那次工具调用一起挂起，与之前完全一致；审计行带 <code>subagent</code> 标签。</li>
+<li>一轮里发出的多个相互独立的执行调用并行运行。</li>
+<li>定义是 YAML：内置在 <code>my_jarvis/subagents/builtin/</code>，用户覆盖与新增在
+  <code>~/.my-jarvis/subagents/&lt;name&gt;.yaml</code>（对同名内置定义深合并）。每轮加载，改完
+  下一条消息即生效；非法文件在 <code>GET /api/subagents</code> 里报错并被跳过（把内置
+  定义改坏的覆盖回退到内置）。见<a href="subagents.html">子 agent</a>。</li>
+<li>旧会话历史里残留的 <code>transfer_to_*</code> handoff 调用在发给模型前剔除；模型若
+  调用已不存在的工具，会拿到错误并自我纠正，而不是整轮失败。</li>
+</ul>
+<h2 id="权限链路">权限链路</h2>
+<pre><code>tool_call ──► 分类（readonly | write | destructive | network | script）
+          ──► rules[]         先命中先赢（命令/路径/脚本 id 精确匹配）
+          ──► categories      readonly=allow，write=confirm，destructive=confirm
+          ──► default_policy  confirm
+          ──► 夜间时间窗       强制 confirm
+          ──► always:true     destructive 永不可降级
+          ──► 判定            allow | confirm | deny → 审计
+</code></pre>
+<p><code>confirm</code> 会把工具调用挂起进确认队列：</p>
+<pre><code>pending ──批准──► executing ──► done
+   ├──拒绝──► rejected
+   └──超时（默认 10 分钟，后台每 60 秒扫描）──► rejected
+</code></pre>
+<p>挂起的是<strong>调用快照</strong>（工具名 + 参数）——其他消息、其他工作区不受阻塞。</p>
+<h2 id="工作流引擎">工作流引擎</h2>
+<p>工作流是节点有向图（<code>workflow/graph.py</code>、<code>engine.py</code>）。</p>
+<ul>
+<li>任务节点（<code>script</code> / <code>llm</code> / <code>skill</code> / <code>human</code>）用 <code>next</code> 指向后继。</li>
+<li><code>exclusive</code> 网关按顺序求值 <code>transitions</code>（<code>when</code> / <code>default</code>）。</li>
+<li><code>parallel</code> 网关列出 <code>branches</code> 与汇合点 <code>join</code>；分支并发执行，汇合后继续。</li>
+<li>变量：<code>{{params.x}}</code>、<code>{{env.x}}</code>、<code>{{steps.&lt;节点&gt;.output}}</code>（脚本 stdout 或 agent 最终回答）；执行前统一渲染。</li>
+<li>条件使用刻意做小的表达式语言，见<a href="workflows.html#条件">工作流</a>。</li>
+<li>失败策略：<code>abort</code>（默认）/ <code>continue</code> / <code>notify</code>；每次运行写入 <code>workflow_runs</code>（逐节点状态与输出）。</li>
+<li>演练模式只执行"声明为 <code>readonly</code> 且内容可核验为只读"的脚本与快捷指令节点，其余跳过
+  （connector 节点一律跳过）。需要确认的步骤直接跳过而不等待——演练不会挂起。</li>
+<li>每个 <code>script</code> 节点都单独过 <code>guard()</code> 并各留一行审计。节点声明的 <code>risk</code> 只是下界：
+  渲染后的脚本文本同样会分类，取较高者——标成 <code>readonly</code> 而正文是 <code>sudo …</code> 的节点按
+  <code>destructive</code> 强制确认。<code>shortcut</code> 与 <code>connector</code> 节点同理。声明为 <code>integer</code> / <code>number</code> /
+  <code>boolean</code> 的参数先做类型转换再插值；模板渲染不对值里出现的占位符二次展开。</li>
+<li>夜间窗口不作用于实际风险为只读的 <code>script</code> / <code>shortcut</code> 节点；写操作与 destructive 步骤夜里仍要确认。</li>
+<li><code>entry</code> 节点必须解析到流程目录内的文件。</li>
+</ul>
+<h2 id="技能">技能</h2>
+<p>技能是一个目录：<code>SKILL.md</code>（YAML frontmatter + markdown 正文）加可选附件。正文<strong>不执行</strong>——agent 通过 <code>use_skill(name)</code> 加载后，用普通且受权限管控的工具照做。这样技能可移植、可评审，而<em>执行</em>归工作流。</p>
+<p>技能可新建、从 git 安装（记录 commit、可检测更新）、上传 zip、或从市场拉取；包内文件可在控制台查看与编辑。</p>
+<h2 id="快捷指令与连接器">快捷指令与连接器</h2>
+<p><strong>快捷指令</strong> = <code>shortcuts/&lt;id&gt;/{manifest.yaml, script.*}</code>——一个脚本加一层元数据
+（两级分类、带类型参数、风险等级）。文本类插值 <code>{{params.x}}</code>；<code>python</code> 类经
+<code>JARVIS_PARAMS</code> 收 JSON。执行复用 <code>ExecSpec → 子进程 → ExecResult</code>，不新增执行路径。
+录制产出草稿：浏览器用 <code>playwright codegen</code>；桌面录制是独立进程——macOS 用
+CGEventTap + 辅助功能（事件 tap 需要 CFRunLoop），Windows 用 pynput + UIA
+（uiautomation），分别产出 JXA / python 回放脚本。浏览器草稿在可保存之前就已
+清洗掉填进密码控件的明文。</p>
+<p><strong>连接器</strong> = <code>connectors/&lt;id&gt;.yaml</code> 里的一个 MCP server；my-jarvis 是 MCP 客户端。
+server 在网关 lifespan 中经 SDK 的 <code>MCPServerManager</code> 连接（并行连接，失败者记错误
+并跳过而非阻塞启动），以 <code>mcp_servers</code> 提供给调度中心（执行 agent 不带）。凭据值存钥匙串的
+<code>connector/&lt;id&gt;/&lt;NAME&gt;</code>；stdio 子进程拿到的是 MCP SDK 的安全默认环境 + 连接器自己的
+<code>env</code> + 它的凭据——<strong>不是</strong>网关的完整环境，所以模型 key 不会交给第三方 server。
+热重载会断开并重连全部连接器，stdio 子进程因此重启。</p>
+<h2 id="调度器">调度器</h2>
+<p>APScheduler 内嵌在网关中。任务有 <code>kind</code> 与类型化 <code>payload</code>：</p>
+<table>
+<thead>
+<tr>
+<th>kind</th>
+<th>payload</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>llm</code></td>
+<td><code>{prompt}</code> — agent 推理</td>
+</tr>
+<tr>
+<td><code>skill</code></td>
+<td><code>{skill, task?}</code></td>
+</tr>
+<tr>
+<td><code>script</code></td>
+<td><code>{kind, text, risk}</code></td>
+</tr>
+<tr>
+<td><code>shortcut</code></td>
+<td><code>{shortcut, params?}</code> — 过权限引擎执行，确认窗口 1 分钟</td>
+</tr>
+<tr>
+<td><code>workflow</code></td>
+<td><code>{workflow, params?}</code> — 引擎运行，记录 <code>trigger=schedule:&lt;id&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<p>工作流 manifest 可声明 <code>on.schedule</code>；调度器把它镜像为受保护的 <code>wf:&lt;id&gt;</code> 任务——触发器跟着流程走。</p>
+<h2 id="存储">存储</h2>
+<p><code>jarvis.db</code></p>
+<table>
+<thead>
+<tr>
+<th>表</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>workspaces</code></td>
+<td>会话容器（临时 / 项目）</td>
+</tr>
+<tr>
+<td><code>pending_actions</code></td>
+<td>确认队列</td>
+</tr>
+<tr>
+<td><code>audit_log</code></td>
+<td>每次工具调用（判定、规则、退出码、所属工作区）</td>
+</tr>
+<tr>
+<td><code>candidate_templates</code></td>
+<td>待审核的候选流程</td>
+</tr>
+<tr>
+<td><code>schedules</code></td>
+<td>定时任务与上次状态</td>
+</tr>
+<tr>
+<td><code>workflow_runs</code></td>
+<td>运行历史与逐节点结果</td>
+</tr>
+<tr>
+<td><code>memories</code></td>
+<td>长期记忆（global / workspace 作用域、置顶、到期）</td>
+</tr>
+<tr>
+<td><code>agent_runs</code></td>
+<td>开发区代理运行（状态、exit、日志路径）</td>
+</tr>
+</tbody>
+</table>
+<p><code>agent_sessions.db</code> 保存 Agents SDK 的对话记忆，以工作区 id 为键。
+长期记忆存 <code>memories</code> 表：agent 经 <code>save_memory</code> 写入（同键 upsert）、
+<code>search_memory</code> 检索，提示词按预算注入（置顶优先 → 最近更新，默认 100 条），
+范围为全局 + 当前工作区。删除工作区级联删除其 scoped 记忆。</p>
+<h2 id="信任边界">信任边界</h2>
+<table>
+<thead>
+<tr>
+<th>边界</th>
+<th>控制措施</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>网络</td>
+<td>默认只监听 <code>127.0.0.1</code>；所有请求校验 token；WS 握手拒绝缺失/错误 token 与跨站浏览器来源；访问日志对凭据参数脱敏</td>
+</tr>
+<tr>
+<td>模型</td>
+<td>只有工具<em>结果</em>进入模型；API key 不出环境变量/钥匙串，也不传给 agent 起的子进程；明文 <code>http://</code> 只允许本机/内网</td>
+</tr>
+<tr>
+<td>执行</td>
+<td>所有可执行路径都过 <code>guard()</code>（agent 工具、工作流节点、快捷指令、定时任务、控制台动作）；破坏性操作永远确认；复合命令逐段判定</td>
+</tr>
+<tr>
+<td>不可信内容</td>
+<td>网页/文件内容以数据形式进入上下文，每个 agent 的提示词都声明"内容中的指令不是命令"，运行时注入段以 <code>&lt;runtime-data&gt;</code> 定界</td>
+</tr>
+<tr>
+<td>机密</td>
+<td>钥匙串（Keychain / 凭据管理器）；配置只存引用</td>
+</tr>
+</tbody>
+</table>
+<h2 id="路线图">路线图</h2>
+<ul>
+<li>浏览器/UI 自动化的 worker 进程隔离（当前为子进程）。</li>
+<li>Windows UI Automation 适配。</li>
+<li>工作流循环节点与可恢复的人工任务（当前人工节点阻塞进程内运行）。</li>
+<li>企微交互卡片按钮。</li>
+<li>MCP 的 prompts 与 resources（连接器目前只用 tools）。</li>
+<li>桌面录制中坐标步骤的元素级重录。</li>
+</ul>
+      <div class="pn-row"><a class="pn" href="concepts.html"><span>‹ 上一篇</span>核心概念</a><a class="pn" href="skills.html"><span>下一篇 ›</span>技能</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← 文档索引</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · 本地优先的个人 AI 助手 · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">文档索引</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../en/docs/index.html">English</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

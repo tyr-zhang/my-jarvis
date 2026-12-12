@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Getting started — my jarvis docs</title>
+<meta name="description" content="my jarvis Getting started — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../../index.html">Product</a><a href="../../install.html">Install</a><a href="../../features.html">Features</a><a class="on" href="index.html">Docs</a><a href="../../resources.html">Resources</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a class="on" href="getting-started.html">English</a>
+          <a href="../../docs/getting-started.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">Get started</div><div class="aside-links">
+<a class="on" href="getting-started.html"><span class="g">▶</span>Getting started</a>
+<a href="install.html"><span class="g">↓</span>Install</a>
+</div>
+<div class="aside-sec">Concepts</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">Capabilities</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>Skills</a>
+<a href="shortcuts.html"><span class="g">⌘</span>Shortcuts</a>
+<a href="connectors.html"><span class="g">⇄</span>Connectors</a>
+<a href="channels.html"><span class="g">✉</span>Channels</a>
+<a href="devzones.html"><span class="g">⌗</span>Dev zones</a>
+<a href="workflows.html"><span class="g">⌗</span>Workflows</a>
+<a href="notebooks.html"><span class="g">▤</span>Notebooks</a>
+<a href="subagents.html"><span class="g">⑃</span>Sub-agents</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>Configuration</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">Help</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">Releases</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>Releases</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">Get started</div>
+      <h1 class="doc-title">Getting started</h1>
+<p>This guide takes you from a clean checkout to a running assistant in about
+five minutes, then walks through one conversation, one skill, and one workflow.
+Install paths and options are covered in detail in <a href="install.html">Install</a>.</p>
+<h2 id="prerequisites">Prerequisites</h2>
+<table>
+<thead>
+<tr>
+<th>Requirement</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Python 3.12+</td>
+<td><code>python3 --version</code></td>
+</tr>
+<tr>
+<td>git</td>
+<td>The installer clones the repo</td>
+</tr>
+<tr>
+<td>macOS 11+ or Windows 10+</td>
+<td>Desktop-UI automation works on both (JXA/Accessibility on macOS, UIA on Windows)</td>
+</tr>
+<tr>
+<td>A model endpoint</td>
+<td>Official OpenAI, or any OpenAI-compatible relay (<code>OPENAI_BASE_URL</code>)</td>
+</tr>
+<tr>
+<td>Optional: <code>agent-browser</code> CLI</td>
+<td>Only for web automation</td>
+</tr>
+<tr>
+<td>Optional: Accessibility permission</td>
+<td>Only for desktop-UI automation on macOS (Windows needs none)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="1-install">1. Install</h2>
+<p>One line (macOS / Linux; Windows uses <code>install.ps1</code> — see
+<a href="install.html#one-line-install">Install</a>):</p>
+<pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.sh | bash
+</code></pre>
+<p>Or from source:</p>
+<pre><code class="language-bash">git clone https://github.com/tyr-zhang/my-jarvis
+cd my-jarvis
+uv venv --python 3.12 .venv
+uv pip install -p .venv/bin/python -e &quot;.[dev]&quot;
+</code></pre>
+<p>The install script prints the console URL and the local API token when it
+finishes. Next, configure the model it will call.</p>
+<h2 id="2-configure-the-model">2. Configure the model</h2>
+<p>The API key is <strong>never</strong> stored in a config file. Pick one of:</p>
+<pre><code class="language-bash"># a) environment variable (simplest)
+export OPENAI_API_KEY=sk-...
+
+# b) system keyring (recommended for a long-running install)
+#    via the console: Config → Model → API Key, or:
+python -c &quot;import keyring; keyring.set_password('my-jarvis','openai_api_key','sk-...')&quot;
+</code></pre>
+<p>To use a relay or self-hosted gateway, set <code>OPENAI_BASE_URL</code>, or edit
+<code>~/.my-jarvis/config/jarvis.yaml</code>. Verify the route:</p>
+<pre><code class="language-bash">jarvis config                        # shows the effective route + key source
+curl -s -X POST http://127.0.0.1:8080/jarvis/api/config/test-model \
+  -H &quot;X-Jarvis-Token: $(jarvis token)&quot;    # real round-trip, max_tokens=1
+</code></pre>
+<h2 id="3-start-the-gateway">3. Start the gateway</h2>
+<pre><code class="language-bash">.venv/bin/python -m my_jarvis.gateway.app
+</code></pre>
+<p>First start creates <code>~/.my-jarvis/</code> with a config template, a <code>0600</code> token
+file, and empty databases. The gateway listens on <code>127.0.0.1:8080</code> by default;
+LAN access is an explicit opt-in via <code>server.host</code> and belongs behind a TLS +
+authentication proxy.</p>
+<h2 id="4-open-the-console">4. Open the console</h2>
+<p><a href="http://127.0.0.1:8080/jarvis">http://127.0.0.1:8080/jarvis</a> — paste the token from <code>jarvis token</code>. You will
+see thirteen pages: <strong>Workspaces · Notebooks · Bots · Dev zones · Skills ·
+Shortcuts · Connectors · Channels · Workflows · Schedules · Memory · Audit ·
+Config</strong>.</p>
+<p>Prefer the terminal?</p>
+<pre><code class="language-bash">jarvis                       # interactive REPL (y/n confirmation prompts)
+jarvis &quot;list the 5 biggest files in ~/Downloads&quot;
+</code></pre>
+<p>Write operations raise a confirmation request. In the REPL you answer <code>y</code>/<code>n</code>;
+in the console you click a button; over WeCom or WhatsApp you reply to the
+message.</p>
+<h2 id="5-your-first-skill">5. Your first skill</h2>
+<p>A skill is a methodology document the agent loads on demand.</p>
+<ol>
+<li>Console → <strong>Skills</strong> → <em>New skill</em>.</li>
+<li>Fill in <code>name</code> (<code>weekly-report</code>), a one-line <code>description</code> of <em>when</em> to use
+   it, and the markdown body — steps, cautions, conventions.</li>
+<li>Ask in a workspace: <em>"write this week's report"</em>. The agent sees the skill
+   in its prompt, calls <code>use_skill</code>, and follows the document.</li>
+</ol>
+<p>You can also install skills from a git repository (<strong>Skills → From Git
+repo</strong>), upload a zip bundle, or browse the built-in marketplace.</p>
+<h2 id="6-your-first-workflow">6. Your first workflow</h2>
+<p>Workflows are processes: what runs, in what order, where a human must approve.</p>
+<ol>
+<li>Console → <strong>Workflows</strong> → <em>New workflow</em>.</li>
+<li>In the canvas, click <strong>+ Script</strong> to add a node, then drag from the start
+   node's right-side dot onto it — the wire is created. Set the script text in
+   the property panel (e.g. <code>df -h | awk 'NR==2{gsub("%","",$5); print $5}'</code>)
+   and leave the risk level at <code>readonly</code>.</li>
+<li>Add a <strong>Human</strong> node with a confirmation summary, then let the flow end.</li>
+<li><strong>Run → Dry run</strong> first: readonly nodes execute, everything else is skipped.</li>
+<li><strong>Save</strong>, then ask in a workspace: <em>"run my disk check"</em> — the workflow is
+   matched by its description and executed with confirmation gates.</li>
+</ol>
+<p>Prefer describing it? <strong>New workflow → plain language</strong> turns a sentence into a
+draft node graph that opens directly in the canvas.</p>
+<h2 id="7-keep-it-running">7. Keep it running</h2>
+<pre><code class="language-bash">jarvis install     # macOS: launchd LaunchAgent (start at login, restart on crash)
+jarvis status
+jarvis uninstall   # when you want it gone
+</code></pre>
+<p>On Windows, install as a service with NSSM — <code>jarvis install</code> prints the exact
+commands for your Python interpreter.</p>
+<h2 id="where-things-live">Where things live</h2>
+<pre><code>~/.my-jarvis/
+├── config/
+│   ├── jarvis.yaml           # settings (models, confirm, heartbeat, market…)
+│   └── permissions.yaml      # permission rules
+├── skills/&lt;name&gt;/SKILL.md    # user skills (+ bundle files)
+├── workflows/&lt;id&gt;/           # user workflows
+├── scripts/                  # legacy single-file scripts (auto-adapted)
+├── market/&lt;source&gt;/          # git marketplace clones
+├── jarvis.db                 # audit, confirm queue, workspaces, runs
+├── agent_sessions.db         # per-workspace conversation memory
+├── screenshots/              # screenshots taken by the ui-agent
+├── logs/gateway.log          # rotating log (14 days)
+└── token                     # local API token (0600)
+</code></pre>
+<h2 id="troubleshooting">Troubleshooting</h2>
+<p>Common symptoms and fixes live in the <a href="faq.html">FAQ</a> — token errors, port
+conflicts, missing credentials, permissions, and the honest list of current
+limitations.</p>
+<div class="grid g3 docs-cards">
+<a class="card" href="concepts.html"><div class="glyph">◉</div><h3>Concepts</h3><p>The model behind workspaces, skills and workflows.</p></a>
+<a class="card" href="workflows.html"><div class="glyph">⌗</div><h3>Workflows</h3><p>Node-by-node reference and condition semantics.</p></a>
+<a class="card" href="configuration.html"><div class="glyph">⚙</div><h3>Configuration</h3><p>Every knob.</p></a>
+<a class="card" href="channels.html"><div class="glyph">✉</div><h3>Channels</h3><p>Talk to jarvis from WeCom or WhatsApp.</p></a>
+</div>
+      <div class="pn-row"><a class="pn" href="install.html"><span>Next ›</span>Install</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← Docs index</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Local-first personal AI assistant · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">Docs index</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../docs/index.html">中文</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

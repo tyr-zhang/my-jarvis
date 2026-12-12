@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Skills — my jarvis docs</title>
+<meta name="description" content="my jarvis Skills — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../../index.html">Product</a><a href="../../install.html">Install</a><a href="../../features.html">Features</a><a class="on" href="index.html">Docs</a><a href="../../resources.html">Resources</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a class="on" href="skills.html">English</a>
+          <a href="../../docs/skills.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">Get started</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>Getting started</a>
+<a href="install.html"><span class="g">↓</span>Install</a>
+</div>
+<div class="aside-sec">Concepts</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">Capabilities</div><div class="aside-links">
+<a class="on" href="skills.html"><span class="g">◈</span>Skills</a>
+<a href="shortcuts.html"><span class="g">⌘</span>Shortcuts</a>
+<a href="connectors.html"><span class="g">⇄</span>Connectors</a>
+<a href="channels.html"><span class="g">✉</span>Channels</a>
+<a href="devzones.html"><span class="g">⌗</span>Dev zones</a>
+<a href="workflows.html"><span class="g">⌗</span>Workflows</a>
+<a href="notebooks.html"><span class="g">▤</span>Notebooks</a>
+<a href="subagents.html"><span class="g">⑃</span>Sub-agents</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>Configuration</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">Help</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">Releases</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>Releases</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">Capabilities</div>
+      <h1 class="doc-title">Skills</h1>
+<p>A skill is <strong>documentation the agent consults on demand</strong> — Claude Code Skill
+format, not a plugin and not a script runner. It teaches <em>how</em> a class of task is
+done here: conventions, order of operations, gotchas, which commands to use.
+Anything that must execute identically every time belongs in a
+<a href="workflows.html">workflow</a>.</p>
+<p><img alt="Skills page" src="../../assets/img/skills.png" /></p>
+<h2 id="anatomy">Anatomy</h2>
+<pre><code>~/.my-jarvis/skills/weekly-report/
+├── SKILL.md              # required: frontmatter + markdown body
+├── scripts/collect.sh    # optional: bundle files the body refers to
+├── references/template.md
+└── assets/logo.png
+</code></pre>
+<h3 id="skillmd"><code>SKILL.md</code></h3>
+<pre><code class="language-markdown">---
+name: weekly-report
+description: How to write a weekly report — use when the user asks for a
+  weekly or daily report
+triggers:
+  - write weekly report
+  - my daily report
+---
+# Weekly report
+
+1. Gather the week's git log and notes.
+2. Structure: progress / risks / next week.
+3. Factual, quantified, no filler.
+
+Run scripts/collect.sh for the raw material; format per references/template.md.
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Required</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>name</code></td>
+<td>yes</td>
+<td>slug, must equal the directory name (<code>3–64</code> chars, lowercase letters/digits/<code>-</code>)</td>
+</tr>
+<tr>
+<td><code>description</code></td>
+<td>yes</td>
+<td>one line telling the agent <em>when</em> to use it</td>
+</tr>
+<tr>
+<td><code>triggers</code></td>
+<td>no</td>
+<td>phrases that hint at relevance</td>
+</tr>
+<tr>
+<td><code>status</code></td>
+<td>no</td>
+<td><code>active</code> (default) / <code>disabled</code></td>
+</tr>
+<tr>
+<td><code>git_url</code>, <code>git_ref</code>, <code>git_path</code>, <code>git_commit</code></td>
+<td>auto</td>
+<td>written for git installs</td>
+</tr>
+<tr>
+<td><code>market_source</code></td>
+<td>auto</td>
+<td>which market source it came from</td>
+</tr>
+<tr>
+<td><code>local_modified</code></td>
+<td>auto</td>
+<td>set when you edit a git-installed bundle</td>
+</tr>
+</tbody>
+</table>
+<p>The body is <strong>markdown instructions</strong>, bounded in size by the loader. It is never
+executed; it is read.</p>
+<h2 id="how-the-agent-uses-a-skill">How the agent uses a skill</h2>
+<ol>
+<li>Active skills appear in the system prompt as <code>name — description</code>
+   (plus the project's pinned skills, if any).</li>
+<li>On a matching task the agent calls <code>use_skill("weekly-report")</code>; the body is
+   loaded into its context.</li>
+<li>It then acts with ordinary tools (<code>run_command</code>, browser, UI, …). Every one
+   still passes the permission engine and is audited.</li>
+<li>Bundle files are read with <code>read_skill_file("weekly-report", "scripts/collect.sh")</code>.</li>
+</ol>
+<p>Because the body is just instructions, a skill can describe behaviour that no
+fixed script could: "if the repo has a <code>CHANGELOG.md</code>, prepend to it; otherwise
+create one."</p>
+<h2 id="managing-skills">Managing skills</h2>
+<p>Console → <strong>Skills</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>Action</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>New</strong></td>
+<td>write <code>SKILL.md</code> in a form (name, description, triggers, body)</td>
+</tr>
+<tr>
+<td><strong>Edit</strong></td>
+<td>change frontmatter and body — validated on save</td>
+</tr>
+<tr>
+<td><strong>Files</strong></td>
+<td>browse the bundle, read/edit text files, upload or delete attachments</td>
+</tr>
+<tr>
+<td><strong>Install from git</strong></td>
+<td>whole-repo (or subdirectory) install; records ref + commit</td>
+</tr>
+<tr>
+<td><strong>Upload zip</strong></td>
+<td>bundle package; installed to the user directory</td>
+</tr>
+<tr>
+<td><strong>Marketplace</strong></td>
+<td>browse sources, install a skill, update later</td>
+</tr>
+<tr>
+<td><strong>Enable / Disable</strong></td>
+<td><code>status: active</code> / <code>disabled</code></td>
+</tr>
+<tr>
+<td><strong>Delete</strong></td>
+<td>user skills only; builtin ones are disabled instead</td>
+</tr>
+</tbody>
+</table>
+<h3 id="from-git-with-updates">From git, with updates</h3>
+<pre><code>POST /api/skills/from-git
+{&quot;url&quot;: &quot;https://github.com/org/skill-repo&quot;, &quot;ref&quot;: &quot;main&quot;, &quot;path&quot;: &quot;skills/report&quot;}
+</code></pre>
+<p>The repo is cloned to a staging directory, a <code>SKILL.md</code> is located (at the path,
+at the root, or nested — shallowest match wins), and the bundle is copied into
+<code>~/.my-jarvis/skills/&lt;name&gt;</code>. The frontmatter stores <code>git_url</code>, <code>git_ref</code>,
+<code>git_path</code>, <code>git_commit</code>.</p>
+<p>Later:</p>
+<ul>
+<li><code>GET /api/skills/&lt;name&gt;/update-check</code> runs <code>git ls-remote</code> and reports whether
+  the remote ref moved;</li>
+<li><code>POST /api/skills/&lt;name&gt;/update</code> re-installs at the recorded ref and updates
+  <code>git_commit</code>.</li>
+</ul>
+<p>If you edited files locally (<code>local_modified: true</code>), updates still overwrite —
+copy your change elsewhere or fork the skill under a new name.</p>
+<h3 id="zip-bundles">Zip bundles</h3>
+<pre><code>POST /api/skills/upload        multipart file=@weekly-report.zip
+</code></pre>
+<p>The archive may contain <code>SKILL.md</code> at the root or inside a single top-level
+directory. Extraction is path-traversal safe (absolute paths and <code>..</code> are
+rejected), file count and size are capped, and frontmatter is parsed out of the
+body rather than kept as markdown.</p>
+<h3 id="bundle-files">Bundle files</h3>
+<pre><code>GET    /api/skills/&lt;name&gt;/file?path=scripts/collect.sh
+PUT    /api/skills/&lt;name&gt;/file   {&quot;path&quot;: &quot;...&quot;, &quot;content&quot;: &quot;...&quot;}   # create or edit
+POST   /api/skills/&lt;name&gt;/files  multipart file + path
+DELETE /api/skills/&lt;name&gt;/files  {&quot;path&quot;: &quot;...&quot;}
+</code></pre>
+<p>Editing <code>SKILL.md</code> through the file API re-validates the frontmatter. Text
+extensions are editable in the browser; binaries are upload-only.</p>
+<h2 id="precedence-and-locations">Precedence and locations</h2>
+<table>
+<thead>
+<tr>
+<th>Location</th>
+<th>Contents</th>
+<th>Writable</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>~/.my-jarvis/skills/</code></td>
+<td>user skills (created, installed, uploaded, <strong>seeded</strong>)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>&lt;package&gt;/skills/</code></td>
+<td>builtin slot kept for compatibility — current releases ship it empty; curated skills come from the market instead</td>
+<td>no (disable instead)</td>
+</tr>
+</tbody>
+</table>
+<p>A user skill with the same <code>name</code> shadows the builtin. The agent sees one entry
+per name.</p>
+<h2 id="marketplace">Marketplace</h2>
+<p>Nine <strong>curated sources</strong> are built in and need no configuration —
+<code>anthropic-skills</code>, <code>agent-browser</code>, <code>diagram-design</code>, <code>design</code>
+(github.com/tyr-zhang/skills, <code>skills/design</code> subtree), <code>drawio-skill</code>,
+<code>fireworks-tech-graph</code> and <code>mermaid-skill</code> / <code>plantuml-skill</code> / <code>excalidraw</code>
+(all three from github.com/Agents365-ai/365-skills, whose plugins share one
+clone via the optional <code>cache</code> field) — git sources accept optional <code>path</code>
+(only that in-repo subtree is scanned) and <code>cache</code> (sources sharing one
+clone) fields. On
+gateway startup the fifteen curated skills (<code>pptx</code>, <code>pdf</code>, <code>xlsx</code>, <code>docx</code>,
+<code>frontend-design</code>, <code>canvas-design</code>, <code>agent-browser</code>, <code>diagram-design</code>,
+<code>html-pptx-writer</code>, <code>pptx-writer</code>, <code>drawio-skill</code>, <code>fireworks-tech-graph</code>,
+<code>mermaid-skill</code>, <code>plantuml-skill</code>, <code>excalidraw</code>) are installed
+automatically into the user skills dir (<code>seed_on_start: true</code> in
+<code>config/jarvis.yaml</code>); first run needs network, failures are retried on the
+next start, and a skill you deliberately uninstalled is never reinstalled.</p>
+<p>Additional sources are configured in <code>config/jarvis.yaml</code>:</p>
+<pre><code class="language-yaml">skill_market:
+  seed_on_start: true
+  sources:
+    - {name: awesome-claude-skills, type: git, url: &quot;https://github.com/ComposioHQ/awesome-claude-skills&quot;}
+    - {name: local-dir, type: local, path: &quot;~/my-skills&quot;}
+</code></pre>
+<p>Config entries whose <code>name</code> collides with a curated source are ignored.</p>
+<table>
+<thead>
+<tr>
+<th>type</th>
+<th>behaviour</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>builtin</code></td>
+<td>the package's own <code>skills/</code> directory (empty in current releases)</td>
+</tr>
+<tr>
+<td><code>git</code></td>
+<td>shallow clone (depth 1) into <code>~/.my-jarvis/market/&lt;source&gt;/</code>; refreshed on demand</td>
+</tr>
+<tr>
+<td><code>local</code></td>
+<td>any directory you point at</td>
+</tr>
+</tbody>
+</table>
+<pre><code>GET  /api/market                     # sources + scanned skills (+ installed/updatable flags)
+POST /api/market/refresh {&quot;source&quot;: &quot;anthropic-skills&quot;}
+POST /api/market/install {&quot;name&quot;: &quot;pdf&quot;, &quot;source&quot;: &quot;anthropic-skills&quot;}
+POST /api/market/update  {&quot;name&quot;: &quot;pdf&quot;}   # refreshes the git source first, then reinstalls
+</code></pre>
+<p>Scanning is recursive and prefers the shallowest <code>SKILL.md</code> per directory, so
+both <code>skill/SKILL.md</code> and <code>skills/&lt;name&gt;/SKILL.md</code> layouts work. Install copies
+the bundle (not a link), so later market refreshes don't silently change an
+installed skill — update explicitly. Update detection compares a content
+fingerprint of the installed bundle against the source copy (provenance keys
+like <code>market_source</code> are ignored); the UI shows <strong>有更新 / has update</strong> when
+they differ. A failed source refresh refuses the update rather than
+reinstalling from a stale cache.</p>
+<h2 id="writing-a-good-skill">Writing a good skill</h2>
+<ul>
+<li><strong>One job per skill.</strong> "Weekly report" beats "all reporting".</li>
+<li><strong>Put the <em>when</em> in <code>description</code>.</strong> The agent selects by description; make it
+  a sentence about the user's intent, not a feature list.</li>
+<li><strong>Say what to check first</strong>, what to avoid, and what "done" looks like.</li>
+<li><strong>Reference bundle files by relative path</strong> and explain when to read them.</li>
+<li><strong>Do not paste secrets</strong> into the bundle; it is plain text on disk.</li>
+<li><strong>Anything with side effects that must be repeatable</strong> → make it a workflow,
+  and let the skill point at the workflow.</li>
+</ul>
+<h2 id="relationship-to-workflows">Relationship to workflows</h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Skill</th>
+<th>Workflow</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Form</td>
+<td>markdown + attachments</td>
+<td>node graph</td>
+</tr>
+<tr>
+<td>Execution</td>
+<td>agent's judgement</td>
+<td>engine, deterministic order</td>
+</tr>
+<tr>
+<td>Side effects</td>
+<td>via ordinary guarded tools</td>
+<td>typed nodes with risk levels</td>
+</tr>
+<tr>
+<td>Scheduling</td>
+<td><code>kind: skill</code> (agent-led)</td>
+<td><code>on.schedule</code> (graph)</td>
+</tr>
+<tr>
+<td>Best for</td>
+<td>judgement, variable inputs</td>
+<td>repeatability, gates, auditing</td>
+</tr>
+</tbody>
+</table>
+      <div class="pn-row"><a class="pn" href="architecture.html"><span>‹ Previous</span>Architecture</a><a class="pn" href="shortcuts.html"><span>Next ›</span>Shortcuts</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← Docs index</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Local-first personal AI assistant · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">Docs index</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../docs/index.html">中文</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

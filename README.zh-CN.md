@@ -127,7 +127,7 @@ CLI / Web 控制台 / 企微  ──►  Gateway（FastAPI · 127.0.0.1:8080 · 
 | **工作流** | 跑什么、什么顺序、哪里要人确认？（流程） | `~/.my-jarvis/workflows/<id>/manifest.yaml` |
 | **定时任务** | 什么时候跑？ | `~/.my-jarvis/jarvis.db` |
 
-完整模型见 [中文文档索引](docs/index.zh-CN.md)。
+完整模型见 [文档索引](https://tyr-zhang.github.io/my-jarvis/docs/)。
 
 ## 安全
 

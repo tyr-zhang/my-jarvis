@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FAQ — my jarvis 文档</title>
+<meta name="description" content="my jarvis FAQ — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../index.html">产品</a><a href="../install.html">安装</a><a href="../features.html">功能</a><a class="on" href="index.html">文档</a><a href="../resources.html">资源</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a class="on" href="faq.html">中文</a>
+          <a href="../en/docs/faq.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">快速上手</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>快速上手</a>
+<a href="install.html"><span class="g">↓</span>安装</a>
+</div>
+<div class="aside-sec">核心概念</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">能力</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>技能</a>
+<a href="shortcuts.html"><span class="g">⌘</span>快捷指令</a>
+<a href="connectors.html"><span class="g">⇄</span>连接器</a>
+<a href="channels.html"><span class="g">✉</span>通道</a>
+<a href="devzones.html"><span class="g">⌗</span>开发区</a>
+<a href="workflows.html"><span class="g">⌗</span>工作流</a>
+<a href="notebooks.html"><span class="g">▤</span>笔记本</a>
+<a href="subagents.html"><span class="g">⑃</span>子 agent</a>
+</div>
+<div class="aside-sec">参考</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>配置</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">帮助</div><div class="aside-links">
+<a class="on" href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">发布</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>发布记录</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">帮助</div>
+      <h1 class="doc-title">FAQ</h1>
+<p>常见现象、原因与处理——以及一份如实的"暂时做不到"清单。安装与上手步骤见
+<a href="install.html">安装</a> 与 <a href="getting-started.html">快速上手</a>。</p>
+<h2 id="安装与配置">安装与配置</h2>
+<h3 id="控制台报-401-invalid-token">控制台报 <code>401 invalid token</code></h3>
+<p>token 重启后会变吗？重新执行 <code>jarvis token</code> 复制并粘贴。控制台把 token 存在
+<code>localStorage</code>，旧标签页里是旧的。</p>
+<h3 id="端口-8080-被占用">端口 8080 被占用</h3>
+<p>在环境变量里设 <code>JARVIS_PORT=8888</code>，或改 <code>~/.my-jarvis/config/jarvis.yaml</code>
+的 <code>server.port</code>（需重启）。见<a href="configuration.html">配置</a>。</p>
+<h3 id="回复里出现-missing-credentials">回复里出现 "Missing credentials"</h3>
+<p>环境变量与钥匙串里都没有 key。<code>jarvis config</code> 会显示生效路由和 key 来源。
+设置 <code>OPENAI_API_KEY</code>，或把 key 存入系统钥匙串（控制台：<em>配置 → 模型 → API Key</em>）。</p>
+<h3 id="agent-browser-cli-not-installed"><code>agent-browser CLI not installed</code></h3>
+<p>网页自动化依赖外部 <code>agent-browser</code> CLI（需在 <code>PATH</code> 上）。其余功能不受影响。</p>
+<h3 id="ui_click-提示辅助功能授权"><code>ui_click</code> 提示辅助功能授权</h3>
+<p>给运行网关的终端（或服务）授予 <em>系统设置 → 隐私与安全性 → 辅助功能</em>。
+桌面录制还需要 <strong>输入监控</strong> 权限。</p>
+<h2 id="运行">运行</h2>
+<h3 id="定时任务没有执行">定时任务没有执行</h3>
+<p>按顺序检查：</p>
+<ol>
+<li>网关真的在跑吗？（<code>jarvis status</code>）定时任务只在网关存活时触发——用
+   <code>jarvis install</code> 保持常驻。</li>
+<li>打开控制台 <strong>审计</strong> 页找运行记录。</li>
+<li>读 <code>~/.my-jarvis/logs/gateway.log</code>（按天滚动，保留 14 天）中对应时间段。</li>
+</ol>
+<h3 id="工作流要确认但没有人能点">工作流要确认但没有人能点</h3>
+<p>定时/无人值守运行没有审批人：<code>human</code> 节点等待、超时，然后按 <code>on_failure</code>
+策略处置。无人值守流程不要放人工节点——或者给它小超时 + <code>notify</code> 兜底。</p>
+<h3 id="控制台界面是旧的">控制台界面是旧的</h3>
+<p>静态资源已带 <code>no-cache</code>，正常不需要强刷。若持续异常，查网关日志。</p>
+<h2 id="限制如实说明">限制，如实说明</h2>
+<h3 id="热重载会断开所有连接器">热重载会断开所有连接器</h3>
+<p>配置热重载会重启<strong>全部</strong>连接器；stdio 子进程重启，进行中的调用失败。
+请在没有长连接器调用进行时再重载。</p>
+<h3 id="工作流是无环图">工作流是无环图</h3>
+<p>暂不支持循环节点。<code>human</code> 节点等待时会阻塞该次运行，因此无人值守运行无法自我批准。</p>
+<h3 id="没有-worker-沙箱">没有 worker 沙箱</h3>
+<p>浏览器与桌面 UI 自动化以进程内子进程方式运行。请把网关当作特权进程对待——
+它在你的机器上是有意为之。</p>
+<h3 id="mcp-prompts-与-resources-未暴露">MCP prompts 与 resources 未暴露</h3>
+<p>连接器目前只暴露 <strong>工具</strong>；MCP prompts 与 resources 不在界面中展示。</p>
+<h3 id="windows-文本输入走剪贴板">Windows 文本输入走剪贴板</h3>
+<p>Windows 桌面 UI 自动化用剪贴板粘贴输入文本（会覆盖剪贴板）。macOS 直接走
+JXA/辅助功能。</p>
+<h3 id="企微需要公网隧道且仅支持文本">企微需要公网隧道且仅支持文本</h3>
+<p>企微通道需要隧道（frp / cloudflared）让平台回调到你，凭据入钥匙串。
+卡片按钮未实现——交互以文本为主（包括对确认卡片回复 <code>确认</code>）。</p>
+<h3 id="单用户仅本机">单用户、仅本机</h3>
+<p>没有多用户鉴权。网关默认绑定 <code>127.0.0.1:8080</code> 是刻意的——改 <code>server.host</code>
+时请放在 TLS + 鉴权代理之后。</p>
+<div class="grid g3 docs-cards">
+<a class="card" href="getting-started.html"><div class="glyph">▤</div><h3>快速上手</h3><p>五分钟走完全流程。</p></a>
+<a class="card" href="configuration.html"><div class="glyph">⚙</div><h3>配置</h3><p>全部配置项一览。</p></a>
+<a class="card" href="https://github.com/tyr-zhang/my-jarvis/blob/main/SECURITY.md"><div class="glyph">⛨</div><h3>安全模型</h3><p>保证什么、不保证什么。</p></a>
+<a class="card" href="https://github.com/tyr-zhang/my-jarvis/issues"><div class="glyph">⌥</div><h3>Issues</h3><p>仍未解决？带日志片段提 issue。</p></a>
+</div>
+      <div class="pn-row"><a class="pn" href="api.html"><span>‹ 上一篇</span>HTTP API</a><a class="pn" href="releases.html"><span>下一篇 ›</span>发布记录</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← 文档索引</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · 本地优先的个人 AI 助手 · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">文档索引</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../en/docs/index.html">English</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

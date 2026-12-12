@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>笔记本 — my jarvis 文档</title>
+<meta name="description" content="my jarvis 笔记本 — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../index.html">产品</a><a href="../install.html">安装</a><a href="../features.html">功能</a><a class="on" href="index.html">文档</a><a href="../resources.html">资源</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a class="on" href="notebooks.html">中文</a>
+          <a href="../en/docs/notebooks.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">快速上手</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>快速上手</a>
+<a href="install.html"><span class="g">↓</span>安装</a>
+</div>
+<div class="aside-sec">核心概念</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">能力</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>技能</a>
+<a href="shortcuts.html"><span class="g">⌘</span>快捷指令</a>
+<a href="connectors.html"><span class="g">⇄</span>连接器</a>
+<a href="channels.html"><span class="g">✉</span>通道</a>
+<a href="devzones.html"><span class="g">⌗</span>开发区</a>
+<a href="workflows.html"><span class="g">⌗</span>工作流</a>
+<a class="on" href="notebooks.html"><span class="g">▤</span>笔记本</a>
+<a href="subagents.html"><span class="g">⑃</span>子 agent</a>
+</div>
+<div class="aside-sec">参考</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>配置</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">帮助</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">发布</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>发布记录</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">能力</div>
+      <h1 class="doc-title">笔记本</h1>
+<p>NotebookLM 式的资料工作台：把<strong>资料来源</strong>收进笔记本，<strong>与来源对话</strong>，然后
+一键生成<strong>PPT（.pptx）</strong>与<strong>HTML 幻灯片</strong>。生成走笔记本的<strong>预装精选技能</strong>，
+每个产物都是一条<strong>可续聊的会话</strong>——继续对话即可修改产物。</p>
+<h2 id="布局">布局</h2>
+<p>笔记本页沿用 NotebookLM 的形状：<strong>对话窗口</strong>是主区；旁边的工具条放着
+<strong>资料来源</strong>与<strong>生成物</strong>两个可切换面板。「添加来源」弹窗提供三种入口：
+<strong>链接</strong>（服务端抓取网页正文——仅公网 http/https，本机/内网地址拒绝，
+单页 ≤2MB）、<strong>上传文件</strong>（.md/.txt，≤2MB）、<strong>粘贴文本</strong>（≤20 万字符，
+每个笔记本 ≤50 条）。</p>
+<h2 id="与来源对话">与来源对话</h2>
+<p>对话窗口只基于笔记本的资料回答——提示词要求模型如实引用资料覆盖的内容、
+资料没有的就说"资料中没有"，不编造。会话按笔记本存储
+（<code>&lt;data&gt;/notebooks/&lt;id&gt;/chat.json</code>，最近 200 条），最近几轮进模型上下文；
+一键清空。</p>
+<h2 id="概念">概念</h2>
+<ul>
+<li><strong>笔记本</strong> — 命名的容器（<code>&lt;data&gt;/notebooks/&lt;id&gt;/</code>），装着自己的来源、
+  会话与生成物。</li>
+<li><strong>来源</strong> — 一段文本：粘贴、上传或从 URL 抓取。来源原样落盘，生成时整包
+  喂给模型（单篇截断 1.2 万字符，总量 6 万上限）。</li>
+<li><strong>生成物</strong> — 登记在笔记本 manifest 里的生成文件：<code>deck-*.pptx</code>、
+  <code>deck-*.html</code>（单文件幻灯片：方向键/点击翻页，浏览器直接打开可离线放映）、
+  <code>mindmap-*.html</code>（可折叠思维树，数据内嵌文件）。</li>
+</ul>
+<h2 id="生成">生成</h2>
+<p>在<strong>生成物</strong> TAB 输入可选要求（受众、页数、重点——如"面向管理层，10 页以内，
+突出结论"），点 <strong>PPT</strong> 或 <strong>HTML 幻灯片</strong>。生成由产品的原生 agent 派发执行：
+编排器把任务交给 <code>execute_deck</code>，用预装技能完成——</p>
+<ul>
+<li><strong>PPT</strong> → <code>pptx-writer</code> 技能（可插拔模板 .pptx 创作；agent 按技能的
+  流水线与 QA 循环执行），产出 <code>deck-&lt;笔记本&gt;.pptx</code>。</li>
+<li><strong>HTML 幻灯片</strong> → <code>html-pptx-writer</code> 技能；agent 写出<strong>单文件自包含</strong>
+  HTML（<code>deck-&lt;笔记本&gt;.html</code>，不引用任何外部 http(s) 资源，方向键/点击
+  翻页，浏览器直接打开可离线放映）。</li>
+<li><strong>图示与数据</strong> —— deck 智能体按<strong>编写规范</strong>工作：内容页优先改造成图示页或
+  数据页（每 3-4 个内容页至少一页是图示/图表），标题写结论、关键数字大字号
+  强调并标来源、没有的数据不编造（定性示意并标注）。页面需要架构图/流程图/
+  时序图时，任务提示词会引导 agent 按内容类型用 <code>use_skill</code> 取用预装画图技能
+  （架构/部署/拓扑 → <code>drawio-skill</code>、<code>fireworks-tech-graph</code>；流程/时序/状态 →
+  <code>mermaid-skill</code>；UML/组件 → <code>plantuml-skill</code>；手绘风 → <code>excalidraw</code>；
+  <strong>封面主视觉/章节页情绪图 → <code>canvas-design</code></strong>——设计哲学→画布管线，产出
+  艺术级 .png，每个 deck 最多 2-3 张），把导出的图放临时目录再嵌入幻灯片
+  （单文件 HTML 要求图片内联 base64）。</li>
+</ul>
+<p>完整技能方法论全文内联进任务提示词，资料一并附上（单篇截断 1.2 万字符，
+总量 6 万上限）——提示词要求只用资料、不编造，资料没覆盖的如实留白。提交
+<strong>立刻返回</strong>：产物登记项（带任务状态）与会话当场创建——侧栏马上可见——
+agent 运行作为后台任务继续（硬超时 30 分钟）。打开会话视图即可看到<strong>实时
+进度</strong>：轮询任务状态与权限引擎审计行的工具调用流水，需要批准时（如首次
+<code>npm install</code>）五个决策按钮也出现在同一视图（确认面 = <code>notebook-&lt;id&gt;</code>）。
+技能缺失或禁用时提交即报错，没有旧渲染器兜底。任务结束时服务端校验产物
+文件存在、读取旁车 <code>deck-&lt;id&gt;.meta.json</code>（标题/页数）回写登记项；失败
+原因同样落在会话里。同一笔记本同时只跑一个任务（产物文件按产物唯一命名，
+重复生成互不覆盖）。</p>
+<p><strong>思维导图生成已停用</strong>——按钮已移除，生成代码停用；已有的思维导图产物
+仍可预览与下载。</p>
+<h2 id="产物会话">产物会话</h2>
+<p>每个生成的产物都是一条<strong>可延续的 agent 会话</strong>（会话键 <code>nbart-*</code>，按产物
+存储）。左侧笔记本可展开为产物会话二级菜单（带执行中/失败徽标）；点开即
+切换主区到会话视图——左边是修改对话，右边是产物预览/下载。每条消息在同一
+会话上启动一轮后台 agent 运行（首轮的技能方法论与资料都在上下文里），
+agent <strong>就地修改</strong>产物文件，视图轮询实时进度直到结束；UI 历史落盘在
+<code>&lt;data&gt;/notebooks/&lt;id&gt;/sessions/&lt;key&gt;.json</code>——失败的轮次也会落一条失败
+原因。此版本之前生成的产物没有会话，打开时会提示。</p>
+<h2 id="管理">管理</h2>
+<p>控制台可新建/改名/删除笔记本，增删查看来源；生成物可预览（HTML 幻灯片与
+思维导图内嵌预览，PPTX 走下载）与下载。
+REST：<code>GET/POST/DELETE /api/notebooks</code>、<code>GET/PUT /api/notebooks/{id}</code>、
+<code>POST /api/notebooks/{id}/sources[|/upload|/link]</code>、<code>GET/DELETE
+/api/notebooks/{id}/sources/{sid}</code>、<code>GET/POST/DELETE /api/notebooks/{id}/chat</code>、
+<code>POST /api/notebooks/{id}/generate</code>、
+<code>GET /api/notebooks/{id}/artifacts/{aid}[/download]</code>、
+<code>GET/POST /api/notebooks/{id}/artifacts/{aid}/chat</code>、
+<code>GET /api/notebooks/{id}/artifacts/{aid}/status</code>。</p>
+      <div class="pn-row"><a class="pn" href="workflows.html"><span>‹ 上一篇</span>工作流</a><a class="pn" href="subagents.html"><span>下一篇 ›</span>子 agent</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← 文档索引</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · 本地优先的个人 AI 助手 · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">文档索引</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../en/docs/index.html">English</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

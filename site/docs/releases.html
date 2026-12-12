@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>发布记录 — my jarvis 文档</title>
+<meta name="description" content="my jarvis 发布记录 — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../index.html">产品</a><a href="../install.html">安装</a><a href="../features.html">功能</a><a class="on" href="index.html">文档</a><a href="../resources.html">资源</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a class="on" href="releases.html">中文</a>
+          <a href="../en/docs/releases.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">快速上手</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>快速上手</a>
+<a href="install.html"><span class="g">↓</span>安装</a>
+</div>
+<div class="aside-sec">核心概念</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">能力</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>技能</a>
+<a href="shortcuts.html"><span class="g">⌘</span>快捷指令</a>
+<a href="connectors.html"><span class="g">⇄</span>连接器</a>
+<a href="channels.html"><span class="g">✉</span>通道</a>
+<a href="devzones.html"><span class="g">⌗</span>开发区</a>
+<a href="workflows.html"><span class="g">⌗</span>工作流</a>
+<a href="notebooks.html"><span class="g">▤</span>笔记本</a>
+<a href="subagents.html"><span class="g">⑃</span>子 agent</a>
+</div>
+<div class="aside-sec">参考</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>配置</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">帮助</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">发布</div><div class="aside-links">
+<a class="on" href="releases.html"><span class="g">↺</span>发布记录</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">发布</div>
+      <h1 class="doc-title">发布记录</h1>
+<p>这里是精选亮点，不能替代
+<a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md">完整更新日志</a>
+（遵循 <a href="https://keepachangelog.com/en/1.1.0/">Keep a Changelog</a> 与
+<a href="https://semver.org/">Semantic Versioning</a>）。已知限制持续记录在
+<a href="faq.html#限制如实说明">FAQ</a>。</p>
+<h2 id="100-2026-11-30">1.0.0 — 2026-11-30</h2>
+<p>首次公开发布。3.x 系列此前作为私有产品开发；1.0.0 是同一套代码，为公开
+发布重新编号并重写了文档。包含：</p>
+<ul>
+<li><strong>工作区</strong> — 多会话，临时或项目级，记忆隔离，项目上下文注入。</li>
+<li><strong>技能</strong> — Claude Code <code>SKILL.md</code> 格式、非可执行的方法论文档与技能包附件；
+  git 安装带提交跟踪、zip 上传、浏览器内编辑、技能市场。</li>
+<li><strong>工作流</strong> — 节点图流程引擎，变量、条件、失败策略、演练，所见即所得画布
+  与自然语言起草。</li>
+<li><strong>定时任务</strong> — 对技能、脚本、工作流、LLM 提示词的 cron 调度。</li>
+<li><strong>确认队列与审计日志</strong> — 基于风险的决策，破坏性操作不可降级；每次工具调用
+  均入审计。</li>
+<li><strong>安全基线</strong> — 默认仅绑定回环地址，REST 与 WebSocket 均带 token 鉴权，
+  key 存系统钥匙串。</li>
+<li><strong>入口</strong> — CLI（REPL 与单发）、本地 Web 控制台、企微回调。</li>
+</ul>
+<h2 id="未发布开发中">未发布（开发中）</h2>
+<h3 id="一波安全加固">一波安全加固</h3>
+<ul>
+<li><strong>组合命令按段分类</strong>，并按宿主平台方言判定——<code>ls &amp;&amp; sudo rm -rf x</code> 是
+  <code>destructive</code> 而非 <em>readonly</em>；权限引擎的平台取自宿主操作系统。</li>
+<li><strong>没有绕过 <code>guard()</code> 的执行路径</strong>——工作流脚本、定时脚本、控制台 <em>AI 修复</em>
+  调试运行逐个判定并入审计；声明的风险等级只是下限。</li>
+<li><strong><code>deny</code> 是最终决定</strong>——"总是允许"规则与夜间窗口不再把显式 deny 转成可确认
+  提示；学习到的 allow 规则限定到子命令粒度，且对破坏性命令永不学习。</li>
+<li><strong>确认至多生效一次</strong>，且仅在待定未过期时有效。</li>
+<li><strong>默认绑定 <code>127.0.0.1</code></strong>（原为 <code>0.0.0.0</code>）。</li>
+</ul>
+<h3 id="功能批次">功能批次</h3>
+<ul>
+<li><strong>机器人与机器人群聊</strong> — 自定义人设助手，两到六个机器人共用一个群聊会话，
+  头像上传、导出导入、定时群发。</li>
+<li><strong>子 agent 编排</strong> — 调度中心把执行委托给以工具形态运行的执行 agent；定义
+  在 <code>~/.my-jarvis/subagents/</code> 的 YAML 中，支持用户覆盖。</li>
+<li><strong>笔记本</strong> — NotebookLM 式来源工作台，支持来源对话，生成的产物（PPT、HTML、
+  文档）可继续为会话。</li>
+<li><strong>开发区</strong> — 把既有编码 CLI（CodeBuddy、Claude Code、Codex、opencode…）
+  作为受管运行驱动，完成推送结果，内嵌真实 PTY 终端。</li>
+<li><strong>快捷指令</strong> — 两级分类、类型化参数、网页与桌面操作录制、<code>prompt</code> 脚本类型。</li>
+<li><strong>通道</strong> — 企微 AI 机器人长连接，外加 WhatsApp 桥接。</li>
+<li><strong>精选技能预装</strong> — 首次启动从内置源预装十六个技能。</li>
+</ul>
+<div class="grid g3 docs-cards">
+<a class="card" href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md"><div class="glyph">↺</div><h3>完整更新日志</h3><p>包括修复在内的全部条目。</p></a>
+<a class="card" href="https://github.com/tyr-zhang/my-jarvis/releases"><div class="glyph">◈</div><h3>GitHub Releases</h3><p>标签与归档。</p></a>
+<a class="card" href="faq.html"><div class="glyph">?</div><h3>FAQ</h3><p>已知限制，如实说明。</p></a>
+</div>
+      <div class="pn-row"><a class="pn" href="faq.html"><span>‹ 上一篇</span>FAQ</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← 文档索引</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · 本地优先的个人 AI 助手 · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">文档索引</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../en/docs/index.html">English</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

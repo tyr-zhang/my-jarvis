@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Configuration — my jarvis docs</title>
+<meta name="description" content="my jarvis Configuration — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../../index.html">Product</a><a href="../../install.html">Install</a><a href="../../features.html">Features</a><a class="on" href="index.html">Docs</a><a href="../../resources.html">Resources</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a class="on" href="configuration.html">English</a>
+          <a href="../../docs/configuration.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">Get started</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>Getting started</a>
+<a href="install.html"><span class="g">↓</span>Install</a>
+</div>
+<div class="aside-sec">Concepts</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">Capabilities</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>Skills</a>
+<a href="shortcuts.html"><span class="g">⌘</span>Shortcuts</a>
+<a href="connectors.html"><span class="g">⇄</span>Connectors</a>
+<a href="channels.html"><span class="g">✉</span>Channels</a>
+<a href="devzones.html"><span class="g">⌗</span>Dev zones</a>
+<a href="workflows.html"><span class="g">⌗</span>Workflows</a>
+<a href="notebooks.html"><span class="g">▤</span>Notebooks</a>
+<a href="subagents.html"><span class="g">⑃</span>Sub-agents</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a class="on" href="configuration.html"><span class="g">⚙</span>Configuration</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">Help</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">Releases</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>Releases</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">Reference</div>
+      <h1 class="doc-title">Configuration</h1>
+<p>Everything configurable lives in two YAML files:</p>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Controls</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>~/.my-jarvis/config/jarvis.yaml</code></td>
+<td>server, models, confirmations, heartbeat, WeCom, skill market, sessions, logging</td>
+</tr>
+<tr>
+<td><code>~/.my-jarvis/config/permissions.yaml</code></td>
+<td>what the agent may do without asking</td>
+</tr>
+</tbody>
+</table>
+<p>Both are created from the templates in the repository's <code>config/</code> directory on
+first start. <code>JARVIS_HOME</code> relocates the whole data directory.</p>
+<p>The console's <strong>Config</strong> page edits the same files through the API. Changes to
+<code>server.port</code> and <code>heartbeat</code> need a gateway restart; everything else takes
+effect immediately (<code>POST /api/reload</code> forces a full reload).</p>
+<h2 id="jarvisyaml"><code>jarvis.yaml</code></h2>
+<pre><code class="language-yaml">server:
+  host: 127.0.0.1
+  port: 8080
+
+models:
+  base_url: &quot;&quot;                 # optional relay; empty = official / OPENAI_BASE_URL
+  api_key_env: OPENAI_API_KEY
+  model: &quot;gpt-4.1&quot;             # one model for everything
+
+confirm:
+  default_timeout_min: 10
+  destructive_timeout_min: 30
+  broadcast: false             # send confirmation requests to every entrance
+
+heartbeat:
+  enabled: false
+  cron: &quot;0 8 * * *&quot;
+  prompt: &quot;Daily brief: date, Desktop and Downloads state, log highlights&quot;
+  entrance: web                # web | cli | wecom
+
+wecom:
+  enabled: false
+  corp_id_ref: &quot;my-jarvis/wecom/corp_id&quot;
+  secret_ref: &quot;my-jarvis/wecom/secret&quot;
+  token_ref: &quot;my-jarvis/wecom/callback_token&quot;
+  aes_key_ref: &quot;my-jarvis/wecom/aes_key&quot;
+  agent_id: &quot;&quot;
+  allowed_userids: []
+
+skill_market:
+  # 9 curated git sources (anthropic-skills / agent-browser / diagram-design / design / drawio-skill / fireworks-tech-graph / mermaid-skill / plantuml-skill / excalidraw) are
+  # built in; 14 curated skills are seeded into the user skills dir at startup.
+  seed_on_start: true
+  sources: []          # optional extra sources; same-name curated entries are ignored
+
+session:
+  idle_timeout_min: 30
+  retention_days: 30
+
+log:
+  dir: &quot;~/.my-jarvis/logs&quot;
+</code></pre>
+<h3 id="server"><code>server</code></h3>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>host</code></td>
+<td><code>127.0.0.1</code></td>
+<td>do not expose without a reverse proxy and TLS</td>
+</tr>
+<tr>
+<td><code>port</code></td>
+<td><code>8080</code></td>
+<td><code>JARVIS_PORT</code> overrides it for the CLI; restart required</td>
+</tr>
+</tbody>
+</table>
+<h3 id="models"><code>models</code></h3>
+<p>Model definitions live in <code>models.items</code> — each entry is one OpenAI-compatible
+provider endpoint with five fields:</p>
+<pre><code class="language-yaml">models:
+  items:
+    - id: deepseek-chat          # auto-generated (provider-model) when omitted
+      provider: deepseek         # built-in provider key (see below)
+      base_url: &quot;https://api.deepseek.com/v1&quot;
+      model: &quot;deepseek-chat&quot;
+      is_default: true           # exactly one entry is the active model
+    - id: kimi
+      provider: moonshot
+      base_url: &quot;https://api.moonshot.cn/v1&quot;
+      model: &quot;moonshot-v1-8k&quot;
+      is_default: false
+</code></pre>
+<ul>
+<li><strong>Provider</strong> — a dropdown of built-in mainstream providers
+  (<code>GET /api/config/providers</code>): OpenAI, DeepSeek, Moonshot Kimi, 智谱 GLM,
+  阿里通义 Qwen, 字节豆包（方舟）, OpenRouter, SiliconFlow, Ollama (local),
+  LM Studio (local), and a generic OpenAI-compatible <strong>custom</strong> entry.
+  Selecting one prefills <code>base_url</code> (editable — self-hosted endpoints work).</li>
+<li><strong>API key</strong> — stored per model in the OS keychain (<code>model/&lt;id&gt;</code>), entered in
+  the console card; never written to <code>jarvis.yaml</code>. Legacy fallbacks:
+  <code>api_key_env</code> env var → <code>OPENAI_API_KEY</code> env → keyring
+  <code>my-jarvis/openai_api_key</code>.</li>
+<li><strong>Model</strong> — fill <code>base_url</code> + key, then click 获取模型列表 in the console:
+  the gateway proxies <code>GET {base_url}/models</code> and the field becomes a
+  dropdown (free text still works).</li>
+<li><strong>is_default</strong> — exactly one entry is active; the console enforces it
+  (click a card to make it default). Agent definitions can pin a model with
+  <code>model_id: &lt;id&gt;</code> (legacy field name <code>gateway:</code> still accepted); without it
+  they run on the default model.</li>
+</ul>
+<p><strong>Route resolution</strong>: the <code>is_default</code> item (or the agent's pinned one)
+supplies model / <code>base_url</code> / key; <code>OPENAI_BASE_URL</code> is the base-url fallback.
+Old configs keep working without migration — <code>models.gateways</code> entries and
+the flat <code>models.model</code> / <code>base_url</code> config are synthesized into items at
+load time (the flat config becomes a <code>default</code> item).</p>
+<p><strong>Keys are never written to <code>jarvis.yaml</code>, the database or the logs.</strong> The
+console shows only <em>has key</em> and <em>key source</em> per model;
+<code>POST /api/config/test-model?id=&lt;id&gt;</code> makes a real one-token call;
+<code>POST /api/config/list-models</code> proxies the model listing.</p>
+<h3 id="system"><code>system</code></h3>
+<pre><code class="language-yaml">system:
+  debug: false     # chat shows a trace line per tool call (verdict + result)
+  devzones: true   # dev zones: off hides the console menu and disables the API
+  lang: zh-CN      # UI + agent system-prompt language: zh-CN | zh-TW | en
+</code></pre>
+<p><code>lang</code> drives two things at once: the console UI (a <code>t()</code>-wrapped dictionary
+over ~650 strings; the Appearance tab also stores it in the browser) and the
+agent <strong>system prompts</strong> (the orchestrator's and every executor's prompts ship
+in all three languages). Agents are assembled anew on every run, so a language
+change applies to the next message. Under a legacy dual-alias config an
+executor can opt into the <code>light</code> model with <code>model: light</code> in its definition
+(see <a href="subagents.html">Sub-agents</a>).</p>
+<p><code>debug: true</code> makes workspace chats verbose: every tool call emits its summary,
+permission verdict and result as a dim trace message — for troubleshooting.
+Hot-applied (no restart).</p>
+<p>Debug mode writes <strong>two logs</strong> in <code>~/.my-jarvis/logs/</code> (rotating 20MB×3):</p>
+<ul>
+<li><code>ai-debug.log</code> — JSONL: every OpenAI request/response with the full payload,
+  byte sizes, message/tool counts, latency and <code>usage</code> tokens
+  (<code>prompt_tokens</code> / <code>completion_tokens</code> / <code>total_tokens</code> = context size).</li>
+<li><code>ai-react.log</code> — human-readable <strong>ReAct trace</strong>: every LLM round expanded as
+  <code>[system]</code> context, <code>[user]</code> prompt, <code>[assistant] 💭 Thought</code> + <code>🔧 Action</code>,
+  <code>[tool] 👁 Observation</code>, and the response's <code>💭 Thought</code> / <code>🔧 Action</code> /
+  <code>💬 Final</code>, annotated with model, message count, context characters and
+  token usage.</li>
+</ul>
+<p>Turn debug off and both stop logging; existing clients pick the change up
+per-request.</p>
+<p><strong>Debug views.</strong> With <code>debug: true</code> the workspace header gains a <em>Debug</em>
+button (hidden otherwise, hot-applied) that opens a drawer with <strong>model
+calls</strong> — every request/response line of this session with model, attributed
+agent, session, status, latency and token usage — and the <strong>reasoning
+trace</strong>, the ReAct rounds rendered step by step, both filtered to the
+current conversation (each workspace conversation is one session; every
+record carries its session id). The data comes from
+<code>ai-debug.log</code>. The list stays light (no payloads); the <em>Detail</em> view of a
+record fetches the full payload on demand via <code>GET /api/debug/detail?id=</code> —
+the real messages and tool definitions, rendered per message with the raw
+JSON collapsible. That endpoint is still token-authenticated and
+debug-gated; records rotate out of the log's tail window eventually.</p>
+<p><code>devzones: false</code> hides the console's <em>Dev Zones</em> menu and the dev-zone API
+answers <code>404</code>; the dev-zone listing is no longer injected into agent prompts
+either. It does not touch existing zone directories.</p>
+<p><code>POST /api/config/test-model</code> performs a real one-token call and reports
+latency or the error — use it before blaming the agent.</p>
+<h3 id="confirm"><code>confirm</code></h3>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>default_timeout_min</code></td>
+<td>10</td>
+<td>pending confirmations expire after this</td>
+</tr>
+<tr>
+<td><code>destructive_timeout_min</code></td>
+<td>30</td>
+<td>longer window for destructive actions</td>
+</tr>
+<tr>
+<td><code>broadcast</code></td>
+<td>false</td>
+<td>ask all entrances instead of only the originating one</td>
+</tr>
+</tbody>
+</table>
+<p>Expired confirmations become <code>rejected</code>, never silently <code>allowed</code>.</p>
+<h3 id="agent"><code>agent</code></h3>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>auto_compact_tokens</code></td>
+<td>50000</td>
+<td>estimated-token threshold for workspace auto-compact: a workspace with its 自动压缩 toggle on has its session history replaced by one LLM summary before dispatch when the estimate exceeds this</td>
+</tr>
+<tr>
+<td><code>context_window_tokens</code></td>
+<td>200000</td>
+<td>reference context window for the 已用百分比 display in the chat-area head — set it to your configured model's real window</td>
+</tr>
+</tbody>
+</table>
+<h3 id="heartbeat"><code>heartbeat</code></h3>
+<p>A single built-in recurring agent task. Equivalent to creating a schedule with
+<code>kind: llm</code>, but declared in config so a fresh install has one exemplar. Results
+are pushed to <code>entrance</code>.</p>
+<h3 id="wecom"><code>wecom</code></h3>
+<p>References, not secrets: <code>*_ref</code> values are keyring service/account names. Leave
+<code>allowed_userids</code> empty to accept nobody, or list the user ids allowed to talk to
+the agent. The callback endpoint verifies the WeCom signature.</p>
+<h3 id="skill_market"><code>skill_market</code></h3>
+<p>See <a href="skills.html#marketplace">Skills → Marketplace</a>. Source types: <code>builtin</code>,
+<code>git</code>, <code>local</code>.</p>
+<h3 id="session"><code>session</code></h3>
+<p>Ephemeral workspaces idle longer than <code>idle_timeout_min</code> are marked inactive;
+records older than <code>retention_days</code> are cleaned up. Project workspaces are never
+removed automatically.</p>
+<h2 id="permissionsyaml"><code>permissions.yaml</code></h2>
+<pre><code class="language-yaml">version: 1
+default_policy: confirm          # allow | confirm | deny
+
+categories:
+  script:      {policy: allow}
+  readonly:    {policy: allow}
+  write:       {policy: confirm}
+  destructive: {policy: confirm, always: true}
+  network:     {policy: confirm}
+
+rules:
+  - match: {type: command, pattern: &quot;git status|git log|git diff&quot;}
+    policy: allow
+  - match: {type: path, pattern: &quot;~/Downloads/**&quot;}
+    policy: allow
+    action: move_organize
+  - match: {type: script, id: &quot;is_workday&quot;}
+    policy: allow
+    # expires: &quot;2026-12-31&quot;
+  - match: {type: shortcut, id: &quot;disk-*&quot;}          # shortcut id, globbable
+    policy: allow
+  - match: {type: mcp, server: &quot;jira&quot;, tool: &quot;search_*&quot;}   # connector tool
+    policy: allow
+
+contexts:
+  entrances:
+    cli:   {trust: full}
+    web:   {trust: full}
+    wecom: {trust: partial}
+  schedules:
+    - {range: &quot;23:00-07:00&quot;, override: {default_policy: confirm}}
+</code></pre>
+<h3 id="evaluation-order">Evaluation order</h3>
+<pre><code>classify ─► rules (first match wins) ─► categories ─► default_policy
+         ─► time window override ─► always:true guard ─► decision
+</code></pre>
+<ol>
+<li><strong>Classify</strong> the call: <code>readonly</code>, <code>write</code>, <code>destructive</code>, <code>network</code> or
+   <code>script</code> (a registered script/workflow entry point).</li>
+<li><strong>Rules</strong>, in file order. <code>match.type</code> is one of:</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>type</th>
+<th>matches on</th>
+<th>form</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>command</code></td>
+<td>command text</td>
+<td>regex</td>
+</tr>
+<tr>
+<td><code>path</code></td>
+<td>file path</td>
+<td>glob</td>
+</tr>
+<tr>
+<td><code>script</code></td>
+<td>workflow id</td>
+<td>exact</td>
+</tr>
+<tr>
+<td><code>shortcut</code></td>
+<td>shortcut id</td>
+<td>glob</td>
+</tr>
+<tr>
+<td><code>mcp</code></td>
+<td>connector tool</td>
+<td><code>server</code> + <code>tool</code>, both globbable, omitted side = all</td>
+</tr>
+</tbody>
+</table>
+<p><code>policy</code> is <code>allow</code>/<code>confirm</code>/<code>deny</code>. Optional <code>action</code> labels the grant for
+   auditing; <code>expires</code> expires it.
+3. <strong>Categories</strong> apply when no rule matches.
+4. <strong><code>default_policy</code></strong> applies if the category is absent.
+5. <strong>Context overrides</strong>: a schedule time window can force <code>confirm</code> at night
+   (default: <code>23:00–07:00</code>). An entrance with <code>trust: full</code> (cli, web by
+   default) downgrades a <strong>category-level</strong> <code>confirm</code> for <code>write</code> calls to
+   <code>allow</code> — explicit <code>confirm</code> rules, <code>network</code> (MCP) calls, the night window
+   and the destructive <code>always</code> guard are never downgraded.
+   The night window does not apply to workflow <code>script</code> / <code>shortcut</code> nodes whose
+   effective risk is read-only (declared <code>readonly</code> <strong>and</strong> verified read-only by
+   content), so a scheduled flow keeps running unattended at night for its
+   read-only steps; write and destructive steps still require a confirmation.
+6. <strong><code>always: true</code></strong> on a category (destructive) means no rule, time window or
+   context can downgrade it to <code>allow</code>. It can still be denied.</p>
+<h4 id="how-a-command-is-classified">How a command is classified</h4>
+<p>A command is never judged by its first word alone. It is split on shell
+operators (<code>;</code>, <code>|</code>, <code>&amp;&amp;</code>, <code>||</code>, newlines, command substitution, sub-shells) and
+every segment is classified with the platform dialect (zsh on macOS,
+PowerShell on Windows); the highest risk wins:</p>
+<ul>
+<li><code>ls &amp;&amp; sudo rm -rf /tmp/x</code> → <code>destructive</code>, not <code>readonly</code>.</li>
+<li><code>echo ok &gt; ~/.ssh/authorized_keys</code> → <code>write</code> (an output redirect is a write).</li>
+<li><code>bash -c "… sudo tee …"</code>, <code>xargs …</code>, <code>powershell -Command "…"</code>, <code>cmd /c …</code>
+  and AppleScript's <code>do shell script "…"</code> are unwrapped and the inner command
+  is classified.</li>
+<li>A command that cannot be split reliably (unbalanced quotes) is treated as
+  <em>unrecognized</em> = <code>write</code>, never as read-only.</li>
+<li>Unrecognized commands are <code>write</code>. Interpreters (<code>python -c …</code>, <code>node -e …</code>,
+  <code>osascript</code>) therefore count as <code>write</code> — which <code>trust: full</code> entrances
+  auto-allow. Remove <code>trust: full</code> if you want a confirmation for those.</li>
+</ul>
+<p>An <code>allow</code> rule only covers a <strong>single-segment</strong> command as written. For a
+compound command every segment must be read-only or itself covered by an <code>allow</code>
+rule, so <code>^ls</code> cannot let <code>ls; python evil.py</code> through.</p>
+<p><code>deny</code> is final: neither the night window nor <code>destructive.always</code> can turn a
+<code>deny</code> rule into a confirmable <code>confirm</code>.</p>
+<p>The file is validated by constructing a fresh permission engine before it is
+written; a malformed YAML, an unknown <code>policy</code>, a broken <code>command</code> regex or an
+invalid category policy is rejected and the old file is kept. At start-up an
+invalid rule is dropped with a warning instead of failing every tool call.</p>
+<h3 id="approval-decisions-and-permissionsautoyaml">Approval decisions and <code>permissions.auto.yaml</code></h3>
+<p>A confirmation can be answered five ways — in chat (buttons, or the words
+「本次允许」/「始终允许」), in the run drawer, or via <code>POST /api/confirm</code>:</p>
+<table>
+<thead>
+<tr>
+<th>decision</th>
+<th>effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>approve</code></td>
+<td>run this call once</td>
+</tr>
+<tr>
+<td><code>approve_session</code></td>
+<td>also allow calls with the same fingerprint (command head / shortcut id / MCP server+tool) for the rest of this session</td>
+</tr>
+<tr>
+<td><code>approve_run</code></td>
+<td>also allow every remaining call of the current agent run</td>
+</tr>
+<tr>
+<td><code>approve_always</code></td>
+<td>also append an <code>allow</code> rule to <code>permissions.auto.yaml</code> (persistent). For commands the rule is anchored to the command's first token; for sub-command tools (<code>git</code>, <code>brew</code>, <code>pip</code>, <code>docker</code>, …) it is narrowed to tool + sub-command (<code>^git\s+status\b</code>), so it does not cover <code>git push</code> or <code>git clean</code>. <code>destructive</code> commands cannot be learned at all.</td>
+</tr>
+<tr>
+<td><code>reject</code></td>
+<td>cancel</td>
+</tr>
+</tbody>
+</table>
+<p>Session/run grants live in memory and die with the gateway; <code>approve_run</code> is
+revoked as soon as that agent run ends; <code>approve_always</code> writes to
+<code>permissions.auto.yaml</code> next to <code>permissions.yaml</code> — your hand-written file
+(and its comments) is never rewritten. Rules in the main file come first, so a
+<code>deny</code> there overrides anything learned. Delete lines from the auto file to
+revoke learned grants. None of these bypass a destructive <code>always: true</code>, and
+none of them can be applied to an action that was already decided or has expired.</p>
+<h3 id="writing-rules-that-stay-safe">Writing rules that stay safe</h3>
+<ul>
+<li>Prefer <strong>specific</strong>, <strong>anchored</strong> commands (<code>^git status</code>) over <code>git .*</code>.</li>
+<li><code>path</code> rules only apply to tool calls that carry a <code>path</code> field — the
+  built-in shell tools do not, so they do not scope <code>run_command</code>. There is no
+  path-scoped allowance for shell commands; keep destructive at <code>confirm</code>.</li>
+<li>Put exceptions <strong>above</strong> broad rules — first match wins.</li>
+<li>Leave destructive at <code>confirm</code> with <code>always: true</code>. If a flow needs
+  unattended destructive work, gate it with a <code>human</code> node in a workflow instead
+  of weakening the policy.</li>
+<li><code>expires</code> is your friend for temporary grants.</li>
+<li><strong>Connector tools reach outside your machine.</strong> They are classified as
+  <code>network</code>, which ships as <code>confirm</code> — that is the intended default. Open up
+  one tool at a time with a <code>type: mcp</code> rule, and prefer <code>deny</code> on anything
+  destructive (<code>delete_*</code>, <code>drop_*</code>) so a careless approval can't do damage.</li>
+</ul>
+<h2 id="environment-variables">Environment variables</h2>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>JARVIS_HOME</code></td>
+<td>data directory (default <code>~/.my-jarvis</code>)</td>
+</tr>
+<tr>
+<td><code>JARVIS_PORT</code></td>
+<td>port used by the CLI to reach the gateway</td>
+</tr>
+<tr>
+<td><code>OPENAI_API_KEY</code></td>
+<td>API key (fallback after <code>api_key_env</code>)</td>
+</tr>
+<tr>
+<td><code>OPENAI_BASE_URL</code></td>
+<td>endpoint (fallback after <code>models.base_url</code>)</td>
+</tr>
+<tr>
+<td><code>&lt;api_key_env&gt;</code></td>
+<td>any variable named by config (e.g. <code>DEEPSEEK_KEY</code>)</td>
+</tr>
+<tr>
+<td><code>OPENAI_AGENTS_DISABLE_TRACING</code></td>
+<td>set to <code>1</code> by the gateway at import</td>
+</tr>
+</tbody>
+</table>
+<h2 id="theme">Theme</h2>
+<p>Four themes — <strong>night</strong> (default), <strong>paper</strong>, <strong>amber</strong>, <strong>forest</strong> — are chosen
+in <strong>Config → UI</strong>. The choice is stored in the browser; there is no toggle in
+the top bar.</p>
+<p><img alt="Paper theme" src="../../assets/img/theme-paper.png" /></p>
+<h2 id="files-and-permissions">Files and permissions</h2>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Mode</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>~/.my-jarvis/token</code></td>
+<td><code>0600</code></td>
+<td>gateway API token</td>
+</tr>
+<tr>
+<td><code>~/.my-jarvis/config/jarvis.yaml</code></td>
+<td>user</td>
+<td>configuration (no secrets)</td>
+</tr>
+<tr>
+<td><code>~/.my-jarvis/config/permissions.yaml</code></td>
+<td>user</td>
+<td>permission policy</td>
+</tr>
+<tr>
+<td><code>~/.my-jarvis/jarvis.db</code></td>
+<td>user</td>
+<td>workspaces, audit, schedules, runs, candidates</td>
+</tr>
+<tr>
+<td><code>~/.my-jarvis/skills/</code>, <code>workflows/</code>, <code>shortcuts/</code>, <code>connectors/</code></td>
+<td>user</td>
+<td>definitions</td>
+</tr>
+<tr>
+<td><code>~/.my-jarvis/recordings/</code></td>
+<td>user</td>
+<td>recording drafts (cleared after 6h)</td>
+</tr>
+<tr>
+<td><code>~/.my-jarvis/logs/</code></td>
+<td>user</td>
+<td>rotating logs</td>
+</tr>
+</tbody>
+</table>
+<p>The token authenticates every HTTP request (<code>X-Jarvis-Token</code>) and the WebSocket
+handshake (<code>?token=</code>). Rotate it by deleting the file and restarting.</p>
+<p><strong>Secrets never land in these files.</strong> Model keys come from the environment or
+the keychain; connector credentials live in the keychain under
+<code>connector/&lt;id&gt;/&lt;NAME&gt;</code> (service <code>my-jarvis</code>) and are write-only through the API.
+Shortcut scripts, on the other hand, <em>are</em> plain text on disk — keep passwords
+out of them and pass them as parameters or let a connector supply them.</p>
+<h2 id="cli-helpers">CLI helpers</h2>
+<pre><code class="language-bash">jarvis status                 # gateway health, token, model route
+jarvis token                  # print the API token
+jarvis config                 # print the effective config (routes, key status, heartbeat)
+jarvis install | uninstall    # launchd service (macOS)
+
+jarvis shortcuts list [--category 系统]
+jarvis shortcuts run &lt;id&gt; [--params '{&quot;k&quot;:&quot;v&quot;}'] [--dry]
+jarvis shortcuts record browser [--url URL] | record ui
+jarvis connectors list        # online state + discovered tools
+jarvis connectors test &lt;id&gt;   # connect once and list tools
+</code></pre>
+<h2 id="reloading">Reloading</h2>
+<table>
+<thead>
+<tr>
+<th>Change</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>skills, workflows, shortcuts, schedules, permissions</td>
+<td>saved through the console — effective immediately</td>
+</tr>
+<tr>
+<td>connectors, connector credentials</td>
+<td>saved through the console — <strong>reconnects all connectors</strong> (stdio children restart)</td>
+</tr>
+<tr>
+<td><code>models</code>, <code>confirm</code></td>
+<td>saved then <code>POST /api/reload</code> (console does this for you)</td>
+</tr>
+<tr>
+<td><code>server.port</code>, <code>heartbeat</code></td>
+<td>restart the gateway (<code>jarvis restart</code> / stop-start the service)</td>
+</tr>
+</tbody>
+</table>
+      <div class="pn-row"><a class="pn" href="subagents.html"><span>‹ Previous</span>Sub-agents</a><a class="pn" href="api.html"><span>Next ›</span>HTTP API</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← Docs index</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Local-first personal AI assistant · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">Docs index</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../docs/index.html">中文</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

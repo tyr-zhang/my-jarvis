@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>核心概念 — my jarvis 文档</title>
+<meta name="description" content="my jarvis 核心概念 — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../index.html">产品</a><a href="../install.html">安装</a><a href="../features.html">功能</a><a class="on" href="index.html">文档</a><a href="../resources.html">资源</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a class="on" href="concepts.html">中文</a>
+          <a href="../en/docs/concepts.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">快速上手</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>快速上手</a>
+<a href="install.html"><span class="g">↓</span>安装</a>
+</div>
+<div class="aside-sec">核心概念</div><div class="aside-links">
+<a class="on" href="concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">能力</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>技能</a>
+<a href="shortcuts.html"><span class="g">⌘</span>快捷指令</a>
+<a href="connectors.html"><span class="g">⇄</span>连接器</a>
+<a href="channels.html"><span class="g">✉</span>通道</a>
+<a href="devzones.html"><span class="g">⌗</span>开发区</a>
+<a href="workflows.html"><span class="g">⌗</span>工作流</a>
+<a href="notebooks.html"><span class="g">▤</span>笔记本</a>
+<a href="subagents.html"><span class="g">⑃</span>子 agent</a>
+</div>
+<div class="aside-sec">参考</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>配置</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">帮助</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">发布</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>发布记录</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">核心概念</div>
+      <h1 class="doc-title">核心概念</h1>
+<p>六个对象解释了我的贾维斯（my-jarvis）的全部行为：</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>回答的问题</th>
+<th>存放位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>工作区</strong></td>
+<td>我在哪里干活？</td>
+<td>SQLite（<code>workspaces</code>）</td>
+</tr>
+<tr>
+<td><strong>技能</strong></td>
+<td>这类事该怎么做？</td>
+<td><code>~/.my-jarvis/skills/&lt;name&gt;/SKILL.md</code></td>
+</tr>
+<tr>
+<td><strong>快捷指令</strong></td>
+<td>把这一件事做了（一个存好的脚本）。</td>
+<td><code>~/.my-jarvis/shortcuts/&lt;id&gt;/</code></td>
+</tr>
+<tr>
+<td><strong>连接器</strong></td>
+<td>接到哪个外部系统？</td>
+<td><code>~/.my-jarvis/connectors/&lt;id&gt;.yaml</code></td>
+</tr>
+<tr>
+<td><strong>工作流</strong></td>
+<td>跑什么、什么顺序、哪里要人确认？</td>
+<td><code>~/.my-jarvis/workflows/&lt;id&gt;/manifest.yaml</code></td>
+</tr>
+<tr>
+<td><strong>定时任务</strong></td>
+<td>什么时候跑？</td>
+<td>SQLite（<code>schedules</code>）</td>
+</tr>
+</tbody>
+</table>
+<p>快捷指令与连接器是同一件事的两层：连接器是管道（凭据、登录态、传输方式），
+快捷指令是你起名并唤起的那个东西。快捷指令可以调连接器的工具，反之不行。</p>
+<hr />
+<h2 id="工作区">工作区</h2>
+<p>工作区是带独立记忆的会话容器。agent 的对话上下文以工作区 id 为键，不同工作区互不干扰；
+你看到的对话记录（用户消息 + jarvis 回复）按工作区持久化在 <code>chat_msgs</code> 表，
+重开页面自动回放最近 200 条（每工作区最多保留 500 条，随工作区删除/清理一并清除）。</p>
+<p>两种类型：</p>
+<table>
+<thead>
+<tr>
+<th>类型</th>
+<th>用途</th>
+<th>行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>临时会话</strong>（ephemeral）</td>
+<td>快速提问、一次性任务</td>
+<td>空闲超过 30 天自动清理</td>
+</tr>
+<tr>
+<td><strong>项目</strong>（project）</td>
+<td>持续进行的仓库/专项工作</td>
+<td>永不自动删除；注入额外上下文</td>
+</tr>
+</tbody>
+</table>
+<p>项目会在<strong>每一轮</strong>把三样东西注入 agent 的系统提示词：</p>
+<ul>
+<li><strong>工作目录</strong>（workdir）——"文件类操作优先在此目录内进行"</li>
+<li><strong>项目笔记</strong>（notes）——自由文本：约定、常用命令、背景</li>
+<li><strong>固定技能</strong>（pinned_skills）——"相关任务先调用 <code>use_skill</code>"</li>
+</ul>
+<p>每个入口还有默认临时工作区（<code>tmp-default-web</code>、<code>tmp-default-cli</code>…），保证不带工作区 id 的消息也有归属。</p>
+<pre><code>POST /api/workspaces {name, type: &quot;project&quot;, workdir, notes, pinned_skills}
+POST /api/chat       {text, workspace_id}
+</code></pre>
+<h2 id="技能">技能</h2>
+<p>技能是 agent 按需查阅的目录：</p>
+<pre><code>skills/weekly-report/
+├── SKILL.md          # frontmatter + markdown 方法论（必需）
+├── scripts/collect.sh
+└── references/template.md
+</code></pre>
+<p><code>SKILL.md</code>：</p>
+<pre><code class="language-markdown">---
+name: weekly-report
+description: 写周报的方法论——当用户要写周报/日报时使用
+triggers:
+  - 写周报
+  - 帮我写日报
+---
+# 写周报
+
+1. 收集本周 git log / 备忘录要点。
+2. 按「进展 / 风险 / 下周计划」组织。
+3. 语气客观、量化成果。
+
+附件：scripts/collect.sh、references/template.md。
+</code></pre>
+<p>运转方式：</p>
+<ol>
+<li>启用的技能会以（名称 + 描述）列进 agent 系统提示词。</li>
+<li>任务匹配时，agent 调用 <code>use_skill("weekly-report")</code>。</li>
+<li>加载正文后，用普通、受权限管控的工具照做。</li>
+<li>附件可经 <code>read_skill_file(name, path)</code> 读取。</li>
+</ol>
+<p>技能<strong>不可执行</strong>。要求"每次都一模一样地跑"的东西属于工作流。</p>
+<p>管理方式：控制台新建、<strong>从 git 仓库安装</strong>（记录 url/ref/commit，<code>ls-remote</code> 检测更新，一键重装）、上传 zip 包、浏览器内编辑包内文件、启停、删除。</p>
+<p>优先级：用户目录（<code>~/.my-jarvis/skills</code>）同名技能覆盖包内内置技能（<code>skills/</code>）。</p>
+<p><strong>技能市场</strong>在此之上提供多源：<code>builtin</code>、<code>git</code>（浅克隆到 <code>~/.my-jarvis/market/&lt;source&gt;/</code>）、<code>local</code>（本地目录）。默认包含两个公共技能仓库。</p>
+<h2 id="快捷指令">快捷指令</h2>
+<p>你存下来并起了名字的一个脚本——那些小事：看一眼磁盘、往便签追一句、
+查一个需要登录的网站。</p>
+<pre><code>~/.my-jarvis/shortcuts/disk-usage/
+├── manifest.yaml     # 名字、一级/二级分类、参数、风险等级、状态
+└── script.sh         # shell | applescript | jxa | python | playwright
+</code></pre>
+<ul>
+<li><strong>两级分类。</strong> 一级固定六项（办公 / 文件 / 系统 / 网页 / 开发 / 其他），二级自由填写。</li>
+<li><strong>带类型的参数。</strong> 文本类插值 <code>{{params.x}}</code>；<code>python</code> 类经 <code>JARVIS_PARAMS</code>
+  以 JSON 收参，也支持 <code>{{params.x}}</code> 占位（执行前渲染到临时文件，不改写本体）。</li>
+<li><strong>自带风险等级。</strong> 清单里的 <code>risk</code> 就是权限引擎判定的风险，所以 <code>readonly</code>
+  直接跑，<code>destructive</code> 永远要确认。</li>
+<li><strong>可录制。</strong> 录一次浏览器操作（<code>playwright codegen</code>）或你在桌面上的点击与键入
+  （macOS / Windows），把生成的脚本存成快捷指令。浏览器录制期间输入的密码，
+  在落盘前就被替换成参数占位符。</li>
+</ul>
+<p>唤起方式：对话（<code>run_shortcut</code>）、控制台、工作流的 <code>shortcut</code> 节点、
+或 <code>kind: shortcut</code> 的定时任务。</p>
+<p>参考：<a href="shortcuts.html">快捷指令</a>。</p>
+<h2 id="连接器">连接器</h2>
+<p>在 my-jarvis 里注册的一个 MCP server——外部系统的接入点，也是它的凭据与登录态的家。
+my-jarvis 作为 MCP 客户端；可用的工具由对方 server 决定。</p>
+<pre><code class="language-yaml"># ~/.my-jarvis/connectors/local-docs.yaml
+transport: stdio              # stdio | sse | http
+stdio: { command: npx, args: [...] }
+credentials: [API_TOKEN]       # 只存名字；值在系统钥匙串里
+tool_filter: { allow: [], block: [] }
+</code></pre>
+<p>连上的工具会自动提供给 agent，但<strong>每次调用都先过权限引擎</strong>——按 <code>network</code> 类别判定，
+而随包配置把它设为 <code>confirm</code>，即凡是出本机的调用统一确认。信得过某个工具之后，
+用一条 <code>type: mcp</code> 规则单独放宽。每次调用都以 <code>mcp:&lt;连接器&gt;/&lt;工具&gt;</code> 记入审计。</p>
+<p>参考：<a href="connectors.html">连接器</a>。</p>
+<h2 id="通道">通道</h2>
+<p>消息平台的绑定——你从哪儿跟 jarvis 说话。连接器的对偶（连接器把数据从外部
+系统带进来）：绑定成功的通道成为消息协议层的入口。首个通道：<strong>企业微信智能机器人</strong>
+（API 模式 · 长连接，只需 Bot ID + Secret，无需公网回调）。凭据进系统
+钥匙串，发送白名单做闸门。个人微信非官方协议刻意不做。</p>
+<p>参考：<a href="channels.html">通道</a>。</p>
+<h2 id="工作流">工作流</h2>
+<p>工作流是流程定义：节点有向图 + 失败策略。</p>
+<pre><code class="language-yaml">id: daily-inspection
+description: 磁盘巡检，超过阈值需要人工确认
+on_failure: abort            # abort | continue | notify
+on: {schedule: &quot;0 8 * * *&quot;}  # 可选触发器
+params:
+  top: {type: integer, default: 5}
+
+nodes:
+  - {id: start, type: start, next: check}
+  - {id: check, type: script, next: gw, script: {kind: shell,
+       text: &quot;df -h / | awk 'NR==2{gsub(\&quot;%\&quot;,\&quot;\&quot;,$5); print $5}'&quot;, risk: readonly}}
+  - {id: gw, type: exclusive, transitions:
+      [{when: &quot;{{steps.check.output}} &gt; 85&quot;, to: gate},
+       {default: true, to: end}]}
+  - {id: gate, type: human, summary: &quot;磁盘 &gt;85%，清理下载目录？&quot;, next: end}
+  - {id: end, type: end}
+</code></pre>
+<p>生命周期：</p>
+<pre><code>candidate ──启用──► active ──禁用──► disabled
+ （仅可演练）        （可运行/命中/定时）
+</code></pre>
+<ul>
+<li><strong>candidate（草稿）</strong>：可以演练，不能真实执行。</li>
+<li><strong>active（启用）</strong>：可运行，对话中可命中，可被定时触发。</li>
+</ul>
+<p>每次运行写入 <code>workflow_runs</code>：状态、逐节点状态与输出、耗时、触发来源（<code>manual</code>、<code>schedule:&lt;id&gt;</code>）、所属工作区。</p>
+<p>编辑在<strong>画布</strong>上完成：拖拽节点、从节点右侧端口拉线、属性面板改字段；也可以一句话让模型生成草稿。</p>
+<p>参考：<a href="workflows.html">工作流</a>。</p>
+<h2 id="记忆">记忆</h2>
+<p>两层，都有作用域：</p>
+<ul>
+<li><strong>对话记忆</strong> —— 按工作区隔离，存 <code>agent_sessions.db</code>。这个工作区里说过什么。</li>
+<li><strong>长期记忆</strong> —— <code>memories</code> 表。agent 选择跨会话保留的东西：偏好、路径、约定。
+  写入用 <code>save_memory</code>（同键更新而非重复新增），检索用 <code>search_memory</code>；
+  作用域为 <code>global</code>（所有工作区生效）或 <code>workspace</code>（仅该工作区注入，随工作区删除）。</li>
+</ul>
+<p>每轮提示词注入的是<strong>预算内的选择</strong>——置顶优先，其后按更新时间（默认 100 条），
+范围为全局 + 当前工作区。控制台 → <strong>记忆</strong> 可查看、检索、编辑、置顶、归档、删除，
+并预览下一轮实际会注入哪些。条目可设到期日，到期自动归档。</p>
+<h2 id="开发区">开发区</h2>
+<p>一个命名的代码目录 + 在其中运行的编码代理历史。代理档案
+（<code>~/.my-jarvis/agents/*.yaml</code>）是可编辑的命令模板，驱动你已有的编码
+CLI——CodeBuddy、Claude Code、Codex、opencode、Cursor Agent。一次运行过
+权限引擎（写级、默认确认）、以独立进程组执行、输出直写日志文件、
+永不阻塞对话、完成后推送摘要。开发区不是工作区：对话在工作区，代码在开发区。</p>
+<p>参考：<a href="devzones.html">开发区</a>。</p>
+<h2 id="定时任务">定时任务</h2>
+<p>带类型化目标的 cron 条目：</p>
+<table>
+<thead>
+<tr>
+<th>kind</th>
+<th>payload</th>
+<th>效果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>llm</code></td>
+<td><code>{prompt}</code></td>
+<td>agent 推理，结果推送到选定入口</td>
+</tr>
+<tr>
+<td><code>skill</code></td>
+<td><code>{skill, task?}</code></td>
+<td>载入技能方法论后由 agent 执行</td>
+</tr>
+<tr>
+<td><code>script</code></td>
+<td><code>{kind, text, risk}</code></td>
+<td>过权限引擎执行脚本（审计行记录真实判定；<code>destructive</code> 脚本无人值守时因无人批准而失败）</td>
+</tr>
+<tr>
+<td><code>shortcut</code></td>
+<td><code>{shortcut, params?}</code></td>
+<td>过权限引擎执行快捷指令（确认窗口 1 分钟——定时任务没人盯着）</td>
+</tr>
+<tr>
+<td><code>workflow</code></td>
+<td><code>{workflow, params?}</code></td>
+<td>流程图执行，记录 <code>trigger=schedule:&lt;id&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<p>每条记录保存 <code>last_run_at</code> / <code>last_status</code>，支持「立即执行」，结果推送到 <code>web</code>（控制台）、<code>cli</code> 或 <code>wecom</code>。</p>
+<p>声明了 <code>on.schedule</code> 的工作流会以受保护的 <code>wf:&lt;id&gt;</code> 条目出现——在定时任务页不能删除或启停，请改工作流本身。</p>
+<h2 id="候选">候选</h2>
+<p>把临时工作沉淀为 SOP 的飞轮：</p>
+<pre><code>成功会话 ──► 候选 ──审核 + 演练──► 启用的工作流
+</code></pre>
+<p>两个来源：</p>
+<ul>
+<li>agent 在多步任务成功后调用 <code>propose_sop</code>（结构化步骤 + 参数，可参数化的值抽成 <code>{{params.x}}</code>）；</li>
+<li>在对话页点"把本会话固化为工作流"——从审计库挖掘执行成功（<code>exit_code = 0</code>）的命令，生成步骤序列。</li>
+</ul>
+<p>转正会写出真实的工作流 manifest；单条命令转成单节点工作流。</p>
+<h2 id="确认与审计">确认与审计</h2>
+<p>判定为 <code>confirm</code> 的调用会以快照形式挂起，通过发起请求的入口征询用户。批准 → 执行 → <code>done</code>；拒绝或超时 → <code>rejected</code>。与此同时，无论允许、确认还是拒绝，每次工具调用都留下一条审计记录，可在<strong>审计</strong>页按判定、工具、入口、工作区过滤查询。</p>
+      <div class="pn-row"><a class="pn" href="install.html"><span>‹ 上一篇</span>安装</a><a class="pn" href="architecture.html"><span>下一篇 ›</span>Architecture</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← 文档索引</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · 本地优先的个人 AI 助手 · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">文档索引</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../en/docs/index.html">English</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

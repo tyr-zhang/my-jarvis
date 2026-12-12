@@ -144,22 +144,22 @@ run as tools and hand their results back.
 | **Workflow** | What runs, in what order, with which gates? (process) | `~/.my-jarvis/workflows/<id>/manifest.yaml` |
 | **Schedule** | When does it run? | `~/.my-jarvis/jarvis.db` |
 
-Read [docs/concepts.md](docs/concepts.md) for the full model.
+Read [Concepts](https://tyr-zhang.github.io/my-jarvis/en/docs/concepts.html) for the full model.
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md) — install, first run, first workflow
-- [Install](docs/install.md) — one-line install, from source, service, uninstall
-- [Architecture](docs/architecture.md) — layers, data flow, trust boundaries
-- [Concepts](docs/concepts.md) — workspaces, skills, workflows, schedules
-- [Workflows](docs/workflows.md) — node reference, variables, conditions, examples
-- [Skills](docs/skills.md) — SKILL.md format, bundles, git installs, marketplace
-- [Configuration](docs/configuration.md) — all config keys, permissions, env vars
-- [HTTP API](docs/api.md) — every endpoint
-- [Sub-agents](docs/subagents.md) — orchestrator, executors, YAML definitions
-- [FAQ](docs/faq.md) — common symptoms, known limits
-- [Releases](docs/releases.md) — release highlights
-- [中文文档](docs/index.zh-CN.md)
+- [Getting started](https://tyr-zhang.github.io/my-jarvis/en/docs/getting-started.html) — install, first run, first workflow
+- [Install](https://tyr-zhang.github.io/my-jarvis/en/docs/install.html) — one-line install, from source, service, uninstall
+- [Architecture](https://tyr-zhang.github.io/my-jarvis/en/docs/architecture.html) — layers, data flow, trust boundaries
+- [Concepts](https://tyr-zhang.github.io/my-jarvis/en/docs/concepts.html) — workspaces, skills, workflows, schedules
+- [Workflows](https://tyr-zhang.github.io/my-jarvis/en/docs/workflows.html) — node reference, variables, conditions, examples
+- [Skills](https://tyr-zhang.github.io/my-jarvis/en/docs/skills.html) — SKILL.md format, bundles, git installs, marketplace
+- [Configuration](https://tyr-zhang.github.io/my-jarvis/en/docs/configuration.html) — all config keys, permissions, env vars
+- [HTTP API](https://tyr-zhang.github.io/my-jarvis/en/docs/api.html) — every endpoint
+- [Sub-agents](https://tyr-zhang.github.io/my-jarvis/en/docs/subagents.html) — orchestrator, executors, YAML definitions
+- [FAQ](https://tyr-zhang.github.io/my-jarvis/en/docs/faq.html) — common symptoms, known limits
+- [Releases](https://tyr-zhang.github.io/my-jarvis/en/docs/releases.html) — release highlights
+- [中文文档](https://tyr-zhang.github.io/my-jarvis/docs/)
 
 ## Security
 

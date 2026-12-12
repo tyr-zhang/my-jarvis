@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Core concepts — my jarvis docs</title>
+<meta name="description" content="my jarvis Core concepts — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../../index.html">Product</a><a href="../../install.html">Install</a><a href="../../features.html">Features</a><a class="on" href="index.html">Docs</a><a href="../../resources.html">Resources</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a class="on" href="concepts.html">English</a>
+          <a href="../../docs/concepts.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">Get started</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>Getting started</a>
+<a href="install.html"><span class="g">↓</span>Install</a>
+</div>
+<div class="aside-sec">Concepts</div><div class="aside-links">
+<a class="on" href="concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">Capabilities</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>Skills</a>
+<a href="shortcuts.html"><span class="g">⌘</span>Shortcuts</a>
+<a href="connectors.html"><span class="g">⇄</span>Connectors</a>
+<a href="channels.html"><span class="g">✉</span>Channels</a>
+<a href="devzones.html"><span class="g">⌗</span>Dev zones</a>
+<a href="workflows.html"><span class="g">⌗</span>Workflows</a>
+<a href="notebooks.html"><span class="g">▤</span>Notebooks</a>
+<a href="subagents.html"><span class="g">⑃</span>Sub-agents</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>Configuration</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">Help</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">Releases</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>Releases</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">Concepts</div>
+      <h1 class="doc-title">Core concepts</h1>
+<p>Six objects explain everything my-jarvis does:</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Answers</th>
+<th>Where it lives</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Workspace</strong></td>
+<td>Where am I working?</td>
+<td>SQLite (<code>workspaces</code>)</td>
+</tr>
+<tr>
+<td><strong>Skill</strong></td>
+<td>How is this kind of task done?</td>
+<td><code>~/.my-jarvis/skills/&lt;name&gt;/SKILL.md</code></td>
+</tr>
+<tr>
+<td><strong>Shortcut</strong></td>
+<td>Do this one thing (a saved script).</td>
+<td><code>~/.my-jarvis/shortcuts/&lt;id&gt;/</code></td>
+</tr>
+<tr>
+<td><strong>Connector</strong></td>
+<td>Which external system do I reach?</td>
+<td><code>~/.my-jarvis/connectors/&lt;id&gt;.yaml</code></td>
+</tr>
+<tr>
+<td><strong>Workflow</strong></td>
+<td>What runs, in what order, with which gates?</td>
+<td><code>~/.my-jarvis/workflows/&lt;id&gt;/manifest.yaml</code></td>
+</tr>
+<tr>
+<td><strong>Schedule</strong></td>
+<td>When does it run?</td>
+<td>SQLite (<code>schedules</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>Shortcut and connector are two layers of the same idea: the connector is the
+plumbing (credentials, login state, transport), the shortcut is the thing you
+name and invoke. A shortcut may call a connector's tools; not the reverse.</p>
+<hr />
+<h2 id="workspaces">Workspaces</h2>
+<p>A workspace is a conversation container with its own memory. The agent's
+conversation context is keyed by workspace id, so two workspaces never leak into
+each other. The visible transcript (your messages plus jarvis replies) is
+persisted per workspace in the <code>chat_msgs</code> table and replayed when you reopen
+the page (latest 200 shown, up to 500 kept per workspace, removed with the
+workspace).</p>
+<p>Two kinds:</p>
+<table>
+<thead>
+<tr>
+<th>Kind</th>
+<th>Purpose</th>
+<th>Behaviour</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>ephemeral</strong></td>
+<td>quick questions, one-off tasks</td>
+<td>idle workspaces are removed automatically after 30 days</td>
+</tr>
+<tr>
+<td><strong>project</strong></td>
+<td>ongoing work on a repo or initiative</td>
+<td>never auto-deleted; injects extra context</td>
+</tr>
+</tbody>
+</table>
+<p>A project injects three things into the agent's system prompt on every turn:</p>
+<ul>
+<li><strong>workdir</strong> — "file operations should prefer this directory"</li>
+<li><strong>notes</strong> — free-form background: conventions, commands, context</li>
+<li><strong>pinned_skills</strong> — "for related tasks, call <code>use_skill</code> first"</li>
+</ul>
+<p>Every entrance also has a default ephemeral workspace (<code>tmp-default-web</code>,
+<code>tmp-default-cli</code>, …) so a message without an explicit workspace always has a
+home.</p>
+<pre><code>POST /api/workspaces {name, type: &quot;project&quot;, workdir, notes, pinned_skills}
+POST /api/chat       {text, workspace_id}
+</code></pre>
+<h2 id="skills">Skills</h2>
+<p>A skill is a directory the agent can consult on demand:</p>
+<pre><code>skills/weekly-report/
+├── SKILL.md          # frontmatter + markdown methodology (required)
+├── scripts/collect.sh
+└── references/template.md
+</code></pre>
+<p><code>SKILL.md</code>:</p>
+<pre><code class="language-markdown">---
+name: weekly-report
+description: How to write a weekly report — when the user asks for a weekly/daily report
+triggers:
+  - write weekly report
+  - my daily report
+---
+# Weekly report
+
+1. Gather git log / notes from the week.
+2. Structure: progress, risks, next week.
+3. Keep it factual and quantified.
+
+See scripts/collect.sh and references/template.md.
+</code></pre>
+<p>How it flows:</p>
+<ol>
+<li>Active skills are listed in the agent's system prompt (name + description).</li>
+<li>When a task matches, the agent calls <code>use_skill("weekly-report")</code>.</li>
+<li>The body is loaded, the agent follows it with ordinary guarded tools.</li>
+<li>Bundle files are readable via <code>read_skill_file(name, path)</code>.</li>
+</ol>
+<p>Skills are <strong>not executable</strong>. Anything that must run identically every time
+belongs in a workflow.</p>
+<p>Management: create in the console, install from a <strong>git repository</strong> (records
+url/ref/commit, <code>ls-remote</code> update checks, one-click reinstall), upload a zip
+bundle, edit bundle files in the browser, enable / disable / delete.</p>
+<p>Precedence: user skills (<code>~/.my-jarvis/skills</code>) shadow builtin ones
+(<code>skills/</code> inside the package) with the same name.</p>
+<p>The <strong>marketplace</strong> adds sources on top: <code>builtin</code>, <code>git</code> (shallow clone into
+<code>~/.my-jarvis/market/&lt;source&gt;/</code>), and <code>local</code> (a directory). Default sources
+include two public skill repositories.</p>
+<h2 id="shortcuts">Shortcuts</h2>
+<p>One script you saved and named — the small, one-step thing: check a disk,
+append a note, query a site you had to log into.</p>
+<pre><code>~/.my-jarvis/shortcuts/disk-usage/
+├── manifest.yaml     # name, category/subcategory, params, risk, status
+└── script.sh         # shell | applescript | jxa | python | playwright
+</code></pre>
+<ul>
+<li><strong>Two-level categories.</strong> Top level is a fixed set (office / files / system /
+  web / dev / other); the second level is free text you invent.</li>
+<li><strong>Typed parameters.</strong> Text kinds get <code>{{params.x}}</code> interpolated; <code>python</code>
+  kinds receive JSON in <code>JARVIS_PARAMS</code> and also honor <code>{{params.x}}</code>
+  placeholders (rendered into a temp file before execution — the stored script
+  is untouched).</li>
+<li><strong>Its own risk level.</strong> The manifest's <code>risk</code> is what the permission engine
+  judges, so a <code>readonly</code> shortcut runs uninterrupted and a <code>destructive</code> one
+  always asks.</li>
+<li><strong>Recordable.</strong> Record a browser session (<code>playwright codegen</code>) or your
+  desktop clicks and keystrokes (macOS and Windows), and save the generated
+  script as a shortcut. Passwords typed during a browser recording are replaced
+  with parameter placeholders before anything hits disk.</li>
+</ul>
+<p>Invokable from chat (<code>run_shortcut</code>), the console, a workflow <code>shortcut</code> node,
+or a <code>kind: shortcut</code> schedule.</p>
+<p>Reference: <a href="shortcuts.html">Shortcuts</a>.</p>
+<h2 id="connectors">Connectors</h2>
+<p>One MCP server registered with my-jarvis — the access point to an external
+system, and the home for its credentials and login state. my-jarvis acts as the
+MCP client; the tools on offer are whatever that server exposes.</p>
+<pre><code class="language-yaml"># ~/.my-jarvis/connectors/local-docs.yaml
+transport: stdio              # stdio | sse | http
+stdio: { command: npx, args: [...] }
+credentials: [API_TOKEN]       # names only; values live in the system keychain
+tool_filter: { allow: [], block: [] }
+</code></pre>
+<p>Connected tools are offered to the agent automatically, but <strong>every call passes
+the permission engine first</strong> — judged as the <code>network</code> category, which ships as
+<code>confirm</code>, i.e. uniform confirmation for anything leaving the machine. Loosen it
+per tool with a <code>type: mcp</code> rule when you trust one. Every call is audited as
+<code>mcp:&lt;connector&gt;/&lt;tool&gt;</code>.</p>
+<p>Reference: <a href="connectors.html">Connectors</a>.</p>
+<h2 id="channels">Channels</h2>
+<p>The binding to a messaging platform — where you talk to jarvis from. The
+counterpart of connectors (which bring data <em>from external systems</em>): a bound
+channel becomes an entrance in the message protocol. First channel: the
+<strong>WeCom AI bot</strong> in API mode with a <strong>long connection</strong> (WebSocket, just
+Bot ID + Secret — no public URL needed). Credentials in the system keychain,
+a sender whitelist as the gate. Personal-WeChat unofficial protocols are
+deliberately out.</p>
+<p>Reference: <a href="channels.html">Channels</a>.</p>
+<h2 id="workflows">Workflows</h2>
+<p>A workflow is a process definition: a directed graph of nodes plus a failure policy.</p>
+<pre><code class="language-yaml">id: daily-inspection
+description: Disk inspection with a human gate
+on_failure: abort            # abort | continue | notify
+on: {schedule: &quot;0 8 * * *&quot;}  # optional trigger
+params:
+  top: {type: integer, default: 5}
+
+nodes:
+  - {id: start, type: start, next: check}
+  - {id: check, type: script, next: gw, script: {kind: shell,
+       text: &quot;df -h / | awk 'NR==2{gsub(\&quot;%\&quot;,\&quot;\&quot;,$5); print $5}'&quot;, risk: readonly}}
+  - {id: gw, type: exclusive, transitions:
+      [{when: &quot;{{steps.check.output}} &gt; 85&quot;, to: gate},
+       {default: true, to: end}]}
+  - {id: gate, type: human, summary: &quot;Disk &gt;85%. Clean downloads?&quot;, next: end}
+  - {id: end, type: end}
+</code></pre>
+<p>Lifecycle:</p>
+<pre><code>candidate ──enable──► active ──disable──► disabled
+   (dry-run only)      (run + trigger + schedule)
+</code></pre>
+<ul>
+<li><strong>candidate</strong> — can be dry-run, cannot be executed for real.</li>
+<li><strong>active</strong> — runnable, matchable from chat, schedulable, executable by cron.</li>
+</ul>
+<p>Every run writes a record to <code>workflow_runs</code>: status, per-node status and
+output, duration, trigger (<code>manual</code>, <code>schedule:&lt;id&gt;</code>), workspace.</p>
+<p>Editing happens on a <strong>canvas</strong>: drag nodes, pull wires from a node's output
+port, edit fields in the property panel, or describe the process in plain
+language and let the model draft the graph.</p>
+<p>Reference: <a href="workflows.html">Workflows</a>.</p>
+<h2 id="memory">Memory</h2>
+<p>Two layers, both scoped:</p>
+<ul>
+<li><strong>Conversation memory</strong> — per workspace, in <code>agent_sessions.db</code>. What was
+  said in this workspace's sessions.</li>
+<li><strong>Long-term memory</strong> — the <code>memories</code> table. What the agent chose to keep
+  across sessions: preferences, paths, conventions. The agent writes with
+  <code>save_memory</code> (same key updates instead of duplicating) and reads with
+  <code>search_memory</code>; scope is <code>global</code> (every workspace) or <code>workspace</code>
+  (injected only there, deleted with the workspace).</li>
+</ul>
+<p>Each turn's prompt injects a <strong>budgeted selection</strong> — pinned memories first,
+then most recently updated (default 100 entries) — scoped to global plus the
+current workspace. Console → <strong>Memory</strong> lists, searches, edits, pins, archives
+and deletes entries, and previews exactly what the next turn will inject.
+Entries can carry an expiry date; expired ones are archived automatically.</p>
+<h2 id="dev-zones">Dev zones</h2>
+<p>A named code directory plus the history of coding-agent runs in it. Agent
+profiles (<code>~/.my-jarvis/agents/*.yaml</code>) are editable command templates that
+drive the coding CLIs you already have — CodeBuddy, Claude Code, Codex,
+opencode, Cursor Agent. A run passes the permission engine (write-level,
+confirm by default), executes in its own process group with output logged
+directly to file, never blocks the conversation, and pushes a summary back
+when it finishes. Zones are not workspaces: conversations live in workspaces,
+code lives in zones.</p>
+<p>Reference: <a href="devzones.html">Dev zones</a>.</p>
+<h2 id="schedules">Schedules</h2>
+<p>A cron entry with a typed target:</p>
+<table>
+<thead>
+<tr>
+<th>kind</th>
+<th>payload</th>
+<th>effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>llm</code></td>
+<td><code>{prompt}</code></td>
+<td>agent run, result pushed to the chosen entrance</td>
+</tr>
+<tr>
+<td><code>skill</code></td>
+<td><code>{skill, task?}</code></td>
+<td>agent run seeded with the skill's methodology</td>
+</tr>
+<tr>
+<td><code>script</code></td>
+<td><code>{kind, text, risk}</code></td>
+<td>script run through the permission engine (audit row carries the real decision; a <code>destructive</code> script fails unattended because nobody can approve it)</td>
+</tr>
+<tr>
+<td><code>shortcut</code></td>
+<td><code>{shortcut, params?}</code></td>
+<td>shortcut run through the permission engine (1-minute confirm window — nobody is watching a cron job)</td>
+</tr>
+<tr>
+<td><code>workflow</code></td>
+<td><code>{workflow, params?}</code></td>
+<td>graph execution, recorded with <code>trigger=schedule:&lt;id&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<p>Each entry keeps <code>last_run_at</code> / <code>last_status</code>, supports <em>run now</em>, and pushes
+its outcome to <code>web</code> (console), <code>cli</code>, or <code>wecom</code>.</p>
+<p>Workflows that declare <code>on.schedule</code> appear as protected <code>wf:&lt;id&gt;</code> entries —
+they cannot be deleted or toggled from the schedule page; edit the workflow
+instead.</p>
+<h2 id="candidates">Candidates</h2>
+<p>The flywheel that turns ad-hoc work into SOPs:</p>
+<pre><code>successful session ──► candidate ──review + dry-run──► active workflow
+</code></pre>
+<p>Two sources:</p>
+<ul>
+<li>the agent calls <code>propose_sop</code> after a successful multi-step task (structured
+  steps + params, parameterisable values extracted as <code>{{params.x}}</code>);</li>
+<li><em>"Turn this session into a workflow"</em> mines the audit log for commands that
+  succeeded (<code>exit_code = 0</code>) and turns them into a step sequence.</li>
+</ul>
+<p>Promotion writes a real workflow manifest; a single command becomes a one-node
+workflow.</p>
+<h2 id="confirmations-and-audit">Confirmations and audit</h2>
+<p>Anything judged <code>confirm</code> is suspended as a snapshot and offered to the user
+through whichever entrance originated the request. Approve → execute → <code>done</code>;
+reject or timeout → <code>rejected</code>. Meanwhile every tool call — whether allowed,
+confirmed or denied — leaves an audit row, browsable in <strong>Audit</strong> with filters
+for decision, tool, entrance and workspace.</p>
+      <div class="pn-row"><a class="pn" href="install.html"><span>‹ Previous</span>Install</a><a class="pn" href="architecture.html"><span>Next ›</span>Architecture</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← Docs index</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Local-first personal AI assistant · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">Docs index</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../docs/index.html">中文</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

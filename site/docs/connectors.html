@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>连接器 — my jarvis 文档</title>
+<meta name="description" content="my jarvis 连接器 — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../index.html">产品</a><a href="../install.html">安装</a><a href="../features.html">功能</a><a class="on" href="index.html">文档</a><a href="../resources.html">资源</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a class="on" href="connectors.html">中文</a>
+          <a href="../en/docs/connectors.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">快速上手</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>快速上手</a>
+<a href="install.html"><span class="g">↓</span>安装</a>
+</div>
+<div class="aside-sec">核心概念</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">能力</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>技能</a>
+<a href="shortcuts.html"><span class="g">⌘</span>快捷指令</a>
+<a class="on" href="connectors.html"><span class="g">⇄</span>连接器</a>
+<a href="channels.html"><span class="g">✉</span>通道</a>
+<a href="devzones.html"><span class="g">⌗</span>开发区</a>
+<a href="workflows.html"><span class="g">⌗</span>工作流</a>
+<a href="notebooks.html"><span class="g">▤</span>笔记本</a>
+<a href="subagents.html"><span class="g">⑃</span>子 agent</a>
+</div>
+<div class="aside-sec">参考</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>配置</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">帮助</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">发布</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>发布记录</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">能力</div>
+      <h1 class="doc-title">连接器</h1>
+<p>连接器是<strong>在 my-jarvis 里注册的一个 MCP server</strong>——通往外部系统的管道。凭据、登录态、
+传输方式都住在这一层。它暴露哪些工具由对方 server 决定，不由 my-jarvis 决定：
+my-jarvis 是 MCP <strong>客户端</strong>。</p>
+<p>连上之后，对方的工具在 agent 眼里和其他工具一样——只是每次调用都先过权限引擎，
+并留下审计。按默认配置，这意味着<strong>每次连接器调用都要确认</strong>。</p>
+<p>它和<a href="shortcuts.html">快捷指令</a>配成两层：连接器回答"接到哪个外部系统"，
+快捷指令回答"我要办什么"。</p>
+<p><img alt="连接器页" src="../assets/img/connectors.png" /></p>
+<h2 id="结构">结构</h2>
+<pre><code>~/.my-jarvis/connectors/local-docs.yaml
+</code></pre>
+<pre><code class="language-yaml">id: local-docs
+kind: connector
+name: 本地文档
+description: 读 ~/Documents 下的文件
+transport: stdio              # stdio | sse | http
+stdio:
+  command: npx
+  args: [&quot;-y&quot;, &quot;@modelcontextprotocol/server-filesystem&quot;, &quot;/Users/me/Documents&quot;]
+  cwd: &quot;&quot;
+  env: {}                     # 只放非敏感值
+credentials: [API_TOKEN]       # 只存名字——值在钥匙串里
+credential_target: env         # env | header
+tool_filter:
+  allow: []                    # 留空 = 对方暴露的全部工具
+  block: []
+timeout: 10
+status: active                 # active | disabled
+</code></pre>
+<h3 id="传输方式">传输方式</h3>
+<ul>
+<li><strong>stdio</strong> —— my-jarvis 以子进程方式拉起 server。多数 MCP server 都是这种形态
+  （<code>npx</code>、<code>uvx</code>、本地可执行文件）。</li>
+<li><strong>sse</strong> / <strong>http</strong> —— 远程端点。填 <code>url</code>，非敏感值可放 <code>headers</code>。</li>
+</ul>
+<h3 id="凭据">凭据</h3>
+<p>YAML 里只有凭据<strong>名字</strong>。值进系统钥匙串（服务名 <code>my-jarvis</code>，键
+<code>connector/&lt;id&gt;/&lt;NAME&gt;</code>）——不落配置文件、不入数据库、API 也不返回。控制台的凭据
+对话框是只写的：可以覆盖或清除，不能回读。列表只报 <code>has_value</code>，别的什么都不报。</p>
+<p>连接时才解引用，按 <code>credential_target</code> 注入子进程环境变量（<code>env</code>）或请求头
+（<code>header</code>）。</p>
+<p><strong>子进程不继承网关的环境。</strong> 它拿到的是 MCP SDK 的安全默认集（<code>PATH</code>、<code>HOME</code> 等）
+加上连接器自己声明的 <code>env</code>，加上它的凭据——所以你的模型 API key 不会被交给第三方
+server。</p>
+<h2 id="权限">权限</h2>
+<p>MCP 工具调用按 <code>network</code> 类别判定，而随包的 <code>permissions.yaml</code> 把它设为 <code>confirm</code>。
+这就是默认：<strong>凡是出本机的调用，统一确认</strong>。</p>
+<p>这是策略而非硬编码，所以等你信得过某个工具之后可以单独放宽。规则按 server 与 tool
+匹配，两侧都支持通配，缺省的一侧表示"全部"：</p>
+<pre><code class="language-yaml">rules:
+  # 放行一个只读的高频查询
+  - match: { type: mcp, server: &quot;jira&quot;, tool: &quot;search_*&quot; }
+    policy: allow
+  # 删除类一概不许，哪怕你当场批准
+  - match: { type: mcp, server: &quot;jira&quot;, tool: &quot;delete_*&quot; }
+    policy: deny
+</code></pre>
+<p>实现上，my-jarvis 给连接器暴露的每一个工具都挂了 tool-input guardrail
+（Agents SDK 会把 <code>tool_input_guardrails</code> 逐工具套上），这个 guardrail 就是调用通往
+权限引擎、确认队列与审计日志的唯一咽喉。被拒的调用会给模型一条明确的失败说明，
+而不是让整轮崩掉。</p>
+<p>审计行的工具名形如 <code>mcp:&lt;连接器&gt;/&lt;工具&gt;</code>；参数入库前会截断。</p>
+<h2 id="管理">管理</h2>
+<p>控制台 → <strong>连接器</strong>：新建、编辑、<strong>测试连接</strong>（单独连一次并列出发现的工具，
+不影响在线实例）、维护凭据、启停、删除，以及"重连全部"。</p>
+<pre><code class="language-bash">jarvis connectors list          # 含在线状态与已发现的工具
+jarvis connectors test local-docs
+</code></pre>
+<p>想先试一个不需要凭据的：</p>
+<pre><code class="language-yaml">transport: stdio
+stdio:
+  command: npx
+  args: [&quot;-y&quot;, &quot;@modelcontextprotocol/server-filesystem&quot;, &quot;/tmp/demo&quot;]
+</code></pre>
+<p><code>npx</code> 类 server 首次启动要下载包，可能超过默认的 10 秒——如果首次连接失败而之后
+"测试连接"又成功，把该连接器的 <code>timeout</code> 调大。</p>
+<h3 id="热重载-重连">热重载 = 重连</h3>
+<p>保存连接器、改凭据、或 <code>POST /api/reload</code>，都会断开并重连<strong>全部</strong>连接器。
+stdio 连接器会因此重启子进程，正在进行的调用会失败。建议在任务间隙重载。</p>
+<p>连不上的连接器不阻塞启动：它会以离线状态连同原因列出来，其余照常工作。</p>
+<h2 id="在别处用连接器">在别处用连接器</h2>
+<p><strong>在对话里。</strong> 在线连接器的工具自动提供给调度中心（执行 agent 看不到这些工具）。提示词要求 agent 调用前先说明
+要取什么、要改什么——因为这些是本机之外的副作用。</p>
+<p><strong>作为工作流节点。</strong> 加一个 <code>connector</code> 节点，选连接器与工具，调用参数以 JSON 给出
+（值可引用 <code>{{params.x}}</code> 或 <code>{{steps.&lt;节点id&gt;.output}}</code>）。工具的文本输出成为该
+节点的输出。</p>
+<p>有一处<strong>刻意的不对称</strong>要说明：工作流内的裸 <code>script</code> 节点不逐个判定——工作流在入口
+已经确认过一次。但 connector 节点<strong>会</strong>逐个判定，因为对外的网络副作用不该被"对整条
+流程的一次性批准"代偿。</p>
+<p>演练（dry）模式整体跳过 connector 节点。</p>
+<h2 id="已知边界">已知边界</h2>
+<ul>
+<li>连接器只接 MCP server。前面没有 MCP server 的纯 HTTP 接口，更适合写进
+  <a href="shortcuts.html">快捷指令</a>脚本里调。</li>
+<li>重载会重启 stdio 子进程（见上）。</li>
+<li>MCP server 的 prompts 与 resources 暂未接入——目前只用 tools。</li>
+</ul>
+      <div class="pn-row"><a class="pn" href="shortcuts.html"><span>‹ 上一篇</span>快捷指令</a><a class="pn" href="channels.html"><span>下一篇 ›</span>通道</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← 文档索引</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · 本地优先的个人 AI 助手 · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">文档索引</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../en/docs/index.html">English</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -74,8 +74,9 @@ canvas. Edit a file and reload.
    subsystem they cover (`tests/test_v3.py` for workspaces/skills/workflows).
 3. Keep the diff focused. Do not reformat unrelated files or rename things
    opportunistically.
-4. Update documentation in the same PR. Every feature has a page under `docs/`
-   in English **and** Chinese (`*.zh-CN.md`).
+4. Update documentation in the same PR. Every feature has a page under
+   `site/docs/` in English **and** Chinese (`site/en/docs/` mirrors) — plain
+   HTML, same style as the marketing pages.
 5. Run the full suite: `pytest -q`. It should pass; skips are expected on
    non-macOS hosts.
 6. Commit messages: a short imperative subject, then a body explaining *why* when

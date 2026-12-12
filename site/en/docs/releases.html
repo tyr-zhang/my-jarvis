@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Releases — my jarvis docs</title>
+<meta name="description" content="my jarvis Releases — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../../index.html">Product</a><a href="../../install.html">Install</a><a href="../../features.html">Features</a><a class="on" href="index.html">Docs</a><a href="../../resources.html">Resources</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a class="on" href="releases.html">English</a>
+          <a href="../../docs/releases.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">Get started</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>Getting started</a>
+<a href="install.html"><span class="g">↓</span>Install</a>
+</div>
+<div class="aside-sec">Concepts</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">Capabilities</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>Skills</a>
+<a href="shortcuts.html"><span class="g">⌘</span>Shortcuts</a>
+<a href="connectors.html"><span class="g">⇄</span>Connectors</a>
+<a href="channels.html"><span class="g">✉</span>Channels</a>
+<a href="devzones.html"><span class="g">⌗</span>Dev zones</a>
+<a href="workflows.html"><span class="g">⌗</span>Workflows</a>
+<a href="notebooks.html"><span class="g">▤</span>Notebooks</a>
+<a href="subagents.html"><span class="g">⑃</span>Sub-agents</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>Configuration</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">Help</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">Releases</div><div class="aside-links">
+<a class="on" href="releases.html"><span class="g">↺</span>Releases</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">Releases</div>
+      <h1 class="doc-title">Releases</h1>
+<p>Highlights, not a substitute for the
+<a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md">full changelog</a>
+— which follows <a href="https://keepachangelog.com/en/1.1.0/">Keep a Changelog</a> and
+<a href="https://semver.org/">Semantic Versioning</a>. Known limitations are tracked in
+the <a href="faq.html#limits-stated-plainly">FAQ</a>.</p>
+<h2 id="100-2026-11-30">1.0.0 — 2026-11-30</h2>
+<p>First public release. The 3.x line was developed as a private product; 1.0.0
+is the same codebase, renumbered for a public launch and documented from
+scratch. In the box:</p>
+<ul>
+<li><strong>Workspaces</strong> — multiple conversations, ephemeral or project-scoped, with
+  isolated memory and project context injection.</li>
+<li><strong>Skills</strong> — Claude Code <code>SKILL.md</code> format, non-executable methodology with
+  bundle files; git installs with commit tracking, zip upload, in-browser
+  editing, marketplace.</li>
+<li><strong>Workflows</strong> — node-graph process engine with variables, conditions,
+  failure policies, dry-run, and a WYSIWYG canvas with plain-language drafting.</li>
+<li><strong>Schedules</strong> — cron jobs for skills, scripts, workflows and LLM prompts.</li>
+<li><strong>Confirmation queue and audit log</strong> — risk-based decisions with a
+  non-downgradable destructive guard; every tool call audited.</li>
+<li><strong>Security posture</strong> — loopback-only by default, token auth on REST and
+  WebSocket, keys in the OS keyring.</li>
+<li><strong>Entrances</strong> — CLI (REPL and one-shot), local web console, WeCom callback.</li>
+</ul>
+<h2 id="unreleased-in-development">Unreleased (in development)</h2>
+<h3 id="a-wave-of-security-hardening">A wave of security hardening</h3>
+<ul>
+<li><strong>Compound commands are classified segment-by-segment</strong> in the platform
+  dialect — <code>ls &amp;&amp; sudo rm -rf x</code> is <code>destructive</code>, not <em>readonly</em>; the
+  permission engine now takes its platform from the host OS.</li>
+<li><strong>No execution path bypasses <code>guard()</code></strong> — workflow scripts, scheduled
+  scripts and <em>AI fix</em> debug runs are judged and audited individually; a
+  declared risk level is a lower bound only.</li>
+<li><strong><code>deny</code> is final</strong> — "always allow" and the night window can no longer
+  turn an explicit deny into a confirmable prompt; learned allow rules are
+  sub-command scoped and never learned for destructive commands.</li>
+<li><strong>Confirmations apply at most once</strong>, while pending and unexpired.</li>
+<li><strong>Default bind is <code>127.0.0.1</code></strong> (was <code>0.0.0.0</code>).</li>
+</ul>
+<h3 id="feature-waves">Feature waves</h3>
+<ul>
+<li><strong>Bots and bot group chats</strong> — custom persona assistants, two to six bots
+  sharing one group conversation, avatar upload, export/import, scheduled
+  group posts.</li>
+<li><strong>Sub-agent orchestration</strong> — the orchestrator delegates execution to
+  executor agents that run as tools; definitions are YAML under
+  <code>~/.my-jarvis/subagents/</code> with user overrides.</li>
+<li><strong>Notebooks</strong> — NotebookLM-style source workbench with chat, and generated
+  artifacts (PPT slides, HTML, documents) that continue as chat sessions.</li>
+<li><strong>Dev zones</strong> — drive existing coding CLIs (CodeBuddy, Claude Code, Codex,
+  opencode…) as managed runs with completion push and an embedded real-PTY
+  terminal.</li>
+<li><strong>Shortcuts</strong> — two-level categories, typed parameters, recording of browser
+  and desktop operations, a <code>prompt</code> script kind.</li>
+<li><strong>Channels</strong> — WeCom AI bot over a long connection, plus a WhatsApp bridge.</li>
+<li><strong>Curated skill preinstall</strong> — sixteen seeded skills from built-in sources
+  at first startup.</li>
+</ul>
+<div class="grid g3 docs-cards">
+<a class="card" href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md"><div class="glyph">↺</div><h3>Full changelog</h3><p>Every entry, including fixes.</p></a>
+<a class="card" href="https://github.com/tyr-zhang/my-jarvis/releases"><div class="glyph">◈</div><h3>GitHub releases</h3><p>Tags and archives.</p></a>
+<a class="card" href="faq.html"><div class="glyph">?</div><h3>FAQ</h3><p>Known limitations, stated plainly.</p></a>
+</div>
+      <div class="pn-row"><a class="pn" href="faq.html"><span>‹ Previous</span>FAQ</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← Docs index</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Local-first personal AI assistant · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">Docs index</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../docs/index.html">中文</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

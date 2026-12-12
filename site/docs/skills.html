@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>技能 — my jarvis 文档</title>
+<meta name="description" content="my jarvis 技能 — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../index.html">产品</a><a href="../install.html">安装</a><a href="../features.html">功能</a><a class="on" href="index.html">文档</a><a href="../resources.html">资源</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a class="on" href="skills.html">中文</a>
+          <a href="../en/docs/skills.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">快速上手</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>快速上手</a>
+<a href="install.html"><span class="g">↓</span>安装</a>
+</div>
+<div class="aside-sec">核心概念</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">能力</div><div class="aside-links">
+<a class="on" href="skills.html"><span class="g">◈</span>技能</a>
+<a href="shortcuts.html"><span class="g">⌘</span>快捷指令</a>
+<a href="connectors.html"><span class="g">⇄</span>连接器</a>
+<a href="channels.html"><span class="g">✉</span>通道</a>
+<a href="devzones.html"><span class="g">⌗</span>开发区</a>
+<a href="workflows.html"><span class="g">⌗</span>工作流</a>
+<a href="notebooks.html"><span class="g">▤</span>笔记本</a>
+<a href="subagents.html"><span class="g">⑃</span>子 agent</a>
+</div>
+<div class="aside-sec">参考</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>配置</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">帮助</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">发布</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>发布记录</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">能力</div>
+      <h1 class="doc-title">技能</h1>
+<p>技能是<strong>agent 按需查阅的文档</strong>——采用 Claude Code Skill 格式，不是插件，也不是脚本执行器。它教 agent 这类事在这里该怎么做：约定、步骤顺序、坑、该用哪些命令。凡是必须每次都一模一样执行的东西，都属于<a href="workflows.html">工作流</a>。</p>
+<p><img alt="技能页" src="../assets/img/skills.png" /></p>
+<h2 id="结构">结构</h2>
+<pre><code>~/.my-jarvis/skills/weekly-report/
+├── SKILL.md              # 必需：frontmatter + markdown 正文
+├── scripts/collect.sh    # 可选：正文引用的包内文件
+├── references/template.md
+└── assets/logo.png
+</code></pre>
+<h3 id="skillmd"><code>SKILL.md</code></h3>
+<pre><code class="language-markdown">---
+name: weekly-report
+description: 写周报的方法论——用户要求写周报/日报时使用
+triggers:
+  - 写周报
+  - 帮我写日报
+---
+# 写周报
+
+1. 收集本周 git log 与笔记。
+2. 结构：进展 / 风险 / 下周计划。
+3. 客观、量化、不注水。
+
+原始素材运行 scripts/collect.sh；格式参照 references/template.md。
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>必需</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>name</code></td>
+<td>是</td>
+<td>slug，必须与目录名一致（3–64 位小写字母/数字/<code>-</code>）</td>
+</tr>
+<tr>
+<td><code>description</code></td>
+<td>是</td>
+<td>一句话告诉 agent <em>什么时候</em>用它</td>
+</tr>
+<tr>
+<td><code>triggers</code></td>
+<td>否</td>
+<td>提示相关性的说法</td>
+</tr>
+<tr>
+<td><code>status</code></td>
+<td>否</td>
+<td><code>active</code>（默认）/ <code>disabled</code></td>
+</tr>
+<tr>
+<td><code>git_url</code>、<code>git_ref</code>、<code>git_path</code>、<code>git_commit</code></td>
+<td>自动</td>
+<td>git 安装时写入</td>
+</tr>
+<tr>
+<td><code>market_source</code></td>
+<td>自动</td>
+<td>来自哪个市场源</td>
+</tr>
+<tr>
+<td><code>local_modified</code></td>
+<td>自动</td>
+<td>编辑过 git 安装包时置位</td>
+</tr>
+</tbody>
+</table>
+<p>正文是 <strong>markdown 指令</strong>，大小由加载器限制。它永远不会被执行，只会被阅读。</p>
+<h2 id="agent-如何使用技能">agent 如何使用技能</h2>
+<ol>
+<li>启用的技能以 <code>name — description</code> 出现在系统提示词中（外加项目的固定技能）。</li>
+<li>任务匹配时 agent 调用 <code>use_skill("weekly-report")</code>，正文载入上下文。</li>
+<li>随后用常规工具（<code>run_command</code>、浏览器、UI 等）照做，每一次调用都过权限引擎并留审计。</li>
+<li>包内文件用 <code>read_skill_file("weekly-report", "scripts/collect.sh")</code> 读取。</li>
+</ol>
+<p>因为正文只是指令，技能可以表达固定脚本表达不了的行为：比如"仓库有 <code>CHANGELOG.md</code> 就写进最前面，没有就新建一个"。</p>
+<h2 id="管理技能">管理技能</h2>
+<p>控制台 → <strong>技能</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>效果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>新建</strong></td>
+<td>表单填写 <code>SKILL.md</code>（名称、描述、触发说法、正文）</td>
+</tr>
+<tr>
+<td><strong>编辑</strong></td>
+<td>修改 frontmatter 与正文，保存时校验</td>
+</tr>
+<tr>
+<td><strong>文件</strong></td>
+<td>浏览包内文件、读取/编辑文本、上传或删除附件</td>
+</tr>
+<tr>
+<td><strong>从 git 安装</strong></td>
+<td>整仓（或子目录）安装，记录 ref 与 commit</td>
+</tr>
+<tr>
+<td><strong>上传 zip</strong></td>
+<td>技能包，安装到用户目录</td>
+</tr>
+<tr>
+<td><strong>市场</strong></td>
+<td>浏览源、安装、后续更新</td>
+</tr>
+<tr>
+<td><strong>启用 / 禁用</strong></td>
+<td><code>status: active</code> / <code>disabled</code></td>
+</tr>
+<tr>
+<td><strong>删除</strong></td>
+<td>仅用户技能；内置技能改禁用</td>
+</tr>
+</tbody>
+</table>
+<h3 id="从-git-安装与更新">从 git 安装与更新</h3>
+<pre><code>POST /api/skills/from-git
+{&quot;url&quot;: &quot;https://github.com/org/skill-repo&quot;, &quot;ref&quot;: &quot;main&quot;, &quot;path&quot;: &quot;skills/report&quot;}
+</code></pre>
+<p>仓库克隆到暂存目录，定位 <code>SKILL.md</code>（指定路径、根目录或嵌套目录——取最浅者），整包复制到 <code>~/.my-jarvis/skills/&lt;name&gt;</code>，frontmatter 记录 <code>git_url</code>、<code>git_ref</code>、<code>git_path</code>、<code>git_commit</code>。</p>
+<p>之后：</p>
+<ul>
+<li><code>GET /api/skills/&lt;name&gt;/update-check</code> 用 <code>git ls-remote</code> 判断远端 ref 是否有新提交；</li>
+<li><code>POST /api/skills/&lt;name&gt;/update</code> 按记录的 ref 重装并更新 <code>git_commit</code>。</li>
+</ul>
+<p>若你本地改过文件（<code>local_modified: true</code>），更新仍会覆盖——请先备份，或以新名字 fork 出去。</p>
+<h3 id="zip-技能包">zip 技能包</h3>
+<pre><code>POST /api/skills/upload        multipart file=@weekly-report.zip
+</code></pre>
+<p>压缩包可以根目录含 <code>SKILL.md</code>，也可以只有一个顶层目录。解包防路径穿越（拒绝绝对路径与 <code>..</code>），限制文件数与大小；frontmatter 会被解析出来，不会混进正文。</p>
+<h3 id="包内文件">包内文件</h3>
+<pre><code>GET    /api/skills/&lt;name&gt;/file?path=scripts/collect.sh
+PUT    /api/skills/&lt;name&gt;/file   {&quot;path&quot;: &quot;...&quot;, &quot;content&quot;: &quot;...&quot;}   # 新建或修改
+POST   /api/skills/&lt;name&gt;/files  multipart file + path
+DELETE /api/skills/&lt;name&gt;/files  {&quot;path&quot;: &quot;...&quot;}
+</code></pre>
+<p>通过文件 API 编辑 <code>SKILL.md</code> 会重新校验 frontmatter。文本扩展名可在浏览器内编辑；二进制文件只能上传。</p>
+<h2 id="优先级与位置">优先级与位置</h2>
+<table>
+<thead>
+<tr>
+<th>位置</th>
+<th>内容</th>
+<th>可写</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>~/.my-jarvis/skills/</code></td>
+<td>用户技能（新建、安装、上传、<strong>预装</strong>）</td>
+<td>是</td>
+</tr>
+<tr>
+<td><code>&lt;包&gt;/skills/</code></td>
+<td>为兼容保留的内置槽位——当前版本随包技能为空，精选技能改由市场提供</td>
+<td>否（改为禁用）</td>
+</tr>
+</tbody>
+</table>
+<p>同名用户技能覆盖内置技能，agent 每个名字只看到一个条目。</p>
+<h2 id="技能市场">技能市场</h2>
+<p>九个<strong>内置精选源</strong>无需配置即可用——<code>anthropic-skills</code>、<code>agent-browser</code>、<code>diagram-design</code>、<code>design</code>（github.com/tyr-zhang/skills 的 <code>skills/design</code> 子树）、<code>drawio-skill</code>、<code>fireworks-tech-graph</code>、<code>mermaid-skill</code> / <code>plantuml-skill</code> / <code>excalidraw</code>（后三者来自 github.com/Agents365-ai/365-skills，通过可选 <code>cache</code> 字段共享同一份克隆）——git 源支持可选 <code>path</code> 字段（只扫描仓库内子树）与 <code>cache</code> 字段（多源共享克隆）。网关启动时会把 15 个精选技能（<code>pptx</code>、<code>pdf</code>、<code>xlsx</code>、<code>docx</code>、<code>frontend-design</code>、<code>canvas-design</code>、<code>agent-browser</code>、<code>diagram-design</code>、<code>html-pptx-writer</code>、<code>pptx-writer</code>、<code>drawio-skill</code>、<code>fireworks-tech-graph</code>、<code>mermaid-skill</code>、<code>plantuml-skill</code>、<code>excalidraw</code>）自动安装到用户技能目录（<code>config/jarvis.yaml</code> 的 <code>seed_on_start: true</code>）：首次需联网，失败下次启动重试；你手动卸载过的技能不会被重新安装。</p>
+<p>更多源在 <code>config/jarvis.yaml</code> 中配置：</p>
+<pre><code class="language-yaml">skill_market:
+  seed_on_start: true
+  sources:
+    - {name: awesome-claude-skills, type: git, url: &quot;https://github.com/ComposioHQ/awesome-claude-skills&quot;}
+    - {name: local-dir, type: local, path: &quot;~/my-skills&quot;}
+</code></pre>
+<p>与精选源同名的配置条目会被忽略。</p>
+<table>
+<thead>
+<tr>
+<th>type</th>
+<th>行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>builtin</code></td>
+<td>包内自带的 <code>skills/</code>（当前版本为空）</td>
+</tr>
+<tr>
+<td><code>git</code></td>
+<td>浅克隆（depth 1）到 <code>~/.my-jarvis/market/&lt;source&gt;/</code>，按需刷新</td>
+</tr>
+<tr>
+<td><code>local</code></td>
+<td>你指定的任意目录</td>
+</tr>
+</tbody>
+</table>
+<pre><code>GET  /api/market                     # 源列表 + 扫描到的技能（含 installed / updatable 标记）
+POST /api/market/refresh {&quot;source&quot;: &quot;anthropic-skills&quot;}
+POST /api/market/install {&quot;name&quot;: &quot;pdf&quot;, &quot;source&quot;: &quot;anthropic-skills&quot;}
+POST /api/market/update  {&quot;name&quot;: &quot;pdf&quot;}   # 先刷新 git 源再重装
+</code></pre>
+<p>扫描是递归的，每层取最浅的 <code>SKILL.md</code>，因此 <code>skill/SKILL.md</code> 与 <code>skills/&lt;name&gt;/SKILL.md</code> 两种布局都可用。安装是<strong>复制</strong>整包（不是链接），后续刷新市场不会悄悄改变已安装技能——更新需显式执行。更新检测比对已安装副本与源副本的内容指纹（<code>market_source</code> 等溯源键不参与比对），有差异时 UI 显示「有更新」；源刷新失败会拒绝更新，绝不从过期缓存重装。</p>
+<h2 id="写好一个技能">写好一个技能</h2>
+<ul>
+<li><strong>一个技能一件事。</strong> "写周报"优于"所有报告"。</li>
+<li><strong>把"何时用"写进 <code>description</code>。</strong> agent 靠描述选择，写成关于用户意图的一句话，而不是功能清单。</li>
+<li><strong>先说该检查什么</strong>、要避免什么、"完成"长什么样。</li>
+<li><strong>附件用相对路径引用</strong>，并说明何时去读。</li>
+<li><strong>不要把密钥写进包内</strong>——它就是磁盘上的明文。</li>
+<li><strong>有副作用且必须可重复的操作</strong> → 做成工作流，技能里指向它。</li>
+</ul>
+<h2 id="与工作流的关系">与工作流的关系</h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>技能</th>
+<th>工作流</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>形态</td>
+<td>markdown + 附件</td>
+<td>节点图</td>
+</tr>
+<tr>
+<td>执行者</td>
+<td>agent 的判断</td>
+<td>引擎，确定顺序</td>
+</tr>
+<tr>
+<td>副作用</td>
+<td>经常规受控工具</td>
+<td>带风险等级的类型化节点</td>
+</tr>
+<tr>
+<td>定时</td>
+<td><code>kind: skill</code>（agent 主导）</td>
+<td><code>on.schedule</code>（图）</td>
+</tr>
+<tr>
+<td>擅长</td>
+<td>判断、输入多变</td>
+<td>可重复、闸门、审计</td>
+</tr>
+</tbody>
+</table>
+      <div class="pn-row"><a class="pn" href="architecture.html"><span>‹ 上一篇</span>Architecture</a><a class="pn" href="shortcuts.html"><span>下一篇 ›</span>快捷指令</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← 文档索引</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · 本地优先的个人 AI 助手 · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">文档索引</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../en/docs/index.html">English</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

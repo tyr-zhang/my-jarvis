@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Install — my jarvis docs</title>
+<meta name="description" content="my jarvis Install — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../../index.html">Product</a><a href="../../install.html">Install</a><a href="../../features.html">Features</a><a class="on" href="index.html">Docs</a><a href="../../resources.html">Resources</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a class="on" href="install.html">English</a>
+          <a href="../../docs/install.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">Get started</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>Getting started</a>
+<a class="on" href="install.html"><span class="g">↓</span>Install</a>
+</div>
+<div class="aside-sec">Concepts</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">Capabilities</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>Skills</a>
+<a href="shortcuts.html"><span class="g">⌘</span>Shortcuts</a>
+<a href="connectors.html"><span class="g">⇄</span>Connectors</a>
+<a href="channels.html"><span class="g">✉</span>Channels</a>
+<a href="devzones.html"><span class="g">⌗</span>Dev zones</a>
+<a href="workflows.html"><span class="g">⌗</span>Workflows</a>
+<a href="notebooks.html"><span class="g">▤</span>Notebooks</a>
+<a href="subagents.html"><span class="g">⑃</span>Sub-agents</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>Configuration</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">Help</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">Releases</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>Releases</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">Get started</div>
+      <h1 class="doc-title">Install</h1>
+<p>Everything runs on your machine — the gateway, the databases, the audit log.
+There is no hosted service in the middle and nothing to sign up for. You need
+git, Python, and a model endpoint.</p>
+<h2 id="system-requirements">System requirements</h2>
+<table>
+<thead>
+<tr>
+<th>Requirement</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>macOS 11+ / Windows 10+ / Linux</td>
+<td>Desktop-UI automation: macOS (JXA/Accessibility), Windows (UIA); Linux runs everything else</td>
+</tr>
+<tr>
+<td>Python 3.12+</td>
+<td>The one-line installer requires it; the project itself supports 3.10–3.12</td>
+</tr>
+<tr>
+<td>git</td>
+<td>The installer clones the repo</td>
+</tr>
+<tr>
+<td>A model endpoint</td>
+<td>Official OpenAI, or any OpenAI-compatible relay (<code>OPENAI_BASE_URL</code>)</td>
+</tr>
+<tr>
+<td>Optional: <code>agent-browser</code> CLI</td>
+<td>Only for web automation</td>
+</tr>
+</tbody>
+</table>
+<h2 id="one-line-install">One-line install</h2>
+<h3 id="macos-linux">macOS / Linux</h3>
+<pre><code class="language-bash">curl -fsSL https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.sh | bash
+</code></pre>
+<h3 id="windows-powershell">Windows (PowerShell)</h3>
+<pre><code class="language-powershell">irm https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.ps1 | iex
+</code></pre>
+<p>The script clones the repository to <code>~/.my-jarvis-src</code>, creates a virtualenv,
+installs the package, and prints the console URL and the local API token when
+done.</p>
+<ul>
+<li><strong>Update</strong>: run the same command again.</li>
+<li><strong>Uninstall</strong>: <code>curl -fsSL https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/uninstall.sh | bash</code> (Windows: <code>uninstall.ps1</code>), or see <a href="#uninstall">Uninstall</a>.</li>
+</ul>
+<div class="note"><span class="note-k">NOTE</span><p><b>Dry run first</b> — Review what the script will do with `bash install.sh --dry-run` after
+cloning, or read it in the repository — it is short and plain.</p></div>
+<h2 id="from-source">From source</h2>
+<pre><code class="language-bash">git clone https://github.com/tyr-zhang/my-jarvis
+cd my-jarvis
+
+uv venv --python 3.12 .venv
+uv pip install -p .venv/bin/python -e &quot;.[dev]&quot;
+</code></pre>
+<p>Without <code>uv</code>, plain <code>pip</code> works the same:</p>
+<pre><code class="language-bash">python3.12 -m venv .venv
+.venv/bin/pip install -e &quot;.[dev]&quot;
+</code></pre>
+<h2 id="configure-the-model">Configure the model</h2>
+<p>The API key is <strong>never</strong> stored in a config file. Pick one of:</p>
+<pre><code class="language-bash"># a) environment variable (simplest)
+export OPENAI_API_KEY=sk-...
+
+# b) system keyring (recommended for a long-running install)
+#    via the console: Config → Model → API Key, or:
+python -c &quot;import keyring; keyring.set_password('my-jarvis','openai_api_key','sk-...')&quot;
+</code></pre>
+<p>To use a relay or self-hosted gateway, set <code>OPENAI_BASE_URL</code>, or edit
+<code>~/.my-jarvis/config/jarvis.yaml</code>:</p>
+<pre><code class="language-yaml">models:
+  base_url: &quot;https://your-relay.example.com/v1&quot;
+  api_key_env: OPENAI_API_KEY
+  model: &quot;gpt-4.1&quot;              # one model for everything
+</code></pre>
+<p>Verify the route:</p>
+<pre><code class="language-bash">jarvis config                        # shows the effective route + key source
+curl -s -X POST http://127.0.0.1:8080/jarvis/api/config/test-model \
+  -H &quot;X-Jarvis-Token: $(jarvis token)&quot;    # real round-trip, max_tokens=1
+</code></pre>
+<h2 id="run-it">Run it</h2>
+<pre><code class="language-bash">.venv/bin/python -m my_jarvis.gateway.app   # start the gateway (foreground)
+</code></pre>
+<p>First start creates <code>~/.my-jarvis/</code> with a config template, a <code>0600</code> token
+file, and empty databases. The gateway listens on <code>127.0.0.1:8080</code> — see the
+<a href="https://github.com/tyr-zhang/my-jarvis/blob/main/SECURITY.md">security model</a>
+before ever changing <code>server.host</code>.</p>
+<pre><code class="language-bash">jarvis                  # interactive REPL, or:
+jarvis &quot;list the 5 biggest files in ~/Downloads&quot;
+</code></pre>
+<p>Open <a href="http://127.0.0.1:8080/jarvis">http://127.0.0.1:8080/jarvis</a> and paste the token from <code>jarvis token</code>.</p>
+<h2 id="run-as-a-service">Run as a service</h2>
+<pre><code class="language-bash">jarvis install     # macOS: launchd LaunchAgent (start at login, restart on crash)
+jarvis status
+</code></pre>
+<p>On Windows, <code>jarvis install</code> prints the exact NSSM commands for your Python
+interpreter.</p>
+<h2 id="uninstall">Uninstall</h2>
+<pre><code class="language-bash">jarvis uninstall   # removes the service
+</code></pre>
+<p>Then delete the two directories the install created:</p>
+<pre><code class="language-bash">rm -rf ~/.my-jarvis        # data: config, skills, workflows, databases
+rm -rf ~/.my-jarvis-src    # the cloned repository
+</code></pre>
+<p>Windows: remove the service with NSSM (<code>jarvis install</code> printed the exact
+commands), then delete <code>%USERPROFILE%\.my-jarvis</code> and <code>%USERPROFILE%\.my-jarvis-src</code>.</p>
+<h2 id="troubleshooting">Troubleshooting</h2>
+<p>Install problems are collected in the <a href="faq.html">FAQ</a>.</p>
+<div class="grid g3 docs-cards">
+<a class="card" href="getting-started.html"><div class="glyph">▶</div><h3>Getting started</h3><p>First conversation, first skill, first workflow.</p></a>
+<a class="card" href="configuration.html"><div class="glyph">⚙</div><h3>Configuration</h3><p>Every key in `jarvis.yaml` and `permissions.yaml`.</p></a>
+<a class="card" href="https://github.com/tyr-zhang/my-jarvis/blob/main/SECURITY.md"><div class="glyph">⛨</div><h3>Security model</h3><p>Threat model and guarantees.</p></a>
+<a class="card" href="faq.html"><div class="glyph">?</div><h3>FAQ</h3><p>Common symptoms and fixes.</p></a>
+</div>
+      <div class="pn-row"><a class="pn" href="getting-started.html"><span>‹ Previous</span>Getting started</a><a class="pn" href="concepts.html"><span>Next ›</span>Core concepts</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← Docs index</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Local-first personal AI assistant · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">Docs index</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../docs/index.html">中文</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

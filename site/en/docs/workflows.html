@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Workflows — my jarvis docs</title>
+<meta name="description" content="my jarvis Workflows — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../../index.html">Product</a><a href="../../install.html">Install</a><a href="../../features.html">Features</a><a class="on" href="index.html">Docs</a><a href="../../resources.html">Resources</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a class="on" href="workflows.html">English</a>
+          <a href="../../docs/workflows.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">Get started</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>Getting started</a>
+<a href="install.html"><span class="g">↓</span>Install</a>
+</div>
+<div class="aside-sec">Concepts</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">Capabilities</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>Skills</a>
+<a href="shortcuts.html"><span class="g">⌘</span>Shortcuts</a>
+<a href="connectors.html"><span class="g">⇄</span>Connectors</a>
+<a href="channels.html"><span class="g">✉</span>Channels</a>
+<a href="devzones.html"><span class="g">⌗</span>Dev zones</a>
+<a class="on" href="workflows.html"><span class="g">⌗</span>Workflows</a>
+<a href="notebooks.html"><span class="g">▤</span>Notebooks</a>
+<a href="subagents.html"><span class="g">⑃</span>Sub-agents</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>Configuration</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">Help</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">Releases</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>Releases</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">Capabilities</div>
+      <h1 class="doc-title">Workflows</h1>
+<p>A workflow is a directed graph of nodes executed by a small process engine. It is
+the only executable orchestration primitive in my-jarvis; skills teach <em>how</em>, a
+workflow decides <em>what runs, in what order, and where a human must approve</em>.
+A single script with a name is a <a href="shortcuts.html">shortcut</a>, not a workflow.</p>
+<p><img alt="Workflow canvas" src="../../assets/img/workflow-canvas.png" /></p>
+<h2 id="where-workflows-live">Where workflows live</h2>
+<pre><code>~/.my-jarvis/workflows/&lt;id&gt;/manifest.yaml
+</code></pre>
+<p><code>&lt;id&gt;</code> is a slug (<code>^[a-z0-9][a-z0-9_-]{2,63}$</code>). Legacy single-command manifests
+and v2 <code>steps:</code> definitions are converted to a node graph when loaded, so old
+files keep working.</p>
+<h2 id="definition">Definition</h2>
+<pre><code class="language-yaml">id: daily-inspection
+version: 3
+description: Disk inspection with a human gate          # used for chat matching
+trigger_examples: [&quot;check disk&quot;, &quot;inspect disk space&quot;]
+status: active                                          # candidate | active | disabled
+on_failure: abort                                       # abort | continue | notify
+timeout: 1800
+on: {schedule: &quot;0 8 * * *&quot;, entrance: &quot;web&quot;}            # optional trigger
+params:                                                 # global parameters
+  top: {type: integer, default: 5, description: how many rows}
+start: start                                            # entry node id
+nodes: [...]
+</code></pre>
+<p>Validation runs on every save:</p>
+<ul>
+<li>exactly one <code>start</code> node and at least one <code>end</code> node;</li>
+<li>every task node has a <code>next</code> (or explicitly points at <code>end</code>);</li>
+<li>gateway edges point at nodes that exist; ids are unique;</li>
+<li><code>parallel</code> has ≥ 2 branch starts and a <code>join</code>;</li>
+<li>each exclusive transition has <code>when</code> or <code>default</code>;</li>
+<li><code>on_failure ∈ {abort, continue, notify}</code>; <code>on.schedule</code> is a valid cron.</li>
+</ul>
+<h2 id="node-reference">Node reference</h2>
+<p>Every node needs a unique <code>id</code> (letter first; letters, digits, <code>_</code>, <code>-</code>).</p>
+<h3 id="start-end"><code>start</code> / <code>end</code></h3>
+<pre><code class="language-yaml">{id: start, type: start, next: first-node}
+{id: end, type: end}
+</code></pre>
+<h3 id="script-run-a-command"><code>script</code> — run a command</h3>
+<pre><code class="language-yaml">{id: check, type: script, next: gw,
+ script:
+   kind: shell            # shell | applescript | jxa | browser | playwright | entry
+   text: &quot;df -h / | awk 'NR==2{gsub(\&quot;%\&quot;,\&quot;\&quot;,$5); print $5}'&quot;
+   risk: readonly         # readonly | write | destructive
+   timeout: 120}
+</code></pre>
+<ul>
+<li><strong>Output</strong>: <code>stdout</code> (trimmed, last 2000 chars) → <code>{{steps.check.output}}</code>.</li>
+<li><strong>Dry-run</strong>: executed only when <code>risk: readonly</code>; otherwise skipped and logged.</li>
+<li><code>kind: entry</code> runs a legacy file from the workflow directory with parameters
+  passed via <code>JARVIS_PARAMS</code>.</li>
+</ul>
+<h3 id="llm-a-model-call"><code>llm</code> — a model call</h3>
+<pre><code class="language-yaml">{id: summarize, type: llm, next: end,
+ prompt: &quot;Summarize in one sentence: {{steps.check.output}}% disk used&quot;
+ output: summary}        # optional variable name
+</code></pre>
+<ul>
+<li>The agent runs <strong>with the normal tool context</strong>, so it can call tools (each one
+  permission-checked and audited).</li>
+<li><strong>Output</strong>: the agent's final answer → <code>{{steps.summarize.output}}</code> (and
+  <code>{{steps.summarize.summary}}</code> when <code>output</code> is set).</li>
+</ul>
+<h3 id="skill-apply-a-skills-methodology"><code>skill</code> — apply a skill's methodology</h3>
+<pre><code class="language-yaml">{id: report, type: skill, skill: weekly-report,
+ task: &quot;Write this week's report&quot;, next: end}
+</code></pre>
+<p>The engine loads <code>SKILL.md</code> and hands the agent <em>"follow this methodology, then
+do: <task>"</em>. Unknown or disabled skills fail the node.</p>
+<h3 id="shortcut-run-a-saved-shortcut"><code>shortcut</code> — run a saved shortcut</h3>
+<pre><code class="language-yaml">{id: check, type: shortcut, shortcut: disk-usage,
+ params: {path: &quot;{{params.target}}&quot;}, output: usage, next: gate}
+</code></pre>
+<p>Runs a <a href="shortcuts.html">shortcut</a> by id. Parameter values may reference
+<code>{{params.x}}</code> and <code>{{steps.&lt;id&gt;.output}}</code>. Unknown or disabled shortcuts fail
+the node.</p>
+<p>Unlike <code>script</code>, this node is judged by the permission engine on the
+shortcut's own risk level, so it can still ask for confirmation mid-flow.</p>
+<h3 id="connector-call-a-connector-tool"><code>connector</code> — call a connector tool</h3>
+<pre><code class="language-yaml">{id: fetch, type: connector, connector: jira, tool: search_issues,
+ arguments: {jql: &quot;assignee = currentUser()&quot;}, output: issues, next: end}
+</code></pre>
+<p>Calls one tool of an online <a href="connectors.html">connector</a> (an MCP server). The
+tool's text output becomes the node output. Argument values may reference
+<code>{{params.x}}</code> and <code>{{steps.&lt;id&gt;.output}}</code>.</p>
+<p>Each call is judged individually (classified <code>network</code>, <code>confirm</code> by default) and
+audited as <code>mcp:&lt;connector&gt;/&lt;tool&gt;</code> — a blanket approval of the flow does not
+cover an outbound side effect. If the connector is offline the node fails with
+the reason.</p>
+<h3 id="human-approval-gate"><code>human</code> — approval gate</h3>
+<pre><code class="language-yaml">{id: gate, type: human, summary: &quot;Disk is 92%. Clean downloads?&quot;, timeout_min: 10, next: clean}
+</code></pre>
+<p>Uses the standard confirmation queue. No approver (scheduled/headless run) means
+timeout → node fails → <code>on_failure</code> applies. Approve → continue; the approval is
+audited.</p>
+<h3 id="exclusive-branch"><code>exclusive</code> — branch</h3>
+<pre><code class="language-yaml">{id: gw, type: exclusive, transitions:
+  [{when: &quot;{{steps.check.output}} &gt; 85&quot;, to: gate},
+   {when: &quot;{{params.mode}} == \&quot;force\&quot;&quot;, to: gate},
+   {default: true, to: end}]}
+</code></pre>
+<p>Transitions are evaluated <strong>in order</strong>; the first truthy <code>when</code> wins; <code>default</code>
+is the fallback. If nothing matches and there is no default, the run ends at the
+gateway (no error).</p>
+<h3 id="parallel-fork-and-join"><code>parallel</code> — fork and join</h3>
+<pre><code class="language-yaml">{id: fork, type: parallel, branches: [a, b], join: merge}
+{id: a, type: script, script: {...}, next: merge}
+{id: b, type: script, script: {...}, next: merge}
+{id: merge, type: end}
+</code></pre>
+<p>Branches start concurrently and each walks its chain until it reaches the <code>join</code>
+node; the run continues after all of them finish.</p>
+<h2 id="variables">Variables</h2>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>{{params.x}}</code></td>
+<td>global parameter (after defaults)</td>
+</tr>
+<tr>
+<td><code>{{env.x}}</code></td>
+<td>alias of <code>params.x</code></td>
+</tr>
+<tr>
+<td><code>{{steps.&lt;id&gt;.output}}</code></td>
+<td>script → <strong>stdout</strong>; <code>llm</code> / <code>skill</code> → final answer; <code>human</code> → none</td>
+</tr>
+<tr>
+<td><code>{{steps.&lt;id&gt;.&lt;name&gt;}}</code></td>
+<td>named output of an <code>llm</code> / <code>skill</code> node (<code>output: name</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>Templates are rendered into the script text or prompt <strong>before</strong> execution.
+Values are capped at 2000 characters.</p>
+<h2 id="conditions">Conditions</h2>
+<p>Conditions are deliberately small — you do not need a full expression language
+for personal automation.</p>
+<ol>
+<li>The expression is <strong>rendered first</strong>: <code>{{params.n}} &gt; 10</code> → <code>50 &gt; 10</code>.</li>
+<li>The first operator found decides how to split. Operators are matched in the
+   order <code>&lt;=</code>, <code>&gt;=</code>, <code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&gt;</code> (longest first, so <code>&lt;=</code> is not read as <code>&lt;</code>).</li>
+<li>Quotes around either side are stripped (<code>"force"</code> → <code>force</code>).</li>
+<li>If <strong>both sides parse as numbers</strong> → numeric comparison for all six
+   operators.</li>
+<li>Otherwise only <code>==</code> / <code>!=</code> (string equality) is supported; <code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code>
+   return false.</li>
+<li>With <strong>no operator</strong>, a truthiness test applies: false for <code>""</code>, <code>false</code>, <code>0</code>,
+   <code>no</code>, <code>null</code>, <code>none</code> (case-insensitive); everything else is true. Useful for
+   "did this node produce output?".</li>
+</ol>
+<p>Pitfalls:</p>
+<ul>
+<li><code>95%</code>, <code>1,024</code>, <code>95 %</code> are <strong>not</strong> numbers — numeric comparisons fall through
+  to <code>default</code>. Print bare numbers from scripts.</li>
+<li>A gateway with no matching branch and no <code>default</code> ends the run silently.
+  Always keep a default branch.</li>
+</ul>
+<h2 id="failure-policy-and-dry-run">Failure policy and dry-run</h2>
+<table>
+<thead>
+<tr>
+<th><code>on_failure</code></th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>abort</code></td>
+<td>stop the run at the failed node (default)</td>
+</tr>
+<tr>
+<td><code>continue</code></td>
+<td>keep going; run ends as <code>completed_with_errors</code></td>
+</tr>
+<tr>
+<td><code>notify</code></td>
+<td>abort <strong>and</strong> push a failure summary to the entrance</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Dry-run</strong> (演练) executes only <code>readonly</code> script and shortcut nodes; <code>llm</code>,
+<code>skill</code>, <code>connector</code>, <code>human</code> and write/destructive scripts are skipped and
+reported as skipped. Use it to validate wiring and read-only steps before
+enabling.</p>
+<p>Only <code>active</code> workflows can be executed for real.</p>
+<p>When a run hits a gate that needs your approval — a <code>human</code> node, or a
+<code>shortcut</code> / <code>connector</code> node judged <code>confirm</code> — the run dialog polls the
+confirmation queue and renders <strong>approve / reject buttons inline</strong> while the
+request waits. Approving continues the run; ignoring it lets the confirmation
+time out and the node fails.</p>
+<h2 id="running-and-history">Running and history</h2>
+<ul>
+<li>From chat: active workflows are listed in the system prompt; when one fits,
+  the orchestrator passes <code>workflow_id</code> and <code>params_json</code> to the workflow
+  executor, which calls <code>run_script</code>.</li>
+<li>From the console: <strong>Run</strong> → dry-run or full.</li>
+<li>From cron: <code>on.schedule</code>, or a schedule entry with <code>kind: workflow</code>.</li>
+</ul>
+<p>Each run is stored in <code>workflow_runs</code>:</p>
+<pre><code class="language-json">{&quot;run_id&quot;: &quot;98ffa092a434&quot;, &quot;workflow_id&quot;: &quot;daily-inspection&quot;, &quot;status&quot;: &quot;succeeded&quot;,
+ &quot;mode&quot;: &quot;full&quot;, &quot;trigger&quot;: &quot;manual&quot;, &quot;steps&quot;: [
+   {&quot;id&quot;: &quot;check&quot;, &quot;type&quot;: &quot;script&quot;, &quot;status&quot;: &quot;ok&quot;, &quot;output&quot;: &quot;exit=0 (13ms)…&quot;},
+   {&quot;id&quot;: &quot;gw&quot;, &quot;type&quot;: &quot;exclusive&quot;, &quot;status&quot;: &quot;ok&quot;, &quot;output&quot;: &quot;→ gate&quot;}]}
+</code></pre>
+<p>Browsable via <strong>Workflows → History</strong>, or <code>GET /api/workflows/{id}/runs</code>.</p>
+<h2 id="export-import">Export &amp; import</h2>
+<p>The <strong>Export / Import</strong> buttons on the page header handle backups and
+machine-to-machine migration — same interaction as shortcuts:</p>
+<ul>
+<li><strong>Export</strong>: tick workflows in the drawer (all checked = full export) to get
+  <code>my-jarvis-workflows-&lt;date&gt;.json</code>. Each entry is the normalized manifest in
+  full — the node graph, inline node scripts, <code>on.schedule</code> triggers, status;
+  legacy <code>steps[]</code> definitions are converted to equivalent node graphs on
+  export.</li>
+<li><strong>Import</strong>: pick a file (the <code>format: jarvis-workflows</code> marker is
+  validated), preview each entry as <strong>new</strong> or <strong>already exists</strong>, then choose
+  the conflict policy (skip / overwrite). Entries are validated one by one —
+  an invalid one (an id that clashes with a skill, a bad cron) is listed with
+  its reason and never blocks the rest.</li>
+</ul>
+<p>Imports always land in the user directory. An active workflow with
+<code>on.schedule</code> <strong>arms its schedule immediately</strong> via trigger sync — mind the
+target machine's execution entrances when migrating scheduled flows. At the
+API level these are <code>POST /api/workflows/export</code> and
+<code>POST /api/workflows/import</code> (see <a href="api.html">api.md</a>).</p>
+<h2 id="editing-on-the-canvas">Editing on the canvas</h2>
+<table>
+<thead>
+<tr>
+<th>Action</th>
+<th>How</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Add node</td>
+<td>toolbar buttons (script / LLM / skill / shortcut / connector / human / exclusive / parallel / end)</td>
+</tr>
+<tr>
+<td>Move</td>
+<td>drag the node</td>
+</tr>
+<tr>
+<td>Connect</td>
+<td>drag from a node's right-side dot onto the target node</td>
+</tr>
+<tr>
+<td>Edit fields</td>
+<td>select the node → property panel on the right</td>
+</tr>
+<tr>
+<td>Delete</td>
+<td>select node or wire, press <code>Delete</code> (or the panel button)</td>
+</tr>
+<tr>
+<td>Navigate</td>
+<td>drag empty canvas to pan, wheel to zoom (cursor-centred)</td>
+</tr>
+</tbody>
+</table>
+<p>New nodes are auto-wired (from the selected node, and to <code>end</code>); on save an
+unconnected <code>start</code> links to the first orphan node. Node positions are saved in
+the manifest (<code>pos</code>) so the layout is stable; graphs without positions are
+auto-laid-out by BFS.</p>
+<p>Prefer describing it? <strong>New workflow → plain language</strong> asks the model for a
+node-graph JSON (with your real skill names injected), validates it server-side,
+and opens the canvas with the draft. Nothing runs until you enable it.</p>
+<h2 id="examples">Examples</h2>
+<h3 id="daily-report">Daily report</h3>
+<pre><code class="language-yaml">nodes:
+  - {id: start, type: start, next: collect}
+  - {id: collect, type: llm, prompt: &quot;Collect yesterday's git commits in this repo&quot;, output: commits, next: write}
+  - {id: write, type: skill, skill: weekly-report, task: &quot;Write the daily report from: {{steps.collect.commits}}&quot;, next: gate}
+  - {id: gate, type: human, summary: &quot;Send the report?&quot;, next: send}
+  - {id: send, type: script, script: {kind: shell, text: &quot;echo '{{steps.write.output}}' &gt; ~/report.md&quot;, risk: write}, next: end}
+  - {id: end, type: end}
+on_failure: notify
+</code></pre>
+<h3 id="guarded-cleanup">Guarded cleanup</h3>
+<pre><code class="language-yaml">nodes:
+  - {id: start, type: start, next: check}
+  - {id: check, type: script, script: {kind: shell, risk: readonly,
+      text: &quot;df / | awk 'NR==2{gsub(\&quot;%\&quot;,\&quot;\&quot;,$5); print $5}'&quot;}, next: gw}
+  - {id: gw, type: exclusive, transitions: [{when: &quot;{{steps.check.output}} &gt; 85&quot;, to: clean}, {default: true, to: end}]}
+  - {id: clean, type: script, script: {kind: shell, risk: write,
+      text: &quot;find ~/Downloads -type f -mtime +30 -delete&quot;}, next: end}
+  - {id: end, type: end}
+</code></pre>
+<h2 id="cli">CLI</h2>
+<pre><code class="language-bash">jarvis workflows list
+jarvis runs &lt;workflow-id&gt;
+jarvis scripts promote &lt;id&gt;     # enable/resume (legacy command name)
+jarvis scripts disable &lt;id&gt;
+</code></pre>
+      <div class="pn-row"><a class="pn" href="devzones.html"><span>‹ Previous</span>Dev zones</a><a class="pn" href="notebooks.html"><span>Next ›</span>Notebooks</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← Docs index</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Local-first personal AI assistant · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">Docs index</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../docs/index.html">中文</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Notebooks — my jarvis docs</title>
+<meta name="description" content="my jarvis Notebooks — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../../index.html">Product</a><a href="../../install.html">Install</a><a href="../../features.html">Features</a><a class="on" href="index.html">Docs</a><a href="../../resources.html">Resources</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a class="on" href="notebooks.html">English</a>
+          <a href="../../docs/notebooks.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">Get started</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>Getting started</a>
+<a href="install.html"><span class="g">↓</span>Install</a>
+</div>
+<div class="aside-sec">Concepts</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">Capabilities</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>Skills</a>
+<a href="shortcuts.html"><span class="g">⌘</span>Shortcuts</a>
+<a href="connectors.html"><span class="g">⇄</span>Connectors</a>
+<a href="channels.html"><span class="g">✉</span>Channels</a>
+<a href="devzones.html"><span class="g">⌗</span>Dev zones</a>
+<a href="workflows.html"><span class="g">⌗</span>Workflows</a>
+<a class="on" href="notebooks.html"><span class="g">▤</span>Notebooks</a>
+<a href="subagents.html"><span class="g">⑃</span>Sub-agents</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>Configuration</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">Help</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">Releases</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>Releases</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">Capabilities</div>
+      <h1 class="doc-title">Notebooks</h1>
+<p>A NotebookLM-style workbench: collect <strong>sources</strong> into a notebook, <strong>chat with
+them</strong>, and generate grounded deliverables — <strong>PPT (.pptx)</strong> and <strong>HTML
+slides</strong> — with one click per format. Generation runs through the notebook's
+<strong>pre-installed curated skills</strong>, and every artifact is a <strong>resumable
+conversation</strong> you can keep chatting with to refine it.</p>
+<h2 id="layout">Layout</h2>
+<p>The notebook page follows NotebookLM's shape: the <strong>chat window</strong> is the main
+area; a toolbar next to it holds the <strong>Sources</strong> and <strong>Artifacts</strong> panels
+(switchable). "Add source" opens a modal with three ways in: <strong>link</strong> (the
+page's main text is fetched server-side — public http/https only, private/
+loopback addresses are rejected, ≤2MB per page), <strong>file upload</strong> (.md/.txt,
+≤2MB) or <strong>paste text</strong> (≤200k chars, ≤50 sources per notebook).</p>
+<h2 id="chatting-with-your-sources">Chatting with your sources</h2>
+<p>The chat window answers from the notebook's sources only — the model is
+instructed to cite what the material covers and say "not in the sources"
+rather than invent. The conversation is stored per notebook
+(<code>&lt;data&gt;/notebooks/&lt;id&gt;/chat.json</code>, last 200 messages) and the recent turns
+feed the model's context; clearing the chat is one click.</p>
+<h2 id="concepts">Concepts</h2>
+<ul>
+<li><strong>Notebook</strong> — a named container (<code>&lt;data&gt;/notebooks/&lt;id&gt;/</code>) holding its
+  sources, chat and artifacts.</li>
+<li><strong>Source</strong> — a piece of text: pasted, uploaded, or fetched from a URL.
+  Sources are stored verbatim and fed to the model at generation time
+  (per-source truncation at 12k chars, total cap 60k).</li>
+<li><strong>Artifact</strong> — a generated file registered in the notebook's manifest:
+  <code>deck-*.pptx</code>, <code>deck-*.html</code> (single-file slide deck: arrow keys / click to
+  navigate, opens offline in any browser) or <code>mindmap-*.html</code> (collapsible
+  tree, data embedded in the file).</li>
+</ul>
+<h2 id="generating">Generating</h2>
+<p>In the <strong>Artifacts</strong> tab, optionally type an instruction (audience, page
+count, focus — e.g. "for management, under 10 slides, highlight
+conclusions") and press <strong>PPT</strong> or <strong>HTML slides</strong>. Generation is executed by
+the product's native agent dispatch: the orchestrator hands the task to
+<code>execute_skill</code> with the curated skill —</p>
+<ul>
+<li><strong>PPT</strong> → the <code>pptx-writer</code> skill (pluggable-template .pptx authoring; the
+  agent follows the skill's pipeline and QA loop) and produces
+  <code>deck-&lt;notebook&gt;.pptx</code>.</li>
+<li><strong>HTML slides</strong> → the <code>html-pptx-writer</code> skill; the agent writes one
+  <strong>self-contained</strong> HTML file (<code>deck-&lt;notebook&gt;.html</code>, no external
+  http(s) assets, keyboard/click navigation) that opens offline in any
+  browser.</li>
+<li><strong>Diagrams &amp; data</strong> — the deck agent works to a written <strong>deck standard</strong>:
+  content slides are preferably converted into diagram or data slides (at
+  least one diagram/chart per 3-4 content pages), titles carry conclusions,
+  key figures get large type with sources, and missing data is never invented
+  (qualitative shapes marked as illustrative). When slides need diagrams, the
+  task prompt routes by content type to the pre-installed skills via
+  <code>use_skill</code> (architecture/deployment/topology → <code>drawio-skill</code> /
+  <code>fireworks-tech-graph</code>; flow/sequence/state → <code>mermaid-skill</code>; UML →
+  <code>plantuml-skill</code>; sketch style → <code>excalidraw</code>; <strong>cover hero art / section
+  visuals → <code>canvas-design</code></strong> — the philosophy→canvas pipeline producing
+  art-grade .png, at most 2-3 per deck), export images to a temp dir and
+  embed them in the slides (base64-inlined for the single-file HTML deck).</li>
+</ul>
+<p>The full skill playbook is inlined into the task prompt, and the sources are
+included (per-source truncation at 12k chars, total cap 60k) — the model is
+instructed to use only the sources and leave gaps honest. Submission returns
+<strong>immediately</strong>: the artifact entry (with a job status) and its session are
+created at once — visible in the sidebar right away — while the agent run
+continues as a background task (hard timeout 30 min). Open the session view
+to watch <strong>live progress</strong>: it polls the job status plus the audit-log tail
+of every tool call the agent makes, and the permission-engine approval
+buttons (first-run <code>npm install</code>, for example) render in the same view
+(confirm surface <code>notebook-&lt;id&gt;</code>). If the skill is missing or disabled the
+submission fails with an explicit hint; there is no fallback renderer. When
+the run finishes the server verifies the artifact file exists, reads the
+sidecar <code>deck-&lt;id&gt;.meta.json</code> (title / page count) and updates the entry;
+failures land in the session as well. Only one job runs per notebook at a
+time (artifact filenames are per-artifact, so repeated generations never
+overwrite each other).</p>
+<p><strong>Mind map generation is suspended</strong> — the button is gone and mind map
+specific generation code is disabled; existing mind map artifacts remain
+previewable and downloadable.</p>
+<h2 id="artifact-sessions">Artifact sessions</h2>
+<p>Every generated artifact is a <strong>resumable agent conversation</strong> (session key
+<code>nbart-*</code>, stored per artifact). In the left sidebar each notebook expands
+into its artifact sessions (with a running/failed badge); opening one
+switches the main area to a session view — the modification chat on the
+left, the artifact preview / download on the right. Each message starts one
+more background agent turn on the same session (the first turn's skill
+playbook and sources stay in context); the agent edits the artifact <strong>in
+place</strong>, the view polls live progress until it settles, and the UI history
+persists at <code>&lt;data&gt;/notebooks/&lt;id&gt;/sessions/&lt;key&gt;.json</code> — including a
+failure line when a turn fails. Artifacts generated before this change have
+no session and show a hint instead.</p>
+<h2 id="management">Management</h2>
+<p>Create/rename/delete notebooks, add/remove/view sources from the console;
+artifacts can be previewed (HTML slides and mind maps inline, PPTX via
+download) and downloaded.
+REST: <code>GET/POST/DELETE /api/notebooks</code>, <code>GET/PUT /api/notebooks/{id}</code>,
+<code>POST /api/notebooks/{id}/sources[|/upload|/link]</code>, <code>GET/DELETE
+/api/notebooks/{id}/sources/{sid}</code>, <code>GET/POST/DELETE /api/notebooks/{id}/chat</code>,
+<code>POST /api/notebooks/{id}/generate</code>,
+<code>GET /api/notebooks/{id}/artifacts/{aid}[/download]</code>,
+<code>GET/POST /api/notebooks/{id}/artifacts/{aid}/chat</code>,
+<code>GET /api/notebooks/{id}/artifacts/{aid}/status</code>.</p>
+      <div class="pn-row"><a class="pn" href="workflows.html"><span>‹ Previous</span>Workflows</a><a class="pn" href="subagents.html"><span>Next ›</span>Sub-agents</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← Docs index</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Local-first personal AI assistant · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">Docs index</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../docs/index.html">中文</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

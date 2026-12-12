@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dev zones — my jarvis docs</title>
+<meta name="description" content="my jarvis Dev zones — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../../index.html">Product</a><a href="../../install.html">Install</a><a href="../../features.html">Features</a><a class="on" href="index.html">Docs</a><a href="../../resources.html">Resources</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a class="on" href="devzones.html">English</a>
+          <a href="../../docs/devzones.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">Get started</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>Getting started</a>
+<a href="install.html"><span class="g">↓</span>Install</a>
+</div>
+<div class="aside-sec">Concepts</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">Capabilities</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>Skills</a>
+<a href="shortcuts.html"><span class="g">⌘</span>Shortcuts</a>
+<a href="connectors.html"><span class="g">⇄</span>Connectors</a>
+<a href="channels.html"><span class="g">✉</span>Channels</a>
+<a class="on" href="devzones.html"><span class="g">⌗</span>Dev zones</a>
+<a href="workflows.html"><span class="g">⌗</span>Workflows</a>
+<a href="notebooks.html"><span class="g">▤</span>Notebooks</a>
+<a href="subagents.html"><span class="g">⑃</span>Sub-agents</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>Configuration</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">Help</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">Releases</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>Releases</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">Capabilities</div>
+      <h1 class="doc-title">Dev zones</h1>
+<p>A dev zone is <strong>a named code directory plus the history of coding-agent runs
+in it</strong>. my-jarvis drives the coding CLIs you already have — CodeBuddy,
+Claude Code, Codex, opencode, Cursor Agent — as managed subprocesses:
+launched through the permission engine, logged to files, pushed back when
+they finish.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Answers</th>
+<th>Where it lives</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Dev zone</strong></td>
+<td>In which code directory?</td>
+<td><code>~/.my-jarvis/devzones/&lt;id&gt;/manifest.yaml</code></td>
+</tr>
+<tr>
+<td><strong>Agent profile</strong></td>
+<td>Which CLI, invoked how?</td>
+<td><code>~/.my-jarvis/agents/&lt;name&gt;.yaml</code></td>
+</tr>
+<tr>
+<td><strong>Agent run</strong></td>
+<td>How did it go?</td>
+<td><code>jarvis.db</code> (<code>agent_runs</code>) + per-run log</td>
+</tr>
+</tbody>
+</table>
+<p>A zone is deliberately lightweight — just a named directory. It is <strong>not</strong> a
+workspace subtype: conversations live in workspaces; a zone is where code
+lives. You can name a zone from any conversation without switching anything.</p>
+<h2 id="agent-profiles">Agent profiles</h2>
+<p>Profiles are editable command templates, stored as arrays (executed directly,
+no shell, no injection surface) with <code>{prompt}</code> as the only placeholder:</p>
+<pre><code class="language-yaml"># ~/.my-jarvis/agents/codebuddy.yaml（或随包内置的同名模板）
+name: codebuddy
+description: 腾讯 CodeBuddy Code（-p 非交互输出）
+command: [&quot;codebuddy&quot;, &quot;-p&quot;, &quot;{prompt}&quot;, &quot;--output-format&quot;, &quot;text&quot;]
+detect: codebuddy          # which() 探测安装
+timeout_min: 30
+risk: write
+</code></pre>
+<p>Builtin templates ship for <code>codebuddy</code>, <code>cursor-agent</code>, <code>opencode</code>, <code>claude</code>,
+<code>codex</code> (verified against each CLI's actual flags). Profiles you edit are
+saved to <code>~/.my-jarvis/agents/</code> and override the builtin of the same name —
+the packaged file is never touched. Installed ones light up automatically in
+the console.</p>
+<h2 id="two-ways-to-run-an-agent">Two ways to run an agent</h2>
+<p>The zone page is a two-pane layout (zone list on the left, like the workspaces
+page); the selected zone has two tabs — agent profiles live behind a page-head
+<strong>代理档案</strong> button that opens a drawer (the same pattern as workspaces'
+新建项目), including create-new:</p>
+<ul>
+<li><strong>终端 (Terminal)</strong> — an interactive PTY session in the zone's directory:
+  click 启动代理 to start the agent in its TUI form (like running it in your
+  own terminal — full colors, keystrokes, window-size sync via xterm.js), or
+  <strong>Shell</strong> for a plain shell. Closing the page only detaches; sessions keep
+  running and can be re-attached. On <strong>Windows</strong> pywinpty provides a real
+  ConPTY (falling back to winpty on older builds), so the same UI and TUI work;
+  plain pipes are used only if pywinpty is unavailable.</li>
+<li><strong>任务 (Task)</strong> — one-shot dispatch: the agent's <code>-p</code> command form with a
+  task description, running in the background with completion push, full run
+  history below.</li>
+<li><strong>目标 (Goals)</strong> — a background loop in the spirit of Claude Code's
+  ralph-loop: fill in just the <strong>goal</strong> and the <strong>max rounds</strong> (default 5);
+  the stop token is built in (<code>DONE</code>). Each round dispatches the agent
+  one-shot with the goal plus the previous round's output tail; after every
+  round the log tail is checked for the stop token — found → the goal is
+  <strong>done</strong>, otherwise the loop continues until the rounds are exhausted
+  (<strong>轮数用尽</strong>). For <code>claude</code> agents the goal dispatches as a single
+  <code>/ralph-loop:ralph-loop</code> command with <code>--completion-promise DONE
+  --max-iterations &lt;n&gt;</code> — the plugin drives the loop inside the session —
+  and a missing plugin is auto-installed first. Each goal card has an 输出
+  viewer: the full latest output plus per-round run rows (status, exit,
+  tail) linking to the complete run log — it live-polls while the goal is
+  running. Round launches go through
+  the permission engine with the confirm surface <code>goal-&lt;id&gt;</code> rendered right
+  on the goal card (an 始终允许 rule learned once frees the later rounds);
+  cancel stops the loop and the running round. Goals live in
+  <code>&lt;zone&gt;/runs/goals.json</code>; a gateway restart marks running goals 中断.</li>
+</ul>
+<p>From chat or the CLI:</p>
+<pre><code class="language-bash">jarvis zones list
+jarvis zones run my-repo codebuddy &quot;修复登录页在 Safari 下错位的问题，跑通测试&quot;
+jarvis zones attach &lt;run_id&gt;     # 附加到进行中的运行
+jarvis zones log &lt;run_id&gt;
+jarvis zones stop &lt;run_id&gt;
+</code></pre>
+<p><code>zones run</code> <strong>streams the agent's output live</strong> — byte-offset deltas from the
+run endpoint's <code>?since=</code> parameter, printed as they land, with a final
+status/exit line. <code>Ctrl+C</code> asks whether to stop the run: default <strong>stop</strong> when
+you launched it (<code>run</code>), default <strong>keep running</strong> when you were only watching
+(<code>attach</code>) — an interrupted run can always be re-attached.</p>
+<p>A run:</p>
+<ol>
+<li><strong>Passes the permission engine.</strong> Tasks and terminal sessions alike —
+   and <em>every</em> interactive terminal is gated as write-level regardless of the
+   profile's risk label: a PTY is arbitrary execution by definition (the
+   program inside can spawn shells), so "readonly" is meaningless there.
+   Approvals surface inline where you launched.</li>
+<li><strong>Never block.</strong> A task returns immediately and pushes its summary when
+   done; a terminal session streams live in the page. Both run as their own
+   process group (stop kills the whole group).</li>
+<li><strong>Logs to a file</strong> (<code>devzones/&lt;zone&gt;/runs/&lt;run_id&gt;.log</code>) — stdout and
+   stderr, direct to disk, so a run survives a gateway restart.</li>
+<li><strong>Pushes a summary when done</strong>: status, exit code, duration and the last 20
+   lines of output, delivered to the conversation or console that started it.</li>
+</ol>
+<p>Interactive agent sessions are recorded in the zone's run history like any
+other run (status, exit code, log file); generic shells are not logged — a PTY
+echoes what you type, so a log would record your passwords.</p>
+<p>In chat, the agent has <code>run_code_agent(zone, agent, task)</code> (immediate return,
+gated) and <code>code_agent_status(run_id)</code> (read-only). The system prompt lists
+your zones and the <em>installed</em> agent profiles, so the model can route coding
+tasks there: "在支付服务里让 codebuddy 看看测试为什么挂" just works.</p>
+<h2 id="environment-the-deliberate-contrast-with-connectors">Environment: the deliberate contrast with connectors</h2>
+<p>MCP connector subprocesses get a <strong>minimal</strong> environment — they are arbitrary
+third-party servers and must not see the gateway's model key. Coding agents
+are the <strong>opposite</strong>: your own CLIs, authenticated with your own credentials
+in your shell. Agent runs therefore inherit the full environment, like
+<code>run_command</code> does. The permission engine gates the <em>launch</em>; what the agent
+does inside its own process is its own governance (these CLIs have their own
+permission systems).</p>
+<h2 id="recovery">Recovery</h2>
+<p>Agent children write logs directly to files and run in their own process
+group, so they outlive a gateway crash. On startup, runs marked <code>running</code> are
+checked by pid: still alive → monitoring re-attached and the record finishes
+when the process exits (no push — the originating conversation context is
+gone); dead → marked <code>interrupted</code>.</p>
+<h2 id="what-this-is-not-yet">What this is not (yet)</h2>
+<ul>
+<li>No workflow node for agent runs yet (a <code>devagent</code> node — "run tests, on
+  failure have an agent fix it, human reviews the diff" — is the planned next
+  step).</li>
+<li>No diff review UI: the agent works, you review in your editor as usual.</li>
+</ul>
+      <div class="pn-row"><a class="pn" href="channels.html"><span>‹ Previous</span>Channels</a><a class="pn" href="workflows.html"><span>Next ›</span>Workflows</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← Docs index</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Local-first personal AI assistant · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">Docs index</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../docs/index.html">中文</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

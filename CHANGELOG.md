@@ -466,7 +466,7 @@ All notable changes to this project are documented here. The format follows
   not a chat turn — parsed and validated server-side before anything is
   written. Everything lives under `<data>/notebooks/<id>/` and can be
   previewed and downloaded from the console. See
-  [docs/notebooks.md](docs/notebooks.md).
+  [docs/notebooks.md](https://tyr-zhang.github.io/my-jarvis/en/docs/notebooks.html).
 - **Agents management tabs** in the console (Config → **Main agent** and
   **Sub-agents**, right after the *Model* tab): every orchestration definition —
   builtin and custom — with kind, status, tools, sub-agents, inputs and load
@@ -478,7 +478,7 @@ All notable changes to this project are documented here. The format follows
   delete / adding a second orchestrator are rejected by the API. All changes
   hot-apply to the next chat message. Backed by
   `GET/PUT/DELETE /api/subagents[/{name}]` and
-  `POST /api/subagents/{name}/status`. See [docs/subagents.md](docs/subagents.md).
+  `POST /api/subagents/{name}/status`. See [docs/subagents.md](https://tyr-zhang.github.io/my-jarvis/en/docs/subagents.html).
 - **Session debug views** (console): when `system.debug` is on, the workspace
   header gains a *Debug* button (hidden otherwise, hot-applied) that opens a
   drawer with **model calls** — every request/response line of the current
@@ -505,7 +505,7 @@ All notable changes to this project are documented here. The format follows
   definition. Definitions are loaded on every turn, so an edit applies to the
   next message without a restart; invalid files are reported by
   `GET /api/subagents` and skipped (a broken override falls back to the
-  builtin). See [docs/subagents.md](docs/subagents.md).
+  builtin). See [docs/subagents.md](https://tyr-zhang.github.io/my-jarvis/en/docs/subagents.html).
 - **Readable ReAct trace log** (`logs/ai-react.log`, alongside `ai-debug.log`):
   with debug on, every LLM round is expanded step by step — `[system]` context,
   `[user]` prompt, `[assistant]` 💭 Thought / 🔧 Action (tool + args), `[tool]`
@@ -997,7 +997,7 @@ All notable changes to this project are documented here. The format follows
     and `zones attach` stream the agent's output live (byte-offset deltas via
     `?since=` on the run endpoint); Ctrl+C asks whether to stop — default stop
     for runs you launched, default keep for runs you were only watching.
-  - Docs: [Dev zones](docs/devzones.md) with Chinese mirror. Workflow
+  - Docs: [Dev zones](https://tyr-zhang.github.io/my-jarvis/en/docs/devzones.html) with Chinese mirror. Workflow
     `devagent` node deliberately deferred to the next iteration.
 
 - **Memory management** — long-term memory moves from a flat global
@@ -1052,7 +1052,7 @@ All notable changes to this project are documented here. The format follows
   list).
 - **CLI** — `jarvis shortcuts list|run|record` and `jarvis connectors
   list|test`.
-- Docs: [Shortcuts](docs/shortcuts.md) and [Connectors](docs/connectors.md),
+- Docs: [Shortcuts](https://tyr-zhang.github.io/my-jarvis/en/docs/shortcuts.html) and [Connectors](https://tyr-zhang.github.io/my-jarvis/en/docs/connectors.html),
   with Chinese mirrors.
 
 ### Changed（较早批次）

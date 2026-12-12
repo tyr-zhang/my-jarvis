@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Channels — my jarvis docs</title>
+<meta name="description" content="my jarvis Channels — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../../index.html">Product</a><a href="../../install.html">Install</a><a href="../../features.html">Features</a><a class="on" href="index.html">Docs</a><a href="../../resources.html">Resources</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a class="on" href="channels.html">English</a>
+          <a href="../../docs/channels.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">Get started</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>Getting started</a>
+<a href="install.html"><span class="g">↓</span>Install</a>
+</div>
+<div class="aside-sec">Concepts</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">Capabilities</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>Skills</a>
+<a href="shortcuts.html"><span class="g">⌘</span>Shortcuts</a>
+<a href="connectors.html"><span class="g">⇄</span>Connectors</a>
+<a class="on" href="channels.html"><span class="g">✉</span>Channels</a>
+<a href="devzones.html"><span class="g">⌗</span>Dev zones</a>
+<a href="workflows.html"><span class="g">⌗</span>Workflows</a>
+<a href="notebooks.html"><span class="g">▤</span>Notebooks</a>
+<a href="subagents.html"><span class="g">⑃</span>Sub-agents</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>Configuration</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">Help</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">Releases</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>Releases</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">Capabilities</div>
+      <h1 class="doc-title">Channels</h1>
+<p>A channel is <strong>the binding to one messaging platform</strong> — where you talk to
+my-jarvis from. The counterpart of a <a href="connectors.html">connector</a>: connectors
+bring data <em>from external systems</em> (MCP, machine-to-machine); channels bring
+<em>you</em> (a chat app, human-to-machine). A bound channel becomes an
+<a href="concepts.html">entrance</a> in the message protocol.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Answers</th>
+<th>Form</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Connector</strong></td>
+<td>Which external system does data come from?</td>
+<td>MCP server</td>
+</tr>
+<tr>
+<td><strong>Channel</strong></td>
+<td>Where do you talk to jarvis from?</td>
+<td>IM platform binding</td>
+</tr>
+</tbody>
+</table>
+<h2 id="the-first-channel-wecom-ai-bot-long-connection">The first channel: WeCom AI bot (long connection)</h2>
+<p>The only chat platform with an official, personal-use-friendly bot API in the
+WeChat family is the <strong>WeCom 智能机器人</strong> in <strong>API mode with a long
+connection</strong> (WebSocket to <code>wss://openws.work.weixin.qq.com</code>). The binding
+takes just a <strong>Bot ID + Secret</strong> — no public URL, no signature verification,
+no AES decryption. my-jarvis holds the outbound connection, so a purely local
+deployment works with <strong>zero tunneling</strong>.</p>
+<p>Personal-WeChat unofficial protocol libraries (wechaty, itchat, …) are
+deliberately not supported: no official API, real ban risk, wrong default for
+an open-source product.</p>
+<h2 id="binding-flow">Binding flow</h2>
+<p>Console → <strong>通道</strong> (after connectors):</p>
+<ol>
+<li>WeCom client → 工作台 → 智能机器人 → create a bot (manual) → choose
+   <strong>API mode</strong>, connection type <strong>长连接</strong> (long connection).</li>
+<li>The page generates a <strong>Bot ID</strong> and <strong>Secret</strong> — enter them in the drawer.</li>
+<li>Fill the <strong>allowed senders</strong> (WeCom address-book accounts), enable, press
+   <strong>test</strong> — the test really opens the WebSocket and subscribes, validating
+   both credentials.</li>
+<li>Talk to the bot: single chat or @ it in a group. Reconnecting is automatic
+   (a new connection supersedes the old one — gateway restarts self-heal).</li>
+</ol>
+<h2 id="storage-and-safety">Storage and safety</h2>
+<ul>
+<li><strong>Credentials live in the system keychain</strong> (service <code>my-jarvis</code>, keys
+  <code>wecom/bot_id</code> / <code>wecom/bot_secret</code>). The API is write-only; listings report
+  <code>has_value</code> only (even the bot id is masked in status).</li>
+<li>The binding itself (enabled, allowed senders, default chat) is
+  <code>~/.my-jarvis/channels/wecom.yaml</code>. The old <code>wecom:</code> section in
+  <code>jarvis.yaml</code> is deprecated (kept, ignored), as is the pre-bot
+  self-built-app callback mode (corp id / token / AES key credentials).</li>
+<li><strong>The sender whitelist is a gate, not a routing</strong>: an empty list admits
+  nobody — enable the channel only after filling it. Out-of-list senders are
+  silently ignored (but recorded, see next).</li>
+<li><strong>Message viewer</strong>: each channel card's 会话 drawer lists the last 100
+  inbound messages (time, sender id, text, accepted/rejected) — including
+  rejected ones. One click on 加白 adds the sender to the whitelist; no more
+  digging through logs for userids.</li>
+<li>Replies ride the long connection: within WeCom's ~3-minute window they go as
+  <code>aibot_respond_msg</code> (threaded under your message); later replies, progress
+  and scheduled pushes go as <code>aibot_send_msg</code> markdown to your last chat, or
+  to the binding's default chat id. (Long agent tasks exceed the 3-minute
+  window — the reply arrives as a push instead.)</li>
+</ul>
+<h2 id="second-channel-whatsapp-baileys-bridge">Second channel: WhatsApp (Baileys bridge)</h2>
+<p><strong>Unofficial protocol, chosen deliberately</strong> (with informed consent): Meta's
+official Cloud API has no long-connection mode — webhook only, requiring a
+public URL — which conflicts with local-first. The WhatsApp channel therefore
+bridges <strong>Baileys</strong> over a Node subprocess:</p>
+<ul>
+<li>Enable in the console; the first start auto-installs dependencies
+  (<code>npm install</code>, ~30–60 s), then shows a <strong>QR code</strong> rendered in the binding
+  drawer — scan with WhatsApp, the session persists on disk and survives
+  restarts (rescan = 删除会话重新扫码).</li>
+<li>The whitelist takes <strong>phone numbers with country code</strong> (e.g.
+  8613800138000); group messages are matched by the sender's participant
+  number. Replies go back to the chat they came from.</li>
+<li>⚠ Violates WhatsApp ToS with real ban risk — use a dedicated number.</li>
+</ul>
+<h2 id="second-channel-whatsapp-baileys-bridge_1">Second channel: WhatsApp (Baileys bridge)</h2>
+<p><strong>Unofficial protocol, chosen deliberately</strong> (with informed consent): Meta's
+official Cloud API has no long-connection mode — webhook only, requiring a
+public URL — which conflicts with local-first. The WhatsApp channel therefore
+bridges <strong>Baileys</strong> over a Node subprocess:</p>
+<ul>
+<li>Enable in the console; the first start auto-installs dependencies
+  (<code>npm install</code>, ~30–60 s), then shows a <strong>QR code</strong> rendered in the binding
+  drawer — scan with WhatsApp, the session persists on disk and survives
+  restarts (rescan = 删除会话重新扫码).</li>
+<li>The whitelist takes <strong>phone numbers with country code</strong> (e.g.
+  8613800138000); group messages are matched by the sender's participant
+  number. Replies go back to the chat they came from.</li>
+<li>⚠ Violates WhatsApp ToS with real ban risk — use a dedicated number.</li>
+</ul>
+<h2 id="adding-future-channels">Adding future channels</h2>
+<p>The channel registry (<code>my_jarvis/channels/registry.py</code>) lists types; ones
+marked <code>planned</code> (WeChat official account, Telegram) show grayed in the
+console. Adding a channel = one registry entry + one
+<code>entrances/&lt;type&gt;.py</code> driver + one <code>Entrance</code> enum value — two reference
+implementations exist: the wecom long-connection client and the whatsapp
+subprocess bridge (<code>my_jarvis/entrances/whatsapp.py</code> +
+<code>my_jarvis/whatsapp/bridge.js</code>).</p>
+<p>The wecom driver got a <strong>liveness watchdog</strong> (75 s without any inbound frame ⇒
+reconnect — WeCom kicks connections silently) and the channel test no longer
+opens a second connection while the main one is live (a new subscribe kicks
+the old one — the test button used to kill the channel). Rejected senders are
+logged (with the userid, so you can copy it into the whitelist), and every
+unknown frame is logged too.</p>
+      <div class="pn-row"><a class="pn" href="connectors.html"><span>‹ Previous</span>Connectors</a><a class="pn" href="devzones.html"><span>Next ›</span>Dev zones</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← Docs index</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Local-first personal AI assistant · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">Docs index</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../docs/index.html">中文</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

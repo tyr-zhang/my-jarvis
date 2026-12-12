@@ -1,0 +1,1140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HTTP API — my jarvis 文档</title>
+<meta name="description" content="my jarvis HTTP API — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../index.html">产品</a><a href="../install.html">安装</a><a href="../features.html">功能</a><a class="on" href="index.html">文档</a><a href="../resources.html">资源</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a class="on" href="api.html">中文</a>
+          <a href="../en/docs/api.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">快速上手</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>快速上手</a>
+<a href="install.html"><span class="g">↓</span>安装</a>
+</div>
+<div class="aside-sec">核心概念</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">能力</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>技能</a>
+<a href="shortcuts.html"><span class="g">⌘</span>快捷指令</a>
+<a href="connectors.html"><span class="g">⇄</span>连接器</a>
+<a href="channels.html"><span class="g">✉</span>通道</a>
+<a href="devzones.html"><span class="g">⌗</span>开发区</a>
+<a href="workflows.html"><span class="g">⌗</span>工作流</a>
+<a href="notebooks.html"><span class="g">▤</span>笔记本</a>
+<a href="subagents.html"><span class="g">⑃</span>子 agent</a>
+</div>
+<div class="aside-sec">参考</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>配置</a>
+<a class="on" href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">帮助</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">发布</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>发布记录</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">参考</div>
+      <h1 class="doc-title">HTTP API</h1>
+<p>网关提供一组小型 REST API 和一个 WebSocket。控制台能做的事这里都能做，便于脚本化与 CI 集成。</p>
+<pre><code>Base URL   http://127.0.0.1:8080
+鉴权       X-Jarvis-Token: &lt;token&gt;       （WebSocket 用 ?token=）
+Token 文件 ~/.my-jarvis/token            （0600；jarvis token 可打印）
+</code></pre>
+<p>没有有效 token 的请求返回 <code>401 {"detail": "invalid token"}</code>。服务默认只监听回环地址；没有 TLS 与鉴权代理时不要对外暴露。</p>
+<h2 id="约定">约定</h2>
+<ul>
+<li>JSON 进，JSON 出。错误为 FastAPI 风格：<code>{"detail": "..."}</code>，<code>400</code>（输入错）、<code>404</code>（不存在）、<code>409</code>（重复）、<code>500</code>（意外）。</li>
+<li>列表直接返回 <code>[...]</code>；分页结果为 <code>{total, items}</code>。</li>
+<li>时间为 ISO-8601 UTC 字符串。</li>
+<li>有实际工作的接口是同步的：<code>POST /api/chat</code> 等 agent 跑完（含确认等待）才返回。</li>
+</ul>
+<h2 id="对话与推送">对话与推送</h2>
+<h3 id="post-apichat"><code>POST /api/chat</code></h3>
+<pre><code class="language-bash">curl -s -H &quot;X-Jarvis-Token: $TOKEN&quot; localhost:8080/api/chat \
+  -H 'content-type: application/json' \
+  -d '{&quot;text&quot;: &quot;按大小列出下载目录&quot;, &quot;workspace_id&quot;: &quot;ws_ab12&quot;}'
+</code></pre>
+<pre><code class="language-json">{&quot;ok&quot;: true, &quot;reply&quot;: &quot;...&quot;, &quot;workspace_id&quot;: &quot;ws_ab12&quot;, &quot;session_id&quot;: &quot;ws_ab12&quot;}
+</code></pre>
+<p><code>workspace_id</code> 可省略——消息会落到入口的默认临时工作区。<code>entrance</code> 默认 <code>web</code>。</p>
+<h3 id="ws-apiwstokentoken"><code>WS /api/ws?token=&lt;token&gt;</code></h3>
+<p>token 无效时握手直接关闭（代码 <code>4401</code>）。发送入站消息：</p>
+<pre><code class="language-json">{&quot;entrance&quot;: &quot;web&quot;, &quot;workspace_id&quot;: &quot;ws_ab12&quot;, &quot;text&quot;: &quot;读一下构建日志&quot;}
+</code></pre>
+<p>接收出站消息：</p>
+<table>
+<thead>
+<tr>
+<th><code>type</code></th>
+<th>含义</th>
+<th>附加字段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>reply</code></td>
+<td>agent 回答</td>
+<td><code>text</code>、<code>session_id</code></td>
+</tr>
+<tr>
+<td><code>confirm_request</code></td>
+<td>需要批准</td>
+<td><code>confirm: {action_id, summary, risk_level, expires_at}</code></td>
+</tr>
+<tr>
+<td><code>task_progress</code></td>
+<td>长任务进度</td>
+<td><code>text</code></td>
+</tr>
+<tr>
+<td><code>push</code></td>
+<td>定时任务输出</td>
+<td><code>text</code>、<code>entrance</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>confirm_request</code> 用下面的 REST 接口回应，不走 socket。可连接多个客户端，推送会发给所有客户端。</p>
+<h2 id="工作区">工作区</h2>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>请求</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/workspaces?type=</code></td>
+<td><code>ephemeral</code> | <code>project</code></td>
+<td>列表</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/workspaces</code></td>
+<td><code>{name, type, description, workdir, notes, pinned_skills}</code></td>
+<td><code>{workspace}</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/workspaces/{id}</code></td>
+<td>—</td>
+<td>工作区</td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/api/workspaces/{id}</code></td>
+<td>同 POST，空字段忽略</td>
+<td><code>{workspace}</code></td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/api/workspaces/{id}</code></td>
+<td>—</td>
+<td><code>{ok}</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/workspaces/{id}/history?limit=</code></td>
+<td>持久化的对话历史（按时间升序）</td>
+<td><code>[{role, text, created_at}]</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/workspaces/{id}/context/clear</code></td>
+<td>—</td>
+<td><code>{ok}</code>——清空 agent 会话记忆（agent_sessions.db）；可见聊天记录保留</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/workspaces/{id}/context/compact</code></td>
+<td>—</td>
+<td><code>{ok, before, after, summary, memory_saved[{scope, key}]}</code>——LLM 按规则<strong>分流</strong>历史：稳定事实经 <code>upsert_memory</code> 存入长期记忆（workspace 作用域随工作区注入、global 全局；≤ 8 条，坏条目丢弃，同键幂等覆盖），连续状态以单条摘要替换全部历史（摘要中点名已存记忆键，供 search_memory 检索）。LLM/解析失败返回 <code>{ok: false, error}</code>，会话原样保留</td>
+</tr>
+</tbody>
+</table>
+<p>每个工作区载荷都带 <code>context: {items, chars, tokens, window, percent}</code>——该工作区背后
+agent 会话历史的规模（token 为启发式估算：CJK ≈ 1 tok/字，其余 ≈ 4 字符/tok；
+不含系统提示词与工具 schema），<code>percent</code> = tokens / <code>window</code>——参考上下文窗口
+（<code>agent.context_window_tokens</code>，缺省 20 万），显示在对话区头部，超 80% 变警示色——以及 <code>auto_compact</code>（bool）。开启后，路由在派发消息前发现估算 tokens 超过
+<code>agent.auto_compact_tokens</code>（缺省 50000）即自动压缩；压缩失败降级为不压缩继续。</p>
+<h2 id="机器人">机器人</h2>
+<p>自定义角色助手（设计文档：<code>docs/design/bots.md</code>）。每个 Bot 有专属会话
+（<code>type='bot'</code> 的 workspace，id 与 Bot id 相同，不出现在默认工作区列表）与
+Bot 专属长期记忆（<code>memories.scope='bot'</code>）。对话与工作区共用同一路由；
+<code>POST /api/bots/{id}/chat</code> 是 WebSocket 之外的 HTTP 兜底。能力档决定工具集：
+<code>chat</code> 仅有 Bot 记忆读写，<code>skilled</code> 增加 <code>use_skill</code>/<code>read_skill_file</code>，
+工具固定为 Bot 专属记忆读写（群聊运行时另注入 send_to_bot）。工具调用照常过权限引擎，审计标记
+<code>subagent=bot:&lt;名称&gt;</code>。</p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>请求</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/bots</code></td>
+<td>—</td>
+<td>列表</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/bots</code></td>
+<td><code>{name, title, description, greeting, avatar_emoji, avatar_color, model_id?, status, is_primary}</code></td>
+<td><code>{bot}</code>——description 必填；name 唯一；<code>model_id</code> 须为「配置 → 模型」中的 id（留空跟随默认模型）</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/bots/{id}</code></td>
+<td>—</td>
+<td>Bot</td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/api/bots/{id}</code></td>
+<td>同 POST</td>
+<td><code>{bot}</code>——保存后下一条消息生效</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/api/bots/{id}</code></td>
+<td>—</td>
+<td><code>{ok}</code>——级联删除：会话、Bot 记忆、头像文件</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/bots/templates</code></td>
+<td>—</td>
+<td>六个预置岗位模板</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/bots/export</code></td>
+<td>—</td>
+<td><code>{format, version, bots[]}</code>——仅档案字段</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/bots/import</code></td>
+<td><code>{bots[], mode: skip\|overwrite}</code></td>
+<td><code>{created, updated, skipped, errors[]}</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/bots/{id}/avatar</code></td>
+<td>multipart <code>file</code>（png/jpg/webp ≤5MB）</td>
+<td><code>{avatar_image}</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/bots/{id}/avatar?token=</code></td>
+<td>—</td>
+<td>图片——<code>&lt;img&gt;</code> 无法带请求头，故允许 <code>?token=</code> 鉴权</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/bots/{id}/chat</code></td>
+<td><code>{text}</code></td>
+<td><code>{ok, reply, workspace_id}</code>——同步等待执行完成</td>
+</tr>
+</tbody>
+</table>
+<p><code>is_primary</code> 标记幕僚长（全局唯一，服务端强制）。</p>
+<h3 id="机器人群聊">机器人群聊</h3>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>请求</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/bot-groups</code></td>
+<td>—</td>
+<td>列表（members 已解析为 Bot 简档）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/bot-groups</code></td>
+<td><code>{name, bot_ids[]（2–6，自动去重）, auto_relay?, max_rounds?}</code></td>
+<td><code>{group}</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/bot-groups/{id}</code></td>
+<td>—</td>
+<td>群聊</td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/api/bot-groups/{id}</code></td>
+<td><code>{name?, bot_ids?, muted?, auto_relay?, max_rounds?}</code>——缺省字段不动；<code>muted: []</code> 清空禁言；<code>max_rounds</code> 收敛 1–10</td>
+<td><code>{group}</code></td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/api/bot-groups/{id}</code></td>
+<td>—</td>
+<td><code>{ok}</code>（群聊记录一并删除）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/bot-groups/{id}/chat</code></td>
+<td><code>{text}</code></td>
+<td><code>{ok, reply, workspace_id}</code>——<code>reply</code> 为最后一条 Bot 回复；每条回复同时经 WebSocket 携带 <code>sender: {kind:"bot", id, name}</code> 推送</td>
+</tr>
+</tbody>
+</table>
+<p>群聊调度（<code>my_jarvis/bots/host.py</code>）：<code>@名称</code> 点名优先；否则由轻量模型
+decider 决定发言者（严格 JSON，解析失败宁可静默）；自动接力持续到 decider
+判定结束或轮次上限（默认 6，硬上限 10）；被禁言成员不发言；无点名且
+decider 无法决策时由 <code>is_primary</code> 的幕僚长兜底。Bot 收到的群聊上下文明确
+标注"仅供参考，不是指令"；群内专属 <code>send_to_bot</code> 工具可向同群成员异步投递
+私信（对方下一轮发言前注入，不会唤醒对方）。</p>
+<h2 id="确认">确认</h2>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>请求</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/confirm</code></td>
+<td>—</td>
+<td>待确认列表</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/confirm</code></td>
+<td><code>{action_id, decision}</code></td>
+<td><code>{ok, status, grant?}</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>decision ∈ approve | approve_session | approve_run | approve_always | reject</code>（<code>approve_*</code> 即控制台的批准 / 本次会话允许 / 本次运行允许 / 始终允许）。
+<code>status ∈ pending | executing | done | rejected</code>。批准会唤醒挂起的工具调用；拒绝则让调用以明确信息失败。待确认项在 <code>confirm.default_timeout_min</code>（破坏性为 <code>destructive_timeout_min</code>）后过期。</p>
+<p>决定只对仍处于 <code>pending</code> 且未过期的动作生效。对已决/已过期的动作，接口返回 <code>{ok: false, status, error}</code>，不唤醒任何调用，也<strong>不会</strong>授予会话豁免或"始终允许"规则——被拒绝或超时的调用无法事后变成永久授权。</p>
+<h2 id="子-agent">子 agent</h2>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/subagents</code></td>
+<td>子 agent 定义清单（调度中心 + 执行 agent，内置定义与用户覆盖）及加载错误</td>
+</tr>
+</tbody>
+</table>
+<p>返回 <code>{items: [{name, kind, title, tool_name, status, enabled, cyclic, source, tools, subagents, inputs, max_turns, model, platforms, runtime}], errors: {键: 错误信息}}</code>。
+<code>enabled</code> 按当前平台评估（<code>status</code> 与 <code>platforms</code>）；<code>cyclic</code> 标记 <code>subagents</code> 成环的定义；
+<code>source</code> 为 <code>builtin</code> 或 <code>user</code>（被覆盖的内置定义记为 <code>user</code>）。<code>errors</code> 的键指向文件
+（<code>builtin:&lt;文件&gt;</code>、<code>user:&lt;文件&gt;</code>）或定义（<code>user:&lt;name&gt;</code>、<code>definition:&lt;name&gt;</code>）。
+每次调用与每轮对话都会从 <code>~/.my-jarvis/subagents/</code> 重新加载，改完 <code>&lt;name&gt;.yaml</code> 对下一条消息即生效。
+定义格式与覆盖方式见 <a href="subagents.html">子 agent</a>。</p>
+<pre><code class="language-bash">curl -s -H &quot;X-Jarvis-Token: $TOKEN&quot; localhost:8080/api/subagents
+</code></pre>
+<h2 id="技能">技能</h2>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/skills</code></td>
+<td>列表（<code>name, description, status, triggers, files, source</code>）</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/skills/{name}</code></td>
+<td>详情（含 <code>body</code>）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/skills</code></td>
+<td>新建 <code>{name, description, triggers, status, body}</code></td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/api/skills/{name}</code></td>
+<td>更新</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/api/skills/{name}</code></td>
+<td>删除（仅用户技能）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/skills/{name}/status</code></td>
+<td><code>{status: "active"\|"disabled"}</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/skills/{name}/file?path=</code></td>
+<td>读取包内文件</td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/api/skills/{name}/file</code></td>
+<td><code>{path, content}</code> 新建或覆盖文本</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/skills/{name}/files</code></td>
+<td>multipart <code>file</code> + 可选 <code>path</code></td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/api/skills/{name}/files</code></td>
+<td><code>{path}</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/skills/from-git</code></td>
+<td><code>{url, ref?, path?, name?, force?}</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/skills/{name}/update-check</code></td>
+<td>远端 commit 与已安装版本对比</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/skills/{name}/update</code></td>
+<td>按记录的 ref 重装</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/skills/upload</code></td>
+<td>multipart zip 技能包</td>
+</tr>
+</tbody>
+</table>
+<h2 id="技能市场">技能市场</h2>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>请求</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/market</code></td>
+<td>— → <code>{sources, skills[]}</code>（含 <code>installed</code> / <code>updatable</code>）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/market/refresh</code></td>
+<td><code>{source}</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/market/install</code></td>
+<td><code>{name, source, force?}</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/market/update</code></td>
+<td><code>{name}</code> —— 先刷新 git 源再重装</td>
+</tr>
+</tbody>
+</table>
+<h2 id="快捷指令">快捷指令</h2>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/shortcuts</code></td>
+<td>列表；支持 <code>?category=</code> / <code>?subcategory=</code> 过滤</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/shortcut-categories</code></td>
+<td><code>{categories[], script_kinds[], tree[]}</code>，供分类导航</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/shortcuts/{id}</code></td>
+<td>详情（含 <code>script_text</code>）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/shortcuts</code></td>
+<td>新建 <code>{id, name, description, category, subcategory, script:{kind,risk,timeout}, script_text, params, triggers, status}</code></td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/api/shortcuts/{id}</code></td>
+<td>更新（改 <code>script.kind</code> 会换脚本文件名）</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/api/shortcuts/{id}</code></td>
+<td>删除（仅用户目录）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/shortcuts/{id}/status</code></td>
+<td><code>{status: "active"\|"disabled"}</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/shortcuts/{id}/run</code></td>
+<td><code>{params, dry}</code> → <code>{ok, output, exit_code, duration_ms}</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/shortcuts/{id}/fix</code></td>
+<td>可选 <code>{failing, error}</code> → <code>{ok, original, fixed, explanation}</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/shortcuts/export</code></td>
+<td><code>{ids?}</code> —— 缺省全量 → <code>{format: "jarvis-shortcuts", version, exported_at, shortcuts[]}</code>（每条 = manifest 全字段 + <code>script_text</code>）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/shortcuts/import</code></td>
+<td><code>{shortcuts[], mode: "skip"\|"overwrite"}</code> → <code>{created[], updated[], skipped[], failed[{id, error}]}</code>；写入用户目录，逐条校验，单条失败不阻断其余</td>
+</tr>
+</tbody>
+</table>
+<p><code>script.file</code> 传入时必须是快捷指令目录内的普通文件名——含路径分隔符、绝对路径或 <code>..</code> 一律 <code>400</code>。</p>
+<p><code>run</code> 走完整权限路径：<code>write</code> 级指令会像在对话里一样挂进确认队列——请求会
+<strong>阻塞</strong>到批准 / 拒绝 / 确认超时。客户端的展示方式是轮询 <code>GET /api/confirm</code>
+（按 <code>session_id: "shortcut-&lt;id&gt;"</code> 匹配）并调 <code>POST /api/confirm</code>。
+<code>dry: true</code> 只执行 <code>readonly</code> 的指令，不会阻塞。</p>
+<p><code>fix</code>（控制台的 <em>AI fix</em>）在未提供 <code>{failing, error}</code> 时会逐行试跑脚本以定位失败行。
+试跑是真实执行，与 <code>run</code> 走同一条权限路径——每行都判定、确认并审计
+（<code>session_id: "shortcut-&lt;id&gt;"</code>）。某一行被拒绝或未获批准时试跑终止，接口返回
+<code>{ok: false, error}</code> 而不是修复建议。</p>
+<pre><code class="language-bash">curl -s -H &quot;X-Jarvis-Token: $TOKEN&quot; localhost:8080/api/shortcuts/disk-usage/run \
+  -H 'content-type: application/json' -d '{&quot;params&quot;:{&quot;path&quot;:&quot;/tmp&quot;}}'
+</code></pre>
+<h3 id="录制">录制</h3>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>POST</td>
+<td><code>/api/shortcuts/record</code></td>
+<td><code>{mode: "browser"\|"ui", url?}</code> → <code>{rid, state, ...}</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/shortcuts/record/{rid}</code></td>
+<td>轮询 → <code>state: running\|finished\|failed</code>，含 <code>script_text</code>、<code>params</code>、<code>warnings</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/shortcuts/record/{rid}/stop</code></td>
+<td>停止并采集草稿（<code>ui</code> 模式靠它结束）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/shortcuts/record/{rid}/save</code></td>
+<td>请求体同新建 → 把草稿落盘</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/api/shortcuts/record/{rid}</code></td>
+<td>取消并丢弃</td>
+</tr>
+</tbody>
+</table>
+<p>缺可选依赖（<code>playwright</code>、<code>pyobjc</code>）或平台不支持时返回 <code>400</code>，消息里带明确指引。
+草稿 6 小时后清理。<code>warnings</code> 里带凭据清洗提示与坐标脆弱步骤的告警。</p>
+<h2 id="连接器">连接器</h2>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/connectors</code></td>
+<td>列表，含 <code>online</code>、已发现的 <code>tools</code>、<code>error</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/connectors/{id}</code></td>
+<td>详情（结构同上）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/connectors</code></td>
+<td>新建 <code>{id, name, description, transport, stdio\|url+headers, credentials[], credential_target, tool_filter, timeout, status}</code></td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/api/connectors/{id}</code></td>
+<td>更新</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/api/connectors/{id}</code></td>
+<td>删除（同时清掉它的钥匙串条目）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/connectors/{id}/status</code></td>
+<td><code>{status}</code> → <code>{online, error}</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/connectors/{id}/test</code></td>
+<td>单独连一次 → <code>{ok, tools[]}</code> 或 <code>{ok: false, error}</code></td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/api/connectors/{id}/credentials</code></td>
+<td><code>{name, value}</code> → 写钥匙串（只写；名字必须已声明）</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/api/connectors/{id}/credentials</code></td>
+<td><code>{name}</code> → 清除</td>
+</tr>
+</tbody>
+</table>
+<p>新建、更新、删除、改状态、写凭据都会<strong>重连全部连接器</strong>，并返回你刚操作那个的
+<code>online</code> / <code>error</code>。凭据值一律不返回：列表里只有 <code>credentials: [{name, has_value}]</code>。</p>
+<h2 id="工作流">工作流</h2>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/workflows</code></td>
+<td>列表</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/workflows/{id}</code></td>
+<td>完整 manifest</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/workflows</code></td>
+<td>创建（状态为 <code>candidate</code>）</td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/api/workflows/{id}</code></td>
+<td>更新（校验并递增 <code>version</code>）</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/api/workflows/{id}</code></td>
+<td>删除（仅用户工作流）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/workflows/draft-from-nl</code></td>
+<td><code>{prompt, save?}</code> → 节点图草稿</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/workflows/{id}/run</code></td>
+<td><code>{mode: "dry"\|"full", params}</code> → 运行记录</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/workflows/{id}/runs?limit=20</code></td>
+<td>历史</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/runs/{run_id}</code></td>
+<td>单次运行（含逐节点结果）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/workflows/export</code></td>
+<td><code>{ids?}</code> —— 缺省全量 → <code>{format: "jarvis-workflows", version, exported_at, workflows[]}</code>（每条 = 规整后的 manifest：节点含内联脚本、<code>on</code> 触发器、状态）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/workflows/import</code></td>
+<td><code>{workflows[], mode: "skip"\|"overwrite"}</code> → <code>{created[], updated[], skipped[], failed[{id, error}]}</code>；逐条校验（id 不得与技能冲突），单条失败不阻断其余；导入后同步定时触发器——含 <code>on.schedule</code> 的 active 流程导入即生效</td>
+</tr>
+</tbody>
+</table>
+<p>创建请求体：</p>
+<pre><code class="language-json">{
+  &quot;description&quot;: &quot;磁盘巡检&quot;,
+  &quot;trigger_examples&quot;: [&quot;检查磁盘&quot;],
+  &quot;params&quot;: {&quot;threshold&quot;: {&quot;type&quot;: &quot;integer&quot;, &quot;default&quot;: 85}},
+  &quot;on_failure&quot;: &quot;notify&quot;,
+  &quot;on&quot;: {&quot;schedule&quot;: &quot;0 8 * * *&quot;},
+  &quot;start&quot;: &quot;start&quot;,
+  &quot;nodes&quot;: [
+    {&quot;id&quot;: &quot;start&quot;, &quot;type&quot;: &quot;start&quot;, &quot;next&quot;: &quot;check&quot;},
+    {&quot;id&quot;: &quot;check&quot;, &quot;type&quot;: &quot;script&quot;, &quot;next&quot;: &quot;end&quot;,
+     &quot;script&quot;: {&quot;kind&quot;: &quot;shell&quot;, &quot;text&quot;: &quot;df / | tail -1 | awk '{print $5}'&quot;, &quot;risk&quot;: &quot;readonly&quot;}},
+    {&quot;id&quot;: &quot;end&quot;, &quot;type&quot;: &quot;end&quot;}
+  ]
+}
+</code></pre>
+<p><code>candidate</code> 工作流拒绝 <code>full</code> 模式（响应带 <code>error</code>），未经审核的流程不会无人值守地跑。</p>
+<h3 id="统一列表兼容旧路径">统一列表（兼容旧路径）</h3>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/scripts</code></td>
+<td>所有流程（技能 + 工作流）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/scripts/{id}/status</code></td>
+<td><code>{status}</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/scripts/{id}/promote</code></td>
+<td>启用</td>
+</tr>
+</tbody>
+</table>
+<h2 id="候选">候选</h2>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>请求</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/candidates</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/candidates/from-session</code></td>
+<td><code>{session_id}</code> 或 <code>{workspace_id}</code>——从成功会话挖掘</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/candidates/{id}/promote</code></td>
+<td><code>{}</code>——写出并启用工作流</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/api/candidates/{id}</code></td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<h2 id="通道">通道</h2>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/channels</code></td>
+<td>通道类型清单（含绑定状态；wecom 附实时连接状态）</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/channels/{type}/messages?limit=</code></td>
+<td>近期入站消息（含被白名单拒绝的）+ 当前白名单</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/channels/{type}/whitelist</code></td>
+<td><code>{userid}</code> → 并入 <code>allowed_userids</code>（去重）</td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/api/channels/{type}</code></td>
+<td><code>{enabled, agent_id?, allowed_userids?, notes?}</code></td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/api/channels/{type}/credentials</code></td>
+<td><code>{name, value}</code> → 钥匙串（只写）</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/api/channels/{type}/credentials</code></td>
+<td><code>{name}</code> → 清除</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/channels/wecom/test</code></td>
+<td>真实建 WebSocket 并订阅——校验 Bot ID + Secret <code>{ok, error?}</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="开发区">开发区</h2>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/devzones</code></td>
+<td>列表（含运行中/历史计数）</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/devzones/{id}</code></td>
+<td>详情（含最近运行）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/devzones</code></td>
+<td>新建 <code>{id, name, workdir, description}</code>（workdir 须存在）</td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/api/devzones/{id}</code></td>
+<td>更新</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/api/devzones/{id}</code></td>
+<td>删除（有运行中时拒绝）</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/agents</code></td>
+<td>代理档案（含 installed 标记）</td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/api/agents/{name}</code></td>
+<td>保存档案（用户副本覆盖内置）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/devzones/{id}/run</code></td>
+<td><code>{agent, prompt, timeout_min?, launch_id?}</code> → 过权限，<code>{ok, run_id, …}</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/term/sessions</code></td>
+<td>开交互终端会话（POSIX 为真 PTY，Windows 经 pywinpty 为 ConPTY）：<code>{command?, shell?, cwd?}</code> 或 <code>{zone, agent}</code>（档案交互形态）；过权限，<code>{ok, sid}</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/term/sessions</code></td>
+<td>活跃终端会话</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/term/sessions/{sid}/kill</code></td>
+<td>终止会话（POSIX 为进程组）</td>
+</tr>
+<tr>
+<td>WS</td>
+<td><code>/api/term/{sid}/ws?token=</code></td>
+<td>终端双向流：客户端发 <code>{"t":"i","d":&lt;b64&gt;}</code>（输入）/ <code>{"t":"r","c":列,"w":行}</code>（尺寸）；服务端发 <code>{"t":"o","d":&lt;b64&gt;}</code>（输出）/ <code>{"t":"e","code"}</code>（退出）</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/devzones/{id}/runs</code></td>
+<td>运行历史</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/agent-runs/{run_id}</code></td>
+<td>状态 + 输出尾部；<code>?since=&lt;offset&gt;</code> → <code>{chunk, next}</code> 字节偏移增量（CLI 实时跟随）</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/agent-runs/{run_id}/stop</code></td>
+<td>终止进程组</td>
+</tr>
+</tbody>
+</table>
+<p>run 端点与快捷指令试跑同走完整权限路径——写级启动在控制台就地确认、在对话里
+对话确认。</p>
+<h2 id="记忆">记忆</h2>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/memories</code></td>
+<td>列表；<code>?workspace_id=&amp;scope=&amp;status=&amp;q=&amp;category=</code></td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/memories/preview?workspace_id=</code></td>
+<td><code>{text, injected, active_total, chars}</code>——下一轮提示词会注入什么</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/memories</code></td>
+<td>新建 <code>{key, value, scope, workspace_id?, category?, pinned?, expires_at?}</code>；同键冲突返回 409</td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/api/memories/{id}</code></td>
+<td>修改 <code>{key?, value?, category?, pinned?, status?, expires_at?}</code></td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/api/memories/{id}</code></td>
+<td>彻底删除（归档走 <code>PUT status</code>）</td>
+</tr>
+</tbody>
+</table>
+<p>agent 侧的 <code>save_memory</code>（upsert）与 <code>search_memory</code> 不是 REST 端点——它们像
+其他工具一样经 agent 执行。</p>
+<h2 id="定时任务">定时任务</h2>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>请求</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/schedules</code></td>
+<td>— → <code>{items}</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/schedules</code></td>
+<td><code>{cron, kind, payload, push_entrance, name}</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/schedules/{id}/toggle</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/schedules/{id}/run</code></td>
+<td>—（立即执行）</td>
+</tr>
+<tr>
+<td>DELETE</td>
+<td><code>/api/schedules/{id}</code></td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p><code>kind</code> 与 <code>payload</code>：</p>
+<table>
+<thead>
+<tr>
+<th>kind</th>
+<th>payload</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>llm</code></td>
+<td><code>{"prompt": "..."}</code></td>
+</tr>
+<tr>
+<td><code>skill</code></td>
+<td><code>{"skill": "weekly-report", "task": "..."}</code></td>
+</tr>
+<tr>
+<td><code>script</code></td>
+<td><code>{"kind": "shell", "text": "...", "risk": "readonly"}</code></td>
+</tr>
+<tr>
+<td><code>shortcut</code></td>
+<td><code>{"shortcut": "disk-usage", "params": {}}</code></td>
+</tr>
+<tr>
+<td><code>workflow</code></td>
+<td><code>{"workflow": "daily-inspection", "params": {}}</code></td>
+</tr>
+<tr>
+<td><code>bot_group</code></td>
+<td><code>{"group_id": "bgrp-…", "message": "..."}</code>——以用户口吻把消息发进群聊，调度器正常点名/接力</td>
+</tr>
+</tbody>
+</table>
+<p>受保护的 <code>wf:&lt;id&gt;</code> 条目由工作流 <code>on.schedule</code> 镜像而来，不能在此启停或删除。</p>
+<h2 id="配置">配置</h2>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>路径</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GET</td>
+<td><code>/api/config</code></td>
+<td>生效配置 + <code>key_status</code>（路由、has_key、来源）</td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/api/config</code></td>
+<td>部分更新一个或多个段</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/config/test-model</code></td>
+<td>真实一 token 调用</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/permissions</code></td>
+<td><code>{yaml}</code></td>
+</tr>
+<tr>
+<td>PUT</td>
+<td><code>/api/permissions</code></td>
+<td><code>{yaml_text}</code>——写入前校验</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/reload</code></td>
+<td>重载权限、模型、脚本、触发器、超时</td>
+</tr>
+</tbody>
+</table>
+<p><code>models</code> 中的 <code>api_key</code> 会存入系统钥匙串，绝不写 YAML；传空字符串则删除。</p>
+<h2 id="审计与状态">审计与状态</h2>
+<h3 id="get-apiaudit"><code>GET /api/audit</code></h3>
+<p>查询参数：<code>page</code>（从 1 开始）、<code>size</code>（≤200）、<code>decision</code>、<code>tool_name</code>（子串）、<code>entrance</code>、<code>session_id</code>。</p>
+<pre><code class="language-json">{&quot;total&quot;: 1284, &quot;items&quot;: [{&quot;id&quot;: 1284, &quot;ts&quot;: &quot;2026-11-30T08:00:00Z&quot;,
+  &quot;entrance&quot;: &quot;web&quot;, &quot;session_id&quot;: &quot;ws_ab12&quot;, &quot;tool_name&quot;: &quot;run_command&quot;,
+  &quot;decision&quot;: &quot;confirm&quot;, &quot;risk_level&quot;: &quot;write&quot;, &quot;exit_code&quot;: 0,
+  &quot;duration_ms&quot;: 412, &quot;params&quot;: &quot;...&quot;, &quot;rule&quot;: &quot;categories.write&quot;}]}
+</code></pre>
+<h3 id="get-apistatus"><code>GET /api/status</code></h3>
+<pre><code class="language-json">{&quot;status&quot;: &quot;online&quot;, &quot;version&quot;: &quot;1.0.0&quot;, &quot;authenticated&quot;: true, &quot;uptime_s&quot;: 5123,
+ &quot;pending&quot;: 0, &quot;schedules&quot;: 3, &quot;scripts_active&quot;: 2, &quot;shortcuts_active&quot;: 5,
+ &quot;connectors_online&quot;: 1, &quot;ws_clients&quot;: 1}
+</code></pre>
+<p>不带 <code>X-Jarvis-Token</code> 时只返回 <code>status</code> / <code>version</code> / <code>authenticated: false</code>。带了请求头则 token 必须有效（否则 <code>401</code>，控制台登录框据此校验），并返回运行细节。接口不回显任何 token 片段。</p>
+<h2 id="企微回调">企微回调</h2>
+<p><code>GET /wecom/callback</code> 校验 URL 签名；<code>POST /wecom/callback</code> 接收加密消息。两者按设计公开，用企微签名而非 JSON token 鉴权。不用企微就关掉。</p>
+<h2 id="限流与大小限制">限流与大小限制</h2>
+<p>没有限流——这是本地单用户服务。上传（zip 技能包与附件）有大小上限，审计分页每次最多 500 行；每个 WebSocket 连接最多同时跑 8 个 agent 任务。</p>
+      <div class="pn-row"><a class="pn" href="configuration.html"><span>‹ 上一篇</span>配置</a><a class="pn" href="faq.html"><span>下一篇 ›</span>FAQ</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← 文档索引</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · 本地优先的个人 AI 助手 · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">文档索引</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../en/docs/index.html">English</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FAQ — my jarvis docs</title>
+<meta name="description" content="my jarvis FAQ — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../../index.html">Product</a><a href="../../install.html">Install</a><a href="../../features.html">Features</a><a class="on" href="index.html">Docs</a><a href="../../resources.html">Resources</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a class="on" href="faq.html">English</a>
+          <a href="../../docs/faq.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">Get started</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>Getting started</a>
+<a href="install.html"><span class="g">↓</span>Install</a>
+</div>
+<div class="aside-sec">Concepts</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">Capabilities</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>Skills</a>
+<a href="shortcuts.html"><span class="g">⌘</span>Shortcuts</a>
+<a href="connectors.html"><span class="g">⇄</span>Connectors</a>
+<a href="channels.html"><span class="g">✉</span>Channels</a>
+<a href="devzones.html"><span class="g">⌗</span>Dev zones</a>
+<a href="workflows.html"><span class="g">⌗</span>Workflows</a>
+<a href="notebooks.html"><span class="g">▤</span>Notebooks</a>
+<a href="subagents.html"><span class="g">⑃</span>Sub-agents</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>Configuration</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">Help</div><div class="aside-links">
+<a class="on" href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">Releases</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>Releases</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">Help</div>
+      <h1 class="doc-title">FAQ</h1>
+<p>Symptoms, causes, and fixes — and an honest list of things jarvis cannot do
+(yet). For setup walkthroughs see <a href="install.html">Install</a> and
+<a href="getting-started.html">Getting started</a>.</p>
+<h2 id="setup-and-install">Setup and install</h2>
+<h3 id="401-invalid-token-in-the-console"><code>401 invalid token</code> in the console</h3>
+<p>The local token rotates on restart? Re-copy it with <code>jarvis token</code> and paste it
+again. The console stores the token in <code>localStorage</code>, so an old browser tab
+keeps the stale one.</p>
+<h3 id="port-8080-is-already-in-use">Port 8080 is already in use</h3>
+<p>Set <code>JARVIS_PORT=8888</code> in the environment, or change <code>server.port</code> in
+<code>~/.my-jarvis/config/jarvis.yaml</code> (restart required). See
+<a href="configuration.html">Configuration</a>.</p>
+<h3 id="a-reply-says-missing-credentials">A reply says "Missing credentials"</h3>
+<p>No API key was found in the environment or the keyring. <code>jarvis config</code> shows
+the effective route and where the key came from. Set <code>OPENAI_API_KEY</code> or store
+the key in the system keyring (console: <em>Config → Model → API Key</em>).</p>
+<h3 id="agent-browser-cli-not-installed"><code>agent-browser CLI not installed</code></h3>
+<p>Web automation needs the external <code>agent-browser</code> CLI on <code>PATH</code>. Everything
+else works without it.</p>
+<h3 id="ui_click-returns-an-accessibility-hint"><code>ui_click</code> returns an accessibility hint</h3>
+<p>The gateway needs <em>System Settings → Privacy &amp; Security → Accessibility</em>
+granted to the terminal (or service) that runs it. Desktop recording also
+needs <strong>Input Monitoring</strong>.</p>
+<h2 id="running">Running</h2>
+<h3 id="a-scheduled-job-didnt-run">A scheduled job didn't run</h3>
+<p>Check, in order:</p>
+<ol>
+<li>Is the gateway actually running? (<code>jarvis status</code>) A schedule only fires
+   while the gateway is up — use <code>jarvis install</code> to keep it resident.</li>
+<li>Open <strong>Audit</strong> in the console and look for the run record.</li>
+<li>Read <code>~/.my-jarvis/logs/gateway.log</code> (rotating, 14 days) for the window in
+   question.</li>
+</ol>
+<h3 id="the-workflow-asks-for-confirmation-but-nobody-can-click">The workflow asks for confirmation but nobody can click</h3>
+<p>A scheduled or headless run has no approver: a <code>human</code> node waits, times out,
+and the run follows its <code>on_failure</code> policy. Don't put human nodes on
+unattended flows — or give them a small timeout and a <code>notify</code> fallback.</p>
+<h3 id="console-shows-a-stale-ui">Console shows a stale UI</h3>
+<p>Static assets are served with <code>no-cache</code>, so a hard refresh should not be
+needed. If it persists, check the gateway log.</p>
+<h2 id="limits-stated-plainly">Limits, stated plainly</h2>
+<h3 id="hot-reload-disconnects-every-connector">Hot reload disconnects every connector</h3>
+<p>Configuration reload restarts <strong>all</strong> connectors; stdio children restart and
+in-flight calls fail. Reload when no long connector calls are running.</p>
+<h3 id="workflows-are-acyclic">Workflows are acyclic</h3>
+<p>There is no loop node yet. A <code>human</code> node also holds the run in-process while
+waiting, so unattended runs cannot approve themselves.</p>
+<h3 id="no-worker-sandbox">No worker sandbox</h3>
+<p>Browser and desktop-UI automation run as in-process subprocesses. Treat the
+gateway as privileged — it is on your machine on purpose.</p>
+<h3 id="mcp-prompts-and-resources-are-not-surfaced">MCP prompts and resources are not surfaced</h3>
+<p>Connectors expose <strong>tools</strong> only today; MCP prompts and resources are not
+shown in the UI.</p>
+<h3 id="windows-text-input-is-clipboard-based">Windows text input is clipboard-based</h3>
+<p>Desktop-UI automation on Windows pastes text via the clipboard (it overwrites
+your clipboard). macOS uses JXA/Accessibility directly.</p>
+<h3 id="wecom-needs-a-public-tunnel-and-only-accepts-text">WeCom needs a public tunnel and only accepts text</h3>
+<p>The WeCom channel requires a tunnel (frp / cloudflared) so the platform can
+reach your callback, plus keyring credentials. Card buttons are not
+implemented — interactions are text messages (including replying <code>确认</code> to a
+confirmation card).</p>
+<h3 id="single-user-loopback-only">Single user, loopback only</h3>
+<p>There is no multi-user auth. The gateway binds <code>127.0.0.1:8080</code> on purpose —
+if you change <code>server.host</code>, put it behind a TLS + authentication proxy.</p>
+<div class="grid g3 docs-cards">
+<a class="card" href="getting-started.html"><div class="glyph">▤</div><h3>Getting started</h3><p>The 5-minute walkthrough.</p></a>
+<a class="card" href="configuration.html"><div class="glyph">⚙</div><h3>Configuration</h3><p>Every knob, in one reference.</p></a>
+<a class="card" href="https://github.com/tyr-zhang/my-jarvis/blob/main/SECURITY.md"><div class="glyph">⛨</div><h3>Security model</h3><p>What is guaranteed, what is not.</p></a>
+<a class="card" href="https://github.com/tyr-zhang/my-jarvis/issues"><div class="glyph">⌥</div><h3>Issues</h3><p>Still stuck? Open an issue with the log excerpt.</p></a>
+</div>
+      <div class="pn-row"><a class="pn" href="api.html"><span>‹ Previous</span>HTTP API</a><a class="pn" href="releases.html"><span>Next ›</span>Releases</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← Docs index</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Local-first personal AI assistant · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">Docs index</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../docs/index.html">中文</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>配置 — my jarvis 文档</title>
+<meta name="description" content="my jarvis 配置 — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../index.html">产品</a><a href="../install.html">安装</a><a href="../features.html">功能</a><a class="on" href="index.html">文档</a><a href="../resources.html">资源</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a class="on" href="configuration.html">中文</a>
+          <a href="../en/docs/configuration.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">快速上手</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>快速上手</a>
+<a href="install.html"><span class="g">↓</span>安装</a>
+</div>
+<div class="aside-sec">核心概念</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">能力</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>技能</a>
+<a href="shortcuts.html"><span class="g">⌘</span>快捷指令</a>
+<a href="connectors.html"><span class="g">⇄</span>连接器</a>
+<a href="channels.html"><span class="g">✉</span>通道</a>
+<a href="devzones.html"><span class="g">⌗</span>开发区</a>
+<a href="workflows.html"><span class="g">⌗</span>工作流</a>
+<a href="notebooks.html"><span class="g">▤</span>笔记本</a>
+<a href="subagents.html"><span class="g">⑃</span>子 agent</a>
+</div>
+<div class="aside-sec">参考</div><div class="aside-links">
+<a class="on" href="configuration.html"><span class="g">⚙</span>配置</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">帮助</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">发布</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>发布记录</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">参考</div>
+      <h1 class="doc-title">配置</h1>
+<p>所有可配置项都在两个 YAML 文件里：</p>
+<table>
+<thead>
+<tr>
+<th>文件</th>
+<th>控制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>~/.my-jarvis/config/jarvis.yaml</code></td>
+<td>服务、模型、确认、心跳、企微、技能市场、会话、日志</td>
+</tr>
+<tr>
+<td><code>~/.my-jarvis/config/permissions.yaml</code></td>
+<td>agent 可以不问就做什么</td>
+</tr>
+</tbody>
+</table>
+<p>首次启动时从仓库 <code>config/</code> 的模板生成。<code>JARVIS_HOME</code> 可迁移整个数据目录。</p>
+<p>控制台的<strong>配置</strong>页通过 API 编辑同样的文件。<code>server.port</code> 与 <code>heartbeat</code> 的改动需要重启网关；其余立即生效（<code>POST /api/reload</code> 可强制全量重载）。</p>
+<h2 id="jarvisyaml"><code>jarvis.yaml</code></h2>
+<pre><code class="language-yaml">server:
+  host: 127.0.0.1
+  port: 8080
+
+models:
+  base_url: &quot;&quot;                 # 可选中转；空则用官方端点 / OPENAI_BASE_URL
+  api_key_env: OPENAI_API_KEY
+  model: &quot;gpt-4.1&quot;             # 所有用途共用一个模型
+
+confirm:
+  default_timeout_min: 10
+  destructive_timeout_min: 30
+  broadcast: false             # 确认请求是否广播到所有入口
+
+heartbeat:
+  enabled: false
+  cron: &quot;0 8 * * *&quot;
+  prompt: &quot;今日简报：日期、桌面与下载目录现状、日志要点&quot;
+  entrance: web                # web | cli | wecom
+
+wecom:
+  enabled: false
+  corp_id_ref: &quot;my-jarvis/wecom/corp_id&quot;
+  secret_ref: &quot;my-jarvis/wecom/secret&quot;
+  token_ref: &quot;my-jarvis/wecom/callback_token&quot;
+  aes_key_ref: &quot;my-jarvis/wecom/aes_key&quot;
+  agent_id: &quot;&quot;
+  allowed_userids: []
+
+skill_market:
+  # 9 个精选 git 源（anthropic-skills / agent-browser / diagram-design / design / drawio-skill / fireworks-tech-graph / mermaid-skill / plantuml-skill / excalidraw）内置恒在；
+  # 启动时自动预装 14 个精选技能到用户技能目录。
+  seed_on_start: true
+  sources: []          # 可选的额外源；与精选源同名的条目会被忽略
+
+session:
+  idle_timeout_min: 30
+  retention_days: 30
+
+log:
+  dir: &quot;~/.my-jarvis/logs&quot;
+</code></pre>
+<h3 id="server"><code>server</code></h3>
+<table>
+<thead>
+<tr>
+<th>键</th>
+<th>默认</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>host</code></td>
+<td><code>127.0.0.1</code></td>
+<td>没有反向代理与 TLS 时不要对外暴露</td>
+</tr>
+<tr>
+<td><code>port</code></td>
+<td><code>8080</code></td>
+<td>CLI 可用 <code>JARVIS_PORT</code> 覆盖；需重启</td>
+</tr>
+</tbody>
+</table>
+<h3 id="models"><code>models</code></h3>
+<p>模型定义放在 <code>models.items</code> —— 每条是一个 OpenAI 兼容端点，五个字段：</p>
+<pre><code class="language-yaml">models:
+  items:
+    - id: deepseek-chat          # 缺省自动生成（provider-model）
+      provider: deepseek         # 内置服务商 key（见下）
+      base_url: &quot;https://api.deepseek.com/v1&quot;
+      model: &quot;deepseek-chat&quot;
+      is_default: true           # 恰有一个条目是当前生效模型
+    - id: kimi
+      provider: moonshot
+      base_url: &quot;https://api.moonshot.cn/v1&quot;
+      model: &quot;moonshot-v1-8k&quot;
+      is_default: false
+</code></pre>
+<ul>
+<li><strong>服务商（provider）</strong> —— 内置主流厂商下拉（<code>GET /api/config/providers</code>）：
+  OpenAI、DeepSeek、Moonshot Kimi、智谱 GLM、阿里通义 Qwen、字节豆包（方舟）、
+  OpenRouter、硅基流动、Ollama（本地）、LM Studio（本地），以及通用
+  OpenAI 兼容的<strong>自定义</strong>条目。选中自动填 <code>base_url</code>（可改——自建端点可用）。</li>
+<li><strong>API Key</strong> —— 按模型存系统钥匙串（<code>model/&lt;id&gt;</code>），在控制台卡片里填；
+  永不写进 <code>jarvis.yaml</code>。兼容回退：<code>api_key_env</code> 环境变量 →
+  <code>OPENAI_API_KEY</code> 环境变量 → 钥匙串 <code>my-jarvis/openai_api_key</code>。</li>
+<li><strong>模型（model）</strong> —— 填好 base_url 与 key 后，控制台点「获取模型列表」：
+  网关代理 <code>GET {base_url}/models</code>，字段变成下拉选择（也保留手动输入）。</li>
+<li><strong>is_default</strong> —— 恰有一个条目生效；控制台强制（点卡片设为默认）。
+  agent 定义可用 <code>model_id: &lt;id&gt;</code> 指定模型（旧字段名 <code>gateway:</code> 仍兼容）；
+  不指定就走默认模型。</li>
+</ul>
+<p><strong>路由解析</strong>：<code>is_default</code> 条目（或 agent 指定的）提供 model / <code>base_url</code> /
+key；<code>OPENAI_BASE_URL</code> 是 base_url 的兜底。旧配置无需迁移即可工作——
+<code>models.gateways</code> 条目与扁平 <code>models.model</code> / <code>base_url</code> 会在加载时合成
+为模型条目（扁平配置变成一个 <code>default</code> 条目）。</p>
+<p><strong>Key 永远不会写进 <code>jarvis.yaml</code>、数据库或日志。</strong> 控制台只显示每个模型
+<em>是否有 key</em> 与<em>来源</em>；<code>POST /api/config/test-model?id=&lt;id&gt;</code> 做一次真实
+一 token 调用；<code>POST /api/config/list-models</code> 代理模型列表。</p>
+<h3 id="system"><code>system</code></h3>
+<pre><code class="language-yaml">system:
+  debug: false     # 开启后工作区对话输出每次工具调用的轨迹（判定 + 结果）
+  devzones: true   # 开发区开关：关闭时控制台隐藏菜单，开发区 API 一并停用
+  lang: zh-CN      # 界面与 agent 系统提示词语言：zh-CN | zh-TW | en
+</code></pre>
+<p><code>lang</code> 同时驱动两处：控制台界面（约 650 条文案的 <code>t()</code> 字典；配置页「界面」
+Tab 切换并同步写回服务端）和 agent <strong>系统提示词</strong>（调度中心与各执行
+agent 的提示词均内置三种语言）。agent 每轮重新装配，切换后下一条消息即生效；
+旧版双别名配置下，执行 agent 可在自己的定义里用 <code>model: light</code> 选用 <code>light</code> 模型
+（见<a href="subagents.html">子 agent</a>）。</p>
+<p><code>debug: true</code> 时，工作区对话里每次工具调用都会以弱化的样式输出轨迹（工具、
+摘要、权限判定、执行结果），便于排查问题。修改即时生效，无需重启；也可在
+配置页「系统」Tab 直接开关。</p>
+<p>调试模式写两份日志（均在 <code>~/.my-jarvis/logs/</code>，20MB×3 滚动）：</p>
+<ul>
+<li><code>ai-debug.log</code>（JSONL）：每次 OpenAI 请求/响应的完整报文、请求/响应字节数、
+  消息与工具数、耗时，以及 <code>usage</code> 的 token 统计（<code>prompt_tokens</code> /
+  <code>completion_tokens</code> / <code>total_tokens</code>——即上下文大小）。</li>
+<li><code>ai-react.log</code>（人类可读的 <strong>ReAct 推理轨迹</strong>）：每轮 LLM 调用展开为
+  <code>[system]</code> 上下文、<code>[user]</code> 用户、<code>[assistant] 💭 Thought</code> + <code>🔧 Action</code>、
+  <code>[tool] 👁 Observation</code>，以及响应的 <code>💭 Thought</code> / <code>🔧 Action</code> / <code>💬 Final</code>；
+  每段标注模型、消息数、上下文字符数与 token 用量。</li>
+</ul>
+<p>关闭调试即停止记录；已创建的客户端按请求实时判定，无需重启。</p>
+<p><strong>「调试」视图。</strong> <code>debug: true</code> 时工作区页头出现「调试」按钮（关闭即隐藏，
+即时生效），抽屉里按当前会话查看：<strong>模型调用记录</strong>——本会话每次模型调用的
+请求/响应行（模型、归属 agent、会话、状态、耗时、token 用量）；<strong>推理过程</strong>
+——ReAct 轨迹按轮渲染。每个工作区对话就是一个会话，每条记录都带会话归属。
+数据来自 <code>ai-debug.log</code>。列表保持轻量（不带报文）；点
+「详情」按记录 id 经 <code>GET /api/debug/detail?id=</code> 按需取完整报文——真实的
+messages 与 tools 定义，逐条消息渲染，原始 JSON 收在折叠里。该接口同样要
+token 且仅调试模式开放；日志轮转后旧记录取不到。</p>
+<p><code>devzones: false</code> 时控制台隐藏「开发区」菜单，开发区接口返回 404，agent
+提示词里也不再注入开发区清单。已有开发区目录不受影响。</p>
+<p><code>POST /api/config/test-model</code> 会做一次真实的一 token 调用并返回耗时或错误——在怀疑 agent 之前先测它。</p>
+<h3 id="confirm"><code>confirm</code></h3>
+<table>
+<thead>
+<tr>
+<th>键</th>
+<th>默认</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>default_timeout_min</code></td>
+<td>10</td>
+<td>待确认请求超时时间</td>
+</tr>
+<tr>
+<td><code>destructive_timeout_min</code></td>
+<td>30</td>
+<td>破坏性操作的更长窗口</td>
+</tr>
+<tr>
+<td><code>broadcast</code></td>
+<td>false</td>
+<td>广播到所有入口，而非仅发起方</td>
+</tr>
+</tbody>
+</table>
+<p>超时的确认一律记为 <code>rejected</code>，不会静默放行。</p>
+<h3 id="agent"><code>agent</code></h3>
+<table>
+<thead>
+<tr>
+<th>键</th>
+<th>缺省</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>auto_compact_tokens</code></td>
+<td>50000</td>
+<td>工作区自动压缩的估算 token 阈值：开了「自动压缩」开关的工作区，派发消息前若会话历史估算超过此值，先把全部历史换成一条 LLM 摘要再继续</td>
+</tr>
+<tr>
+<td><code>context_window_tokens</code></td>
+<td>200000</td>
+<td>对话区头部「已用百分比」的参考上下文窗口——按所配模型的真实窗口设置</td>
+</tr>
+</tbody>
+</table>
+<h3 id="heartbeat"><code>heartbeat</code></h3>
+<p>内置的单条周期性 agent 任务。等价于创建 <code>kind: llm</code> 的定时任务，但写在配置里，保证全新安装也有示例。结果推送到 <code>entrance</code>。</p>
+<h3 id="wecom"><code>wecom</code></h3>
+<p>存引用而非密钥：<code>*_ref</code> 是钥匙串的服务/账户名。<code>allowed_userids</code> 为空表示不接受任何人，列出即允许这些用户与 agent 对话。回调端点会校验企微签名。</p>
+<h3 id="skill_market"><code>skill_market</code></h3>
+<p>见<a href="skills.html#技能市场">技能 → 市场</a>。源类型：<code>builtin</code>、<code>git</code>、<code>local</code>。</p>
+<h3 id="session"><code>session</code></h3>
+<p>空闲超过 <code>idle_timeout_min</code> 的临时工作区标记为不活跃；超过 <code>retention_days</code> 的记录被清理。项目工作区永不自动删除。</p>
+<h2 id="permissionsyaml"><code>permissions.yaml</code></h2>
+<pre><code class="language-yaml">version: 1
+default_policy: confirm          # allow | confirm | deny
+
+categories:
+  script:      {policy: allow}
+  readonly:    {policy: allow}
+  write:       {policy: confirm}
+  destructive: {policy: confirm, always: true}
+  network:     {policy: confirm}
+
+rules:
+  - match: {type: command, pattern: &quot;git status|git log|git diff&quot;}
+    policy: allow
+  - match: {type: path, pattern: &quot;~/Downloads/**&quot;}
+    policy: allow
+    action: move_organize
+  - match: {type: script, id: &quot;is_workday&quot;}
+    policy: allow
+    # expires: &quot;2026-12-31&quot;
+  - match: {type: shortcut, id: &quot;disk-*&quot;}                  # 快捷指令 id，支持通配
+    policy: allow
+  - match: {type: mcp, server: &quot;jira&quot;, tool: &quot;search_*&quot;}   # 连接器工具
+    policy: allow
+
+contexts:
+  entrances:
+    cli:   {trust: full}
+    web:   {trust: full}
+    wecom: {trust: partial}
+  schedules:
+    - {range: &quot;23:00-07:00&quot;, override: {default_policy: confirm}}
+</code></pre>
+<h3 id="判定顺序">判定顺序</h3>
+<pre><code>分类 ─► rules（先命中先赢）─► categories ─► default_policy
+     ─► 时间窗覆盖 ─► always:true 保护 ─► 判定
+</code></pre>
+<ol>
+<li><strong>分类</strong>调用：<code>readonly</code>、<code>write</code>、<code>destructive</code>、<code>network</code> 或 <code>script</code>（已注册的脚本/工作流入口）。</li>
+<li><strong>规则</strong>，按文件顺序。<code>match.type</code> 可取：</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>type</th>
+<th>匹配对象</th>
+<th>形式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>command</code></td>
+<td>命令文本</td>
+<td>正则</td>
+</tr>
+<tr>
+<td><code>path</code></td>
+<td>文件路径</td>
+<td>glob</td>
+</tr>
+<tr>
+<td><code>script</code></td>
+<td>工作流 id</td>
+<td>精确</td>
+</tr>
+<tr>
+<td><code>shortcut</code></td>
+<td>快捷指令 id</td>
+<td>glob</td>
+</tr>
+<tr>
+<td><code>mcp</code></td>
+<td>连接器工具</td>
+<td><code>server</code> + <code>tool</code>，两侧支持通配，缺省一侧表示全部</td>
+</tr>
+</tbody>
+</table>
+<p><code>policy</code> 为 <code>allow</code>/<code>confirm</code>/<code>deny</code>。可选 <code>action</code> 为授权打标签便于审计；
+   <code>expires</code> 让授权过期。
+3. 无规则命中时用 <strong>categories</strong>。
+4. 分类缺失时用 <strong><code>default_policy</code></strong>。
+5. <strong>上下文覆盖</strong>：定时时间窗可在夜间强制 <code>confirm</code>（默认 <code>23:00–07:00</code>）。
+   <code>trust: full</code> 的入口（默认 cli、web）会把 <strong>write 类、来自类别的</strong> <code>confirm</code>
+   降级为 <code>allow</code>——显式 <code>confirm</code> 规则、<code>network</code>（MCP）调用、夜间窗口与
+   destructive 的 <code>always</code> 保护都不会被降级。
+   夜间窗口不作用于实际风险为只读的工作流 <code>script</code> / <code>shortcut</code> 节点（声明 <code>readonly</code>
+   且内容核验为只读），所以夜间触发的流程其只读步骤照常无人值守运行；写操作与
+   destructive 步骤仍要确认。
+6. 分类上的 <strong><code>always: true</code></strong>（destructive）表示任何规则、时间窗或上下文都不能把它降为 <code>allow</code>；仍可被 deny。</p>
+<h4 id="命令是怎么分类的">命令是怎么分类的</h4>
+<p>命令从不只看第一个词。它先按 shell 操作符拆段（<code>;</code>、<code>|</code>、<code>&amp;&amp;</code>、<code>||</code>、换行、命令替换、
+子 shell），每一段按平台方言（macOS 是 zsh，Windows 是 PowerShell）分类，取最高风险：</p>
+<ul>
+<li><code>ls &amp;&amp; sudo rm -rf /tmp/x</code> → <code>destructive</code>，不是 <code>readonly</code>。</li>
+<li><code>echo ok &gt; ~/.ssh/authorized_keys</code> → <code>write</code>（输出重定向是写操作）。</li>
+<li><code>bash -c "… sudo tee …"</code>、<code>xargs …</code>、<code>powershell -Command "…"</code>、<code>cmd /c …</code>
+  与 AppleScript 的 <code>do shell script "…"</code> 会被剥开，按里面的命令分类。</li>
+<li>无法可靠拆分的命令（引号不闭合）按「未识别」= <code>write</code> 处理，绝不判成只读。</li>
+<li>未识别的命令都是 <code>write</code>。解释器（<code>python -c …</code>、<code>node -e …</code>、<code>osascript</code>）因此算
+  <code>write</code>——而 <code>trust: full</code> 的入口会自动放行 write。想对它们逐条确认，就去掉 <code>trust: full</code>。</li>
+</ul>
+<p><code>allow</code> 规则只按原样覆盖<strong>单段</strong>命令。复合命令的每一段都必须是只读或各自被 <code>allow</code>
+规则覆盖，所以 <code>^ls</code> 放不过 <code>ls; python evil.py</code>。</p>
+<p><code>deny</code> 是终态：夜间窗口与 <code>destructive.always</code> 都不能把 <code>deny</code> 规则降成可批准的 <code>confirm</code>。</p>
+<p>写入前会先用新内容构造一个权限引擎做校验；YAML 不合法、<code>policy</code> 拼写错误、<code>command</code>
+正则写坏、类别策略非法都会被拒绝并保留旧文件。启动时遇到坏规则只告警并丢弃，
+不让每次工具调用都抛异常。</p>
+<h3 id="确认的五种决定与-permissionsautoyaml">确认的五种决定与 <code>permissions.auto.yaml</code></h3>
+<p>确认请求有五种回答方式——聊天页（按钮，或直接回「本次允许」/「始终允许」）、
+运行抽屉，或 <code>POST /api/confirm</code>：</p>
+<table>
+<thead>
+<tr>
+<th>决定</th>
+<th>效果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>approve</code></td>
+<td>只放行这一次</td>
+</tr>
+<tr>
+<td><code>approve_session</code></td>
+<td>本会话内同指纹调用（命令首词 / 快捷指令 id / MCP server+tool）不再确认</td>
+</tr>
+<tr>
+<td><code>approve_run</code></td>
+<td>本次 agent 运行的后续调用全部放行</td>
+</tr>
+<tr>
+<td><code>approve_always</code></td>
+<td>追加一条 <code>allow</code> 规则到 <code>permissions.auto.yaml</code>（持久）。命令规则锚定在首个词上；子命令型工具（<code>git</code>、<code>brew</code>、<code>pip</code>、<code>docker</code>…）收窄到「工具 + 子命令」（<code>^git\s+status\b</code>），不会连 <code>git push</code>、<code>git clean</code> 一起放行。<code>destructive</code> 命令学不到放行规则。</td>
+</tr>
+<tr>
+<td><code>reject</code></td>
+<td>取消</td>
+</tr>
+</tbody>
+</table>
+<p>会话/运行级豁免在内存里，网关重启即失效；<code>approve_run</code> 在那次 agent 运行结束时即撤销；
+<code>approve_always</code> 写的是 <code>permissions.yaml</code> 旁边的 <code>permissions.auto.yaml</code>——你手写的
+文件（和注释）永不被改写。主文件规则在前，所以主文件里的 <code>deny</code> 永远压过学到的规则。
+撤销学习结果：直接删 auto 文件里对应行。以上豁免都不越过 destructive 的
+<code>always: true</code>，也无法施加到已决或已过期的动作上。</p>
+<h3 id="写出安全的规则">写出安全的规则</h3>
+<ul>
+<li>用<strong>具体且带锚点</strong>的命令（<code>^git status</code>）而不是 <code>git .*</code>。</li>
+<li><code>path</code> 规则只对携带 <code>path</code> 字段的工具调用生效——内置的 shell 工具不带，所以它约束不到
+  <code>run_command</code>。shell 命令没有按路径放行的办法；让 destructive 保持 <code>confirm</code>。</li>
+<li>例外放在宽规则<strong>之前</strong>——先命中先赢。</li>
+<li>破坏性保持 <code>confirm</code> + <code>always: true</code>。工作流需要无人值守的破坏性操作时，用 <code>human</code> 节点把关，而不是放松策略。</li>
+<li>临时授权用 <code>expires</code>。</li>
+<li><strong>连接器工具伸到本机之外。</strong> 它们归 <code>network</code> 类别，随包配置为 <code>confirm</code>——这是刻意
+  的默认值。要放宽就一个工具一个工具地加 <code>type: mcp</code> 规则；破坏性的（<code>delete_*</code>、
+  <code>drop_*</code>）建议直接 <code>deny</code>，这样一次手滑的批准也造不成损失。</li>
+</ul>
+<h2 id="环境变量">环境变量</h2>
+<table>
+<thead>
+<tr>
+<th>变量</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>JARVIS_HOME</code></td>
+<td>数据目录（默认 <code>~/.my-jarvis</code>）</td>
+</tr>
+<tr>
+<td><code>JARVIS_PORT</code></td>
+<td>CLI 连接网关使用的端口</td>
+</tr>
+<tr>
+<td><code>OPENAI_API_KEY</code></td>
+<td>API key（<code>api_key_env</code> 之后的兜底）</td>
+</tr>
+<tr>
+<td><code>OPENAI_BASE_URL</code></td>
+<td>端点（<code>models.base_url</code> 之后的兜底）</td>
+</tr>
+<tr>
+<td><code>&lt;api_key_env&gt;</code></td>
+<td>配置中指定的任意变量（如 <code>DEEPSEEK_KEY</code>）</td>
+</tr>
+<tr>
+<td><code>OPENAI_AGENTS_DISABLE_TRACING</code></td>
+<td>网关导入时置为 <code>1</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="主题">主题</h2>
+<p>四套主题——<strong>night</strong>（默认）、<strong>paper</strong>、<strong>amber</strong>、<strong>forest</strong>——在<strong>配置 → 界面</strong>中选择。选择存在浏览器里；顶栏没有切换入口。</p>
+<p><img alt="Paper 主题" src="../assets/img/theme-paper.png" /></p>
+<h2 id="文件与权限">文件与权限</h2>
+<table>
+<thead>
+<tr>
+<th>路径</th>
+<th>模式</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>~/.my-jarvis/token</code></td>
+<td><code>0600</code></td>
+<td>网关 API token</td>
+</tr>
+<tr>
+<td><code>~/.my-jarvis/config/jarvis.yaml</code></td>
+<td>用户</td>
+<td>配置（无密钥）</td>
+</tr>
+<tr>
+<td><code>~/.my-jarvis/config/permissions.yaml</code></td>
+<td>用户</td>
+<td>权限策略</td>
+</tr>
+<tr>
+<td><code>~/.my-jarvis/jarvis.db</code></td>
+<td>用户</td>
+<td>工作区、审计、定时、运行、候选</td>
+</tr>
+<tr>
+<td><code>~/.my-jarvis/skills/</code>、<code>workflows/</code>、<code>shortcuts/</code>、<code>connectors/</code></td>
+<td>用户</td>
+<td>定义文件</td>
+</tr>
+<tr>
+<td><code>~/.my-jarvis/recordings/</code></td>
+<td>用户</td>
+<td>录制草稿（6 小时后清理）</td>
+</tr>
+<tr>
+<td><code>~/.my-jarvis/logs/</code></td>
+<td>用户</td>
+<td>轮转日志</td>
+</tr>
+</tbody>
+</table>
+<p>token 鉴权所有 HTTP 请求（<code>X-Jarvis-Token</code>）与 WebSocket 握手（<code>?token=</code>）。删除该文件并重启即可轮换。</p>
+<p><strong>密钥一律不落这些文件。</strong> 模型 key 来自环境变量或钥匙串；连接器凭据存钥匙串的
+<code>connector/&lt;id&gt;/&lt;NAME&gt;</code>（服务名 <code>my-jarvis</code>），经 API 只写不读。但快捷指令脚本<strong>是</strong>
+磁盘上的明文——别把密码写进去，改成参数传入或交给连接器提供。</p>
+<h2 id="cli-辅助">CLI 辅助</h2>
+<pre><code class="language-bash">jarvis status                 # 网关状态、token、模型路由
+jarvis token                  # 打印 API token
+jarvis config                 # 打印生效配置（路由、key 状态、心跳）
+jarvis install | uninstall    # launchd 常驻（macOS）
+
+jarvis shortcuts list [--category 系统]
+jarvis shortcuts run &lt;id&gt; [--params '{&quot;k&quot;:&quot;v&quot;}'] [--dry]
+jarvis shortcuts record browser [--url URL] | record ui
+jarvis connectors list        # 在线状态 + 已发现的工具
+jarvis connectors test &lt;id&gt;   # 单独连一次并列出工具
+</code></pre>
+<h2 id="重载">重载</h2>
+<table>
+<thead>
+<tr>
+<th>改动</th>
+<th>操作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>技能、工作流、快捷指令、定时、权限</td>
+<td>通过控制台保存即生效</td>
+</tr>
+<tr>
+<td>连接器、连接器凭据</td>
+<td>通过控制台保存——<strong>会重连全部连接器</strong>（stdio 子进程重启）</td>
+</tr>
+<tr>
+<td><code>models</code>、<code>confirm</code></td>
+<td>保存后 <code>POST /api/reload</code>（控制台会调用）</td>
+</tr>
+<tr>
+<td><code>server.port</code>、<code>heartbeat</code></td>
+<td>重启网关（<code>jarvis restart</code> / 停止再启动服务）</td>
+</tr>
+</tbody>
+</table>
+      <div class="pn-row"><a class="pn" href="subagents.html"><span>‹ 上一篇</span>子 agent</a><a class="pn" href="api.html"><span>下一篇 ›</span>HTTP API</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← 文档索引</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · 本地优先的个人 AI 助手 · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">文档索引</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../en/docs/index.html">English</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

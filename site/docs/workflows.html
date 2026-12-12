@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>工作流 — my jarvis 文档</title>
+<meta name="description" content="my jarvis 工作流 — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../index.html">产品</a><a href="../install.html">安装</a><a href="../features.html">功能</a><a class="on" href="index.html">文档</a><a href="../resources.html">资源</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a class="on" href="workflows.html">中文</a>
+          <a href="../en/docs/workflows.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">快速上手</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>快速上手</a>
+<a href="install.html"><span class="g">↓</span>安装</a>
+</div>
+<div class="aside-sec">核心概念</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">能力</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>技能</a>
+<a href="shortcuts.html"><span class="g">⌘</span>快捷指令</a>
+<a href="connectors.html"><span class="g">⇄</span>连接器</a>
+<a href="channels.html"><span class="g">✉</span>通道</a>
+<a href="devzones.html"><span class="g">⌗</span>开发区</a>
+<a class="on" href="workflows.html"><span class="g">⌗</span>工作流</a>
+<a href="notebooks.html"><span class="g">▤</span>笔记本</a>
+<a href="subagents.html"><span class="g">⑃</span>子 agent</a>
+</div>
+<div class="aside-sec">参考</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>配置</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">帮助</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">发布</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>发布记录</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">能力</div>
+      <h1 class="doc-title">工作流</h1>
+<p>工作流是由小型流程引擎执行的节点有向图。它是我的贾维斯（my-jarvis）里唯一的可执行编排原语；技能教 <em>怎么做</em>，工作流决定 <em>跑什么、什么顺序、哪里必须由人拍板</em>。</p>
+<p><img alt="工作流画布" src="../assets/img/workflow-canvas.png" /></p>
+<h2 id="存放位置">存放位置</h2>
+<pre><code>~/.my-jarvis/workflows/&lt;id&gt;/manifest.yaml
+</code></pre>
+<p><code>&lt;id&gt;</code> 为 slug（<code>^[a-z0-9][a-z0-9_-]{2,63}$</code>）。旧的单命令 manifest 与 v2 的 <code>steps:</code> 定义会在读取时自动转换为节点图，老文件照常可用。</p>
+<h2 id="定义">定义</h2>
+<pre><code class="language-yaml">id: daily-inspection
+version: 3
+description: 磁盘巡检，超阈值需人工确认            # 用于对话命中
+trigger_examples: [&quot;检查磁盘&quot;, &quot;看看磁盘空间&quot;]
+status: active                                     # candidate | active | disabled
+on_failure: abort                                  # abort | continue | notify
+timeout: 1800
+on: {schedule: &quot;0 8 * * *&quot;, entrance: &quot;web&quot;}       # 可选触发器
+params:
+  top: {type: integer, default: 5, description: 显示几行}
+start: start                                       # 入口节点
+nodes: [...]
+</code></pre>
+<p>每次保存都会校验：</p>
+<ul>
+<li>恰好一个 <code>start</code> 节点，至少一个 <code>end</code> 节点；</li>
+<li>每个任务节点都有 <code>next</code>（或显式指向 <code>end</code>）；</li>
+<li>网关的出边指向存在的节点，节点 id 唯一；</li>
+<li><code>parallel</code> 至少 2 个分支起点且有 <code>join</code>；</li>
+<li>每条排他转移含 <code>when</code> 或 <code>default</code>；</li>
+<li><code>on_failure ∈ {abort, continue, notify}</code>；<code>on.schedule</code> 为合法 cron。</li>
+</ul>
+<h2 id="节点参考">节点参考</h2>
+<p>每个节点需要唯一 <code>id</code>（字母开头，可含字母、数字、<code>_</code>、<code>-</code>）。</p>
+<h3 id="start-end"><code>start</code> / <code>end</code></h3>
+<pre><code class="language-yaml">{id: start, type: start, next: first-node}
+{id: end, type: end}
+</code></pre>
+<h3 id="script-执行命令"><code>script</code> — 执行命令</h3>
+<pre><code class="language-yaml">{id: check, type: script, next: gw,
+ script:
+   kind: shell            # shell | applescript | jxa | browser | playwright | entry
+   text: &quot;df -h / | awk 'NR==2{gsub(\&quot;%\&quot;,\&quot;\&quot;,$5); print $5}'&quot;
+   risk: readonly         # readonly | write | destructive
+   timeout: 120}
+</code></pre>
+<ul>
+<li><strong>输出</strong>：<code>stdout</code>（去首尾空白，取末 2000 字符）→ <code>{{steps.check.output}}</code>。</li>
+<li><strong>演练</strong>：仅当 <code>risk: readonly</code> 时真正执行，其余跳过并标记。</li>
+<li><code>kind: entry</code> 运行工作流目录中的旧式入口文件，参数经 <code>JARVIS_PARAMS</code> 传入。</li>
+</ul>
+<h3 id="llm-模型调用"><code>llm</code> — 模型调用</h3>
+<pre><code class="language-yaml">{id: summarize, type: llm, next: end,
+ prompt: &quot;用一句话总结：磁盘已用 {{steps.check.output}}%&quot;,
+ output: summary}        # 可选，具名输出
+</code></pre>
+<ul>
+<li>agent <strong>带正常工具上下文</strong>运行，可以调用工具（每次调用都过权限判定并留审计）。</li>
+<li><strong>输出</strong>：agent 最终回答 → <code>{{steps.summarize.output}}</code>；设置了 <code>output</code> 时另有 <code>{{steps.summarize.summary}}</code>。</li>
+</ul>
+<h3 id="skill-套用技能方法论"><code>skill</code> — 套用技能方法论</h3>
+<pre><code class="language-yaml">{id: report, type: skill, skill: weekly-report,
+ task: &quot;写本周周报&quot;, next: end}
+</code></pre>
+<p>引擎加载 <code>SKILL.md</code>，把"按此方法论执行，任务是：<task>"交给 agent。技能不存在或未启用则节点失败。</p>
+<h3 id="shortcut-执行一条快捷指令"><code>shortcut</code> — 执行一条快捷指令</h3>
+<pre><code class="language-yaml">{id: check, type: shortcut, shortcut: disk-usage,
+ params: {path: &quot;{{params.target}}&quot;}, output: usage, next: gate}
+</code></pre>
+<p>按 id 执行一条<a href="shortcuts.html">快捷指令</a>。参数值可引用 <code>{{params.x}}</code> 与
+<code>{{steps.&lt;id&gt;.output}}</code>。指令不存在或已禁用时该节点失败。</p>
+<p>与 <code>script</code> 不同，本节点按快捷指令<strong>自身的风险等级</strong>过权限引擎，因此流程中途仍可能
+弹确认。</p>
+<h3 id="connector-调连接器工具"><code>connector</code> — 调连接器工具</h3>
+<pre><code class="language-yaml">{id: fetch, type: connector, connector: jira, tool: search_issues,
+ arguments: {jql: &quot;assignee = currentUser()&quot;}, output: issues, next: end}
+</code></pre>
+<p>调用一个在线<a href="connectors.html">连接器</a>（MCP server）的某个工具。工具的文本输出
+成为该节点的输出。参数值可引用 <code>{{params.x}}</code> 与 <code>{{steps.&lt;id&gt;.output}}</code>。</p>
+<p>每次调用都单独判定（归 <code>network</code> 类别，默认 <code>confirm</code>），并以
+<code>mcp:&lt;连接器&gt;/&lt;工具&gt;</code> 记入审计——对整条流程的一次性批准不覆盖对外副作用。
+连接器离线时该节点带原因失败。</p>
+<h3 id="human-人工确认关卡"><code>human</code> — 人工确认关卡</h3>
+<pre><code class="language-yaml">{id: gate, type: human, summary: &quot;磁盘 92%，清理下载目录？&quot;, timeout_min: 10, next: clean}
+</code></pre>
+<p>走统一确认队列。无人可批准（定时/无头运行）时超时 → 节点失败 → 按 <code>on_failure</code> 处理。批准则继续，批准动作留审计。</p>
+<h3 id="exclusive-排他分支"><code>exclusive</code> — 排他分支</h3>
+<pre><code class="language-yaml">{id: gw, type: exclusive, transitions:
+  [{when: &quot;{{steps.check.output}} &gt; 85&quot;, to: gate},
+   {when: &quot;{{params.mode}} == \&quot;force\&quot;&quot;, to: gate},
+   {default: true, to: end}]}
+</code></pre>
+<p>转移<strong>按顺序</strong>求值，第一个为真的 <code>when</code> 胜出，<code>default</code> 兜底。若都不匹配且没有 default，运行在网关处正常结束（不报错）。</p>
+<h3 id="parallel-并发与汇合"><code>parallel</code> — 并发与汇合</h3>
+<pre><code class="language-yaml">{id: fork, type: parallel, branches: [a, b], join: merge}
+{id: a, type: script, script: {...}, next: merge}
+{id: b, type: script, script: {...}, next: merge}
+{id: merge, type: end}
+</code></pre>
+<p>分支并发启动，各自沿链条走到 <code>join</code> 节点；全部完成后继续。</p>
+<h2 id="变量">变量</h2>
+<table>
+<thead>
+<tr>
+<th>变量</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>{{params.x}}</code></td>
+<td>全局参数（已应用默认值）</td>
+</tr>
+<tr>
+<td><code>{{env.x}}</code></td>
+<td><code>params.x</code> 的别名</td>
+</tr>
+<tr>
+<td><code>{{steps.&lt;id&gt;.output}}</code></td>
+<td>script → <strong>stdout</strong>；<code>llm</code> / <code>skill</code> → 最终回答；<code>human</code> → 无</td>
+</tr>
+<tr>
+<td><code>{{steps.&lt;id&gt;.&lt;name&gt;}}</code></td>
+<td><code>llm</code> / <code>skill</code> 节点的具名输出（<code>output: name</code>）</td>
+</tr>
+</tbody>
+</table>
+<p>模板在<strong>执行前</strong>渲染进脚本文本或提示词。单个值上限 2000 字符。</p>
+<h2 id="条件">条件</h2>
+<p>条件表达式刻意做得很小——个人自动化不需要完整表达式语言。</p>
+<ol>
+<li>先<strong>渲染</strong>：<code>{{params.n}} &gt; 10</code> → <code>50 &gt; 10</code>。</li>
+<li>以最先出现的运算符切分。运算符匹配顺序为 <code>&lt;=</code>、<code>&gt;=</code>、<code>==</code>、<code>!=</code>、<code>&lt;</code>、<code>&gt;</code>（长运算符优先，避免把 <code>&lt;=</code> 读成 <code>&lt;</code>）。</li>
+<li>两侧引号被去除（<code>"force"</code> → <code>force</code>）。</li>
+<li>若<strong>两侧都能解析为数字</strong>，六个运算符都做数值比较。</li>
+<li>否则只支持 <code>==</code> / <code>!=</code>（字符串相等）；<code>&lt;</code> <code>&gt;</code> <code>&lt;=</code> <code>&gt;=</code> 返回假。</li>
+<li><strong>没有运算符</strong>时按真值判断：<code>""</code>、<code>false</code>、<code>0</code>、<code>no</code>、<code>null</code>、<code>none</code>（不区分大小写）为假，其余为真。适合判断"这个节点有输出吗"。</li>
+</ol>
+<p>坑：</p>
+<ul>
+<li><code>95%</code>、<code>1,024</code>、<code>95 %</code> 都<strong>不是</strong>数字——数值比较会落到 <code>default</code>。脚本请只输出裸数字。</li>
+<li>没有匹配分支且没有 <code>default</code> 的网关会静默结束。永远保留一个 default 分支。</li>
+</ul>
+<h2 id="失败策略与演练">失败策略与演练</h2>
+<table>
+<thead>
+<tr>
+<th><code>on_failure</code></th>
+<th>效果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>abort</code></td>
+<td>在失败节点停止（默认）</td>
+</tr>
+<tr>
+<td><code>continue</code></td>
+<td>继续执行；运行状态记为 <code>completed_with_errors</code></td>
+</tr>
+<tr>
+<td><code>notify</code></td>
+<td>中止，并把失败摘要推送到入口</td>
+</tr>
+</tbody>
+</table>
+<p><strong>演练</strong>只执行 <code>readonly</code> 的脚本与快捷指令节点；<code>llm</code>、<code>skill</code>、<code>connector</code>、<code>human</code> 与写入/破坏性脚本跳过并标记为 skipped。启用前用它验证连线与只读步骤。</p>
+<p>只有 <code>active</code> 的工作流才能真实执行。</p>
+<p>运行中命中需要批准的闸门——<code>human</code> 节点，或被判为 <code>confirm</code> 的 <code>shortcut</code> /
+<code>connector</code> 节点——时，运行面板会就地轮询确认队列，把<strong>批准 / 拒绝按钮</strong>直接
+渲染在输出区。批准则继续跑；置之不理则确认超时、该节点失败。</p>
+<h2 id="运行与历史">运行与历史</h2>
+<ul>
+<li>对话中：启用的工作流列在系统提示词里，匹配时调度中心把 <code>workflow_id</code> 与
+  <code>params_json</code> 交给工作流执行 agent，由它调用 <code>run_script</code>。</li>
+<li>控制台：<strong>运行</strong> → 演练或完整执行。</li>
+<li>定时：<code>on.schedule</code>，或 <code>kind: workflow</code> 的定时任务。</li>
+</ul>
+<p>每次运行写入 <code>workflow_runs</code>：</p>
+<pre><code class="language-json">{&quot;run_id&quot;: &quot;98ffa092a434&quot;, &quot;workflow_id&quot;: &quot;daily-inspection&quot;, &quot;status&quot;: &quot;succeeded&quot;,
+ &quot;mode&quot;: &quot;full&quot;, &quot;trigger&quot;: &quot;manual&quot;, &quot;steps&quot;: [
+   {&quot;id&quot;: &quot;check&quot;, &quot;type&quot;: &quot;script&quot;, &quot;status&quot;: &quot;ok&quot;, &quot;output&quot;: &quot;exit=0 (13ms)…&quot;},
+   {&quot;id&quot;: &quot;gw&quot;, &quot;type&quot;: &quot;exclusive&quot;, &quot;status&quot;: &quot;ok&quot;, &quot;output&quot;: &quot;→ gate&quot;}]}
+</code></pre>
+<p>可在 <strong>工作流 → 历史</strong> 查看，或 <code>GET /api/workflows/{id}/runs</code>。</p>
+<h2 id="导出与导入">导出与导入</h2>
+<p>页头的 <strong>导出 / 导入</strong> 用于备份与换机迁移，与快捷指令同一套交互：</p>
+<ul>
+<li><strong>导出</strong>：抽屉里勾选流程（全选 = 全量），下载
+  <code>my-jarvis-workflows-&lt;日期&gt;.json</code>。每条 = 规整后的完整 manifest——节点图、
+  节点里内联的脚本、<code>on.schedule</code> 触发器、状态；旧 <code>steps[]</code> 格式在导出前
+  已自动转为等价节点图。</li>
+<li><strong>导入</strong>：选文件（校验 <code>format: jarvis-workflows</code> 标记）→ 预览每条是
+  <strong>新建</strong> 还是 <strong>已存在</strong> → 选同名策略（跳过 / 覆盖）。逐条校验，
+  个别失败（如 id 与技能冲突、cron 非法）单独列出原因，不阻断其余。</li>
+</ul>
+<p>导入一律写入用户目录。含 <code>on.schedule</code> 的 active 流程导入后由触发器同步
+<strong>立即挂上定时</strong>——迁移定时巡检类流程时留意目标机的执行入口。API 层面是
+<code>POST /api/workflows/export</code> 与 <code>POST /api/workflows/import</code>（见 <a href="api.html">api.md</a>）。</p>
+<h2 id="在画布上编辑">在画布上编辑</h2>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>加节点</td>
+<td>工具栏按钮（脚本 / LLM / 技能 / 快捷指令 / 连接器 / 人工 / 排他 / 并行 / 结束）</td>
+</tr>
+<tr>
+<td>移动</td>
+<td>拖拽节点</td>
+</tr>
+<tr>
+<td>连线</td>
+<td>从节点右侧圆点拖到目标节点</td>
+</tr>
+<tr>
+<td>改字段</td>
+<td>选中节点 → 右侧属性面板</td>
+</tr>
+<tr>
+<td>删除</td>
+<td>选中节点或连线按 <code>Delete</code>（或面板按钮）</td>
+</tr>
+<tr>
+<td>平移/缩放</td>
+<td>空白处拖拽平移，滚轮以光标为中心缩放</td>
+</tr>
+</tbody>
+</table>
+<p>新节点会自动接线（从当前选中节点出、接向 <code>end</code>）；保存时若 <code>start</code> 未连线，自动连到第一个游离节点。节点坐标保存在 manifest 的 <code>pos</code> 中，布局稳定；缺坐标的图按 BFS 自动排版。</p>
+<p>更想用说的？<strong>新建 → 自然语言</strong>会让模型生成节点图 JSON（注入你真实的技能名），服务端校验后直接在画布上打开草稿。启用前不会执行任何东西。</p>
+<h2 id="示例">示例</h2>
+<h3 id="每日报告">每日报告</h3>
+<pre><code class="language-yaml">nodes:
+  - {id: start, type: start, next: collect}
+  - {id: collect, type: llm, prompt: &quot;收集本仓库昨天的 git 提交&quot;, output: commits, next: write}
+  - {id: write, type: skill, skill: weekly-report, task: &quot;根据以下内容写日报：{{steps.collect.commits}}&quot;, next: gate}
+  - {id: gate, type: human, summary: &quot;发送这份报告？&quot;, next: send}
+  - {id: send, type: script, script: {kind: shell, text: &quot;echo '{{steps.write.output}}' &gt; ~/report.md&quot;, risk: write}, next: end}
+  - {id: end, type: end}
+on_failure: notify
+</code></pre>
+<h3 id="带闸门的清理">带闸门的清理</h3>
+<pre><code class="language-yaml">nodes:
+  - {id: start, type: start, next: check}
+  - {id: check, type: script, script: {kind: shell, risk: readonly,
+      text: &quot;df / | awk 'NR==2{gsub(\&quot;%\&quot;,\&quot;\&quot;,$5); print $5}'&quot;}, next: gw}
+  - {id: gw, type: exclusive, transitions: [{when: &quot;{{steps.check.output}} &gt; 85&quot;, to: clean}, {default: true, to: end}]}
+  - {id: clean, type: script, script: {kind: shell, risk: write,
+      text: &quot;find ~/Downloads -type f -mtime +30 -delete&quot;}, next: end}
+  - {id: end, type: end}
+</code></pre>
+<h2 id="cli">CLI</h2>
+<pre><code class="language-bash">jarvis workflows list
+jarvis runs &lt;workflow-id&gt;
+jarvis scripts promote &lt;id&gt;     # 启用 / 恢复（沿用旧命令名）
+jarvis scripts disable &lt;id&gt;
+</code></pre>
+      <div class="pn-row"><a class="pn" href="devzones.html"><span>‹ 上一篇</span>开发区</a><a class="pn" href="notebooks.html"><span>下一篇 ›</span>笔记本</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← 文档索引</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · 本地优先的个人 AI 助手 · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">文档索引</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../en/docs/index.html">English</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

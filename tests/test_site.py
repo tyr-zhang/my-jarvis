@@ -22,6 +22,28 @@ ZH_PAGES = ("index.html", "install.html", "features.html", "resources.html")
 EN_PAGES = tuple(f"en/{p}" for p in ZH_PAGES)
 ALL_PAGES = (*ZH_PAGES, *EN_PAGES)
 
+DOCS_TOPICS = (
+    "getting-started",
+    "install",
+    "concepts",
+    "architecture",
+    "skills",
+    "shortcuts",
+    "connectors",
+    "channels",
+    "devzones",
+    "workflows",
+    "notebooks",
+    "subagents",
+    "configuration",
+    "api",
+    "faq",
+    "releases",
+)
+DOCS_ZH = tuple(f"docs/{t}.html" for t in DOCS_TOPICS)
+DOCS_EN = tuple(f"en/docs/{t}.html" for t in DOCS_TOPICS)
+DOC_PAGES = (*DOCS_ZH, *DOCS_EN, "docs/index.html", "en/docs/index.html")
+
 IMAGES = (
     "assets/img/workspaces.png",
     "assets/img/notebooks.png",
@@ -96,10 +118,12 @@ def test_site_structure_is_complete():
     assert (SITE / "assets" / "style.css").is_file()
     for img in IMAGES:
         assert (SITE / img).is_file(), img
+    for rel in DOC_PAGES:
+        assert (SITE / rel).is_file(), rel
 
 
 def test_every_page_declares_utf8_lang_title_description():
-    for rel in ALL_PAGES:
+    for rel in (*ALL_PAGES, *DOC_PAGES):
         _, p = _page(rel)
         assert p.charset.upper() == "UTF-8", rel
         assert p.lang == ("en" if rel.startswith("en/") else "zh-CN"), rel
@@ -108,15 +132,16 @@ def test_every_page_declares_utf8_lang_title_description():
 
 
 def test_internal_links_resolve_and_anchors_exist():
-    for rel in ALL_PAGES:
+    for rel in (*ALL_PAGES, *DOC_PAGES):
         _, p = _page(rel)
         for ref in p.refs:
             resolved = _resolve(rel, ref)
             if resolved is None:
                 continue
-            assert not resolved.is_relative_to(SITE / "docs"), (
-                f"{rel}: 站内资源不得外借 docs/ — {ref}"
-            )
+            if rel in ALL_PAGES:
+                # 站点自包含:营销页的一切站内引用都必须落在 site/ 内,
+                # 不得借仓库 docs/ 的资源(文档站已自包含于 site/docs/)
+                assert resolved.is_relative_to(SITE), f"{rel}: 引用逃出 site/ — {ref}"
             assert resolved.is_file(), f"{rel}: 引用不存在 — {ref}"
             fragment = ref.split("#", 1)[1] if "#" in ref else ""
             if fragment and resolved.suffix == ".html":
@@ -131,6 +156,20 @@ def test_zh_en_pages_link_to_each_other():
         assert en in zp.refs, f"{zh} 应精确链接 {en}(导航下拉)"
         _, ep = _page(en)
         assert f"../{zh}" in ep.refs, f"{en} 应精确链接 {zh}(导航下拉)"
+
+
+def test_docs_zh_en_pages_link_to_each_other():
+    for t in DOCS_TOPICS:
+        _, zp = _page(f"docs/{t}.html")
+        assert f"../en/docs/{t}.html" in zp.refs, f"docs/{t}.html 语言下拉应链接 en 版"
+        _, ep = _page(f"en/docs/{t}.html")
+        assert f"../../docs/{t}.html" in ep.refs, (
+            f"en/docs/{t}.html 语言下拉应链接 zh 版"
+        )
+    _, zi = _page("docs/index.html")
+    assert "../en/docs/index.html" in zi.refs
+    _, ei = _page("en/docs/index.html")
+    assert "../../docs/index.html" in ei.refs
 
 
 def test_console_page_count_matches_webui_routes():
@@ -148,7 +187,7 @@ def test_console_page_count_matches_webui_routes():
 
 
 def test_nav_and_github_on_every_page():
-    for rel in ALL_PAGES:
+    for rel in (*ALL_PAGES, *DOC_PAGES):
         _, p = _page(rel)
         for needed in ("index.html", "install.html", "features.html", "resources.html"):
             assert any(r.split("#", 1)[0].endswith(needed) for r in p.refs), (

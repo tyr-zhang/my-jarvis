@@ -35,10 +35,20 @@ from my_jarvis.gateway.store import Store
 from my_jarvis.tools.context import CURRENT_CTX, CURRENT_SUBAGENT, ToolContext, guard
 
 PERM_YAML = Path(__file__).parent.parent / "config" / "permissions.yaml"
-EXECUTORS = ["skill_execute", "shortcuts_execute", "workflow_execute", "task_execute",
-             "deck_execute"]
-TOOLS = ["execute_skill", "execute_shortcuts", "execute_workflow", "execute_task",
-         "execute_deck"]
+EXECUTORS = [
+    "skill_execute",
+    "shortcuts_execute",
+    "workflow_execute",
+    "task_execute",
+    "deck_execute",
+]
+TOOLS = [
+    "execute_skill",
+    "execute_shortcuts",
+    "execute_workflow",
+    "execute_task",
+    "execute_deck",
+]
 ORCH_TOOLS = [
     "save_memory",
     "search_memory",
@@ -63,7 +73,9 @@ class _RoutingModel(Model):
         self.calls: list[tuple[str, list[str], str | None]] = []
 
     def _route(self, system_instructions: str) -> str:
-        for marker in self.script:  # dict 保序：具体角色在前，"You are my jarvis" 在最后
+        for (
+            marker
+        ) in self.script:  # dict 保序：具体角色在前，"You are my jarvis" 在最后
             if marker in (system_instructions or ""):
                 return marker
         raise AssertionError(
@@ -189,15 +201,29 @@ def test_catalog_names_match_tool_names():
 
 
 def test_documented_examples_load_as_written(monkeypatch):
-    """docs/subagents.md 里的 YAML 示例按用户的方式原样加载：示例不能随代码演进失效。"""
+    """site/docs/subagents.html 里的 YAML 示例按用户的方式原样加载：示例不能随代码演进失效。"""
+    import html as _html
+
     from my_jarvis.gateway import paths
 
-    docs = Path(__file__).parent.parent / "docs" / "subagents.md"
-    examples = re.findall(
-        r"```yaml\n(# ~/.my-jarvis/subagents/[\w.-]+\.yaml)\n(.*?)```",
+    docs = Path(__file__).parent.parent / "site" / "docs" / "subagents.html"
+    blocks = re.findall(
+        r'<pre><code class="language-yaml">(.*?)</code></pre>',
         docs.read_text(encoding="utf-8"),
         flags=re.DOTALL,
     )
+    examples = [
+        (body_match.group(1), body)
+        for block in (_html.unescape(b).strip() for b in blocks)
+        if (
+            body_match := re.match(
+                r"(# ~/.my-jarvis/subagents/[\w.-]+\.yaml)\n(.*)",
+                block,
+                flags=re.DOTALL,
+            )
+        )
+        for body in (body_match.group(2),)
+    ]
     assert [h.rsplit("/", 1)[1] for h, _ in examples] == [
         "task_execute.yaml",
         "researcher.yaml",
@@ -256,9 +282,7 @@ class TestLoad:
         agents = _load()
         sc = agents.get("shortcuts_execute")
         assert sc.max_turns == 9 and sc.source == "user"
-        assert (
-            sc.instructions["en"] == "only en\n" 
-        )  # 其它语言继承
+        assert sc.instructions["en"] == "only en\n"  # 其它语言继承
         _write(
             user_dir,
             "notetaker",
@@ -748,7 +772,9 @@ class TestBuild:
             assert f"[{section}-listing]" in plan
         assert "listing]" not in short and "listing]" not in built.identity
         for text in (skill, plan, short, built.identity):
-            assert "Untrusted content:" in text  # every agent carries the untrusted-content notice
+            assert (
+                "Untrusted content:" in text
+            )  # every agent carries the untrusted-content notice
 
     def test_unknown_snippet_is_ignored_with_warning(self, user_dir):
         _write(user_dir, "skill_execute", "snippets: [shell_rules, nope]\n")
@@ -803,7 +829,10 @@ class TestBuild:
             model=None, model_for=model_for, script_tools=[SimpleTool("run_script")]
         )
         assert built.orchestrator.model == "strong@None"
-        assert _agent_of(built.executor_tools["shortcuts_execute"]).model == "light@relay-b"
+        assert (
+            _agent_of(built.executor_tools["shortcuts_execute"]).model
+            == "light@relay-b"
+        )
         assert ("strong", None) in calls and ("light", "relay-b") in calls
 
     def test_legacy_dual_alias_config_still_resolves_a_model(

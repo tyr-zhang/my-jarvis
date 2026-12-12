@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Connectors — my jarvis docs</title>
+<meta name="description" content="my jarvis Connectors — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../../index.html">Product</a><a href="../../install.html">Install</a><a href="../../features.html">Features</a><a class="on" href="index.html">Docs</a><a href="../../resources.html">Resources</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a class="on" href="connectors.html">English</a>
+          <a href="../../docs/connectors.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">Get started</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>Getting started</a>
+<a href="install.html"><span class="g">↓</span>Install</a>
+</div>
+<div class="aside-sec">Concepts</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">Capabilities</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>Skills</a>
+<a href="shortcuts.html"><span class="g">⌘</span>Shortcuts</a>
+<a class="on" href="connectors.html"><span class="g">⇄</span>Connectors</a>
+<a href="channels.html"><span class="g">✉</span>Channels</a>
+<a href="devzones.html"><span class="g">⌗</span>Dev zones</a>
+<a href="workflows.html"><span class="g">⌗</span>Workflows</a>
+<a href="notebooks.html"><span class="g">▤</span>Notebooks</a>
+<a href="subagents.html"><span class="g">⑃</span>Sub-agents</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>Configuration</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">Help</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">Releases</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>Releases</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">Capabilities</div>
+      <h1 class="doc-title">Connectors</h1>
+<p>A connector is <strong>one MCP server registered with my-jarvis</strong> — the plumbing to an
+external system. It is where credentials, login state and transport live. The
+tools it exposes are decided by that server, not by my-jarvis: my-jarvis is the
+MCP <em>client</em>.</p>
+<p>Once connected, the server's tools appear to the agent like any other tool —
+except every call goes through the permission engine first and lands in the audit
+log. By default that means <strong>every connector call asks for confirmation</strong>.</p>
+<p>Pair them with <a href="shortcuts.html">shortcuts</a>: a connector answers "which external
+system", a shortcut answers "what do I want done".</p>
+<p><img alt="Connectors page" src="../../assets/img/connectors.png" /></p>
+<h2 id="anatomy">Anatomy</h2>
+<pre><code>~/.my-jarvis/connectors/local-docs.yaml
+</code></pre>
+<pre><code class="language-yaml">id: local-docs
+kind: connector
+name: Local documents
+description: Read files under ~/Documents
+transport: stdio              # stdio | sse | http
+stdio:
+  command: npx
+  args: [&quot;-y&quot;, &quot;@modelcontextprotocol/server-filesystem&quot;, &quot;/Users/me/Documents&quot;]
+  cwd: &quot;&quot;
+  env: {}                     # non-sensitive only
+credentials: [API_TOKEN]       # names only — values live in the keychain
+credential_target: env         # env | header
+tool_filter:
+  allow: []                    # empty = all tools the server exposes
+  block: []
+timeout: 10
+status: active                 # active | disabled
+</code></pre>
+<h3 id="transports">Transports</h3>
+<ul>
+<li><strong>stdio</strong> — my-jarvis launches the server as a child process. Most MCP servers
+  ship this way (<code>npx</code>, <code>uvx</code>, a local binary).</li>
+<li><strong>sse</strong> / <strong>http</strong> — a remote endpoint. Set <code>url</code>, plus <code>headers</code> for
+  non-sensitive values.</li>
+</ul>
+<h3 id="credentials">Credentials</h3>
+<p>The YAML holds only credential <em>names</em>. Values go to the system keychain
+(service <code>my-jarvis</code>, key <code>connector/&lt;id&gt;/&lt;NAME&gt;</code>) — never to a config file,
+never to the database, and never returned by the API. The console's credential
+dialog is write-only: you can overwrite or clear a value, not read it back.
+Listings report <code>has_value</code> and nothing else.</p>
+<p>At connect time the values are resolved and injected either into the child
+process environment (<code>credential_target: env</code>) or into request headers
+(<code>credential_target: header</code>).</p>
+<p><strong>The child process does not inherit the gateway's environment.</strong> It gets the
+MCP SDK's safe default set (<code>PATH</code>, <code>HOME</code>, …) plus the connector's own <code>env</code>
+plus its credentials — so your model API key is not handed to a third-party
+server.</p>
+<h2 id="permissions">Permissions</h2>
+<p>MCP tool calls are judged as the <code>network</code> category, which the shipped
+<code>permissions.yaml</code> sets to <code>confirm</code>. That is the default: <strong>uniform
+confirmation</strong> for anything reaching outside the machine.</p>
+<p>This is policy, not hard-coding, so you can loosen it per tool once you trust
+one. Rules match on server and tool, both globbable, either side omitted
+meaning "all":</p>
+<pre><code class="language-yaml">rules:
+  # let a read-only, high-frequency query through
+  - match: { type: mcp, server: &quot;jira&quot;, tool: &quot;search_*&quot; }
+    policy: allow
+  # never let the agent delete, even with approval
+  - match: { type: mcp, server: &quot;jira&quot;, tool: &quot;delete_*&quot; }
+    policy: deny
+</code></pre>
+<p>Mechanically, my-jarvis attaches a tool-input guardrail to every tool a
+connector exposes (the Agents SDK applies <code>tool_input_guardrails</code> per MCP tool),
+and that guardrail is the single chokepoint through which calls reach the
+permission engine, the confirmation queue, and the audit log. A denied call
+returns an explicit failure message to the model rather than crashing the turn.</p>
+<p>Audit rows use tool name <code>mcp:&lt;connector&gt;/&lt;tool&gt;</code>; arguments are truncated
+before storage.</p>
+<h2 id="managing-connectors">Managing connectors</h2>
+<p>Console → <strong>Connectors</strong>: create, edit, <strong>test connection</strong> (connects once and
+lists the discovered tools without touching the live instance), manage
+credentials, enable/disable, delete, and "reconnect all".</p>
+<pre><code class="language-bash">jarvis connectors list          # includes online state and discovered tools
+jarvis connectors test local-docs
+</code></pre>
+<p>A quick one to try, no credentials needed:</p>
+<pre><code class="language-yaml">transport: stdio
+stdio:
+  command: npx
+  args: [&quot;-y&quot;, &quot;@modelcontextprotocol/server-filesystem&quot;, &quot;/tmp/demo&quot;]
+</code></pre>
+<p>First launch of an <code>npx</code> server downloads the package, which can take longer
+than the default 10s — raise the connector's <code>timeout</code> if the first connect
+fails but <code>test</code> later succeeds.</p>
+<h3 id="hot-reload-means-reconnect">Hot reload means reconnect</h3>
+<p>Saving a connector, changing a credential, or <code>POST /api/reload</code> disconnects and
+reconnects <strong>all</strong> connectors. For stdio connectors that restarts the child
+processes, and any call in flight fails. Reload when you're between tasks.</p>
+<p>Connectors that fail to connect do not block startup: they are listed offline
+with the reason, and the rest keep working.</p>
+<h2 id="using-connectors-elsewhere">Using connectors elsewhere</h2>
+<p><strong>In conversation.</strong> Tools of online connectors are offered to the orchestrator
+automatically (the executor agents do not see them). The agent is instructed to
+say what it is about to fetch or change
+before calling, since these are side effects outside your machine.</p>
+<p><strong>As a workflow node.</strong> Add a <code>connector</code> node, pick connector and tool, and
+give the call arguments as JSON (values may reference <code>{{params.x}}</code> or
+<code>{{steps.&lt;nodeId&gt;.output}}</code>). The tool's text output becomes the node output.</p>
+<p>Note one deliberate asymmetry: plain <code>script</code> nodes inside a workflow are not
+judged individually — the workflow was confirmed once at its entry. Connector
+nodes <strong>are</strong> judged individually, because a network side effect should not be
+covered by a blanket approval given to the flow.</p>
+<p>Dry runs skip connector nodes entirely.</p>
+<h2 id="limits">Limits</h2>
+<ul>
+<li>Connectors are MCP servers only. An HTTP API without an MCP server in front of
+  it is better reached from a <a href="shortcuts.html">shortcut</a> script.</li>
+<li>Reload restarts stdio children (see above).</li>
+<li>Prompts and resources from MCP servers are not surfaced yet — tools only.</li>
+</ul>
+      <div class="pn-row"><a class="pn" href="shortcuts.html"><span>‹ Previous</span>Shortcuts</a><a class="pn" href="channels.html"><span>Next ›</span>Channels</a></div>
+      <p class="back-row"><a class="btn ghost" href="index.html">← Docs index</a></p>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Local-first personal AI assistant · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">Docs index</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../docs/index.html">中文</a></div>
+  </div>
+</footer>
+
+</body>
+</html>
