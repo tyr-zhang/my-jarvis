@@ -176,12 +176,21 @@ All notable changes to this project are documented here. The format follows
 
 - **`agent-pwd` joins the curated preinstall (sixteen seeded skills).** The
   credential-proxy skill from `tyr-zhang/skills`
-  (`skills/infrastructure/agent-pwd`) installs at gateway startup from a new
-  `infrastructure` curated source. It teaches the agent to run actions with
-  stored credentials (SSH / SQL / Redis / env injection / web form filling)
-  through the `agent-pwd` CLI without ever touching plaintext secrets. The
-  source shares the `design` source's clone of the same repository via the
-  `cache` field, so no second clone is created.
+  (`skills/infrastructure/agent-pwd`) installs at gateway startup. It teaches
+  the agent to run actions with stored credentials (SSH / SQL / Redis / env
+  injection / web form filling) through the `agent-pwd` CLI without ever
+  touching plaintext secrets.
+- **Marketplace sources consolidated — no more duplicate repo entries.** Git
+  sources gain a `paths` field (list of in-repo subtrees scanned as one
+  source). The `tyr-zhang/skills` repo is one `design` source covering
+  `skills/design` + `skills/infrastructure`, and the three Agents365-ai/365-skills
+  plugin entries (mermaid / plantuml / excalidraw) merge into a single
+  `365-skills` source. Legacy source names installed into skills' provenance
+  resolve through aliases (installed via the old name → updates keep working
+  and rewrite provenance to the merged name), and curated seeding now
+  refreshes a stale cache once when a curated skill is missing from the local
+  clone (new skills added upstream install on next gateway start without a
+  manual marketplace refresh).
 - **Bots (机器人) — custom persona assistants.** A new "机器人" nav page:
   create bots from a form (name, one-line role, persona description following
   the own / deliverable / never-do-without-approval template, greeting,

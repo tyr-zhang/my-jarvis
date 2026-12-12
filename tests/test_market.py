@@ -39,21 +39,19 @@ class TestMarket:
             "agent-browser",
             "diagram-design",
             "design",
-            "infrastructure",
             "drawio-skill",
             "fireworks-tech-graph",
-            "mermaid-skill",
-            "plantuml-skill",
-            "excalidraw",
+            "365-skills",
             "local-mkt",
         ]
-        assert all(x["curated"] is True and x["type"] == "git" for x in srcs[:10])
+        assert all(x["curated"] is True and x["type"] == "git" for x in srcs[:7])
         assert srcs[0]["url"] == "https://github.com/anthropics/skills"  # 精选 URL 胜出
-        assert srcs[3]["path"] == "skills/design"  # git 源可带仓库内子目录
-        assert srcs[4]["path"] == "skills/infrastructure" and srcs[4]["cache"] == "design"
-        assert srcs[5]["path"] == "skills" and srcs[6]["path"] == "skills"
-        # 同仓库三个子树共享一份克隆（cache 字段）
-        assert srcs[7]["cache"] == srcs[8]["cache"] == srcs[9]["cache"] == "365-skills"
+        # 多子树源：同一仓库的多个技能子树合并为一个源（不再重复建仓库条目）
+        assert srcs[3]["paths"] == ["skills/design", "skills/infrastructure"]
+        assert srcs[5]["path"] == "skills"
+        assert srcs[6]["paths"] == ["plugins/mermaid/skills", "plugins/plantuml/skills",
+                                    "plugins/excalidraw/skills"]
+        assert srcs[6]["cache"] == "365-skills"
         entries = market.scan_market()
         names = {e.skill.name for e in entries}
         assert "m-skill-a" in names                  # local 源
@@ -130,7 +128,10 @@ def _curated_names() -> set:
 
 
 def _fake_refresh(monkeypatch, tmp_path, market, fail_sources=()):
-    """假 refresh_source：直接在缓存目录放置含全部精选技能的假仓库（绝无网络）。"""
+    """假 refresh_source：直接在缓存目录放置含全部精选技能的假仓库（绝无网络）。
+
+    多子树源（paths 字段）的技能统一放在首个子树下——安装按 _source_paths
+    全量扫描，子树位置不影响命中。"""
     async def fake(source_name):
         if source_name in fail_sources:
             return {"ok": False, "detail": "network down"}
@@ -142,7 +143,8 @@ def _fake_refresh(monkeypatch, tmp_path, market, fail_sources=()):
         for s2 in market.CURATED_SOURCES:
             if str(s2.get("cache") or s2["name"]) != cache_name:
                 continue
-            sub = str(s2.get("path") or "skills")
+            subs = s2.get("paths") or [s2.get("path") or "skills"]
+            sub = str(subs[0])
             for skill in market.CURATED_SKILLS.get(s2["name"], ()):
                 d = cache / sub / skill
                 d.mkdir(parents=True, exist_ok=True)
@@ -165,16 +167,15 @@ class TestGitSourceCache:
         (cache / ".git").mkdir(parents=True, exist_ok=True)
         _mk_market_skill(cache / "plugins" / "mermaid" / "skills", "mermaid-skill")
         _mk_market_skill(cache / "plugins" / "plantuml" / "skills", "plantuml-skill")
-        srcs = [s for s in market.CURATED_SOURCES if s.get("cache") == "365-skills"]
-        assert len(srcs) == 3
-        assert all(market._git_cache_dir(s) == cache for s in srcs)
-        by_dir = {
-            market._source_dir(s): {
-                x.name for x in market.scan_dir(market._source_dir(s))
-            }
-            for s in srcs
-        }
-        assert by_dir[cache / "plugins" / "mermaid" / "skills"] == {"mermaid-skill"}
+        _mk_market_skill(cache / "plugins" / "excalidraw" / "skills", "excalidraw-skill")
+        src = next(s for s in market.CURATED_SOURCES if s["name"] == "365-skills")
+        dirs = market._source_paths(src)
+        assert [d.name for d in dirs] == ["skills", "skills", "skills"]
+        # 多子树扫描并集：三个插件子树的技能都能被市场看见
+        by_dir = {d: {x.name for x in market.scan_dir(d)} for d in dirs}
+        assert by_dir[dirs[0]] == {"mermaid-skill"}
+        assert by_dir[dirs[1]] == {"plantuml-skill"}
+        assert by_dir[dirs[2]] == {"excalidraw-skill"}
         assert by_dir[cache / "plugins" / "plantuml" / "skills"] == {"plantuml-skill"}
 
     def test_invalid_cache_name_rejected(self, tmp_path, monkeypatch):
@@ -255,16 +256,14 @@ class TestCuratedSeed:
         assert src["url"] == "https://github.com/anthropics/skills"
 
     def test_agent_pwd_is_curated(self):
-        """agent-pwd（tyr-zhang/skills 的凭据代理技能）随启动预装。"""
+        """agent-pwd（tyr-zhang/skills 的凭据代理技能）随启动预装（design 多子树源）。"""
         from my_jarvis.skills import market
-        assert "agent-pwd" in market.CURATED_SKILLS["infrastructure"]
-        src = next(s for s in market.CURATED_SOURCES
-                   if s["name"] == "infrastructure")
+        assert "agent-pwd" in market.CURATED_SKILLS["design"]
+        src = next(s for s in market.CURATED_SOURCES if s["name"] == "design")
         assert src["url"] == "https://github.com/tyr-zhang/skills"
-        assert src["path"] == "skills/infrastructure"
-        # 与 design 源同仓库：共享一份克隆（cache 字段）
-        design = next(s for s in market.CURATED_SOURCES if s["name"] == "design")
-        assert market._git_cache_dir(src) == market._git_cache_dir(design)
+        assert "skills/infrastructure" in src["paths"]
+        # 合并前的旧源名按别名解析（旧溯源的更新流不中断）
+        assert market._resolve_source_name("infrastructure") == "design"
 
     def test_seed_happy_path(self, tmp_path, monkeypatch):
         import asyncio
@@ -280,6 +279,62 @@ class TestCuratedSeed:
         pdf_fm = (tmp_path / "skills" / "pdf" / "SKILL.md").read_text(encoding="utf-8")
         assert "market_source: anthropic-skills" in pdf_fm
         assert "license: Apache-2.0" in pdf_fm
+
+    def test_seed_refreshes_stale_cache_for_new_skill(self, tmp_path, monkeypatch):
+        """旧克隆缺新技能（缓存不主动 pull）→ 安装失败后刷新该源一次并重试。
+
+        这是 agent-pwd 首次播种的死结修复：design 缓存克隆早于技能入库，
+        启动补种必须能自愈，而不是永远失败到下次（下次依然失败）。"""
+        import asyncio
+        market = _seed_env(monkeypatch, tmp_path)
+        cache = tmp_path / "market" / "design"
+        (cache / ".git").mkdir(parents=True, exist_ok=True)
+        for s0 in ("html-pptx-writer", "pptx-writer"):
+            d = cache / "skills" / "design" / s0
+            d.mkdir(parents=True)
+            (d / "SKILL.md").write_text(
+                f"---\nname: {s0}\ndescription: {s0}\n---\n# {s0}\n", encoding="utf-8")
+        refreshed: list[str] = []
+
+        async def fake_refresh(source_name):
+            refreshed.append(source_name)
+            if source_name != "design":
+                return {"ok": True, "detail": "已同步"}
+            d = cache / "skills" / "infrastructure" / "agent-pwd"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "SKILL.md").write_text(
+                "---\nname: agent-pwd\ndescription: agent-pwd curated\n---\n"
+                "# agent-pwd\n", encoding="utf-8")
+            return {"ok": True, "detail": "已同步"}
+
+        monkeypatch.setattr(market, "refresh_source", fake_refresh)
+        asyncio.run(market.seed_curated_skills())
+        from my_jarvis.skills.registry import get_skill
+        assert get_skill("agent-pwd") is not None
+        assert refreshed.count("design") == 1  # 只补刷一次，不反复联网
+        marker = json.loads((tmp_path / "market" / "seeded.json").read_text(
+            encoding="utf-8"))
+        assert "agent-pwd" in marker["seeded"]
+
+    def test_update_via_legacy_source_alias(self, tmp_path, monkeypatch):
+        """旧 market_source 名（合并前的源）→ 别名解析到新源，更新流不断。"""
+        import asyncio
+        market = _seed_env(monkeypatch, tmp_path)
+        _fake_refresh(monkeypatch, tmp_path, market)
+        asyncio.run(market.seed_curated_skills())
+        from my_jarvis.skills.registry import (
+            get_skill,
+            parse_skill_md,
+            render_skill_md,
+        )
+        s = get_skill("mermaid-skill")
+        raw = (s.root / "SKILL.md").read_text(encoding="utf-8")
+        fm, body = parse_skill_md(raw)
+        fm["market_source"] = "mermaid-skill"  # 合并前的旧源名
+        (s.root / "SKILL.md").write_text(render_skill_md(fm, body), encoding="utf-8")
+        u = market.update_installed("mermaid-skill")
+        raw2 = (u.root / "SKILL.md").read_text(encoding="utf-8")
+        assert "market_source: 365-skills" in raw2  # 重装自愈为新源名
 
     def test_seed_respects_uninstall(self, tmp_path, monkeypatch):
         import asyncio

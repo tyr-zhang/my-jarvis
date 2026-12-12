@@ -50,14 +50,7 @@ CURATED_SOURCES = (
         "name": "design",
         "type": "git",
         "url": "https://github.com/tyr-zhang/skills",
-        "path": "skills/design",
-    },
-    {
-        "name": "infrastructure",
-        "type": "git",
-        "url": "https://github.com/tyr-zhang/skills",
-        "path": "skills/infrastructure",
-        "cache": "design",
+        "paths": ["skills/design", "skills/infrastructure"],
     },
     {
         "name": "drawio-skill",
@@ -72,39 +65,37 @@ CURATED_SOURCES = (
         "path": "skills",
     },
     {
-        "name": "mermaid-skill",
+        "name": "365-skills",
         "type": "git",
         "url": "https://github.com/Agents365-ai/365-skills",
-        "path": "plugins/mermaid/skills",
-        "cache": "365-skills",
-    },
-    {
-        "name": "plantuml-skill",
-        "type": "git",
-        "url": "https://github.com/Agents365-ai/365-skills",
-        "path": "plugins/plantuml/skills",
-        "cache": "365-skills",
-    },
-    {
-        "name": "excalidraw",
-        "type": "git",
-        "url": "https://github.com/Agents365-ai/365-skills",
-        "path": "plugins/excalidraw/skills",
+        "paths": ["plugins/mermaid/skills", "plugins/plantuml/skills",
+                  "plugins/excalidraw/skills"],
         "cache": "365-skills",
     },
 )
+# 源合并后的旧名别名：已安装技能的 frontmatter 溯源仍指旧源名，按旧名找源时
+# 先解析到合并后的新源（重装会把溯源改写为新名，自愈）。
+SOURCE_ALIASES = {
+    "mermaid-skill": "365-skills",
+    "plantuml-skill": "365-skills",
+    "excalidraw": "365-skills",
+    "infrastructure": "design",
+}
+
+
+def _resolve_source_name(source_name: str) -> str:
+    return SOURCE_ALIASES.get(source_name, source_name)
+
+
 CURATED_SKILLS = {
     "anthropic-skills": ("pptx", "pdf", "xlsx", "docx", "frontend-design",
                          "canvas-design"),
     "agent-browser": ("agent-browser",),
     "diagram-design": ("diagram-design",),
-    "design": ("html-pptx-writer", "pptx-writer"),
-    "infrastructure": ("agent-pwd",),
+    "design": ("html-pptx-writer", "pptx-writer", "agent-pwd"),
     "drawio-skill": ("drawio-skill",),
     "fireworks-tech-graph": ("fireworks-tech-graph",),
-    "mermaid-skill": ("mermaid-skill",),
-    "plantuml-skill": ("plantuml-skill",),
-    "excalidraw": ("excalidraw",),
+    "365-skills": ("mermaid-skill", "plantuml-skill", "excalidraw"),
 }
 
 
@@ -170,25 +161,39 @@ def _git_cache_dir(src: dict) -> Path | None:
 
 
 def _source_dir(src: dict) -> Path | None:
-    """源对应的本地目录（builtin=包内；local=配置路径；git=缓存目录，带 path 时
-    只取仓库内该子目录——克隆整仓但只扫描/安装该子树）。"""
+    """源的第一个可用目录（兼容入口；扫描/安装请用 _source_paths 全量列表）。"""
+    dirs = _source_paths(src)
+    return dirs[0] if dirs else None
+
+
+def _source_paths(src: dict) -> list[Path]:
+    """源对应的本地目录列表（可多个：git 源 `paths` 字段按仓库内多个子树
+    展开——同一仓库的多个技能子树合并为一个源，不再重复建仓库条目）。"""
     t, name = src.get("type"), src.get("name")
     if t == "builtin":
-        return Path(__file__).parent.parent.parent / "skills"
+        return [Path(__file__).parent.parent.parent / "skills"]
     if t == "local":
         p = Path(str(src.get("path", ""))).expanduser()
-        return p if p.is_dir() else None
+        return [p] if p.is_dir() else []
     if t == "git":
         if not _valid_source_name(name):
-            return None
+            return []
         d = _git_cache_dir(src)
-        sub = src.get("path")
-        if sub:
-            if not _valid_source_path(sub):
-                return None
-            d = d / sub
-        return d if d.is_dir() else None
-    return None
+        if d is None:
+            return []
+        subs = src.get("paths") or [src.get("path") or None]
+        out: list[Path] = []
+        for sub in subs:
+            if sub:
+                if not _valid_source_path(str(sub)):
+                    continue
+                p = d / str(sub)
+            else:
+                p = d
+            if p.is_dir():
+                out.append(p)
+        return out
+    return []
 
 
 async def refresh_source(source_name: str) -> dict:
@@ -196,6 +201,7 @@ async def refresh_source(source_name: str) -> dict:
 
     git 子进程在线程里跑：最长 300s 的超时不能阻塞网关事件循环（WS/心跳/其它请求）。
     """
+    source_name = _resolve_source_name(source_name)
     src = next((s for s in market_sources() if s["name"] == source_name), None)
     if src is None:
         return {"ok": False, "detail": f"源 {source_name} 不存在"}
@@ -235,15 +241,17 @@ async def refresh_source(source_name: str) -> dict:
         return {"ok": False,
                 "detail": (f"同步 {source_name} 失败（{url}）：{err}；"
                            "请检查仓库地址、SSH key/凭据与项目权限")}
-    # 带 path 的源：克隆整仓但只统计该子树；path 非法/子目录不存在 → 0（提示里点名 path）
-    eff = _source_dir(src)
-    n = len(scan_dir(eff)) if eff else 0
+    # 带 paths 的源：克隆整仓但只统计这些子树；子树非法/不存在 → 跳过（提示里点名）
+    eff_dirs = _source_paths(src)
+    n = sum(len(scan_dir(d)) for d in eff_dirs)
     log.info("market source %s refreshed: %d skills", source_name, n)
     detail = f"已同步，{n} 个技能"
     if n == 0:
+        subs = src.get("paths") or ([src.get("path")] if src.get("path") else [])
+        hint = ", ".join(str(x) for x in subs)
         detail += (
             "（未发现 SKILL.md；技能包需含 SKILL.md、目录层级 ≤4"
-            + (f"、位于源 path「{src.get('path')}」下" if src.get("path") else "")
+            + (f"、位于源子树「{hint}」下" if hint else "")
             + "）"
         )
     return {"ok": True, "detail": detail}
@@ -313,19 +321,19 @@ def scan_market() -> list[MarketEntry]:
     for src in market_sources():
         if not src.get("enabled", True):
             continue
-        d = _source_dir(src)
-        for s in scan_dir(d):
-            installed = s.name in docs
-            updatable = False
-            if installed:
-                try:
-                    updatable = (_bundle_fingerprint(docs[s.name].root)
-                                 != _bundle_fingerprint(s.root))
-                except OSError:
-                    updatable = False
-            entries.append(MarketEntry(
-                skill=s, source={"name": src["name"], "type": src["type"]},
-                installed=installed, updatable=updatable))
+        for d in _source_paths(src):
+            for s in scan_dir(d):
+                installed = s.name in docs
+                updatable = False
+                if installed:
+                    try:
+                        updatable = (_bundle_fingerprint(docs[s.name].root)
+                                     != _bundle_fingerprint(s.root))
+                    except OSError:
+                        updatable = False
+                entries.append(MarketEntry(
+                    skill=s, source={"name": src["name"], "type": src["type"]},
+                    installed=installed, updatable=updatable))
     return entries
 
 
@@ -340,13 +348,15 @@ def install_from_market(name: str, source_name: str, force: bool = False) -> Ski
     上游 license/allowed-tools/metadata 等键原样保留）。"""
     import my_jarvis.gateway.paths as paths
 
+    source_name = _resolve_source_name(source_name)
     src = next((s for s in market_sources() if s["name"] == source_name), None)
     if src is None:
         raise ValueError(f"源 {source_name} 不存在")
     if not safe_skill_name(name):
         raise ValueError(f"技能名不合法: {name!r}")
-    d = _source_dir(src)
-    market_skill = next((s for s in scan_dir(d) if s.name == name), None)
+    market_skill = next(
+        (s for d in _source_paths(src) for s in scan_dir(d) if s.name == name),
+        None)
     if market_skill is None:
         raise ValueError(f"市场源 {source_name} 中没有技能 {name}")
     existing = next((s for s in load_skills() if s.name == name), None)
@@ -442,6 +452,7 @@ async def seed_curated_skills() -> None:
     if _seed_disabled():
         return
     done = _seeded_set()
+    refreshed: set[str] = set()  # 每源一次：安装失败且疑似旧缓存时才联网刷新
     try:
         for source_name, skills in CURATED_SKILLS.items():
             src = next((x for x in market_sources() if x["name"] == source_name), None)
@@ -469,7 +480,26 @@ async def seed_curated_skills() -> None:
                     done.add(skill)
                     log.info("seeded curated skill %s (from %s)", skill, source_name)
                 except Exception as e:  # noqa: BLE001
-                    log.warning("seed: install %s failed: %s（下次启动重试）", skill, e)
+                    # 本地克隆早于该技能入库（旧缓存不主动 pull 是常态）→ 刷新
+                    # 该源一次再试；离线时 refresh 本身失败，维持下次启动重试
+                    if source_name not in refreshed:
+                        refreshed.add(source_name)
+                        r = await refresh_source(source_name)
+                        if r.get("ok"):
+                            try:
+                                install_from_market(skill, source_name)
+                                _mark_seeded(skill)
+                                done.add(skill)
+                                log.info("seeded curated skill %s (from %s, "
+                                         "after refresh)", skill, source_name)
+                                continue
+                            except Exception as e2:  # noqa: BLE001
+                                log.warning("seed: install %s failed after "
+                                            "refresh: %s（下次启动重试）",
+                                            skill, e2)
+                                continue
+                    log.warning("seed: install %s failed: %s（下次启动重试）",
+                                skill, e)
     except Exception:
         log.warning("curated skill seed aborted", exc_info=True)
 
