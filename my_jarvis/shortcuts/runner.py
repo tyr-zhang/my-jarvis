@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sys
 import tempfile
 import time as _time
@@ -182,10 +183,11 @@ def tool_call_for(sc: ShortcutDef, params: dict, classify_text: str = "") -> dic
 
 
 async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
-                           dry: bool = False) -> dict:
+                           dry: bool = False, login_depth: int = 0) -> dict:
     """执行一条快捷指令。返回 {ok, output, exit_code, duration_ms}。
 
     dry=True 时只放行 readonly（与工作流演练语义一致）。
+    login_depth>0：自身是登录引用被调起——不再嵌套登录引用（防递归）。
     """
     given, errs = coerce_params(sc.params, sc.fill_defaults(params or {}))
     if errs:
@@ -264,18 +266,66 @@ async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
                # darwin runner 用 zsh -c 内联执行，$0/BASH_SOURCE 拿不到脚本路径
                "JARVIS_SC_DIR": str(sc.root),
                "JARVIS_PYTHON": sys.executable}
-    spec, tmp, classify_text = prepared_spec(sc, given, run_env=run_env)
-    try:
-        result = await exec_guarded(
-            tool_call_for(sc, given, classify_text),
-            f"执行快捷指令《{sc.name}》（{sc.description}）",
-            spec)
-    finally:
-        cleanup_prepared(tmp)
+
+    # ── 登录引用组合（script 分支）：失败且输出命中 login_when → 自动执行
+    #    引用的登录快捷指令后重试；login_depth>0 = 自身作为登录引用被调起，
+    #    不再嵌套（防递归）。prompt 分支不组合——agent 可经 run_shortcut 自行调用。
+    max_attempts = 1
+    login_id = str(sc.manifest.get("login") or "").strip()
+    login_when = str(sc.manifest.get("login_when") or "")
+    if login_id and not dry and not login_depth and login_id != sc.id:
+        max_attempts = 1 + max(0, min(5, int(sc.manifest.get("login_retries", 1) or 1)))
+    login_ran = 0
+    login_hint = ""
+    result = None
+    for attempt in range(max_attempts):
+        spec, tmp, classify_text = prepared_spec(sc, given, run_env=run_env)
+        try:
+            result = await exec_guarded(
+                tool_call_for(sc, given, classify_text),
+                f"执行快捷指令《{sc.name}》（{sc.description}）"
+                + ("（登录后重试）" if attempt else ""),
+                spec)
+        finally:
+            cleanup_prepared(tmp)
+        if result.ok or attempt == max_attempts - 1:
+            break
+        text = (result.stdout or "") + "\n" + (result.stderr or "")
+        if not login_when:
+            break  # 未配置触发特征 = 显式模式：不自动触发（资金类防误重试）
+        if not re.search(login_when, text, re.IGNORECASE):
+            break  # 特征不命中 → 不触发登录引用
+        login_out = await _run_login_ref(ctx, login_id, login_depth + 1)
+        if login_out is None:
+            login_hint = (f"\n[登录引用] 《{login_id}》不存在或已禁用，未执行"
+                          "（请在快捷指令编辑中修正引用）")
+            break  # 登录指令不可用（不存在/禁用），维持原失败
+        login_ran += 1
+
     status = "ok" if result.ok else "failed"
     has_scene = (failure_dir / "failure.json").is_file()
     _record_run_end(ctx, run_id, status, result.brief(limit=4000),
                     "" if not has_scene else "failure-scene captured",
                     result.duration_ms)
-    return {"ok": result.ok, "output": result.brief(limit=4000),
+    out = result.brief(limit=4000)
+    if login_ran:
+        out = (f"[登录引用] 已自动执行《{login_id}》{login_ran} 次并重试"
+               f"（共 {max_attempts - 1} 次机会）\n\n") + out
+    elif login_hint:
+        out = out + login_hint
+    return {"ok": result.ok, "output": out,
             "exit_code": result.exit_code, "duration_ms": result.duration_ms}
+
+
+async def _run_login_ref(ctx, login_id: str, depth: int) -> str | None:
+    """执行登录引用的快捷指令（完整权限/审计流程）。
+
+    返回其输出；登录指令不存在/被禁用返回 None（调用方维持原失败）。"""
+    from my_jarvis.shortcuts.registry import get_shortcut
+
+    login_sc = get_shortcut(login_id)
+    if login_sc is None or not login_sc.is_active():
+        log.warning("login ref %s missing or disabled", login_id)
+        return None
+    res = await run_shortcut_def(login_sc, {}, login_depth=depth)
+    return str(res.get("output") or "")

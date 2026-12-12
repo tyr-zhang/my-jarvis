@@ -254,6 +254,24 @@ def validate_shortcut(data: dict) -> list[str]:
     params = data.get("params")
     if params is not None and not isinstance(params, dict):
         errs.append("params 须为对象")
+    # 登录引用组合：业务失败且输出命中 login_when → 自动执行 login 快捷指令后重试
+    login = str(data.get("login") or "").strip()
+    if login:
+        if not _ID_RE.match(login):
+            errs.append("login 须为合法快捷指令 id（3-64 位小写字母/数字/连字符）")
+        elif login == str(data.get("id") or ""):
+            errs.append("login 不能引用自身（防递归）")
+        retries = data.get("login_retries")
+        if retries is not None and (
+            not isinstance(retries, int) or isinstance(retries, bool)
+            or retries < 0 or retries > 5
+        ):
+            errs.append("login_retries 须为 0-5 的整数")
+        when = data.get("login_when")
+        if when is not None and (
+            not isinstance(when, str) or len(when) > 200
+        ):
+            errs.append("login_when 须为不超过 200 字的正则")
     return errs
 
 
@@ -290,6 +308,12 @@ def write_shortcut(sc_id: str, data: dict) -> ShortcutDef:
         "status": data.get("status", "active"),
         "recorded_from": data.get("recorded_from", "manual"),
     }
+    # 登录引用组合（可选字段：仅配置了才落 manifest）
+    if str(data.get("login") or "").strip():
+        manifest["login"] = str(data["login"]).strip()
+        if data.get("login_when"):
+            manifest["login_when"] = str(data["login_when"])
+        manifest["login_retries"] = int(data.get("login_retries", 1))
     (root / "manifest.yaml").write_text(
         yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8"
     )
@@ -337,6 +361,16 @@ def update_shortcut(sc_id: str, data: dict) -> ShortcutDef | None:
         else s.triggers,
         "status": data.get("status", s.status),
         "recorded_from": s.recorded_from,
+        # 登录引用：UI 传空串 = 清除；不传 = 维持原值
+        "login": data.get("login")
+        if data.get("login") is not None
+        else s.manifest.get("login"),
+        "login_when": data.get("login_when")
+        if data.get("login_when") is not None
+        else s.manifest.get("login_when"),
+        "login_retries": data.get("login_retries")
+        if data.get("login_retries") is not None
+        else s.manifest.get("login_retries"),
         "script_text": (
             data.get("script_text")
             if data.get("script_text") is not None

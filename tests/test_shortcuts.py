@@ -1488,3 +1488,80 @@ class TestChatClear:
         assert d["messages"] == []
         assert spy_calls, "清空必须重置 agent 持久会话"
         assert asyncio.run(_maybe_await(sess.get_items())) == []
+
+
+class TestLoginReference:
+    def test_login_retry_composition(self, client, tmp_path):
+        """业务失败且输出命中特征 → 自动执行登录引用 → 重试成功。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        marker = str(tmp_path / "login-marker")
+        login_body = _data(id="login-sc", name="登录",
+                           script_text=f"touch {marker}; echo 登录完成")
+        assert c.post("/api/shortcuts", headers=h, json=login_body).status_code == 200
+        # 放行业务与登录（exit 1 / touch 判 write，无信任入口下需确认——测试直接 allow）
+        app_mod.engine.rules.insert(0, {
+            "match": {"type": "command", "pattern": ".*"}, "policy": "allow"})
+        biz_body = _data(id="biz-sc", name="业务",
+                         script_text=(f"if [ -f {marker} ]; then echo 已登录; "
+                                      f"else echo 需要先登录; exit 1; fi"),
+                         login="login-sc", login_when="需要先登录")
+        assert c.post("/api/shortcuts", headers=h, json=biz_body).status_code == 200
+        r = c.post("/api/shortcuts/biz-sc/run", headers=h, json={}).json()
+        assert r["ok"] is True, r
+        assert "已登录" in r["output"] and "[登录引用]" in r["output"]
+        # runs 表：业务 + 登录 两条记录（登录引用走完整流程）
+        biz_runs = c.get("/api/shortcuts/biz-sc/runs", headers=h).json()
+        login_runs = c.get("/api/shortcuts/login-sc/runs", headers=h).json()
+        assert len(biz_runs) == 1 and len(login_runs) == 1
+
+    def test_login_requires_explicit_pattern(self, client):
+        """未配置 login_when → 失败不触发登录引用（显式才触发）。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.post("/api/shortcuts", headers=h, json=_data(
+            id="login-sc", name="登录", script_text="echo 登录完成")).status_code == 200
+        assert c.post("/api/shortcuts", headers=h, json=_data(
+            id="biz-nop", name="业务", script_text="echo 需要先登录; exit 1",
+            login="login-sc")).status_code == 200
+        app_mod.engine.rules.insert(0, {
+            "match": {"type": "command", "pattern": ".*"}, "policy": "allow"})
+        r = c.post("/api/shortcuts/biz-nop/run", headers=h, json={}).json()
+        assert r["ok"] is False and "登录完成" not in r["output"]
+        assert c.get("/api/shortcuts/login-sc/runs", headers=h).json() == []
+
+    def test_pattern_mismatch_no_retry(self, client):
+        """特征不命中 → 不触发登录。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.post("/api/shortcuts", headers=h, json=_data(
+            id="login-sc", name="登录", script_text="echo 登录完成")).status_code == 200
+        assert c.post("/api/shortcuts", headers=h, json=_data(
+            id="biz-mm", name="业务", script_text="echo 完全无关的失败; exit 1",
+            login="login-sc", login_when="需要先登录")).status_code == 200
+        app_mod.engine.rules.insert(0, {
+            "match": {"type": "command", "pattern": ".*"}, "policy": "allow"})
+        r = c.post("/api/shortcuts/biz-mm/run", headers=h, json={}).json()
+        assert r["ok"] is False
+        assert c.get("/api/shortcuts/login-sc/runs", headers=h).json() == []
+
+    def test_missing_login_ref_hint(self, client):
+        """登录引用不存在 → 失败输出附修正提示。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.post("/api/shortcuts", headers=h, json=_data(
+            id="biz-hint", name="业务", script_text="echo 需要先登录; exit 1",
+            login="no-such-login", login_when="需要先登录")).status_code == 200
+        app_mod.engine.rules.insert(0, {
+            "match": {"type": "command", "pattern": ".*"}, "policy": "allow"})
+        r = c.post("/api/shortcuts/biz-hint/run", headers=h, json={}).json()
+        assert r["ok"] is False
+        assert "不存在或已禁用" in r["output"]
+
+    def test_self_reference_rejected(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        r = c.post("/api/shortcuts", headers=h, json=_data(
+            id="biz-self", name="自引用", script_text="echo x",
+            login="biz-self"))
+        assert r.status_code == 400 and "自身" in r.json().get("detail", "")

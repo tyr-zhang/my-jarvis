@@ -169,6 +169,12 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
      "<textarea id=sce-params rows=5>" + esc(JSON.stringify(s.params || {}, null, 2)) + "</textarea>" +
      "<label>" + t("触发说法（逗号分隔，帮助 agent 命中）") + "</label>" +
      "<input type=text id=sce-trig value='" + esc((s.triggers || []).join("，")) + "'>" +
+     "<div class=form-row>" +
+     "<div><label>" + t("登录引用（失败时自动执行的快捷指令 id）") + "</label>" +
+     "<input type=text id=sce-login value='" + esc(s.login || "") + "' placeholder='" + t("如 login-ceb-project-platform") + "'></div>" +
+     "<div><label>" + t("触发特征（正则；业务输出命中才触发登录）") + "</label>" +
+     "<input type=text id=sce-login-when value='" + esc(s.login_when || "") + "' placeholder='" + t("如 登录|401|未登录") + "'></div>" +
+     "</div>" +
      "</div>";
     document.body.appendChild(w);
     w.querySelector("#sce-close").onclick = function () { w.remove(); };
@@ -189,6 +195,8 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
         params: params,
         triggers: w.querySelector("#sce-trig").value.split(/[,，]/)
           .map(function (x) { return x.trim(); }).filter(Boolean),
+        login: w.querySelector("#sce-login").value.trim(),
+        login_when: w.querySelector("#sce-login-when").value.trim(),
         status: s.status || "active"
       };
       try {

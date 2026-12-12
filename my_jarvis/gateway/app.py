@@ -1499,6 +1499,9 @@ class ShortcutIn(BaseModel):
     params: dict = {}
     triggers: list[str] = []
     status: str = "active"
+    login: str = ""                  # 登录引用：失败且命中 login_when 时自动执行的快捷指令
+    login_when: str = ""             # 触发特征正则（不填 = 不触发）
+    login_retries: int = 1
 
 
 @app.get("/api/shortcuts/record")
