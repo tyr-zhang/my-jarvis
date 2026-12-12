@@ -1,32 +1,78 @@
 # my-jarvis documentation
 
-**English** · [简体中文](index.zh-CN.md)
+A local-first personal AI assistant that doesn't just answer — it acts, inside
+the boundaries you set. One gateway on your machine, four ways in (CLI, web
+console, WeCom, WhatsApp), every action gated by a permission engine and
+written to an audit log. No hosted service in the middle.
 
-| Document | What it covers |
-|----------|----------------|
-| [Getting started](getting-started.md) | Install, first run, first conversation, first workflow, troubleshooting |
-| [Architecture](architecture.md) | Layers, data flow, trust boundaries, execution pipeline |
-| [Concepts](concepts.md) | Workspaces, skills, shortcuts, connectors, workflows, schedules, candidates |
-| [Workflows](workflows.md) | Node reference, variables, conditions, failure policies, examples |
-| [Skills](skills.md) | `SKILL.md` format, bundles, git installs, marketplace, file editing |
-| [Shortcuts](shortcuts.md) | Saved scripts, two-level categories, parameters, recording browser and desktop operations |
-| [Connectors](connectors.md) | MCP servers, transports, credentials in the keychain, per-tool permissions |
-| [Dev zones](devzones.md) | Code directories, coding-agent profiles (CodeBuddy/Claude/Codex…), managed runs with completion push |
-| [Channels](channels.md) | Messaging-platform bindings (WeCom first — talk to jarvis from WeChat), credentials in the keychain, sender whitelist |
-| [Configuration](configuration.md) | `jarvis.yaml`, `permissions.yaml`, environment variables, keyring |
-| [Sub-agents](subagents.md) | Orchestrator + executors as tools; YAML definitions, user overrides |
-| [Notebooks](notebooks.md) | NotebookLM-style sources → PPT / HTML slides / mind map generation |
-| [HTTP API](api.md) | Every REST endpoint and the WebSocket protocol |
-| [Security model](../SECURITY.md) | Threat model, guarantees, reporting |
-| [Contributing](../CONTRIBUTING.md) | Invariants, dev setup, PR process |
-| [Changelog](../CHANGELOG.md) | Release history and known limitations |
+![my-jarvis workspaces console](images/workspaces.png)
 
-## Internal design notes
+## Start here
 
-These are the original design documents (Chinese). They are kept for historical
-context and may lag behind the code.
+<div class="grid cards" markdown>
 
-- [`design/detailed-design.md`](design/detailed-design.md) — detailed design with a
-  feature-to-implementation mapping appendix
-- [`architecture/gateway.md`](architecture/gateway.md) — gateway architecture and decision log
-- [`product/index.html`](product/index.html) — product page (static HTML)
+- :material-rocket-launch: **[Getting started](getting-started.md)**
+  From clean checkout to first skill and first workflow in about five minutes.
+- :material-download: **[Install](install.md)**
+  One-line install (macOS / Windows / Linux), from source, model key, service.
+- :material-cog: **[Configuration](configuration.md)**
+  Every key in `jarvis.yaml`, `permissions.yaml` and the environment.
+- :material-help-circle: **[FAQ](faq.md)**
+  Common symptoms, and the limits, stated plainly.
+
+</div>
+
+## Concepts
+
+<div class="grid cards" markdown>
+
+- :material-lightbulb: **[Concepts](concepts.md)**
+  The model behind it all: workspaces, skills, shortcuts, connectors, channels,
+  workflows, schedules, candidates.
+- :material-architecture: **[Architecture](architecture.md)**
+  Layers, data flow, trust boundaries, the execution pipeline.
+
+</div>
+
+## Capabilities
+
+<div class="grid cards" markdown>
+
+- :material-brain: **[Skills](skills.md)**
+  `SKILL.md` methodology bundles, git installs, marketplace, in-browser editing.
+- :material-socket: **[Connectors](connectors.md)**
+  One MCP server per connector, keychain credentials, per-tool permissions.
+- :material-keyboard: **[Shortcuts](shortcuts.md)**
+  Saved scripts with categories and typed params; record browser and desktop ops.
+- :material-sitemap: **[Workflows](workflows.md)**
+  Node reference, variables, conditions, failure policies, examples.
+- :material-account-tree: **[Sub-agents](subagents.md)**
+  Orchestrator + executors as tools; YAML definitions, user overrides.
+- :material-monitor: **[Dev zones](devzones.md)**
+  Drive existing coding CLIs as managed runs with completion push and a real PTY.
+- :material-chat: **[Channels](channels.md)**
+  WeCom and WhatsApp bindings — talk to jarvis from your messenger.
+- :material-notebook: **[Notebooks](notebooks.md)**
+  NotebookLM-style sources → PPT / HTML slides / mind maps.
+
+</div>
+
+## Reference
+
+<div class="grid cards" markdown>
+
+- :material-api: **[HTTP API](api.md)**
+  Every REST endpoint and the WebSocket protocol.
+- :material-reload: **[Releases](releases.md)**
+  Release highlights and the hardening wave in progress.
+
+</div>
+
+## Project
+
+- [Security model](https://github.com/tyr-zhang/my-jarvis/blob/main/SECURITY.md) —
+  threat model, guarantees, reporting
+- [Contributing](https://github.com/tyr-zhang/my-jarvis/blob/main/CONTRIBUTING.md) —
+  invariants, dev setup, PR process
+- [Changelog](https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md) —
+  full release history

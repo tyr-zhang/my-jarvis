@@ -1,7 +1,5 @@
 # 配置
 
-[English](configuration.md) · **简体中文**
-
 所有可配置项都在两个 YAML 文件里：
 
 | 文件 | 控制 |

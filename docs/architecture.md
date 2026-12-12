@@ -1,7 +1,5 @@
 # Architecture
 
-**English** · [简体中文](architecture.zh-CN.md)
-
 my-jarvis is a single Python process that exposes a local HTTP/WebSocket API and
 runs an LLM agent with real system access. This document describes the layers,
 the execution pipeline, and where trust boundaries sit.

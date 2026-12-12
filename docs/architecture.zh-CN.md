@@ -1,7 +1,5 @@
 # Architecture
 
-[English](architecture.md) · **简体中文**
-
 我的贾维斯（my-jarvis）是单个 Python 进程：对外暴露本地 HTTP/WebSocket API，内部运行一个拥有真实系统权限的 LLM agent。本文说明分层、执行链路与信任边界。
 
 ## 进程模型

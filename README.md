@@ -149,6 +149,7 @@ Read [docs/concepts.md](docs/concepts.md) for the full model.
 ## Documentation
 
 - [Getting started](docs/getting-started.md) — install, first run, first workflow
+- [Install](docs/install.md) — one-line install, from source, service, uninstall
 - [Architecture](docs/architecture.md) — layers, data flow, trust boundaries
 - [Concepts](docs/concepts.md) — workspaces, skills, workflows, schedules
 - [Workflows](docs/workflows.md) — node reference, variables, conditions, examples
@@ -156,6 +157,8 @@ Read [docs/concepts.md](docs/concepts.md) for the full model.
 - [Configuration](docs/configuration.md) — all config keys, permissions, env vars
 - [HTTP API](docs/api.md) — every endpoint
 - [Sub-agents](docs/subagents.md) — orchestrator, executors, YAML definitions
+- [FAQ](docs/faq.md) — common symptoms, known limits
+- [Releases](docs/releases.md) — release highlights
 - [中文文档](docs/index.zh-CN.md)
 
 ## Security

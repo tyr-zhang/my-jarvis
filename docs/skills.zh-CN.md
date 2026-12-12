@@ -1,7 +1,5 @@
 # 技能
 
-[English](skills.md) · **简体中文**
-
 技能是**agent 按需查阅的文档**——采用 Claude Code Skill 格式，不是插件，也不是脚本执行器。它教 agent 这类事在这里该怎么做：约定、步骤顺序、坑、该用哪些命令。凡是必须每次都一模一样执行的东西，都属于[工作流](workflows.zh-CN.md)。
 
 ![技能页](images/skills.png)

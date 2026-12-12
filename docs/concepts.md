@@ -1,7 +1,5 @@
 # Core concepts
 
-**English** · [简体中文](concepts.zh-CN.md)
-
 Six objects explain everything my-jarvis does:
 
 | | Answers | Where it lives |

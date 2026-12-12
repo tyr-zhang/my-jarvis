@@ -1,7 +1,5 @@
 # 子 agent
 
-**English** · [简体中文](subagents.zh-CN.md)
-
 my-jarvis 只有一个**调度中心**（`jarvis-core`），它把工作委派给**以工具形式暴露的执行 agent**
 （OpenAI Agents SDK 的 Manager 模式）。调度中心始终掌控流程：执行 agent 拿到的是一段
 自包含的任务，跑完返回结果，由调度中心合成答复。控制权不转移——用户始终由调度中心答复。

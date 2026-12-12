@@ -1,7 +1,5 @@
 # Connectors
 
-**English** · [简体中文](connectors.zh-CN.md)
-
 A connector is **one MCP server registered with my-jarvis** — the plumbing to an
 external system. It is where credentials, login state and transport live. The
 tools it exposes are decided by that server, not by my-jarvis: my-jarvis is the

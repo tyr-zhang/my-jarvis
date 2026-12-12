@@ -1,7 +1,5 @@
 # Sub-agents
 
-**English** · [简体中文](subagents.zh-CN.md)
-
 my-jarvis runs a single **orchestrator** (`jarvis-core`) that delegates work to
 **executor agents exposed as tools** (the manager pattern, on the OpenAI Agents
 SDK). The orchestrator keeps control: an executor gets a self-contained task,

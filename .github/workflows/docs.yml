@@ -1,0 +1,63 @@
+name: docs deploy
+
+# Builds the MkDocs Material site and deploys it to GitHub Pages.
+# Artifact layout: marketing page (repo's site/, kept untouched in the repo)
+# at the root, the docs site under /docs/ — mirroring the
+# openclaw.ai ↔ docs.openclaw.ai split.
+# First-time setup: enable Pages once via Settings → Pages → Source:
+# "GitHub Actions".
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "site/**"
+      - "mkdocs.yml"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/docs.yml"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    name: build & deploy
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Build the docs site (strict)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[docs]"
+          mkdocs build --strict
+
+      - name: Stage artifact (marketing at root, docs under /docs/)
+        run: |
+          mkdir -p staging/docs
+          cp -r site/. staging/
+          cp -r docs_site/. staging/docs/
+          touch staging/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: staging
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

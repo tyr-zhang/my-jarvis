@@ -17,3 +17,6 @@ __pycache__/
 *.db
 *.sqlite3
 .ceb_requirements.json
+
+# mkdocs build output (docs site) — keep clear of the marketing site/
+docs_site/

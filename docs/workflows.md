@@ -1,7 +1,5 @@
 # Workflows
 
-**English** · [简体中文](workflows.zh-CN.md)
-
 A workflow is a directed graph of nodes executed by a small process engine. It is
 the only executable orchestration primitive in my-jarvis; skills teach *how*, a
 workflow decides *what runs, in what order, and where a human must approve*.

@@ -1,7 +1,5 @@
 # Shortcuts
 
-**English** · [简体中文](shortcuts.zh-CN.md)
-
 A shortcut is **one script you saved and gave a name** — the small, one-step
 thing you want to run again: check a disk, append a note, query a site you had
 to log into. You invoke it by talking ("check my disk"), from the console, from a

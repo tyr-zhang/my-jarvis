@@ -1,7 +1,5 @@
 # Configuration
 
-**English** · [简体中文](configuration.zh-CN.md)
-
 Everything configurable lives in two YAML files:
 
 | File | Controls |

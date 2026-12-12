@@ -1,7 +1,5 @@
 # HTTP API
 
-[English](api.md) · **简体中文**
-
 网关提供一组小型 REST API 和一个 WebSocket。控制台能做的事这里都能做，便于脚本化与 CI 集成。
 
 ```

@@ -1,7 +1,5 @@
 # 连接器
 
-[English](connectors.md) · **简体中文**
-
 连接器是**在 my-jarvis 里注册的一个 MCP server**——通往外部系统的管道。凭据、登录态、
 传输方式都住在这一层。它暴露哪些工具由对方 server 决定，不由 my-jarvis 决定：
 my-jarvis 是 MCP **客户端**。

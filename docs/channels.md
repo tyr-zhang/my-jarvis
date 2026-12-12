@@ -1,7 +1,5 @@
 # Channels
 
-**English** · [简体中文](channels.zh-CN.md)
-
 A channel is **the binding to one messaging platform** — where you talk to
 my-jarvis from. The counterpart of a [connector](connectors.md): connectors
 bring data *from external systems* (MCP, machine-to-machine); channels bring

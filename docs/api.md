@@ -1,7 +1,5 @@
 # HTTP API
 
-**English** · [简体中文](api.zh-CN.md)
-
 The gateway exposes a small REST API plus one WebSocket. Everything the console
 does is available here, which makes scripting and CI integration
 straightforward.

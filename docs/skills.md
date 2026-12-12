@@ -1,7 +1,5 @@
 # Skills
 
-**English** · [简体中文](skills.zh-CN.md)
-
 A skill is **documentation the agent consults on demand** — Claude Code Skill
 format, not a plugin and not a script runner. It teaches *how* a class of task is
 done here: conventions, order of operations, gotchas, which commands to use.

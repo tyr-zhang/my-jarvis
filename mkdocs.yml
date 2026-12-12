@@ -1,0 +1,127 @@
+# my-jarvis documentation site (bilingual: English + 简体中文)
+# Build: uv run mkdocs build --strict   Preview: uv run mkdocs serve
+# Output goes to docs_site/ — the repo's site/ directory is the separate
+# hand-rolled marketing page and is NOT part of this build.
+
+site_name: my-jarvis
+site_description: Local-first personal AI assistant — docs
+site_url: https://tyr-zhang.github.io/my-jarvis/docs/
+
+# GitHub Pages project site: the docs deploy under /docs/; the marketing
+# page (repo's site/) is copied to the artifact root by .github/workflows/docs.yml
+repo_url: https://github.com/tyr-zhang/my-jarvis
+repo_name: tyr-zhang/my-jarvis
+edit_uri: edit/main/docs/
+
+# Keep the build output away from the marketing page's site/ directory
+site_dir: docs_site
+
+# Internal design notes stay in the repo but out of the published site
+exclude_docs: |
+  /design/
+  /decks/
+  /product/
+  /architecture/
+
+theme:
+  name: material
+  language: en    # explicit so the i18n plugin can override it per locale
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.footer
+    - content.tabs
+    - content.tooltips
+    - search.highlight
+    - search.suggest
+  palette:
+    # auto (follows system), light, dark — mirrors the console's theme idea
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/theme-light-dark
+        name: Switch to light/dark mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/weather-night
+        name: Switch to light mode
+  icon:
+    repo: fontawesome/brands/github
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/tyr-zhang/my-jarvis
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      # unicode slugify: keep CJK heading anchors working (GitHub-style ids)
+      slugify: !!python/name:markdown.extensions.toc.slugify_unicode
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.blocks.tab:
+      alternate_style: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+plugins:
+  - search
+  - i18n:
+      reconfigure_material: true
+      languages:
+        - locale: en
+          name: English
+          default: true
+        - locale: zh-CN
+          name: 简体中文
+          theme:
+            language: zh   # material ships zh.html, not zh-CN.html
+          nav_translations:
+            Home: 首页
+            Get started: 快速上手
+            Concepts: 核心概念
+            Capabilities: 能力
+            Reference: 参考
+            Help: 帮助
+            Releases: 发布
+
+validation:
+  links:
+    not_found: warn
+    anchors: info
+
+nav:
+  - Home: index.md
+  - Get started:
+      - getting-started.md
+      - install.md
+  - Concepts:
+      - concepts.md
+      - architecture.md
+  - Capabilities:
+      - skills.md
+      - shortcuts.md
+      - connectors.md
+      - channels.md
+      - devzones.md
+      - workflows.md
+      - notebooks.md
+      - subagents.md
+  - Reference:
+      - configuration.md
+      - api.md
+  - Help:
+      - faq.md
+  - Releases:
+      - releases.md

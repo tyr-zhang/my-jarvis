@@ -34,15 +34,16 @@ jobs:
         run: pytest -q
 
   docs:
-    name: docs links
+    name: docs links & build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Check bilingual docs are paired
         run: |
           fail=0
-          for f in README.md docs/index.md docs/getting-started.md docs/architecture.md \
-                   docs/concepts.md docs/workflows.md docs/skills.md \
+          for f in README.md docs/index.md docs/getting-started.md docs/install.md \
+                   docs/faq.md docs/releases.md docs/architecture.md \
+                   docs/concepts.md docs/workflows.md docs/notebooks.md docs/skills.md \
                    docs/shortcuts.md docs/connectors.md docs/channels.md docs/devzones.md docs/configuration.md \
                    docs/api.md docs/subagents.md; do
             zh="${f%.md}.zh-CN.md"
@@ -52,3 +53,14 @@ jobs:
           [ -f CONTRIBUTING.md ] || { echo "::error::missing CONTRIBUTING.md"; fail=1; }
           [ -f LICENSE ] || { echo "::error::missing LICENSE"; fail=1; }
           exit $fail
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Build the docs site (strict)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[docs]"
+          mkdocs build --strict

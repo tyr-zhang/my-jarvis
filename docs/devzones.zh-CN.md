@@ -1,7 +1,5 @@
 # 开发区
 
-[English](devzones.md) · **简体中文**
-
 一个开发区 = **一个命名的代码目录 + 在其中运行的编码代理历史**。my-jarvis 把你
 已有的编码 CLI——CodeBuddy、Claude Code、Codex、opencode、Cursor Agent——当作
 受管子进程来驱动：启动过权限引擎、输出落日志、完成后推送回来。

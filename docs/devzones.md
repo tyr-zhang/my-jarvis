@@ -1,7 +1,5 @@
 # Dev zones
 
-**English** · [简体中文](devzones.zh-CN.md)
-
 A dev zone is **a named code directory plus the history of coding-agent runs
 in it**. my-jarvis drives the coding CLIs you already have — CodeBuddy,
 Claude Code, Codex, opencode, Cursor Agent — as managed subprocesses:
