@@ -192,15 +192,24 @@ def apply_persistent_launch(text: str, profile_name: str) -> str:
         f"_PROFILE, headless=False)\n"
         f"page = context.pages[0] if context.pages else context.new_page()"
     )
-    out = re.sub(
-        r"browser = playwright\.chromium\.launch\([^)]*\)\n"
-        r"context = browser\.new_context\([^)]*\)\n"
-        r"page = context\.new_page\(\)",
-        block, text, count=1)
-    if out == text:
+    m = re.search(
+        r"(?m)^(\s*)browser = playwright\.chromium\.launch\([^)]*\)\n"
+        r"\s*context = browser\.new_context\([^)]*\)\n"
+        r"\s*page = context\.new_page\(\)", text)
+    if m is None:
         return text  # 样板与预期不符（codegen 版本差异）——保持原样
-    out = out.replace("    context.close()\n    browser.close()",
-                      "    context.close()", 1)
+    ind = m.group(1)
+    lines = (
+        "import os as _os",
+        f"_PROFILE = _os.path.expanduser({rel!r})",
+        "_os.makedirs(_PROFILE, exist_ok=True)",
+        "context = playwright.chromium.launch_persistent_context("
+        "_PROFILE, headless=False)",
+        "page = context.pages[0] if context.pages else context.new_page()",
+    )
+    out = text[:m.start()] + "\n".join(ind + ln for ln in lines) + text[m.end():]
+    out = re.sub(r"(\n\s*)context\.close\(\)\n\s*browser\.close\(\)",
+                 r"\1context.close()", out, count=1)
     return out
 
 
@@ -239,11 +248,23 @@ def ensure_failure_capture(text: str) -> str:
     return text
 
 
+_VAULT_HELPER = '''
+
+def _vault_secret(name: str) -> str:
+    """密钥取值：agent-pwd fill 注入的 env（AGENT_PWD_FILL_<NAME>）优先；
+    回落一次性运行参数（JARVIS_PARAMS 里同名键，用完即弃不入库）。"""
+    v = os.environ.get("AGENT_PWD_FILL_" + name.upper())
+    return v if v else str(PARAMS.get(name) or "")
+'''
+
+
 def collect(out_file: Path, profile: str = "") -> tuple[str, dict, list[str]]:
     """读取 codegen 产物并清洗。返回 (脚本文本, 新增参数, 告警)。
 
     profile 非空时把 launch 样板改写为 persistent context（与录制预载的
-    登录态同一 profile——运行时复用登录态）。"""
+    登录态同一 profile——运行时复用登录态）。检测到清洗密钥（{{params.secretN}}）
+    时：脚本改为从 agent-pwd 注入的 env 读值（外层由保存时生成的 wrapper
+    fill/apply 包装），参数标记 secret:true——明文不再经运行参数/记录流转。"""
     from my_jarvis.shortcuts.secrets import scrub_script, scrub_warning
     if not out_file.exists():
         return "", {}, ["codegen 未生成脚本（录制窗口可能被直接关闭）"]
@@ -258,6 +279,28 @@ def collect(out_file: Path, profile: str = "") -> tuple[str, dict, list[str]]:
     text = res.text
     # 注入失败现场捕获：run(playwright) 异常时先落现场再重抛（AI 修复的输入）
     text = ensure_failure_capture(text)
+    if res.params:
+        # 密钥参数：agent-pwd 化——占位符改为 env 读取（fill handle 注入优先，
+        # 一次性参数回落），参数标 secret:true（执行记录脱敏）
+        helper = _VAULT_HELPER.strip()
+        anchor = 'PARAMS = json.loads(os.environ.get("JARVIS_PARAMS") or "{}")'
+        if "_vault_secret" not in text:
+            if anchor in text:
+                text = text.replace(anchor, anchor + "\n\n\n" + helper, 1)
+            else:
+                # 裸片段（无 codegen 前导，如重启恢复路径）：补最小前导，
+                # 否则脚本会引用未定义的 _vault_secret
+                text = ('import json\nimport os\n\n'
+                        'PARAMS = json.loads(os.environ.get("JARVIS_PARAMS") or "{}")'
+                        "\n\n\n" + helper + "\n\n") + text
+        for name in sorted(res.params):
+            res.params[name]["secret"] = True
+            text = text.replace("{{params." + name + "}}",
+                                '_vault_secret("' + name + '")')
+        warnings.append("检测到密钥参数（"
+                        + "、".join(sorted(res.params))
+                        + "）：保存后脚本将经 agent-pwd fill 注入 vault 凭据"
+                        "（表单填值则作为一次性密码），运行记录已脱敏")
     if profile:
         text = apply_persistent_launch(text, profile)
         if "_PROFILE" not in text:

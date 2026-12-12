@@ -831,7 +831,9 @@ class TestRecordingRecover:
             assert out[0].state == "finished"
             # 草稿照常过凭据清洗——重启路径不能绕开它
             assert "hunter2" not in out[0].script_text
-            assert "{{params.secret1}}" in out[0].script_text
+            # v2.2 起密钥参数 agent-pwd 化：占位符替换为 vault env 读取
+            assert "_vault_secret(" in out[0].script_text
+            assert "AGENT_PWD_FILL_" in out[0].script_text
             assert "recording not found" not in json.dumps(out[0].brief())
         finally:
             recording._SESSIONS.clear()
@@ -1596,3 +1598,105 @@ class TestRecordingLoginRef:
         s = get_shortcut("recorded-biz")
         assert s is not None and s.manifest.get("login") == "login-ceb-project-platform"
         assert s.manifest.get("login_when") == "登录|401"
+
+
+class TestAgentPwdRecording:
+    def test_collect_rewrites_secrets_to_agent_pwd(self, tmp_path):
+        """清洗出的密钥参数 → 脚本改读 AGENT_PWD_FILL_* env（agent-pwd 注入）。"""
+        from my_jarvis.shortcuts.record_browser import collect
+        out = tmp_path / "gen.py"
+        out.write_text(
+            "from playwright.sync_api import sync_playwright\n"
+            "\n"
+            "def run(playwright: Playwright) -> None:\n"
+            "    browser = playwright.chromium.launch(headless=False)\n"
+            "    context = browser.new_context()\n"
+            "    page = context.new_page()\n"
+            '    page.goto("https://ceb.vb.woa.com/login")\n'
+            '    page.get_by_role("textbox", name="* 密码").fill("MyPlaintextPass!")\n'
+            '    page.get_by_role("button", name="登录").click()\n'
+            "\n"
+            "with sync_playwright() as playwright:\n"
+            "    run(playwright)\n",
+            encoding="utf-8")
+        text, params, warnings = collect(out, profile="ceb-portal")
+        assert "{{params.secret1}}" not in text, "不再使用参数占位符（docstring 除外）"
+        assert "_vault_secret(" in text and "AGENT_PWD_FILL_" in text
+        assert params["secret1"]["secret"] is True
+        assert "MyPlaintextPass!" not in text
+        # persistent profile：launch 样板改写 + browser.close 移除
+        assert "launch_persistent_context" in text and "browser.close()" not in text
+        assert any("密钥参数" in w for w in warnings)
+
+    def test_save_as_shortcut_generates_agent_pwd_wrapper(self, tmp_path, monkeypatch):
+        """保存：密钥参数 → kind=shell + script.sh 包装（fill/apply）+ script.py 兄弟文件。"""
+        import my_jarvis.gateway.paths as paths
+        import my_jarvis.shortcuts.recording as recording
+
+        monkeypatch.setattr(paths, "SHORTCUTS_DIR", tmp_path / "shortcuts")
+        text = ("import os\n\n"
+                "def run(playwright):\n"
+                '    page.fill(_vault_secret("secret1"))\n')
+        rec_params = {"secret1": {"type": "string", "required": True,
+                                  "description": "录制时填入的密码",
+                                  "secret": True}}
+
+        class _FakeRec:
+            mode = "browser"
+            url = "https://ceb.vb.woa.com/login"
+            script_text = text
+            params = rec_params
+
+            def stop(self):
+                return None
+
+        rid = "rec-wrap"
+        monkeypatch.setattr(recording, "_SESSIONS", {rid: _FakeRec()})
+        monkeypatch.setattr(recording, "discard", lambda x: True)
+        recording.save_as_shortcut(rid, {
+            "id": "recorded-biz", "name": "业务", "description": "x",
+            "script_text": text, "params": rec_params, "vault_label": ""})
+        from my_jarvis.shortcuts.registry import get_shortcut
+        s = get_shortcut("recorded-biz")
+        assert s.script_kind == "shell" and s.manifest["script"]["file"] == "script.sh"
+        wrapper = s.script_text()
+        assert "agent-pwd fill --vault jarvis --cred ceb.vb.woa.com --field SECRET1" in wrapper
+        assert "fill apply" in wrapper and "unlock" in wrapper
+        py = s.root / "script.py"
+        assert py.exists() and "_vault_secret" in py.read_text(encoding="utf-8")
+        assert s.params["secret1"]["secret"] is True
+
+    def test_record_start_runs_login_first(self, client, monkeypatch):
+        """录制启动选了登录引用 → 先执行登录快捷指令（profile 从其脚本自动推导）。"""
+        import my_jarvis.shortcuts.recording as recording
+        from my_jarvis.shortcuts import runner as runner_mod
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        assert c.post("/api/shortcuts", headers=h, json=_data(
+            id="login-sc", name="登录",
+            script_text=('import os\nPROFILE = os.path.expanduser('
+                         '"~/.my-jarvis/browser-profiles/ceb-portal")'))).status_code == 200
+        calls = []
+
+        async def fake_run_shortcut_def(sc, params=None, dry=False, login_depth=0):
+            calls.append((sc.id, login_depth))
+            return {"ok": True, "output": "登录完成"}
+
+        monkeypatch.setattr(runner_mod, "run_shortcut_def", fake_run_shortcut_def)
+
+        class _FakeProc:
+            pid = 4242
+
+        async def fake_exec(*a, **k):
+            return _FakeProc()
+
+        monkeypatch.setattr(recording.asyncio, "create_subprocess_exec", fake_exec)
+        resp = c.post("/api/shortcuts/record", headers=h,
+                      json={"mode": "browser", "url": "https://ceb.vb.woa.com/project",
+                            "profile": "", "login_ref": "login-sc"})
+        r = resp.json()
+        assert resp.status_code == 200 and r.get("state") == "running", (resp.status_code, r)
+        assert calls and calls[0][0] == "login-sc" and calls[0][1] == 1
+        rec = recording._SESSIONS[r["rid"]]
+        assert rec.profile == "ceb-portal"  # 从登录脚本自动推导
+        recording._SESSIONS.pop(r["rid"], None)

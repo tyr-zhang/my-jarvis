@@ -1502,6 +1502,7 @@ class ShortcutIn(BaseModel):
     login: str = ""                  # 登录引用：失败且命中 login_when 时自动执行的快捷指令
     login_when: str = ""             # 触发特征正则（不填 = 不触发）
     login_retries: int = 1
+    vault_label: str = ""            # 密钥参数的 vault 凭据 label（缺省用站点域名）
 
 
 @app.get("/api/shortcuts/record")
@@ -1516,12 +1517,39 @@ class RecordStartIn(BaseModel):
     mode: str = "browser"            # browser | ui
     url: str = ""
     profile: str = ""                # 浏览器 profile 名（预载登录态 + 产物复用）
+    login_ref: str = ""              # 录制前先执行的登录快捷指令（未登录才真正登录）
 
 
 @app.post("/api/shortcuts/record")
 async def record_start(body: RecordStartIn, _: None = Depends(auth)) -> dict:
     """开始录制。browser 开 playwright codegen 窗口；ui 挂 macOS 事件监听。"""
     from my_jarvis.shortcuts import recording
+    if body.login_ref and body.mode == "browser":
+        # 先执行登录指令（未登录才真正登录；persistent profile 落盘会话），
+        # 随后 recording.start 从该 profile 导出新鲜登录态预载 codegen。
+        from my_jarvis.shortcuts import get_shortcut
+        from my_jarvis.shortcuts.runner import run_shortcut_def
+        sc = get_shortcut(body.login_ref)
+        if sc is None or not sc.is_active():
+            raise HTTPException(400, f"登录引用 {body.login_ref} 不存在或已禁用")
+        if not body.profile:
+            # 从登录快捷指令脚本里提取它使用的 browser profile 名
+            m = re.search(r"browser-profiles/([A-Za-z0-9._-]+)", sc.script_text())
+            if m:
+                body.profile = m.group(1)
+        from my_jarvis.tools.context import CURRENT_CTX, ToolContext
+        import uuid as _uuid
+        ctx = ToolContext(entrance=Entrance.web, session_id=f"record-login-{_uuid.uuid4().hex[:8]}",
+                          engine=engine, store=store, send=broadcast, workspace_id="")
+        token = CURRENT_CTX.set(ctx)
+        try:
+            await run_shortcut_def(sc, {}, login_depth=1)
+        except PermissionDenied as e:
+            raise HTTPException(400, f"登录指令被权限拒绝：{e}")
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(400, f"登录指令执行失败：{str(e)[:200]}")
+        finally:
+            CURRENT_CTX.reset(token)
     try:
         rec = await recording.start(body.mode, body.url, body.profile)
     except ValueError as e:

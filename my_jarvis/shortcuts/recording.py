@@ -316,9 +316,65 @@ def discard(rid: str) -> bool:
     return True
 
 
+def _login_wrapper(python_name: str, sc_dir: str, label: str,
+                   fields: list[str], py_exe: str, token_file: str) -> str:
+    """生成 agent-pwd 包装脚本（script.sh）：fill 全部密钥字段 → fill apply
+    → python 子进程经 env 读值。表单填了一次性值时直接运行（不入库）。"""
+    upper = [f.upper() for f in fields]
+    fields_argv = " ".join(f"--field {f}" for f in upper)
+    fields_json = json.dumps(upper)
+    return f"""#!/usr/bin/env bash
+# 凭据经 agent-pwd fill 注入（vault jarvis，label: {label}）。
+# 一次性运行：运行表单把全部密钥参数（{", ".join(fields)}）填了值 → 直接执行，不入库。
+set -uo pipefail
+DIR="${{JARVIS_SC_DIR:-{sc_dir}}}"
+PY="${{JARVIS_PYTHON:-{py_exe}}}"
+eval "$(PYTHONUTF8=1 "$PY" - <<'PY'
+import json, os, shlex
+p = {{}}
+try:
+    p = json.loads(os.environ.get("JARVIS_PARAMS") or "{{}}")
+except Exception:
+    pass
+need = {fields_json}
+print("ONE_SHOT=" + shlex.quote("1" if all(str(p.get(k, "")) for k in need) else ""))
+PY
+)"
+if [ "${{ONE_SHOT:-}}" = "1" ]; then
+  exec "$PY" "$DIR/{python_name}"
+fi
+H=$(agent-pwd fill --vault jarvis --cred {label} {fields_argv} 2>&1)
+if ! printf '%s' "$H" | grep -q '"handle"'; then
+  CODE=$(printf '%s' "$H" | "$PY" -c "import json,sys
+try: print(json.load(sys.stdin).get('error',{{}}).get('code',1))
+except Exception: print(1)")
+  if [ "$CODE" = "20" ] && [ -f "{token_file}" ]; then
+    agent-pwd unlock --vault jarvis --password "$(cat {token_file})" >/dev/null 2>&1
+    H=$(agent-pwd fill --vault jarvis --cred {label} {fields_argv} 2>&1)
+  fi
+fi
+HANDLE=$(printf '%s' "$H" | "$PY" -c "import json,sys
+try: print(json.load(sys.stdin).get('handle',''))
+except Exception: print('')")
+if [ -z "$HANDLE" ]; then
+  echo "fill 失败：请确认 vault jarvis 已解锁且凭据 {label} 存在" >&2
+  exit 1
+fi
+exec agent-pwd fill apply --vault jarvis --handle "$HANDLE" -- "$PY" "$DIR/{python_name}"
+"""
+
+
 def save_as_shortcut(rid: str, data: dict):
-    """草稿 → 快捷指令。data 为页面上编辑后的最终字段。"""
+    """草稿 → 快捷指令。data 为页面上编辑后的最终字段。
+
+    录制中检测到密钥参数（scrub 产出，secret:true）时：保存产物改为
+    **agent-pwd 包装**——script.kind=shell（script.sh：fill 全部密钥字段 →
+    fill apply → python 子进程读 env），录制脚本本体落为同级 script.py；
+    明文不再经运行参数/执行记录流转。"""
+    import sys as _sys
+
     from my_jarvis.shortcuts.registry import create_shortcut
+    from urllib.parse import urlsplit
     rec = _SESSIONS.get(rid)
     if rec is None:
         raise KeyError(rid)
@@ -340,6 +396,27 @@ def save_as_shortcut(rid: str, data: dict):
         sc = update_shortcut(sid, merged)
     else:
         sc = create_shortcut(merged)
+    # 密钥参数 → agent-pwd 包装（python 本体落为兄弟文件，wrapper 引用之）
+    secret_fields = sorted(
+        k for k, v in (merged.get("params") or {}).items()
+        if isinstance(v, dict) and v.get("secret"))
+    python_text = merged.get("script_text") or rec.script_text
+    if rec.mode == "browser" and secret_fields and python_text:
+        import my_jarvis.gateway.paths as paths
+        host = urlsplit(rec.url or "").hostname or "cred"
+        label = str(data.get("vault_label") or "").strip() or host
+        sc_dir = str(paths.SHORTCUTS_DIR / sc.id)
+        wrapper = _login_wrapper(
+            "script.py", sc_dir, label, secret_fields,
+            _sys.executable, str(paths.DATA_DIR / "token"))
+        merged2 = {**merged, "script": {**merged["script"],
+                                        "kind": "shell", "file": "script.sh"},
+                   "script_text": wrapper}
+        if sc.root.parent == paths.SHORTCUTS_DIR and get_shortcut(sc.id) is not None:
+            sc = update_shortcut(sc.id, merged2)
+        else:
+            sc = create_shortcut({**merged2, "id": sc.id})
+        (sc.root / "script.py").write_text(python_text, encoding="utf-8")
     discard(rid)
     return sc
 

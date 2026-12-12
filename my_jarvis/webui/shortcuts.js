@@ -643,8 +643,14 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
     }
 
     w.querySelector("#rc-start").onclick = async function () {
+      var st0 = w.querySelector("#rc-state");
+      if (preLogin && st0) {
+        st0.innerHTML = "<div class=meta style='margin-top:12px'>" +
+          t("正在执行登录指令（未登录才登录，约 10-20 秒）…") + "</div>";
+      }
       var body = {mode: mode, url: isBrowser ? (w.querySelector("#rc-url").value.trim()) : "",
-                  profile: (w.querySelector("#rc-profile") || {}).value || ""};
+                  profile: (w.querySelector("#rc-profile") || {}).value || "",
+                  login_ref: preLogin};
       try {
         var r = await api("POST", "/api/shortcuts/record", body);
         attach(r.rid);
@@ -723,6 +729,10 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
         "<label>" + t("参数（可空。jxa 脚本里写 {{params.名}}；python 脚本自行解析 JARVIS_PARAMS）") + "</label>" +
         "<textarea id=rc-params rows=4 placeholder='{}'>" +
         esc(JSON.stringify(r.params || {}, null, 2)) + "</textarea>" +
+        (Object.values(r.params || {}).some(function (p0) {
+          return p0 && p0.secret;
+        }) ? "<label>" + t("密钥凭据 label（存入 vault jarvis；缺省用站点域名，可在脚本里改）") + "</label>" +
+        "<input type=text id=rc-vlabel placeholder='" + t("如 ceb.vb.woa.com") + "'>" : "") +
         "<div class=actions style='margin-top:12px'>" +
         "<button class='btn primary' id=rc-save>" + t("保存为快捷指令") + "</button>" +
         "<button class='btn danger' id=rc-drop>" + t("丢弃") + "</button></div>";
