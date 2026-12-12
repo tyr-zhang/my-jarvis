@@ -52,23 +52,12 @@ function mountTermPanel(box, opts) {
   var isFull = false;
   function toggleFull(on) {
     var el = box.querySelector("#dzta-term");
-    var bar = box.querySelector(".dz-term-bar");
-    var exitBtn = document.createElement("button");
-    exitBtn.className = "btn sm dz-full-exit";
-    exitBtn.textContent = t("⤡ 退出全屏");
-    exitBtn.style.cssText = "position:fixed;top:12px;right:16px;z-index:210;" +
-      "background:rgba(0,0,0,0.8);border:1px solid rgba(255,255,255,0.3)";
-    exitBtn.onclick = function () { toggleFull(false); };
+    var fullBtn = box.querySelector("#dzta-full");
     isFull = on;
-    el.classList.toggle("fullscreen", on);
-    if (on) {
-      document.body.appendChild(exitBtn);
-      el._exitBtn = exitBtn;
-      bar.style.display = "none";
-    } else {
-      if (el._exitBtn) { el._exitBtn.remove(); el._exitBtn = null; }
-      bar.style.display = "";
-    }
+    // 全屏作用于整个容器（工具栏 + 会话页签 + 终端盒一起放大）——
+    // 旧行为只放大终端盒并藏掉工具栏，全屏里无法启动/切换会话
+    box.classList.toggle("fullscreen", on);
+    if (fullBtn) fullBtn.textContent = on ? t("⤡ 退出全屏") : t("⤢ 全屏");
     requestAnimationFrame(function () {
       requestAnimationFrame(function () {
         try { if (_tp_fit) _tp_fit.fit(); } catch (e) {}
