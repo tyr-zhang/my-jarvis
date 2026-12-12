@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import tempfile
 import time as _time
 import uuid
@@ -258,7 +259,11 @@ async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
     t0 = _time.monotonic()
     failure_dir = DATA_DIR / "shortcut_failures" / run_id
     run_env = {"JARVIS_RUN_ID": run_id,
-               "JARVIS_FAILURE_DIR": str(failure_dir)}
+               "JARVIS_FAILURE_DIR": str(failure_dir),
+               # 脚本自定位（shell 包装型快捷指令引用兄弟文件）与 venv 解释器：
+               # darwin runner 用 zsh -c 内联执行，$0/BASH_SOURCE 拿不到脚本路径
+               "JARVIS_SC_DIR": str(sc.root),
+               "JARVIS_PYTHON": sys.executable}
     spec, tmp, classify_text = prepared_spec(sc, given, run_env=run_env)
     try:
         result = await exec_guarded(
