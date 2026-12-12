@@ -53,6 +53,13 @@ CURATED_SOURCES = (
         "path": "skills/design",
     },
     {
+        "name": "infrastructure",
+        "type": "git",
+        "url": "https://github.com/tyr-zhang/skills",
+        "path": "skills/infrastructure",
+        "cache": "design",
+    },
+    {
         "name": "drawio-skill",
         "type": "git",
         "url": "https://github.com/Agents365-ai/drawio-skill",
@@ -92,6 +99,7 @@ CURATED_SKILLS = {
     "agent-browser": ("agent-browser",),
     "diagram-design": ("diagram-design",),
     "design": ("html-pptx-writer", "pptx-writer"),
+    "infrastructure": ("agent-pwd",),
     "drawio-skill": ("drawio-skill",),
     "fireworks-tech-graph": ("fireworks-tech-graph",),
     "mermaid-skill": ("mermaid-skill",),

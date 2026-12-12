@@ -174,6 +174,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **`agent-pwd` joins the curated preinstall (sixteen seeded skills).** The
+  credential-proxy skill from `tyr-zhang/skills`
+  (`skills/infrastructure/agent-pwd`) installs at gateway startup from a new
+  `infrastructure` curated source. It teaches the agent to run actions with
+  stored credentials (SSH / SQL / Redis / env injection / web form filling)
+  through the `agent-pwd` CLI without ever touching plaintext secrets. The
+  source shares the `design` source's clone of the same repository via the
+  `cache` field, so no second clone is created.
 - **Bots (机器人) — custom persona assistants.** A new "机器人" nav page:
   create bots from a form (name, one-line role, persona description following
   the own / deliverable / never-do-without-approval template, greeting,

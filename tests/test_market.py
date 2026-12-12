@@ -39,6 +39,7 @@ class TestMarket:
             "agent-browser",
             "diagram-design",
             "design",
+            "infrastructure",
             "drawio-skill",
             "fireworks-tech-graph",
             "mermaid-skill",
@@ -46,12 +47,13 @@ class TestMarket:
             "excalidraw",
             "local-mkt",
         ]
-        assert all(x["curated"] is True and x["type"] == "git" for x in srcs[:9])
+        assert all(x["curated"] is True and x["type"] == "git" for x in srcs[:10])
         assert srcs[0]["url"] == "https://github.com/anthropics/skills"  # 精选 URL 胜出
         assert srcs[3]["path"] == "skills/design"  # git 源可带仓库内子目录
-        assert srcs[4]["path"] == "skills" and srcs[5]["path"] == "skills"
+        assert srcs[4]["path"] == "skills/infrastructure" and srcs[4]["cache"] == "design"
+        assert srcs[5]["path"] == "skills" and srcs[6]["path"] == "skills"
         # 同仓库三个子树共享一份克隆（cache 字段）
-        assert srcs[6]["cache"] == srcs[7]["cache"] == srcs[8]["cache"] == "365-skills"
+        assert srcs[7]["cache"] == srcs[8]["cache"] == srcs[9]["cache"] == "365-skills"
         entries = market.scan_market()
         names = {e.skill.name for e in entries}
         assert "m-skill-a" in names                  # local 源
@@ -251,6 +253,18 @@ class TestCuratedSeed:
         src = next(s for s in market.CURATED_SOURCES
                    if s["name"] == "anthropic-skills")
         assert src["url"] == "https://github.com/anthropics/skills"
+
+    def test_agent_pwd_is_curated(self):
+        """agent-pwd（tyr-zhang/skills 的凭据代理技能）随启动预装。"""
+        from my_jarvis.skills import market
+        assert "agent-pwd" in market.CURATED_SKILLS["infrastructure"]
+        src = next(s for s in market.CURATED_SOURCES
+                   if s["name"] == "infrastructure")
+        assert src["url"] == "https://github.com/tyr-zhang/skills"
+        assert src["path"] == "skills/infrastructure"
+        # 与 design 源同仓库：共享一份克隆（cache 字段）
+        design = next(s for s in market.CURATED_SOURCES if s["name"] == "design")
+        assert market._git_cache_dir(src) == market._git_cache_dir(design)
 
     def test_seed_happy_path(self, tmp_path, monkeypatch):
         import asyncio
