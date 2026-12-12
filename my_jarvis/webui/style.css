@@ -362,16 +362,21 @@ input.bad,textarea.bad,select.bad{border-color:var(--bad)}
   padding-bottom:16px}
 .view.full .ws-layout,.view.full .dz-layout{flex:1 1 auto;min-height:0;height:auto}
 
-/* 终端全屏：操作栏隐藏，xterm 撑满视口 */
-/* 终端全屏：整个面板（启动栏 + 终端）——启动栏保留，先全屏再启动代理
-   时 TUI 从出生就是全屏尺寸；页签/结束会话/信息隐藏 */
+/* 终端全屏：启动栏（agent 下拉 + 启动/Shell + 退出全屏）+ 终端盒。
+   先全屏再启动代理，TUI 从出生就是全屏尺寸 */
 #dz-term.fullscreen{position:fixed;inset:0;z-index:200;border-radius:0;
-  background:#000;padding:10px 14px}
-#dz-term.fullscreen .dz-term-box{min-height:0;flex:1;border-radius:0}
-#dz-term.fullscreen .dz-term-bar{background:rgba(255,255,255,0.07);
-  border:1px solid var(--line2);border-radius:6px;padding:8px 12px;margin-bottom:10px}
-#dz-term.fullscreen .xterm{padding:8px 12px;height:100%;box-sizing:border-box}
-.dz-term-full-btn{font-size:14px;line-height:1;padding:4px 8px}
+  background:#000;display:flex;flex-direction:column;padding:14px 18px}
+#dz-term.fullscreen .dz-term-bar{background:rgba(255,255,255,0.06);
+  border:1px solid var(--line2);border-radius:10px;padding:10px 14px;
+  margin-bottom:12px;flex-wrap:nowrap;align-items:center;gap:10px}
+#dz-term.fullscreen .dz-term-bar select{flex:0 1 240px;min-width:120px;
+  background:var(--panel);border-color:var(--line2);border-radius:6px}
+#dz-term.fullscreen .dz-term-bar .btn{border-radius:6px;white-space:nowrap}
+#dz-term.fullscreen #dzta-full{border-color:var(--accent);color:var(--accent);
+  background:transparent}
+#dz-term.fullscreen .dz-term-box{min-height:0;flex:1;border-radius:8px;
+  border-color:var(--line2)}
+#dz-term.fullscreen .xterm{padding:10px 14px;height:100%;box-sizing:border-box}
 
 /* ── 配置页共用设计语言：生效状态条 + 可点选卡片 + 统一底栏 ── */
 .route-strip{display:flex;align-items:center;gap:10px;flex-wrap:wrap;

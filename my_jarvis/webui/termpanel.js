@@ -47,7 +47,7 @@ function mountTermPanel(box, opts) {
     await launch({zone: opts.zoneId, agent: box.querySelector("#dzta-agent").value});
   };
   box.querySelector("#dzta-shell").onclick = async function () {
-    await launch({shell: true, cwd: opts.workdir});
+    await launch({shell: true, cwd: opts.workdir, zone: opts.zoneId});
   };
   var isFull = false;
   function notifyPtySize() {
@@ -82,11 +82,6 @@ function mountTermPanel(box, opts) {
       var n = box.querySelector(sel);
       if (n) n.style.display = on ? "none" : "";
     });
-    // 全屏放大字体（13px→20px）：大屏上 13px 太密、人眼难以分辨；
-    // 行数由 fit 自动适配，退出后恢复。新会话由 connect 按 isFull 建档。
-    if (_tp_term) {
-      try { _tp_term.updateOptions({fontSize: on ? 20 : 13}); } catch (e) {}
-    }
     // 全屏放大字体（13px→20px）：大屏上 13px 太密、人眼难以分辨；
     // 行数由 fit 自动适配（约 101x36），退出后恢复
     if (_tp_term) {
@@ -166,7 +161,7 @@ function mountTermPanel(box, opts) {
       // 具体字体栈（不能传 var()——xterm 用 canvas 测量字宽，canvas 不支持
       // CSS 变量，度量会用错误回退字体，导致行列数与渲染字形不匹配）
       fontFamily: 'ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Monaco, "Cascadia Mono", "Courier New", monospace',
-      fontSize: isFull ? 20 : 13, cursorBlink: true,
+      fontSize: 13, cursorBlink: true,
       theme: { background: "#000000", foreground: "#e8e8e8" }
     });
     var fit = new FitAddon.FitAddon();
@@ -257,8 +252,14 @@ function mountTermPanel(box, opts) {
     if (current && !zoneSessions().some(function (s) { return s.sid === current; })) {
       current = null;
     }
+    // 自动重连：回到本页/本区时直接接到最近的会话（PTY 一直在后台跑）
+    if (!autoConnected && !current && zoneSessions().length) {
+      autoConnected = true;
+      connect(zoneSessions()[zoneSessions().length - 1].sid);
+    }
   }
 
+  var autoConnected = false;   // 挂载后自动重连一次（切换页面回来直达活终端）
   _tp_poller = setInterval(refresh, 5000);
   refresh();
   return { refresh: refresh, connect: connect, current: function () { return current; } };

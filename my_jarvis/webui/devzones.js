@@ -4,6 +4,8 @@
 var _dz_agents = [];       // 已安装代理档案（面板/表单共用）
 var _goalWatchers = [];    // 目标卡片的 confirmWatch 句柄（重渲染时统一 stop）
 
+var _dz_lastZone = null;   // 上次选中的开发区 id（跨路由记忆，回来直接落回）
+
 register("devzones", {title: t("开发区"), render: async function (el) {
   el.innerHTML =
    '<div class="page-head"><h1>' + t("开发区") + '</h1>' +
@@ -16,8 +18,11 @@ register("devzones", {title: t("开发区"), render: async function (el) {
    '<div class="dz-side" id="dz-side"></div>' +
    '<div class="dz-main" id="dz-main">' + t("选择或新建一个开发区") + '</div></div></div>';
 
-  var selected = null;          // 当前选中区 id
+  // 回到本页时自动落回上次的开发区（无记忆则选第一个），终端会话自动重连
   var zones = await api("GET", "/api/devzones").catch(function () { return []; });
+  var selected = (_dz_lastZone && zones.some(function (z) { return z.id === _dz_lastZone }))
+    ? _dz_lastZone : (zones[0] ? zones[0].id : null);
+  _dz_lastZone = selected;
   _dz_agents = (await api("GET", "/api/agents").catch(function () { return []; }))
     .filter(function (a) { return a.installed; });
 
@@ -28,14 +33,18 @@ register("devzones", {title: t("开发区"), render: async function (el) {
   function renderSide() {
     var side = el.querySelector("#dz-side");
     side.innerHTML = zones.map(function (z) {
-      return "<div class=dz-item" + (z.id === selected ? " on" : "") +
-        " data-id='" + esc(z.id) + "'>" +
+      return "<div class='dz-item" + (z.id === selected ? " on" : "") +
+        "' data-id='" + esc(z.id) + "'>" +
         "<div class=nm>" + esc(z.name) +
         (z.running ? " <span class='badge info'>" + z.running + " " + t("运行中") + "</span>" : "") +
         "</div><div class=mt>" + esc(z.workdir) + "</div></div>";
     }).join("") || "<div class=empty style='padding:14px'>" + t("(无开发区)") + "</div>";
     side.querySelectorAll("[data-id]").forEach(function (n) {
-      n.onclick = function () { selected = n.dataset.id; renderSide(); renderMain(); };
+      n.onclick = function () {
+        selected = n.dataset.id;
+        _dz_lastZone = selected;
+        renderSide(); renderMain();
+      };
     });
   }
 

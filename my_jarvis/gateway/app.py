@@ -2490,6 +2490,13 @@ async def term_open(body: "TermSessionIn", _: None = Depends(auth)) -> dict:
     cwd = body.cwd or str(Path.home())
     log_path = None
     zone_id, agent = "", ""
+    if body.zone and not body.agent:
+        # Shell 会话也归属开发区（会话页签与自动重连按 zone 过滤）
+        from my_jarvis.devzones import get_zone
+        z = get_zone(body.zone)
+        if z is None:
+            raise HTTPException(400, f"开发区 {body.zone} 不存在")
+        zone_id = z.id
     if body.zone and body.agent:
         from my_jarvis.devzones import get_profile, get_zone
         z = get_zone(body.zone)
