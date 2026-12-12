@@ -109,6 +109,7 @@ function openFlowEditor(wf, onSaved) {
   var isNew = !wf || !wf.id;
   var st = {
     wf: JSON.parse(JSON.stringify(wf || {})),
+    origId: (wf && wf.id) || null,   // 打开时的原始 id：改名比较基准，不改
     nodes: [],
     scale: 1, tx: 30, ty: 26,
     sel: null, selEdge: null, pending: null, drag: null, pan: null, moved: false
@@ -713,6 +714,7 @@ function openFlowEditor(wf, onSaved) {
   function renderFlowInspector() {
     var w = st.wf;
     insp.innerHTML = '<h3>' + esc(t("流程属性")) + '</h3>' +
+      '<label>' + esc(t("id（修改后保存即重命名）")) + '</label><input type="text" id="fv-id" value="' + esc(st.wf.id || "") + '" placeholder="' + esc(t("新建留空自动生成")) + '">' +
       '<label>' + esc(t("说明")) + '</label><input type="text" id="fv-desc" value="' + esc(w.description || "") + '">' +
       '<label>' + esc(t("失败策略")) + '</label><select id="fv-onfail">' +
       ["abort", "continue", "notify"].map(function (x) {
@@ -729,6 +731,7 @@ function openFlowEditor(wf, onSaved) {
       '<div class="meta" style="margin-top:14px">' + esc(t("提示：点击画布空白处取消选中；滚轮缩放；拖动空白处平移。")) + '</div>';
 
     function bind(id, ev, fn) { var e = insp.querySelector(id); if (e) e.addEventListener(ev, fn); }
+    bind("#fv-id", "input", function () { st.wf.id = this.value.trim(); });
     bind("#fv-desc", "input", function () { w.description = this.value; });
     bind("#fv-onfail", "change", function () { w.on_failure = this.value; });
     bind("#fv-cron", "input", function () {
@@ -798,12 +801,19 @@ function openFlowEditor(wf, onSaved) {
       on_failure: st.wf.on_failure || "abort"
     };
     try {
-      if (isNew) {
+      var newId = (st.wf.id || "").trim();
+      if (!isNew) {
+        // 属性面板改了 id → 先重命名（校验/撞名由后端定），再保存内容
+        if (!newId) { newId = st.origId; st.wf.id = newId; }
+        if (newId !== st.origId) {
+          await api("POST", "/api/workflows/" + st.origId + "/rename", {new_id: newId});
+        }
+        await api("PUT", "/api/workflows/" + newId, body);
+        toast(t("已保存（版本 +1）"));
+      } else {
+        if (newId) body.id = newId;
         var r = await api("POST", "/api/workflows", body);
         toast(t("已创建流程") + ": " + r.id);
-      } else {
-        await api("PUT", "/api/workflows/" + st.wf.id, body);
-        toast(t("已保存（版本 +1）"));
       }
       removeListeners();
       d.remove();

@@ -76,7 +76,6 @@ register("workflows",{title:t("工作流"),render:async function(el){
      "<div class=flow-strip>"+(strip||"<span class=meta>"+esc(t("(空流程)"))+"</span>")+"</div>"+
      "<div class=actions>"+
      "<button class='btn sm' data-act=edit>"+esc(t("流程图编排"))+"</button>"+
-     "<button class='btn sm' data-act=rename>"+esc(t("重命名"))+"</button>"+
      "<button class='btn sm' data-act=run>"+esc(t("运行"))+"</button>"+
      "<button class='btn sm' data-act=history>"+esc(t("历史"))+"</button>"+
      (w.status!=="active"?"<button class='btn sm primary' data-act=promote>"+esc(t("启用"))+"</button>":
@@ -109,11 +108,6 @@ register("workflows",{title:t("工作流"),render:async function(el){
             await api("POST","/api/workflows/"+id+"/status",{status:"active"});toast(t("已启用"));load()}
           else if(act==="disable"){
             await api("POST","/api/workflows/"+id+"/status",{status:"disabled"});toast(t("已禁用"));load()}
-          else if(act==="rename"){
-            var nid=prompt(t("新 id（小写字母/数字/连字符/下划线，3-64 位）"),id);
-            if(!nid||nid.trim()===id)return;
-            await api("POST","/api/workflows/"+id+"/rename",{new_id:nid.trim()});
-            toast(t("已重命名"));load()}
           else if(act==="del"){if(!confirm(t("删除流程")+" "+id+"？"))return;
             await api("DELETE","/api/workflows/"+id);toast(t("已删除"));load()}
         }catch(e){toast(e.message,true)}
