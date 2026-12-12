@@ -1,6 +1,7 @@
 """快捷指令测试：注册器 / 分类树 / 执行（权限路径）/ 录制清洗 / API / 工作流节点 / 定时。"""
 from __future__ import annotations
 
+import ast
 import asyncio
 import importlib
 import importlib.util
@@ -1599,10 +1600,15 @@ class TestRecordingLoginRef:
 
 
 class TestAgentPwdRecording:
-    def test_collect_rewrites_secrets_to_agent_pwd(self, tmp_path):
-        """清洗出的密钥参数 → 脚本改读 AGENT_PWD_FILL_* env（agent-pwd 注入）。"""
+    @pytest.mark.parametrize("quote", ['"', "'"])
+    def test_collect_rewrites_secrets_to_agent_pwd(self, tmp_path, quote):
+        """清洗出的密钥参数必须是真实 env 取密调用，而非调用文本字符串。"""
         from my_jarvis.shortcuts.record_browser import collect
         out = tmp_path / "gen.py"
+        password_line = (
+            f'    page.get_by_role("textbox", name="* 密码")'
+            f'.fill({quote}MyPlaintextPass!{quote})\n'
+        )
         out.write_text(
             "from playwright.sync_api import sync_playwright\n"
             "\n"
@@ -1611,8 +1617,8 @@ class TestAgentPwdRecording:
             "    context = browser.new_context()\n"
             "    page = context.new_page()\n"
             '    page.goto("https://ceb.vb.woa.com/login")\n'
-            '    page.get_by_role("textbox", name="* 密码").fill("MyPlaintextPass!")\n'
-            '    page.get_by_role("button", name="登录").click()\n'
+            + password_line
+            + '    page.get_by_role("button", name="登录").click()\n'
             "\n"
             "with sync_playwright() as playwright:\n"
             "    run(playwright)\n",
@@ -1622,12 +1628,25 @@ class TestAgentPwdRecording:
         assert "_vault_secret(" in text and "AGENT_PWD_FILL_" in text
         assert params["secret1"]["secret"] is True
         assert "MyPlaintextPass!" not in text
+        tree = ast.parse(text)
+        fill = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "fill"
+        )
+        reference = fill.args[0]
+        assert isinstance(reference, ast.Call)
+        assert isinstance(reference.func, ast.Name) and reference.func.id == "_vault_secret"
+        assert ast.literal_eval(reference.args[0]) == "secret1"
         # persistent profile：launch 样板改写 + browser.close 移除
         assert "launch_persistent_context" in text and "browser.close()" not in text
         assert any("密钥参数" in w for w in warnings)
 
-    def test_save_as_shortcut_generates_agent_pwd_wrapper(self, tmp_path, monkeypatch):
-        """保存：密钥参数 → kind=shell + script.sh 包装（fill/apply）+ script.py 兄弟文件。"""
+    @pytest.mark.parametrize("refined_secret", [None, False])
+    def test_save_as_shortcut_generates_agent_pwd_wrapper(
+            self, tmp_path, monkeypatch, refined_secret):
+        """AI 整理丢失/伪造 secret 标记时，保存仍以录制器元数据生成包装。"""
         import my_jarvis.gateway.paths as paths
         import my_jarvis.shortcuts.recording as recording
 
@@ -1649,11 +1668,17 @@ class TestAgentPwdRecording:
                 return None
 
         rid = "rec-wrap"
+        refined_params = {"secret1": {
+            "type": "string", "description": "AI 整理的密码",
+            "required": False, "default": "must-not-persist",
+        }}
+        if refined_secret is not None:
+            refined_params["secret1"]["secret"] = refined_secret
         monkeypatch.setattr(recording, "_SESSIONS", {rid: _FakeRec()})
         monkeypatch.setattr(recording, "discard", lambda x: True)
         recording.save_as_shortcut(rid, {
             "id": "recorded-biz", "name": "业务", "description": "x",
-            "script_text": text, "params": rec_params, "vault_label": ""})
+            "script_text": text, "params": refined_params, "vault_label": ""})
         from my_jarvis.shortcuts.registry import get_shortcut
         s = get_shortcut("recorded-biz")
         assert s.script_kind == "shell" and s.manifest["script"]["file"] == "script.sh"
@@ -1663,6 +1688,116 @@ class TestAgentPwdRecording:
         py = s.root / "script.py"
         assert py.exists() and "_vault_secret" in py.read_text(encoding="utf-8")
         assert s.params["secret1"]["secret"] is True
+        assert s.params["secret1"]["required"] is True
+        assert "default" not in s.params["secret1"]
+
+    def test_collect_then_save_preserves_agent_pwd_contract(self, tmp_path, monkeypatch):
+        """真实收集到保存的组合路径必须产出可解析的取密脚本和包装。"""
+        from my_jarvis.gateway import paths
+        from my_jarvis.shortcuts import recording
+        from my_jarvis.shortcuts.record_browser import collect
+        from my_jarvis.shortcuts.registry import get_shortcut
+
+        monkeypatch.setattr(paths, "SHORTCUTS_DIR", tmp_path / "shortcuts")
+        out = tmp_path / "recorded.py"
+        out.write_text(
+            'page.get_by_label("密码").fill("do-not-store")\n', encoding="utf-8")
+        text, params, _ = collect(out)
+        rec_params = params
+
+        class _FakeRec:
+            mode = "browser"
+            url = "https://example.test/login"
+            script_text = text
+            params = rec_params
+
+            def stop(self):
+                return None
+
+        rid = "rec-collect-save"
+        monkeypatch.setattr(recording, "_SESSIONS", {rid: _FakeRec()})
+        monkeypatch.setattr(recording, "discard", lambda x: True)
+        recording.save_as_shortcut(rid, {
+            "id": "collected-login", "name": "登录", "description": "登录",
+            "script_text": text, "params": params,
+        })
+        sc = get_shortcut("collected-login")
+        assert sc is not None and sc.script_kind == "shell"
+        assert "agent-pwd fill" in sc.script_text() and "fill apply" in sc.script_text()
+        body = (sc.root / "script.py").read_text(encoding="utf-8")
+        assert "do-not-store" not in body and "AGENT_PWD_FILL_" in body
+        tree = ast.parse(body)
+        assert any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_vault_secret"
+            for node in ast.walk(tree)
+        )
+
+    @pytest.mark.parametrize("text", [
+        'page.fill(\'_vault_secret("secret1")\')\n',
+        'page.fill("_vault_secret("secret1")")\n',
+    ])
+    def test_save_rejects_invalid_secret_before_persisting(
+            self, tmp_path, monkeypatch, text):
+        """字符串化/非法取密调用必须失败，且不能留下半成品。"""
+        from my_jarvis.gateway import paths
+        from my_jarvis.shortcuts import recording
+
+        monkeypatch.setattr(paths, "SHORTCUTS_DIR", tmp_path / "shortcuts")
+        rec_params = {"secret1": {"type": "string", "required": True, "secret": True}}
+
+        class _FakeRec:
+            mode = "browser"
+            url = "https://example.test/login"
+            script_text = text
+            params = rec_params
+
+            def stop(self):
+                return None
+
+        rid = "rec-unsafe-save"
+        monkeypatch.setattr(recording, "_SESSIONS", {rid: _FakeRec()})
+        monkeypatch.setattr(recording, "discard", lambda x: True)
+        with pytest.raises(ValueError, match="密钥|凭据"):
+            recording.save_as_shortcut(rid, {
+                "id": "unsafe-login", "name": "登录", "description": "登录",
+                "script_text": text, "params": rec_params,
+            })
+        assert not (paths.SHORTCUTS_DIR / "unsafe-login").exists()
+
+    def test_refine_rejects_damaged_secret_script(self, client, monkeypatch):
+        """AI 整理损坏取密结构时返回错误，不覆盖原草稿。"""
+        from my_jarvis.shortcuts import recording, refine
+
+        rec_params = {"secret1": {"type": "string", "required": True, "secret": True}}
+
+        class _FakeRec:
+            state = "finished"
+            mode = "browser"
+            script_text = 'page.fill(_vault_secret("secret1"))\n'
+            params = rec_params
+
+        async def fake_poll(rid):
+            return _FakeRec()
+
+        async def fake_refine(script_text, mode):
+            return {
+                "script_text": 'page.fill(\'_vault_secret("secret1")\')\n',
+                "params": {"secret1": {"type": "string"}},
+            }
+
+        monkeypatch.setattr(recording, "poll", fake_poll)
+        monkeypatch.setattr(refine, "refine_draft", fake_refine)
+        c, app_mod = client
+        response = c.post(
+            "/api/shortcuts/record/rec-refine/refine",
+            headers={"X-Jarvis-Token": app_mod.TOKEN},
+        )
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["ok"] is False
+        assert "密钥" in payload["error"] or "凭据" in payload["error"]
 
     def test_record_start_runs_login_first(self, client, monkeypatch):
         """录制启动选了登录引用 → 先执行登录快捷指令（profile 从其脚本自动推导）。"""

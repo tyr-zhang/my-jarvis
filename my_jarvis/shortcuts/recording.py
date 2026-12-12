@@ -80,6 +80,43 @@ class Recording:
         return d
 
 
+def prepare_draft(rec: Recording, data: dict) -> tuple[str, dict]:
+    """整理录制草稿，同时强制保留录制器发现的凭据契约。
+
+    AI/客户端可以改进普通说明字段，但不能删除敏感参数、降级 secret 标记，
+    或把取密调用改成字符串。浏览器脚本在落盘前统一做语法与 AST 校验。
+    """
+    edited = data.get("params") or {}
+    if not isinstance(edited, dict):
+        raise TypeError("快捷指令参数必须为 JSON 对象")
+    params = {**rec.params, **edited}
+    for name, original in rec.params.items():
+        if not (isinstance(original, dict) and original.get("secret")):
+            continue
+        current = params.get(name)
+        if not isinstance(current, dict):
+            current = {}
+        params[name] = {
+            **original,
+            **current,
+            "type": original.get("type", current.get("type", "string")),
+            "required": original.get("required", current.get("required", True)),
+            "secret": True,
+        }
+        if "default" in original:
+            params[name]["default"] = original["default"]
+        else:
+            params[name].pop("default", None)
+
+    text = data.get("script_text") or rec.script_text
+    if rec.mode == "browser" and any(
+        isinstance(spec, dict) and spec.get("secret") for spec in params.values()
+    ):
+        from my_jarvis.shortcuts.record_browser import ensure_vault_script
+        text = ensure_vault_script(text, params)
+    return text, params
+
+
 _SESSIONS: dict[str, Recording] = {}
 
 
@@ -380,13 +417,14 @@ def save_as_shortcut(rid: str, data: dict):
         raise KeyError(rid)
     if not (data.get("script_text") or rec.script_text):
         raise ValueError("录制脚本为空，无法保存")
+    python_text, merged_params = prepare_draft(rec, data)
     merged = {
         **data,
-        "script_text": data.get("script_text") or rec.script_text,
+        "script_text": python_text,
         "script": {"kind": "python" if rec.mode == "browser" else ui_script_kind(),
                    "risk": (data.get("script") or {}).get("risk") or "write",
                    "timeout": int((data.get("script") or {}).get("timeout") or 300)},
-        "params": {**rec.params, **(data.get("params") or {})},
+        "params": merged_params,
         "recorded_from": rec.mode,
     }
     from my_jarvis.shortcuts.registry import get_shortcut, update_shortcut
@@ -400,7 +438,6 @@ def save_as_shortcut(rid: str, data: dict):
     secret_fields = sorted(
         k for k, v in (merged.get("params") or {}).items()
         if isinstance(v, dict) and v.get("secret"))
-    python_text = merged.get("script_text") or rec.script_text
     if rec.mode == "browser" and secret_fields and python_text:
         from my_jarvis.gateway import paths
         host = urlsplit(rec.url or "").hostname or "cred"

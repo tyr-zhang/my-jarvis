@@ -12,6 +12,7 @@ secrets.scrub_script 清洗。
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 import re
 import sys
@@ -250,6 +251,78 @@ def _vault_secret(name: str) -> str:
 '''
 
 
+def ensure_vault_script(text: str, params: dict) -> str:
+    """把密钥占位符规范化成真实取密调用，并验证浏览器 Python 草稿。
+
+    scrub_script 保留原密码字面量的引号，因此必须先替换整个带引号的
+    占位符；只替换内部文本会把调用变成非法嵌套引号或普通字符串。
+    AI 整理与最终保存也复用本函数，不能只依赖提示词维持安全结构。
+    """
+    fields = sorted(
+        name for name, spec in params.items()
+        if isinstance(spec, dict) and spec.get("secret")
+    )
+    if not fields:
+        return text
+    if not isinstance(text, str):
+        raise TypeError("凭据脚本必须为 Python 文本")
+
+    for name in fields:
+        placeholder = "{{params." + name + "}}"
+        reference = f"_vault_secret({name!r})"
+        for quote in ('"', "'"):
+            text = text.replace(quote + placeholder + quote, reference)
+        text = text.replace(placeholder, reference)
+
+    if "def _vault_secret(" not in text:
+        helper = _VAULT_HELPER.strip()
+        anchor = 'PARAMS = json.loads(os.environ.get("JARVIS_PARAMS") or "{}")'
+        if anchor in text:
+            text = text.replace(anchor, anchor + "\n\n\n" + helper, 1)
+        else:
+            text = (
+                "import json\nimport os\n\n"
+                'PARAMS = json.loads(os.environ.get("JARVIS_PARAMS") or "{}")'
+                "\n\n\n" + helper + "\n\n"
+            ) + text
+
+    try:
+        tree = ast.parse(text)
+    except SyntaxError as exc:
+        location = f"第 {exc.lineno} 行" if exc.lineno else "未知行"
+        raise ValueError(f"凭据脚本不是合法 Python（{location}），请重新整理") from exc
+
+    referenced: set[str] = set()
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_vault_secret"
+        ):
+            continue
+        args = list(node.args)
+        args.extend(kw.value for kw in node.keywords if kw.arg == "name")
+        for arg in args:
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                referenced.add(arg.value)
+    missing = sorted(set(fields) - referenced)
+    if missing:
+        raise ValueError(
+            "密钥参数缺少有效的 _vault_secret 调用："
+            + "、".join(missing)
+            + "；请恢复原取密结构后重试"
+        )
+
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+            continue
+        if "_vault_secret(" in node.value or any(
+            "{{params." + name + "}}" in node.value for name in fields
+        ):
+            raise ValueError("密钥引用不能放在字符串字面量中，请恢复原取密结构")
+    return text
+
+
 def collect(out_file: Path, profile: str = "") -> tuple[str, dict, list[str]]:
     """读取 codegen 产物并清洗。返回 (脚本文本, 新增参数, 告警)。
 
@@ -272,23 +345,8 @@ def collect(out_file: Path, profile: str = "") -> tuple[str, dict, list[str]]:
     # 注入失败现场捕获：run(playwright) 异常时先落现场再重抛（AI 修复的输入）
     text = ensure_failure_capture(text)
     if res.params:
-        # 密钥参数：agent-pwd 化——占位符改为 env 读取（fill handle 注入优先，
-        # 一次性参数回落），参数标 secret:true（执行记录脱敏）
-        helper = _VAULT_HELPER.strip()
-        anchor = 'PARAMS = json.loads(os.environ.get("JARVIS_PARAMS") or "{}")'
-        if "_vault_secret" not in text:
-            if anchor in text:
-                text = text.replace(anchor, anchor + "\n\n\n" + helper, 1)
-            else:
-                # 裸片段（无 codegen 前导，如重启恢复路径）：补最小前导，
-                # 否则脚本会引用未定义的 _vault_secret
-                text = ('import json\nimport os\n\n'
-                        'PARAMS = json.loads(os.environ.get("JARVIS_PARAMS") or "{}")'
-                        "\n\n\n" + helper + "\n\n") + text
         for name in sorted(res.params):
             res.params[name]["secret"] = True
-            text = text.replace("{{params." + name + "}}",
-                                '_vault_secret("' + name + '")')
         warnings.append("检测到密钥参数（"
                         + "、".join(sorted(res.params))
                         + "）：保存后脚本将经 agent-pwd fill 注入 vault 凭据"
@@ -298,4 +356,6 @@ def collect(out_file: Path, profile: str = "") -> tuple[str, dict, list[str]]:
         if "_PROFILE" not in text:
             warnings.append("脚本启动样板未改写为 persistent context"
                             "（codegen 产物与预期不符）")
+    if res.params:
+        text = ensure_vault_script(text, res.params)
     return text, res.params, warnings

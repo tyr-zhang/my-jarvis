@@ -1589,7 +1589,7 @@ async def record_save(rid: str, body: ShortcutIn, _: None = Depends(auth)) -> di
         sc = recording.save_as_shortcut(rid, body.model_dump())
     except KeyError:
         raise HTTPException(404, "recording not found")
-    except ValueError as e:
+    except (TypeError, ValueError) as e:
         raise HTTPException(400, str(e))
     return {"ok": True, "id": sc.id}
 
@@ -2755,7 +2755,7 @@ async def memory_delete(mid: int, _: None = Depends(auth)) -> dict:
 @app.post("/api/shortcuts/record/{rid}/refine")
 async def record_refine(rid: str, _: None = Depends(auth)) -> dict:
     """录制草稿 → LLM 整理（生成说明/清理脚本/提炼参数/自动 ID）。"""
-    from my_jarvis.shortcuts.recording import poll
+    from my_jarvis.shortcuts.recording import poll, prepare_draft
     rec = await poll(rid)
     if rec is None or rec.state != "finished":
         raise HTTPException(400, "录制草稿不可用（需先完成录制）")
@@ -2763,6 +2763,10 @@ async def record_refine(rid: str, _: None = Depends(auth)) -> dict:
     result = await refine_draft(rec.script_text, rec.mode)
     if "error" in result:
         return {"ok": False, "error": result["error"]}
+    try:
+        result["script_text"], result["params"] = prepare_draft(rec, result)
+    except (TypeError, ValueError) as e:
+        return {"ok": False, "error": str(e)}
     from my_jarvis.shortcuts.registry import CATEGORIES
     if result.get("category") not in CATEGORIES:
         result["category"] = "其他"
