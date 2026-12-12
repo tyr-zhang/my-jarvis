@@ -198,9 +198,7 @@ class SubAgentDef:
         }
 
 
-def parse_def(
-    data: Any, *, source: str, path: Path | None = None, lang_hint: str | None = None
-) -> SubAgentDef:
+def parse_def(data: Any, *, source: str, path: Path | None = None) -> SubAgentDef:
     """解析并校验一份定义。不合法抛 DefError。"""
     from .catalog import DYNAMIC_TOOLS, TOOL_CATALOG
 
@@ -235,8 +233,7 @@ def parse_def(
         isinstance(v, str) for v in description.values()
     ):
         raise DefError("description 须为 {语言: 文案} 映射")
-    if kind == KIND_EXECUTOR and not pick_lang(description, lang_hint):
-        raise DefError("执行 agent 必须提供 description（给 Orchestrator 的工具描述）")
+    # description 可省略：Orchestrator 的工具描述由 description_for 回退到 title。
 
     tools = _str_list(data, "tools")
     unknown = [t for t in tools if t not in TOOL_CATALOG and t not in DYNAMIC_TOOLS]

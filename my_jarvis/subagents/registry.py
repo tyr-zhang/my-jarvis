@@ -212,7 +212,7 @@ def load(lang: str | None = None) -> SubAgentSet:
     for data, path, source in candidates:
         overridden_builtin = source == "user" and data.get("name") in builtin
         try:
-            defs.append(parse_def(data, source=source, path=path, lang_hint=lang))
+            defs.append(parse_def(data, source=source, path=path))
         except Exception as e:
             reason = (
                 str(e)
@@ -224,11 +224,7 @@ def load(lang: str | None = None) -> SubAgentSet:
                 continue
             original, original_path = builtin[data["name"]]
             try:
-                defs.append(
-                    parse_def(
-                        original, source="builtin", path=original_path, lang_hint=lang
-                    )
-                )
+                defs.append(parse_def(original, source="builtin", path=original_path))
             except Exception:
                 continue
             errors[f"{source}:{path.name}"] = (

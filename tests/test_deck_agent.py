@@ -150,8 +150,14 @@ def test_gen_task_contract_mentions_execute_deck_flow(tmp_path: Path):
     # QA 渲染中间文件进临时目录，不进产物目录
     assert "临时" in task and "不要写进本目录" in task
     assert str(_FakeSkill.root) in task
-    # 需要图示时引导用预装画图技能（use_skill）
-    assert "use_skill" in task and "drawio-skill" in task and "fireworks-tech-graph" in task
+    # 需要图示时引导用引擎原生能力表达，画图技能只走封面/章节艺术通道（canvas-design）
+    assert (
+        "use_skill" in task
+        and "canvas-design" in task
+        and "fireworks-tech-graph" in task
+    )
+    # 诚实契约：标准渲染通道没有内容级图片钩子，任务文本必须明说，防止执行代理空耗轮数
+    assert "没有图片字段" in task and "不支持向内容页" in task
     # 执行配方：禁读引擎源码 + 产物路径硬约束（真实失败教训：40 轮全烧在读 html_engine.js）
     assert "禁止通读引擎/框架实现源码" in task and "ls 确认产物文件存在" in task
 
@@ -163,3 +169,17 @@ def test_gen_prompt_dispatches_execute_deck():
     assert "execute_deck" in prompt
     assert "不要自己动手做任务本身" in prompt
     assert "―― 任务开始 ――" in prompt and "任务全文" in prompt
+
+
+def test_gen_task_html_kind_demands_visual_body(tmp_path: Path):
+    """html_ppt 分支不得把「标题+要点列表」定为页面主体——与图优先契约一致。"""
+    from my_jarvis.notebooks.generate import _gen_task
+
+    class _NB:
+        artifacts_dir = tmp_path
+
+    task = _gen_task(
+        _NB(), "html_ppt", _FakeSkill(), "面向管理层", "资料正文", "deck-x.html"
+    )
+    assert "结论式标题" in task and "结构化版式或原生图表" in task
+    assert "要点列表仅作补充" in task

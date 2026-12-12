@@ -117,6 +117,29 @@ def test_tool_name_longer_than_the_provider_limit_is_rejected(extra):
         parse_def({**VALID, **extra}, source="user")
 
 
+# ── description 可省略（执行 agent 的工具描述回退到 title）──
+
+
+def test_executor_without_description_falls_back_to_title():
+    d = parse_def(
+        {"name": "helper", "kind": "executor", "instructions": {"zh-CN": "x"}},
+        source="user",
+    )
+    assert d.description == {}
+    # title 缺省等于 name；description_for 沿 title 回退，工具描述永不为空
+    assert d.description_for("zh-CN") == "helper"
+    titled = parse_def(
+        {
+            "name": "helper",
+            "title": "帮手",
+            "kind": "executor",
+            "instructions": {"zh-CN": "x"},
+        },
+        source="user",
+    )
+    assert titled.description_for("en") == "帮手"
+
+
 # ── instructions 纯字符串（不再必须写 en: |）──
 
 

@@ -236,7 +236,9 @@ class TestLoad:
         for d in agents.defs:
             assert set(d.instructions) == {"en"}
             if d.kind == "executor":
-                assert d.source == "builtin" and set(d.description) == {"en"}
+                assert d.source == "builtin"
+                if d.description:  # 可省略（deck_execute 不带）；有则仅 en
+                    assert set(d.description) == {"en"}
                 for name in d.snippets:
                     assert name in agents.snippets, (d.name, name)
         orch = agents.orchestrator()
@@ -528,14 +530,16 @@ class TestManage:
         assert get_yaml_text("research_helper") is None  # 一个文件都没写出来
         assert not (user_dir / "bad-yaml.yaml").exists()
 
-    def test_save_requires_executor_description(self, user_dir):
-        from my_jarvis.subagents import save_from_text
+    def test_save_allows_executor_without_description(self, user_dir):
+        """description 可省略：工具描述由 description_for 回退到 title。"""
+        from my_jarvis.subagents import get_yaml_text, save_from_text
 
-        with pytest.raises(ValueError, match="description"):
-            save_from_text(
-                "no-desc",
-                "name: no-desc\nkind: executor\ninstructions:\n  zh-CN: |\n    x\n",
-            )
+        save_from_text(
+            "nodesc",
+            "name: nodesc\nkind: executor\ninstructions:\n  zh-CN: |\n    x\n",
+        )
+        got = get_yaml_text("nodesc")
+        assert got is not None and got["source"] == "user"
 
     def test_get_yaml_text_prefers_user_then_builtin(self, user_dir):
         from my_jarvis.subagents import get_yaml_text, save_from_text
