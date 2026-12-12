@@ -2474,6 +2474,8 @@ class TermSessionIn(BaseModel):
     zone: str = ""
     agent: str = ""
     launch_id: str = ""
+    cols: int = 0
+    rows: int = 0
 
 
 @app.post("/api/term/sessions")
@@ -2521,7 +2523,7 @@ async def term_open(body: "TermSessionIn", _: None = Depends(auth)) -> dict:
     token = CURRENT_CTX.set(ctx)
     try:
         s = await MANAGER.open(argv, cwd, ctx, zone_id=zone_id, agent=agent,
-                               log_path=log_path)
+                               log_path=log_path, cols=body.cols, rows=body.rows)
     except PermissionDenied as e:
         return {"ok": False, "error": f"权限系统拒绝：{e}"}
     except ValueError as e:

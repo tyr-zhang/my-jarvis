@@ -362,10 +362,14 @@ input.bad,textarea.bad,select.bad{border-color:var(--bad)}
 .view.full .ws-layout,.view.full .dz-layout{flex:1 1 auto;min-height:0;height:auto}
 
 /* 终端全屏：操作栏隐藏，xterm 撑满视口 */
-/* 终端全屏：只有终端盒 + 悬浮退出按钮；工具栏与页签隐藏 */
-.dz-term-box.fullscreen{position:fixed;inset:0;z-index:200;border-radius:0;
-  min-height:100vh!important}
-.dz-term-box.fullscreen .xterm{padding:8px 12px;height:100vh;box-sizing:border-box}
+/* 终端全屏：整个面板（启动栏 + 终端）——启动栏保留，先全屏再启动代理
+   时 TUI 从出生就是全屏尺寸；页签/结束会话/信息隐藏 */
+#dz-term.fullscreen{position:fixed;inset:0;z-index:200;border-radius:0;
+  background:#000;padding:10px 14px}
+#dz-term.fullscreen .dz-term-box{min-height:0;flex:1;border-radius:0}
+#dz-term.fullscreen .dz-term-bar{background:rgba(255,255,255,0.07);
+  border:1px solid var(--line2);border-radius:6px;padding:8px 12px;margin-bottom:10px}
+#dz-term.fullscreen .xterm{padding:8px 12px;height:100%;box-sizing:border-box}
 .dz-term-full-btn{font-size:14px;line-height:1;padding:4px 8px}
 
 /* ── 配置页共用设计语言：生效状态条 + 可点选卡片 + 统一底栏 ── */

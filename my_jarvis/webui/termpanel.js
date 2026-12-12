@@ -57,36 +57,44 @@ function mountTermPanel(box, opts) {
       }
     } catch (e) {}
   }
+  // PTY 尺寸通知去重：部分 TUI（codebuddy）只处理第一次 SIGWINCH——
+  // 连续多条不同尺寸的通知会让它停在中间态。fit 即时做视觉校正，
+  // 通知延迟合并，布局稳定后只发最终尺寸一次。
+  var _notifyTimer = null;
+  function schedulePtyNotify() {
+    if (_notifyTimer) clearTimeout(_notifyTimer);
+    _notifyTimer = setTimeout(function () {
+      _notifyTimer = null;
+      try { if (_tp_fit && _tp_term) _tp_fit.fit(); } catch (e) {}
+      notifyPtySize();
+    }, 200);
+  }
   function toggleFull(on) {
-    var el = box.querySelector("#dzta-term");
-    var bar = box.querySelector(".dz-term-bar");
-    var tabs = box.querySelector("#dzta-tabs");
     isFull = on;
-    // 全屏 = 只有终端盒 + 一个悬浮退出按钮；工具栏与页签全部隐藏
-    el.classList.toggle("fullscreen", on);
-    if (on) {
-      var exitBtn = document.createElement("button");
-      exitBtn.className = "btn sm dz-full-exit";
-      exitBtn.textContent = t("⤡ 退出全屏");
-      exitBtn.onclick = function () { toggleFull(false); };
-      document.body.appendChild(exitBtn);
-      el._exitBtn = exitBtn;
-      bar.style.display = "none";
-      tabs.style.display = "none";
-    } else {
-      if (el._exitBtn) { el._exitBtn.remove(); el._exitBtn = null; }
-      bar.style.display = "";
-      tabs.style.display = "";
+    // 全屏 = 整个面板：启动栏（agent 下拉 + 启动代理/Shell + 退出全屏）
+    // 保留在顶部——先全屏再启动代理，TUI 从出生就是全屏尺寸
+    // （codebuddy 不响应 resize，launch-while-fullscreen 是唯一可靠路径）；
+    // 会话页签 / 结束会话 / 信息隐藏。
+    box.classList.toggle("fullscreen", on);
+    var fullBtn = box.querySelector("#dzta-full");
+    if (fullBtn) fullBtn.textContent = on ? t("⤡ 退出全屏") : t("⤢ 全屏");
+    ["#dzta-tabs", "#dzta-kill", "#dzta-info"].forEach(function (sel) {
+      var n = box.querySelector(sel);
+      if (n) n.style.display = on ? "none" : "";
+    });
+    // 全屏放大字体（13px→20px）：大屏上 13px 太密、人眼难以分辨；
+    // 行数由 fit 自动适配（约 101x36），退出后恢复
+    if (_tp_term) {
+      try { _tp_term.updateOptions({fontSize: on ? 20 : 13}); } catch (e) {}
     }
-    // 多轮 fit：真实浏览器里布局稳定时机不定，一次性 fit 会拿到过渡态
-    // 尺寸（终端行数不匹配——提示符悬在屏幕中间）。0/150/500ms 逐次
-    // 校正 + PTY 尺寸同步；之后由 ResizeObserver 兜底后续变化。
+    // 多轮 fit 校正视觉（布局稳定时机不定）；PTY 通知由合并器延迟发出，
+    // 保证 TUI 只收到最终尺寸的一次 resize。
     [0, 150, 500].forEach(function (delay) {
       setTimeout(function () {
         try { if (_tp_fit && _tp_term) _tp_fit.fit(); } catch (e) {}
-        notifyPtySize();
       }, delay);
     });
+    schedulePtyNotify();
   }
   box.querySelector("#dzta-full").onclick = function () {
     toggleFull(!isFull);
@@ -110,6 +118,21 @@ function mountTermPanel(box, opts) {
   var pending = null;    // 启动等待时的确认监视
   async function launch(body) {
     if (pending) return;
+    // 启动即带终端实际网格：PTY 一出生就设 winsize，TUI（codebuddy/claude）
+    // 按正确尺寸初始化——否则 24x80/120x32 的启动竞态会让输入框位置错乱
+    if (_tp_term && _tp_term.cols) {
+      body.cols = _tp_term.cols;
+      body.rows = _tp_term.rows;
+    } else {
+      var boxEl = box.querySelector("#dzta-term");
+      if (boxEl) {
+        var rect = boxEl.getBoundingClientRect();
+        if (rect.width > 60 && rect.height > 80) {
+          body.cols = Math.max(20, Math.floor((rect.width - 26) / 9.5));
+          body.rows = Math.max(8, Math.floor((rect.height - 18) / 14));
+        }
+      }
+    }
     var info = box.querySelector("#dzta-info");
     var nonce = Math.random().toString(36).slice(2, 8);
     body.launch_id = nonce;
@@ -188,10 +211,8 @@ function mountTermPanel(box, opts) {
     });
     function onWin() {
       if (!fit || !term || ws.readyState !== 1) return;
-      try {
-        fit.fit();
-        ws.send(JSON.stringify({t: "r", c: term.cols, w: term.rows}));
-      } catch (e) {}
+      try { fit.fit(); } catch (e) {}
+      schedulePtyNotify();
     }
     if (_tp_winResize) window.removeEventListener("resize", _tp_winResize);
     _tp_winResize = onWin;
@@ -203,8 +224,7 @@ function mountTermPanel(box, opts) {
     var tbodyEl = box.querySelector("#dzta-term");
     _tp_ro = new ResizeObserver(function () {
       if (_tp_fit !== fit || !term || ws.readyState !== 1) return;
-      clearTimeout(_tp_ro._t);
-      _tp_ro._t = setTimeout(onWin, 120);
+      onWin();
     });
     _tp_ro.observe(tbodyEl);
     renderTabs();

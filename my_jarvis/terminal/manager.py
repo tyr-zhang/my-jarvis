@@ -354,7 +354,8 @@ class TerminalManager:
 
     async def open(self, argv: list[str], cwd: str, ctx,
                    zone_id: str = "", agent: str = "",
-                   log_path: Path | None = None) -> TermSession:
+                   log_path: Path | None = None,
+                   cols: int = 0, rows: int = 0) -> TermSession:
         """guard（写级：一个终端能干任何事）→ 起会话 → 注册。
 
         POSIX 用 PTY；Windows 优先 pywinpty（ConPTY），缺失时退化为管道。
@@ -382,7 +383,7 @@ class TerminalManager:
                 mode = "winpty"
                 master = None
                 proc = _WinPtyProcess(PtyProcess.spawn(
-                    argv, cwd=cwd, env=dict(os.environ), dimensions=(32, 120)))
+                    argv, cwd=cwd, env=dict(os.environ), dimensions=(rows or 32, cols or 120)))
             else:
                 mode = "pipe"
                 master = None
@@ -402,7 +403,9 @@ class TerminalManager:
                               proc=proc, log_path=log_path,
                               zone_id=zone_id, agent=agent, mode=mode)
         session.manager = self
-        session.resize(120, 32)
+        # 前端传入的终端实际网格（缺省 120x32）——spawn 即设 winsize，
+        # TUI（codebuddy/claude 等）按正确尺寸初始化，不依赖事后 SIGWINCH
+        session.resize(cols or 120, rows or 32)
         self._sessions[sid] = session
         session.start()
         log.info("term session %s: %s @ %s (pid %d)", sid, label, cwd, proc.pid)
