@@ -18,7 +18,6 @@ _SYSTEM = """你是流程设计器，把用户描述转成 JSON 流程定义。�
 JSON 结构：
 {
   "description": "一句话说明流程用途",
-  "trigger_examples": ["用户可能说的一句话"],
   "params": {"参数名": {"type": "string|integer|number|boolean", "default": 值, "description": "说明"}},
   "on_failure": "abort|continue|notify",
   "nodes": [ ...节点... ]
@@ -103,7 +102,6 @@ async def draft_from_nl(prompt: str) -> dict:
     data.setdefault("start", "start")
     data.setdefault("on_failure", "abort")
     data.setdefault("params", {})
-    data.setdefault("trigger_examples", [])
     data.setdefault("description", prompt.strip()[:80])
 
     errs = validate_workflow(data)

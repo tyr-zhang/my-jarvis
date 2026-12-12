@@ -500,7 +500,7 @@ class TestNLWorkflow:
         h = {"X-Jarvis-Token": app_mod.TOKEN}
         import my_jarvis.workflow.nl as nl
 
-        draft = {"description": "磁盘巡检", "trigger_examples": ["巡检"],
+        draft = {"description": "磁盘巡检",
                  "params": {"top": {"type": "integer", "default": 3}},
                  "on_failure": "abort", "start": "start", "nodes": [
                      {"id": "start", "type": "start", "next": "chk"},

@@ -8,6 +8,7 @@ from .registry import (
                        get_workflow,
                        import_workflows,
                        load_workflows,
+                       rename_workflow,
                        update_workflow,
                        validate_workflow,
                        write_workflow,
@@ -16,6 +17,6 @@ from .runner import WorkflowRunner, make_runner
 
 __all__ = ["WORKFLOW_EXPORT_FORMAT", "WORKFLOW_EXPORT_VERSION", "WorkflowDef",
            "delete_workflow", "export_workflows", "get_workflow",
-           "import_workflows", "load_workflows", "update_workflow",
-           "validate_workflow", "write_workflow", "WorkflowRunner",
-           "make_runner"]
+           "import_workflows", "load_workflows", "rename_workflow",
+           "update_workflow", "validate_workflow", "write_workflow",
+           "WorkflowRunner", "make_runner"]

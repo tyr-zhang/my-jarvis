@@ -1,7 +1,7 @@
 """工作流注册器：流程定义（JBPM 风格 nodes + 连线）的加载、校验、落盘。
 
 manifest 结构：
-  id / version / description / trigger_examples / params
+  id / version / description / params
   nodes: [ {id, type, ...}, ... ]        # 节点（graph.NODE_TYPES）
   start: <node id>                       # 缺省取 type=start 的节点
   on_failure: abort|continue|notify
@@ -219,7 +219,6 @@ def write_workflow(wf_id: str, data: dict) -> WorkflowDef:
         "kind": "workflow",
         "version": int(data.get("version", 1)),
         "description": data.get("description", ""),
-        "trigger_examples": data.get("trigger_examples") or [],
         "params": data.get("params") or {},
         "nodes": data.get("nodes") or [],
         "start": data.get("start") or "start",
@@ -245,6 +244,40 @@ def update_workflow(wf_id: str, data: dict) -> WorkflowDef | None:
     if errs:
         raise ValueError("; ".join(errs))
     return write_workflow(wf_id, merged)
+
+
+def rename_workflow(old_id: str, new_id: str) -> WorkflowDef | None:
+    """重命名用户工作流（改 id = 目录名）：校验查重 → 迁移目录 → 改 manifest id。
+
+    运行历史仍挂在旧 id 下（审计口径不变）；定时任务由调用方随后
+    sync_workflow_triggers 自愈（wf:<旧> 任务删除、wf:<新> 按 manifest 重建）。
+    返回新 WorkflowDef；找不到/不可重命名返回 None，校验失败抛 ValueError。
+    """
+    import shutil
+
+    from my_jarvis.gateway import paths
+
+    new_id = str(new_id or "").strip()
+    if not _WF_ID_RE.match(new_id):
+        raise ValueError("新 id 须为 3-64 位小写字母/数字/连字符/下划线，字母或数字开头")
+    w = get_workflow(old_id)
+    if w is None or w.root.parent != paths.WORKFLOWS_DIR:
+        return None
+    if new_id == old_id:
+        return w
+    if get_workflow(new_id) is not None:
+        raise ValueError(f"工作流 {new_id} 已存在")
+    from my_jarvis.skills.registry import get_skill
+    if get_skill(new_id) is not None:
+        raise ValueError(f"id {new_id} 与技能撞名（共用路由命名空间）")
+    new_root = paths.WORKFLOWS_DIR / new_id
+    shutil.move(str(w.root), str(new_root))
+    mf = new_root / "manifest.yaml"
+    m = yaml.safe_load(mf.read_text(encoding="utf-8")) or {}
+    m["id"] = new_id
+    mf.write_text(
+        yaml.safe_dump(m, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return get_workflow(new_id)
 
 
 def delete_workflow(wf_id: str) -> bool:

@@ -902,6 +902,26 @@ async def workflow_status(wf_id: str, body: WorkflowStatusIn,
     return await _set_workflow_status(wf_id, body.status)
 
 
+class WorkflowRenameIn(BaseModel):
+    new_id: str
+
+
+@app.post("/api/workflows/{wf_id}/rename")
+async def workflow_rename(wf_id: str, body: WorkflowRenameIn,
+                          _: None = Depends(auth)) -> dict:
+    """重命名工作流（改 id/目录名）；定时任务 wf:<id> 随后自动重同步。"""
+    from my_jarvis.workflow import rename_workflow
+    try:
+        w = rename_workflow(wf_id, body.new_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if w is None:
+        raise HTTPException(404, "workflow not found")
+    router.reload_scripts()
+    scheduler.sync_workflow_triggers()
+    return {"ok": True, "id": w.id, "old_id": wf_id}
+
+
 @app.get("/api/candidates")
 async def candidates(status: str | None = None, _: None = Depends(auth)) -> list:
     return store.candidates(status)
@@ -948,7 +968,6 @@ async def delete_candidate(cid: str, _: None = Depends(auth)) -> dict:
 def _flow_brief(s) -> dict:
     common = {"id": s.id, "kind": s.kind, "description": s.description,
               "status": s.manifest.get("status"),
-              "trigger_examples": s.manifest.get("trigger_examples") or [],
               "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin"}
     if s.kind == "skill":
         common["params"] = {}
@@ -1279,7 +1298,6 @@ async def workflow_get(wf_id: str, _: None = Depends(auth)) -> dict:
 class WorkflowIn(BaseModel):
     id: str | None = None
     description: str
-    trigger_examples: list[str] = []
     params: dict = {}
     nodes: list[dict] = []
     start: str = "start"

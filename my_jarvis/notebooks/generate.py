@@ -173,6 +173,20 @@ def _url_problem(url: str) -> str:
     host = parts.hostname
     if not host:
         return "URL 缺少主机名"
+    # 字面量先行：IP 地址直接分类、localhost 环回名不依赖解析——护栏判定
+    # 不得受 DNS/hosts 文件状态影响（hosts 丢 localhost 条目时解析会失败，
+    # 但该主机仍必须归为本机/内网）
+    literal = host.strip("[]").lower().rstrip(".")
+    ip = None
+    try:
+        ip = ipaddress.ip_address(literal)
+    except ValueError:
+        pass
+    if literal in ("localhost", "localhost.localdomain") or (
+            ip is not None and not ip.is_global):
+        return "该链接解析到本机/内网地址，不允许抓取"
+    if ip is not None:
+        return ""  # 公网 IP 字面量放行，免解析
     try:
         infos = socket.getaddrinfo(host, None)
     except OSError:

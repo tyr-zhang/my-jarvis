@@ -160,6 +160,7 @@ class TestWorkflowRegistry:
             delete_workflow,
             get_workflow,
             load_workflows,
+            rename_workflow,
             update_workflow,
             write_workflow,
         )
@@ -170,8 +171,39 @@ class TestWorkflowRegistry:
         assert w.on_failure == "abort"
         update_workflow("wf-a", {"on_failure": "continue"})
         assert get_workflow("wf-a").on_failure == "continue"
-        assert delete_workflow("wf-a") is True
+        # v2.2 起工作流不再持久化 trigger_examples（触发说法概念移除）
+        write_workflow("wf-trig", {"description": "x", "steps": [{"id": "a", "agent": "hi"}],
+                                   "trigger_examples": ["旧字段应被丢弃"]})
+        assert "trigger_examples" not in get_workflow("wf-trig").manifest
+        # 重命名：目录迁移 + manifest id 更新 + 旧 id 消失
+        w2 = rename_workflow("wf-a", "wf-b")
+        assert w2 is not None and w2.id == "wf-b"
+        assert (tmp_path / "workflows" / "wf-b" / "manifest.yaml").is_file()
+        assert get_workflow("wf-a") is None
+        assert [x.id for x in load_workflows() if x.id == "wf-b"] == ["wf-b"]
+        assert delete_workflow("wf-b") is True
         assert "wf-a" not in [w.id for w in load_workflows()]
+
+    def test_rename_validation(self, tmp_path, monkeypatch):
+        from my_jarvis.gateway import paths
+        monkeypatch.setattr(paths, "WORKFLOWS_DIR", tmp_path / "workflows")
+        monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")
+        from my_jarvis.workflow import rename_workflow, write_workflow
+
+        write_workflow("wf-a", {"description": "A", "steps": [{"id": "s1", "agent": "hi"}]})
+        write_workflow("wf-b", {"description": "B", "steps": [{"id": "s1", "agent": "hi"}]})
+        # 非法 id / 不存在 / 撞工作流 / 撞技能
+        with pytest.raises(ValueError):
+            rename_workflow("wf-a", "Bad_ID")
+        assert rename_workflow("nope", "wf-x") is None
+        with pytest.raises(ValueError):
+            rename_workflow("wf-a", "wf-b")
+        from my_jarvis.skills.registry import write_skill_doc
+        write_skill_doc("t-skill", {"name": "t-skill", "description": "占位", "body": "hi"})
+        with pytest.raises(ValueError):
+            rename_workflow("wf-a", "t-skill")
+        # 同名原样返回
+        assert rename_workflow("wf-a", "wf-a").id == "wf-a"
 
     def test_export_all_and_subset(self, tmp_path, monkeypatch):
         import my_jarvis.workflow.registry as wfreg
@@ -549,6 +581,30 @@ class TestWorkflowAPI:
         st4 = {s["id"]: s["status"] for s in rec4["steps"]}
         assert st4["ag"] == "ok" and rec4["status"] == "completed_with_errors"
         assert c.delete(f"/api/workflows/{wid}", headers=h).status_code == 200
+
+    def test_rename_endpoint(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        body = {"description": "重命名测试",
+                "steps": [{"id": "a", "inline": {"type": "shell", "script_text": "echo hi",
+                                                 "risk": "readonly"}}]}
+        r = c.post("/api/workflows", headers=h, json=body)
+        wid = r.json()["id"]
+        # 成功：旧 id 404、新 id 可取、审计留痕的描述不变
+        r = c.post(f"/api/workflows/{wid}/rename", headers=h, json={"new_id": "renamed-wf"})
+        assert r.status_code == 200 and r.json()["id"] == "renamed-wf"
+        assert c.get(f"/api/workflows/{wid}", headers=h).status_code == 404
+        got = c.get("/api/workflows/renamed-wf", headers=h).json()
+        assert got["description"] == "重命名测试" and got["status"] == "candidate"
+        # 校验失败 / 撞名 / 不存在
+        assert c.post("/api/workflows/renamed-wf/rename", headers=h,
+                      json={"new_id": "Bad_ID"}).status_code == 400
+        r2 = c.post("/api/workflows", headers=h, json=body)
+        other = r2.json()["id"]  # _new_flow_id 恒带随机后缀
+        assert c.post("/api/workflows/renamed-wf/rename", headers=h,
+                      json={"new_id": other}).status_code == 400
+        assert c.post("/api/workflows/nope/rename", headers=h,
+                      json={"new_id": "wf-x"}).status_code == 404
 
     def test_trigger_schedule(self, client):
         c, app_mod = client

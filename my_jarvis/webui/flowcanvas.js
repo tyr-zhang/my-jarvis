@@ -714,8 +714,6 @@ function openFlowEditor(wf, onSaved) {
     var w = st.wf;
     insp.innerHTML = '<h3>' + esc(t("流程属性")) + '</h3>' +
       '<label>' + esc(t("说明")) + '</label><input type="text" id="fv-desc" value="' + esc(w.description || "") + '">' +
-      '<label>' + esc(t("触发说法（每行一条，供对话命中）")) + '</label>' +
-      '<textarea id="fv-trig" rows="3">' + esc((w.trigger_examples || []).join("\n")) + '</textarea>' +
       '<label>' + esc(t("失败策略")) + '</label><select id="fv-onfail">' +
       ["abort", "continue", "notify"].map(function (x) {
         return '<option' + ((w.on_failure || "abort") === x ? " selected" : "") + '>' + x + '</option>';
@@ -732,9 +730,6 @@ function openFlowEditor(wf, onSaved) {
 
     function bind(id, ev, fn) { var e = insp.querySelector(id); if (e) e.addEventListener(ev, fn); }
     bind("#fv-desc", "input", function () { w.description = this.value; });
-    bind("#fv-trig", "input", function () {
-      w.trigger_examples = this.value.split("\n").map(function (x) { return x.trim(); }).filter(Boolean);
-    });
     bind("#fv-onfail", "change", function () { w.on_failure = this.value; });
     bind("#fv-cron", "input", function () {
       w.on = w.on || {};
@@ -796,7 +791,6 @@ function openFlowEditor(wf, onSaved) {
     }
     var body = {
       description: st.wf.description || "",
-      trigger_examples: st.wf.trigger_examples || [],
       params: st.wf.params || {},
       nodes: nodes,
       start: startNode ? startNode.id : "start",
