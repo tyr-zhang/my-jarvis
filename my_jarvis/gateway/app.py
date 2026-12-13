@@ -998,7 +998,7 @@ def _valid_flow_id(sid: str | None) -> str:
 async def skills_list(_: None = Depends(auth)) -> list:
     from my_jarvis.skills import load_skills
     return [{"name": s.name, "description": s.description, "status": s.status,
-             "triggers": s.triggers, "files": s.files,
+             "files": s.files,
              "body_len": len(s.body),
              "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin",
              "market_source": s.market_source, "git_url": s.git_url,
@@ -1013,7 +1013,7 @@ async def skill_get(name: str, _: None = Depends(auth)) -> dict:
     if s is None:
         raise HTTPException(404, "skill not found")
     return {"name": s.name, "description": s.description, "status": s.status,
-            "triggers": s.triggers, "body": s.body, "files": s.files,
+            "body": s.body, "files": s.files,
             "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin",
             "market_source": s.market_source, "git_url": s.git_url,
             "local_modified": s.local_modified}
@@ -1022,7 +1022,6 @@ async def skill_get(name: str, _: None = Depends(auth)) -> dict:
 class SkillDocIn(BaseModel):
     name: str | None = None
     description: str
-    triggers: list[str] = []
     status: str = "active"
     body: str = ""
 
@@ -1162,7 +1161,7 @@ async def market_list(_: None = Depends(auth)) -> dict:
     return {"sources": market_sources(),
             "skills": [{"name": e.skill.name, "description": e.skill.description,
                         "source": e.source["name"], "source_type": e.source["type"],
-                        "triggers": e.skill.triggers, "files": e.skill.files,
+                        "files": e.skill.files,
                         "installed": e.installed, "updatable": e.updatable}
                        for e in entries]}
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import permutil
@@ -48,7 +50,7 @@ def client(tmp_path, monkeypatch):
 class TestSkillRegistry:
     def test_parse_render_roundtrip(self):
         from my_jarvis.skills import parse_skill_md, render_skill_md
-        text = "---\nname: foo\ndescription: 测试\ntriggers:\n  - 整理\n---\n\n# 正文\n步骤一\n"
+        text = "---\nname: foo\ndescription: 测试\nstatus: active\n---\n\n# 正文\n步骤一\n"
         fm, body = parse_skill_md(text)
         assert fm["name"] == "foo" and "正文" in body
         out = render_skill_md(fm, body)
@@ -93,14 +95,37 @@ class TestSkillRegistry:
         assert len(errs) == 3  # name/description/body
         write_skill_doc("daily-report", {
             "name": "daily-report", "description": "日报方法论",
-            "triggers": ["出日报"], "body": "# 日报\n先收集再总结"})
+            "body": "# 日报\n先收集再总结"})
         s = get_skill("daily-report")
         assert s is not None and s.kind == "skill" and s.is_active()
-        assert "先收集再总结" in s.body and s.triggers == ["出日报"]
+        assert "先收集再总结" in s.body
+        assert "trigger_examples" not in s.manifest
         update_skill_doc("daily-report", {"body": "# v2\n新正文"})
         assert "新正文" in get_skill("daily-report").body
         assert delete_skill_doc("daily-report") is True
         assert "daily-report" not in [x.name for x in load_skills()]
+
+    def test_legacy_triggers_are_ignored_and_dropped(self, tmp_path, monkeypatch):
+        from my_jarvis.gateway import paths
+        monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")
+        from my_jarvis.skills import get_skill, parse_skill_md, update_skill_doc
+
+        root = tmp_path / "skills" / "legacy-skill"
+        root.mkdir(parents=True)
+        md = root / "SKILL.md"
+        md.write_text(
+            "---\nname: legacy-skill\ndescription: 旧技能\n"
+            "triggers:\n  - 旧触发词\nlicense: MIT\n---\n\n旧正文\n",
+            encoding="utf-8",
+        )
+        s = get_skill("legacy-skill")
+        assert s is not None and s.description == "旧技能"
+        assert not hasattr(s, "triggers")
+
+        update_skill_doc("legacy-skill", {"description": "新描述"})
+        fm, body = parse_skill_md(md.read_text(encoding="utf-8"))
+        assert fm["description"] == "新描述" and fm["license"] == "MIT"
+        assert "triggers" not in fm and body.strip() == "旧正文"
 
     def test_skill_prompt_section_and_status(self, tmp_path, monkeypatch):
         import my_jarvis.gateway.paths as paths
@@ -518,6 +543,69 @@ class TestRunner:
         assert got["steps_json"][0]["id"] == "a"
 
 
+# ── WebUI 工作流搜索 ──
+
+class TestWorkflowWebUISearch:
+    def test_match_behavior_in_real_javascript(self):
+        """直接执行真实 JS：ID/描述、中文、大小写、空查询与字面值语义。"""
+        node = shutil.which("node")
+        if node is None:
+            pytest.skip("Node.js 不可用，跳过 WebUI JavaScript 行为测试")
+        script = Path(__file__).parent.parent / "my_jarvis/webui/workflows.js"
+        harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+const context = {register: function () {}, t: function (s) { return s; }};
+vm.createContext(context);
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
+function matches(item, query) {
+  context.item = item;
+  context.query = query;
+  return vm.runInContext("workflowMatches(item, query)", context);
+}
+const item = {
+  id: "Daily-Report",
+  description: "每天生成项目[日报]",
+  nodes: [{id: "not-searchable"}],
+  script_text: "also-not-searchable"
+};
+assert.strictEqual(matches(item, "daily-report"), true);
+assert.strictEqual(matches(item, "项目[日报]"), true);
+assert.strictEqual(matches(item, "  日报  "), true);
+assert.strictEqual(matches(item, ""), true);
+assert.strictEqual(matches(item, "   "), true);
+assert.strictEqual(matches(item, "不存在"), false);
+assert.strictEqual(matches(item, "not-searchable"), false);
+assert.strictEqual(matches(item, "also-not-searchable"), false);
+assert.strictEqual(matches({id: null, description: null}, "x"), false);
+assert.strictEqual(matches({id: null, description: null}, ""), true);
+assert.strictEqual(matches({id: "abc", description: "x"}, "."), false);
+"""
+        result = subprocess.run(
+            [node, "-e", harness, str(script)],
+            capture_output=True, text=True, encoding="utf-8", timeout=10, check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_search_is_wired_to_cached_list_and_translated(self):
+        """搜索必须接入缓存渲染、IME 与双语文案，而非孤立的匹配函数。"""
+        root = Path(__file__).parent.parent
+        source = (root / "my_jarvis/webui/workflows.js").read_text(encoding="utf-8")
+        for fragment in (
+            'id="wf-search"', 'id="wf-count"', "function workflowMatches(",
+            "function renderList()", "workflowMatches(w,kw)",
+            'items=await api("GET","/api/workflows")',
+            'addEventListener("compositionstart"', 'addEventListener("compositionend"',
+            "isComposing", 'el.querySelector("#wf-search").oninput',
+            't("(无匹配工作流——调整搜索或过滤条件)")',
+        ):
+            assert fragment in source
+        catalog = (root / "my_jarvis/webui/i18n.js").read_text(encoding="utf-8")
+        for key in ("搜索（ID/描述）", "(无匹配工作流——调整搜索或过滤条件)"):
+            assert catalog.count(json.dumps(key, ensure_ascii=False)) == 2
+
+
 # ── API ──
 
 class TestSkillAPI:
@@ -525,11 +613,12 @@ class TestSkillAPI:
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
         body = {"name": "echo-guide", "description": "回显方法论",
-                "triggers": ["怎么做回显"], "body": "# 回显\n1. 确认内容\n2. echo"}
+                "body": "# 回显\n1. 确认内容\n2. echo"}
         r = c.post("/api/skills", headers=h, json=body)
         assert r.status_code == 200, r.text
         got = c.get("/api/skills/echo-guide", headers=h).json()
         assert "回显" in got["body"] and got["status"] == "active"
+        assert "triggers" not in got
         # 非法结构 / 重名
         assert c.post("/api/skills", headers=h, json={"name": "bad name",
                       "description": "", "body": ""}).status_code == 400

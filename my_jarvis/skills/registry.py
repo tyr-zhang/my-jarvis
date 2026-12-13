@@ -5,7 +5,6 @@
     ---
     name: <name>
     description: 何时使用本技能的一句话（命中提示）
-    triggers: [触发说法…]          # 可选
     status: active                 # 可选（默认 active）
     ---
     # markdown 正文：操作步骤/注意事项/参数约定，可引用 bundle 内脚本与参考资料
@@ -57,7 +56,6 @@ class SkillDoc:
     name: str
     description: str = ""
     body: str = ""
-    triggers: list[str] = field(default_factory=list)
     status: str = "active"
     files: list[str] = field(default_factory=list)
     market_source: str = ""
@@ -74,7 +72,6 @@ class SkillDoc:
             "kind": "skill",
             "description": self.description,
             "status": self.status,
-            "trigger_examples": self.triggers,
             "params": {},
         }
 
@@ -93,10 +90,6 @@ class SkillDoc:
     @property
     def params(self) -> dict:
         return {}
-
-    @property
-    def trigger_examples(self) -> list:
-        return self.triggers
 
 
 def parse_skill_md(text: str) -> tuple[dict, str]:
@@ -142,7 +135,6 @@ def _skill_from_dir(root: Path) -> SkillDoc | None:
         name=name,
         description=str(fm.get("description", "")),
         body=body,
-        triggers=[str(t) for t in (fm.get("triggers") or [])],
         status=str(fm.get("status", "active")),
         files=files,
         market_source=str(fm.get("market_source") or ""),
@@ -200,7 +192,6 @@ def write_skill_doc(name: str, data: dict) -> SkillDoc:
     fm = {
         "name": name,
         "description": data.get("description", ""),
-        "triggers": data.get("triggers") or [],
         "status": data.get("status", "active"),
     }
     (root / "SKILL.md").write_text(
@@ -222,7 +213,6 @@ def update_skill_doc(name: str, data: dict) -> SkillDoc | None:
     merged = {
         "name": name,
         "description": data.get("description", s.description),
-        "triggers": data.get("triggers", s.triggers),
         "status": data.get("status", s.status),
         "body": data.get("body", s.body),
     }
@@ -263,7 +253,6 @@ def set_skill_status(name: str, status: str) -> SkillDoc | None:
             {
                 "name": s.name,
                 "description": s.description,
-                "triggers": s.triggers,
                 "status": status,
             },
             s.body,

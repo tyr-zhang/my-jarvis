@@ -22,7 +22,7 @@ register("skills",{title:t("技能"),render:async function(el){
    '<button data-f="all" class="on">'+t("全部")+'</button><button data-f="active">'+t("启用")+'</button>'+
    '<button data-f="disabled">'+t("禁用")+'</button></div>'+
    '<div style="display:flex;gap:10px;align-items:center;margin:10px 0;flex-wrap:wrap">'+
-   '<input type="text" id="sk-search" placeholder="'+t("搜索（名称/描述/触发词）")+'" style="flex:1;min-width:200px">'+
+   '<input type="text" id="sk-search" placeholder="'+t("搜索（名称/描述）")+'" style="flex:1;min-width:200px">'+
    '<select id="sk-src">'+
    '<option value="all">'+t("全部来源")+'</option>'+
    '<option value="user">'+t("用户自建")+'</option>'+
@@ -68,7 +68,7 @@ register("skills",{title:t("技能"),render:async function(el){
       if(srcf==="market"&&!fromMkt)return false;
       if(srcf==="user"&&!(s.source==="user"&&!fromMkt))return false;
       if(needle){
-        var hay=(s.name+" "+(s.description||"")+" "+(s.triggers||[]).join(" ")).toLowerCase();
+        var hay=(s.name+" "+(s.description||"")).toLowerCase();
         if(hay.indexOf(needle)<0)return false;
       }
       return true;
@@ -107,7 +107,6 @@ register("skills",{title:t("技能"),render:async function(el){
      " <span class='badge disabled upd hidden' style='color:var(--warn);border-color:var(--warn)'>"+t("有更新")+"</span>"+
      " <span class=meta>"+esc(s.source)+t(" · 正文 ")+s.body_len+t(" 字")+(s.files.length?t(" · 附件 ")+s.files.length:"")+"</span><br>"+
      esc(s.description)+
-     (s.triggers&&s.triggers.length?"<div class=meta>"+t("触发: ")+esc(s.triggers.join("、"))+"</div>":"")+
      (s.git_url?"<div class=meta>"+t("仓库: ")+esc(s.git_url)+(s.git_commit?" @"+esc(s.git_commit.slice(0,8)):"")+"</div>":"")+
      "<div class=actions>"+
      "<button class='btn sm' data-act=edit>"+t("编辑")+"</button>"+
@@ -184,7 +183,7 @@ register("skills",{title:t("技能"),render:async function(el){
   
   function openEditor(s){
     var isNew=!s;
-    s=s||{name:"",description:"",triggers:[],status:"active",body:"",files:[]};
+    s=s||{name:"",description:"",status:"active",body:"",files:[]};
     var w=document.createElement("div");w.className="drawer";
     w.innerHTML="<div class=drawer-body>"+
      "<div class=drawer-head><h2>"+(isNew?t("新建技能"):t("编辑 · ")+esc(s.name))+"</h2>"+
@@ -194,7 +193,6 @@ register("skills",{title:t("技能"),render:async function(el){
      "<input type=text id=dk-name value=\""+esc(s.name)+"\" "+(isNew?"":"disabled")+">"+
      "<label>"+t("一句话描述（agent 命中依据）")+"</label>"+
      "<input type=text id=dk-desc value=\""+esc(s.description)+"\">"+
-     "<label>"+t("触发说法（每行一条，可选）")+"</label><textarea id=dk-trig rows=2>"+esc((s.triggers||[]).join("\n"))+"</textarea>"+
      "<label>"+t("正文（markdown 方法论）")+"</label>"+
      "<textarea id=dk-body rows=16>"+esc(s.body||"")+"</textarea>"+
      "<h3 style='font:600 12.5px var(--mono);color:var(--accent);letter-spacing:.16em;margin:18px 0 8px'>"+t("技能包文件")+"</h3>"+
@@ -309,7 +307,6 @@ register("skills",{title:t("技能"),render:async function(el){
     w.querySelector("#dk-save").onclick=async function(){
       var body={name:w.querySelector("#dk-name").value.trim(),
         description:w.querySelector("#dk-desc").value.trim(),
-        triggers:w.querySelector("#dk-trig").value.split("\n").map(function(x){return x.trim()}).filter(Boolean),
         status:s.status||"active",
         body:w.querySelector("#dk-body").value};
       try{

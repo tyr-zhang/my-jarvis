@@ -1,10 +1,6 @@
 ---
 name: minimize-reader-load
 description: 回复减负：在回答、解释、汇报或总结时主动使用；减少读者需要追踪的层级与记住的隐含信息，让结论、依据和下一步能被快速理解。
-triggers:
-  - 降低理解成本
-  - 精简回复
-  - 优化输出结构
 status: active
 ---
 

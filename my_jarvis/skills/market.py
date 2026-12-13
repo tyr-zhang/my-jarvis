@@ -368,8 +368,7 @@ def install_from_market(name: str, source_name: str, force: bool = False) -> Ski
         shutil.rmtree(target, onerror=_rm_ro)
 
     data = {"name": name, "description": market_skill.description,
-            "triggers": market_skill.triggers, "status": "active",
-            "body": market_skill.body}
+            "status": "active", "body": market_skill.body}
     s = write_skill_doc(name, data)
     for f in market_skill.files:
         src_f = market_skill.root / f
@@ -381,11 +380,10 @@ def install_from_market(name: str, source_name: str, force: bool = False) -> Ski
     from my_jarvis.skills.registry import parse_skill_md, render_skill_md
     raw = (market_skill.root / "SKILL.md").read_text(encoding="utf-8")
     fm, body = parse_skill_md(raw)
+    fm.pop("triggers", None)
     fm.update({"name": name, "status": "active", "market_source": source_name})
     if not str(fm.get("description") or ""):
         fm["description"] = market_skill.description
-    if not fm.get("triggers"):
-        fm["triggers"] = list(market_skill.triggers)
     (s.root / "SKILL.md").write_text(render_skill_md(fm, body), encoding="utf-8")
     s = _refetch(s)
     log.info("skill %s installed from market:%s", name, source_name)
@@ -554,7 +552,6 @@ def install_from_zip(zip_path: Path, force: bool = False) -> SkillDoc:
         fm, body = parse_skill_md((skill_dir / "SKILL.md").read_text(encoding="utf-8"))
         name = str(fm.get("name") or skill_dir.name)
         data = {"name": name, "description": str(fm.get("description", "")),
-                "triggers": [str(t) for t in (fm.get("triggers") or [])],
                 "status": str(fm.get("status", "active")),
                 "body": body}
         errs = validate_skill_doc(data)

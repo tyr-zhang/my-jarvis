@@ -84,15 +84,15 @@ pre{font-family:var(--mono,ui-monospace,monospace);font-size:12px;white-space:pr
   border-radius:4px;white-space:nowrap}
 #nav a:hover{color:var(--text)}
 #nav a.active{color:var(--accent);border-color:var(--accent-dim);background:color-mix(in srgb, var(--accent) 8%, transparent)}
-.pill{font:11px var(--mono,monospace);color:var(--accent);border:1px solid var(--accent-dim);
-  padding:4px 12px;border-radius:3px;white-space:nowrap;max-width:34ch;
-  overflow:hidden;text-overflow:ellipsis;flex:0 0 auto;
-  background:color-mix(in srgb, var(--accent) 6%, transparent)}
 .brand{flex:0 0 auto}
+.site-link,#logout-btn{flex:0 0 auto;white-space:nowrap}
+.site-link{padding:4px 2px;font:12px var(--mono,monospace);text-decoration:underline;
+  text-underline-offset:3px;text-decoration-color:var(--accent-dim)}
+.site-link:hover{color:var(--bright);text-decoration-color:var(--accent)}
+.site-link::after{content:" ↗"}
 @media(max-width:760px){
   .topbar{row-gap:4px}
   #nav{order:9;flex-basis:100%;justify-content:space-between}
-  .pill{display:none}
 }
 
 /* layout */
