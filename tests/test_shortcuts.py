@@ -821,7 +821,8 @@ class TestWorkflowNode:
         c.post("/api/shortcuts", headers=h, json=_data(
             script_text="echo got-{{params.path}}"))
         c.post("/api/workflows", headers=h, json={
-            "id": "wf-sc", "description": "带快捷指令的流程", "nodes": self._nodes()})
+            "id": "wf-sc", "description": "带快捷指令的流程", "risk": "readonly",
+            "nodes": self._nodes()})
         # 新建的工作流是 candidate，full 运行前需转正
         c.post("/api/scripts/wf-sc/status", headers=h, json={"status": "active"})
         rec = c.post("/api/workflows/wf-sc/run", headers=h,
@@ -835,7 +836,8 @@ class TestWorkflowNode:
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
         c.post("/api/workflows", headers=h, json={
-            "id": "wf-sc", "description": "引用不存在的快捷指令", "nodes": self._nodes()})
+            "id": "wf-sc", "description": "引用不存在的快捷指令", "risk": "readonly",
+            "nodes": self._nodes()})
         c.post("/api/scripts/wf-sc/status", headers=h, json={"status": "active"})
         rec = c.post("/api/workflows/wf-sc/run", headers=h,
                      json={"mode": "full", "params": {}}).json()

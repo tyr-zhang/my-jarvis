@@ -364,10 +364,14 @@ def build_script_tools(scripts: list, workflows: list | None = None) -> list:
         if miss:
             return f"缺少必填参数: {miss}（请向用户询问后补充）"
         noun = "脚本" if s else "工作流"
+        if s is not None:
+            entry_call = {"tool": "run_script", "kind": "script", "script_id": script_id,
+                          "command": f"run_script {script_id}"}
+        else:
+            from my_jarvis.workflow.runner import workflow_entry_call
+            entry_call = workflow_entry_call(w)
         try:
-            row_id = await guard({"tool": "run_script", "kind": "script", "script_id": script_id,
-                                  "command": f"run_script {script_id}"},
-                                 f"执行{noun} {script_id}({target.description})")
+            row_id = await guard(entry_call, f"执行{noun} {script_id}({target.description})")
         except PermissionDenied as e:
             return (f"[权限系统拒绝，未执行] {e}。请把原因如实告诉用户；"
                     "不要改参数或换目标绕过。")

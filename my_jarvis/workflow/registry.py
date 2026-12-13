@@ -69,6 +69,14 @@ class WorkflowDef:
     def on_failure(self) -> str:
         return self.manifest.get("on_failure", "abort")
 
+    @property
+    def risk(self) -> str:
+        """显式入口风险级；空串表示旧版工作流，保持原入口行为。"""
+        value = self.manifest.get("risk")
+        if value in RISK_LEVELS:
+            return str(value)
+        return "write" if value else ""
+
     def is_active(self) -> bool:
         return self.manifest.get("status") == "active"
 
@@ -198,6 +206,8 @@ def validate_workflow(data: dict) -> list[str]:
     errs = validate_process(data)
     if data.get("on_failure") and data["on_failure"] not in ON_FAILURE:
         errs.append(f"on_failure 须为 {'/'.join(ON_FAILURE)}")
+    if data.get("risk") and data["risk"] not in RISK_LEVELS:
+        errs.append(f"risk 须为 {'/'.join(RISK_LEVELS)}")
     on = data.get("on") or {}
     if on.get("schedule"):
         try:
@@ -228,6 +238,8 @@ def write_workflow(wf_id: str, data: dict) -> WorkflowDef:
         "status": data.get("status", "candidate"),
         "created_from": data.get("created_from", "manual"),
     }
+    if data.get("risk"):
+        manifest["risk"] = data["risk"]
     (target / "manifest.yaml").write_text(
         yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return get_workflow(wf_id) or WorkflowDef(manifest, target)

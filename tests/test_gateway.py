@@ -46,6 +46,18 @@ class TestPermissionEngine:
         v = self.eng.judge({"tool": "run_script", "kind": "script", "script_id": "is_workday"}, Entrance.cli)
         assert v.decision == Decision.allow
 
+    def test_workflow_entry_preserves_existing_rule_semantics(self):
+        call = {"tool": "run_workflow", "kind": "workflow", "workflow_id": "wf-x",
+                "script_id": "wf-x", "risk": "write", "command": "run_script wf-x"}
+        self.eng.rules.insert(0, {"match": {"type": "script", "id": "wf-x"}, "policy": "allow"})
+        assert self.eng.judge(call, Entrance.cli).decision == Decision.allow
+        self.eng.rules[0]["policy"] = "deny"
+        assert self.eng.judge(call, Entrance.cli).decision == Decision.deny
+        self.eng.rules[0]["policy"] = "allow"
+        call["risk"] = "destructive"
+        verdict = self.eng.judge(call, Entrance.cli)
+        assert verdict.decision == Decision.confirm
+
     def test_windows_dialect(self):
         eng = PermissionEngine(PERM_YAML, platform="windows")
         assert classify_command("Remove-Item x", "windows") == RiskLevel.destructive

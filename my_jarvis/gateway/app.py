@@ -978,6 +978,7 @@ def _flow_brief(s) -> dict:
         common["steps"] = []
         common["on"] = s.on
         common["on_failure"] = s.on_failure
+        common["risk"] = s.manifest.get("risk") or "write"
         common["params"] = s.params
         common["timeout"] = s.manifest.get("timeout", 1800)
     return common
@@ -1304,6 +1305,7 @@ class WorkflowIn(BaseModel):
     steps: list[dict] = []
     on: dict = {}
     on_failure: str = "abort"
+    risk: str | None = None
     timeout: int = 1800
 
 
@@ -1325,6 +1327,7 @@ async def workflow_create(body: WorkflowIn, _: None = Depends(auth)) -> dict:
     from my_jarvis.skills import get_skill
     from my_jarvis.workflow import get_workflow, write_workflow
     data = _validate_wf_body(body)
+    data["risk"] = data.get("risk") or "write"
     wid = _valid_flow_id(body.id or _new_flow_id(body.description))
     if get_workflow(wid) or get_skill(wid):
         raise HTTPException(409, f"{wid} 已存在")
@@ -1412,7 +1415,8 @@ async def workflow_draft_from_nl(body: NlWorkflowIn, _: None = Depends(auth)) ->
     if errs:
         raise HTTPException(400, "; ".join(errs))
     wid = _valid_flow_id(body.id or _new_flow_id(draft.get("description") or body.prompt))
-    write_workflow(wid, {**draft, "status": "candidate", "created_from": "nl"})
+    write_workflow(wid, {**draft, "status": "candidate", "created_from": "nl",
+                         "risk": draft.get("risk") or "write"})
     router.reload_scripts()
     return {"ok": True, "id": wid, "draft": draft}
 
@@ -1428,13 +1432,47 @@ async def workflow_run(wf_id: str, body: FlowTestIn, _: None = Depends(auth)) ->
         raise HTTPException(404, "workflow not found")
     if body.mode == "full" and not w.is_active():
         return {"error": "full 运行仅限已转正的工作流（candidate 无执行权限）"}
+    entry_row_id = None
+    confirm_timeout = int(CFG.get("confirm", {}).get("default_timeout_min", 10))
+    if body.mode == "full" and w.risk:
+        from my_jarvis.gateway.protocol import Entrance
+        from my_jarvis.tools.context import (
+            CURRENT_CTX,
+            PermissionDenied,
+            ToolContext,
+            guard,
+        )
+        from my_jarvis.workflow.runner import workflow_entry_call
+        ctx = ToolContext(
+            entrance=Entrance.web, session_id=f"workflow-{wf_id}",
+            engine=engine, store=store, send=broadcast,
+            confirm_timeout_min=confirm_timeout,
+        )
+        try:
+            token = CURRENT_CTX.set(ctx)
+            try:
+                entry_row_id = await guard(
+                    workflow_entry_call(w), f"执行工作流 {wf_id}({w.description})")
+            finally:
+                CURRENT_CTX.reset(token)
+        except PermissionDenied as e:
+            return {"error": f"[权限系统拒绝，未执行] {e}"}
     runner = make_runner(store=store, send=broadcast, entrance="web",
                          on_failure=w.on_failure, engine=engine,
-                         confirm_timeout_min=int(CFG.get("confirm", {}).get(
-                             "default_timeout_min", 10)))
-    record = await runner.run(w, body.params, body.mode)
-    store.audit("web", "workflow-run", "run_workflow",
-                {"workflow_id": wf_id, "mode": body.mode}, "allow", "workflow")
+                         confirm_timeout_min=confirm_timeout)
+    started = time.monotonic()
+    record: dict = {"status": "failed"}
+    try:
+        record = await runner.run(w, body.params, body.mode)
+    finally:
+        if entry_row_id is not None:
+            store.audit_set_result(
+                entry_row_id,
+                0 if record.get("status") in ("succeeded", "completed_with_errors") else 1,
+                int((time.monotonic() - started) * 1000))
+    if entry_row_id is None:
+        store.audit("web", "workflow-run", "run_workflow",
+                    {"workflow_id": wf_id, "mode": body.mode}, "allow", "workflow")
     return record
 
 

@@ -342,6 +342,90 @@ class TestWorkflowRegistry:
         assert all(f["error"] for f in r["failed"])
 
 
+# ── 工作流入口风险级 ──
+
+class TestWorkflowEntryRisk:
+    def test_risk_roundtrip_and_legacy_absence(self, tmp_path, monkeypatch):
+        from my_jarvis.gateway import paths
+        monkeypatch.setattr(paths, "WORKFLOWS_DIR", tmp_path / "workflows")
+        from my_jarvis.workflow import get_workflow, update_workflow, write_workflow
+
+        for risk in ("readonly", "write", "destructive", "network"):
+            write_workflow(f"wf-{risk}", {
+                "description": risk, "steps": [{"id": "a", "agent": "x"}], "risk": risk,
+                "on": {"schedule": "0 8 * * *"}, "on_failure": "continue",
+            })
+            assert get_workflow(f"wf-{risk}").risk == risk
+        update_workflow("wf-readonly", {"description": "updated", "risk": "destructive"})
+        updated = get_workflow("wf-readonly")
+        assert updated.risk == "destructive"
+        assert updated.on["schedule"] == "0 8 * * *" and updated.on_failure == "continue"
+        update_workflow("wf-readonly", {"description": "updated again"})
+        assert get_workflow("wf-readonly").risk == "destructive"
+
+        write_workflow("wf-legacy", {
+            "description": "legacy", "steps": [{"id": "a", "agent": "x"}],
+            "on": {"schedule": "0 9 * * *"}, "on_failure": "notify",
+        })
+        legacy = get_workflow("wf-legacy")
+        assert legacy.risk == "" and "risk" not in legacy.manifest
+        update_workflow("wf-legacy", {"description": "legacy updated"})
+        legacy = get_workflow("wf-legacy")
+        assert legacy.risk == "" and "risk" not in legacy.manifest
+        assert legacy.on["schedule"] == "0 9 * * *" and legacy.on_failure == "notify"
+
+    def test_risk_validation_and_entry_call(self, tmp_path, monkeypatch):
+        from my_jarvis.gateway import paths
+        monkeypatch.setattr(paths, "WORKFLOWS_DIR", tmp_path / "workflows")
+        from my_jarvis.gateway.permission import PermissionEngine
+        from my_jarvis.gateway.protocol import Entrance, RiskLevel
+        from my_jarvis.workflow import get_workflow, validate_workflow, write_workflow
+        from my_jarvis.workflow.runner import workflow_entry_call
+
+        bad = validate_workflow({
+            "description": "bad", "steps": [{"id": "a", "agent": "x"}], "risk": "bogus",
+        })
+        assert any("risk" in err for err in bad)
+        write_workflow("wf-entry", {
+            "description": "entry", "steps": [{"id": "a", "agent": "x"}], "risk": "network",
+        })
+        call = workflow_entry_call(get_workflow("wf-entry"))
+        assert call["tool"] == "run_workflow" and call["kind"] == "workflow"
+        assert call["script_id"] == call["workflow_id"] == "wf-entry"
+        assert call["risk"] == "network"
+        write_workflow("wf-legacy-entry", {
+            "description": "legacy", "steps": [{"id": "a", "agent": "x"}],
+        })
+        legacy_call = workflow_entry_call(get_workflow("wf-legacy-entry"))
+        assert legacy_call["kind"] == "script" and "risk" not in legacy_call
+        engine = PermissionEngine(PERM_YAML, platform="darwin")
+        assert engine.risk_of(call) == RiskLevel.network
+        assert engine.risk_of(legacy_call) == RiskLevel.script
+        assert engine.judge(call, Entrance.wecom).decision.value == "confirm"
+
+
+class TestWorkflowRiskUI:
+    def test_editor_replaces_legacy_controls_and_preserves_serialization(self):
+        root = Path(__file__).parent.parent
+        canvas = (root / "my_jarvis/webui/flowcanvas.js").read_text(encoding="utf-8")
+        assert 'id="fv-onfail"' not in canvas
+        assert 'id="fv-cron"' not in canvas
+        for fragment in (
+            'id="fv-risk"', 'id="fe-srisk"', 'risk: st.wf.risk || "write"',
+            'on: st.wf.on || {}', 'on_failure: st.wf.on_failure || "abort"',
+        ):
+            assert fragment in canvas
+
+        source = (root / "my_jarvis/webui/workflows.js").read_text(encoding="utf-8")
+        card = source.split("function card(w){", 1)[1].split("function scriptCard", 1)[0]
+        assert "on_failure" not in card and ".schedule" not in card
+        assert "w.risk" in card
+        assert 'risk:r.draft.risk||"write"' in source
+        catalog = (root / "my_jarvis/webui/i18n.js").read_text(encoding="utf-8")
+        key = "工作流风险级只控制入口；节点命令仍独立判定。"
+        assert catalog.count(json.dumps(key, ensure_ascii=False)) == 2
+
+
 # ── 执行器 ──
 
 class _FakeStore:
@@ -693,6 +777,112 @@ class TestWorkflowAPI:
         st4 = {s["id"]: s["status"] for s in rec4["steps"]}
         assert st4["ag"] == "ok" and rec4["status"] == "completed_with_errors"
         assert c.delete(f"/api/workflows/{wid}", headers=h).status_code == 200
+
+    def test_risk_default_update_and_full_entry_guard(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        body = {
+            "description": "入口风险测试",
+            "steps": [{"id": "a", "inline": {
+                "type": "shell", "script_text": "echo entry-ok", "risk": "readonly"}}],
+            "on": {"schedule": "0 8 * * *"}, "on_failure": "notify",
+        }
+        response = c.post("/api/workflows", headers=h, json=body)
+        assert response.status_code == 200, response.text
+        wid = response.json()["id"]
+        got = c.get(f"/api/workflows/{wid}", headers=h).json()
+        assert got["risk"] == "write"
+        assert c.put(f"/api/workflows/{wid}", headers=h, json=body).status_code == 200
+        got = c.get(f"/api/workflows/{wid}", headers=h).json()
+        assert got["risk"] == "write" and got["on_failure"] == "notify"
+        assert got["on"]["schedule"] == "0 8 * * *"
+        c.post(f"/api/workflows/{wid}/status", headers=h, json={"status": "active"})
+        record = c.post(f"/api/workflows/{wid}/run", headers=h,
+                        json={"mode": "full"}).json()
+        assert record.get("status") == "succeeded", record
+        row = app_mod.store.conn.execute(
+            "SELECT tool_name, decision, matched_rule FROM audit_log"
+            " WHERE tool_name='run_workflow' ORDER BY id DESC LIMIT 1").fetchone()
+        assert row["tool_name"] == "run_workflow" and row["decision"] == "allow"
+        assert row["matched_rule"].startswith("trust:")
+
+        destructive = {
+            "id": "wf-destructive-entry", "description": "破坏性入口",
+            "risk": "destructive",
+            "steps": [{"id": "a", "inline": {
+                "type": "shell", "script_text": "echo must-not-run", "risk": "readonly"}}],
+        }
+        assert c.post("/api/workflows", headers=h, json=destructive).status_code == 200
+        c.post("/api/workflows/wf-destructive-entry/status", headers=h,
+               json={"status": "active"})
+        rejected = c.post("/api/workflows/wf-destructive-entry/run", headers=h,
+                          json={"mode": "full"}).json()
+        assert "权限" in rejected.get("error", "")
+        assert c.get("/api/workflows/wf-destructive-entry/runs", headers=h).json() == []
+        row = app_mod.store.conn.execute(
+            "SELECT decision FROM audit_log WHERE tool_name='run_workflow'"
+            " ORDER BY id DESC LIMIT 1").fetchone()
+        assert row["decision"] == "confirm"
+
+    def test_legacy_full_run_keeps_unguarded_entry(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        from my_jarvis.workflow import write_workflow
+        write_workflow("wf-legacy-http", {
+            "description": "旧入口", "status": "active",
+            "steps": [{"id": "a", "inline": {
+                "type": "shell", "script_text": "echo legacy-ok", "risk": "readonly"}}],
+        })
+        record = c.post("/api/workflows/wf-legacy-http/run", headers=h,
+                        json={"mode": "full"}).json()
+        assert record["status"] == "succeeded"
+        row = app_mod.store.conn.execute(
+            "SELECT decision, matched_rule FROM audit_log"
+            " WHERE tool_name='run_workflow' ORDER BY id DESC LIMIT 1").fetchone()
+        assert row["decision"] == "allow" and row["matched_rule"] == "workflow"
+
+    def test_agent_launch_uses_workflow_entry_risk(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        body = {
+            "id": "wf-agent-entry", "description": "agent 入口",
+            "risk": "destructive",
+            "steps": [{"id": "a", "inline": {
+                "type": "shell", "script_text": "echo must-not-run", "risk": "readonly"}}],
+        }
+        assert c.post("/api/workflows", headers=h, json=body).status_code == 200
+        c.post("/api/workflows/wf-agent-entry/status", headers=h, json={"status": "active"})
+        from agents.tool_context import ToolContext as AgentsToolContext
+
+        from my_jarvis.gateway.protocol import Entrance
+        from my_jarvis.scripts.registry import build_script_tools
+        from my_jarvis.tools.context import CURRENT_CTX, ToolContext
+        from my_jarvis.workflow import get_workflow
+
+        async def send(message):
+            return None
+
+        ctx = ToolContext(
+            entrance=Entrance.web, session_id="workflow-entry-test",
+            engine=app_mod.engine, store=app_mod.store, send=send,
+            confirm_timeout_min=1,
+        )
+        token = CURRENT_CTX.set(ctx)
+        try:
+            tool = build_script_tools([], [get_workflow("wf-agent-entry")])[0]
+            payload = json.dumps({"script_id": "wf-agent-entry", "params_json": "{}"})
+            sdk_context = AgentsToolContext(
+                context=None, tool_name="run_script", tool_call_id="call-entry",
+                tool_arguments=payload,
+            )
+            output = asyncio.run(tool.on_invoke_tool(sdk_context, payload))
+        finally:
+            CURRENT_CTX.reset(token)
+        assert "权限系统拒绝" in output
+        row = app_mod.store.conn.execute(
+            "SELECT tool_name, decision FROM audit_log"
+            " WHERE session_id='workflow-entry-test' ORDER BY id DESC LIMIT 1").fetchone()
+        assert row["tool_name"] == "run_workflow" and row["decision"] == "confirm"
 
     def test_rename_endpoint(self, client):
         c, app_mod = client
