@@ -55,6 +55,29 @@ class TestSkillRegistry:
         fm2, body2 = parse_skill_md(out)
         assert fm2 == fm and body2.strip() == body.strip()
 
+    def test_builtin_minimize_reader_load_loads(self, tmp_path, monkeypatch):
+        from my_jarvis.gateway import paths
+        monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "empty-user-skills")
+        from my_jarvis.skills import (
+            get_skill,
+            read_skill_file,
+            skill_prompt_section,
+        )
+
+        s = get_skill("minimize-reader-load")
+        assert s is not None and s.is_active()
+        assert s.root == Path(__file__).parent.parent / "skills" / "minimize-reader-load"
+        assert "回复减负" in s.description
+        assert "minimize-reader-load" in skill_prompt_section()
+        assert any(
+            Path(f).as_posix() == "references/response-patterns.md" for f in s.files
+        )
+        patterns = read_skill_file(
+            "minimize-reader-load", "references/response-patterns.md"
+        )
+        assert patterns is not None and "简单问答" in patterns
+        assert "结果汇报" in patterns
+
     def test_write_load_update_delete(self, tmp_path, monkeypatch):
         import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")
