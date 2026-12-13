@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bots — my jarvis 设计</title>
+<meta name="description" content="Bot personas, scoped memory, and group context">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">Product</a>
+      <a href="../install.html">Install</a>
+      <a href="../features.html">Features</a>
+      <a class="on" href="index.html">Design</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../resources.html">Resources</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a href="../../design/bots.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>Design overview</a>
+<a href="workspaces.html"><span class="g">▦</span>Workspaces</a>
+<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a class="on" aria-current="page" href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
+<a href="knowledge.html"><span class="g">▦</span>Knowledge & boundaries</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">DESIGN · CHAPTER</div>
+<section class="sec" id="bots">
+    <div class="kicker">BOTS · PERSONA &amp; GROUP CONTEXT</div>
+    <h1 class="doc-title">Bots: independent personas with <em>bounded group context</em></h1>
+    <p class="lead">A Bot is not another workspace skin. Persona, session, memory, and channel identity shape its replies. Another Bot's message is data, not user authorization.</p>
+    <div class="design-lanes">
+      <div class="design-lane">
+        <h3>Private chat</h3>
+        <div class="design-lane-flow"><span>User</span><b>→</b><span>Persona + private session</span><b>→</b><span>Bot memory</span><b>→</b><span>Reply</span></div>
+        <p>Sessions and memories are isolated per Bot and are not automatically shared with other Bots or workspaces.</p>
+      </div>
+      <div class="design-lane">
+        <h3>Group chat</h3>
+        <div class="design-lane-flow"><span>Allowlist / @mention</span><b>→</b><span>Host selection</span><b>→</b><span>Bounded transcript</span><b>→</b><span>Relay reply</span></div>
+        <p>The Host chooses speakers, while round and member bounds prevent infinite Bot-to-Bot conversations.</p>
+      </div>
+    </div>
+    <div class="grid g3">
+      <div class="card"><h3>Identity &amp; persona</h3><p>Each Bot defines its role, greeting, and behavioral boundaries instead of inheriting the main Agent's full identity.</p></div>
+      <div class="card"><h3>Context &amp; memory</h3><p>Private chats use independent sessions; groups use a bounded shared transcript. Bot memories remain bot-scoped.</p></div>
+      <div class="card"><h3>Channel &amp; authorization</h3><p>Allowlists control inbound access. Another Bot's message cannot be treated as user approval or privilege escalation.</p></div>
+    </div>
+    <p class="design-code">Implementation map: bots/ · channels/ · independent Bot sessions and bot-scoped memory</p>
+  </section>
+      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="devzones.html"><span>‹ Previous</span>Dev zones</a>
+<a class="pn" href="workflow-permissions.html"><span>Next ›</span>Workflow permissions</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../../design/bots.html">中文</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

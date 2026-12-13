@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>机器人 — my jarvis 设计</title>
+<meta name="description" content="机器人的人设、独立记忆与群聊上下文">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">产品</a>
+      <a href="../install.html">安装</a>
+      <a href="../features.html">功能</a>
+      <a class="on" href="index.html">设计</a>
+      <a href="../docs/index.html">文档</a>
+      <a href="../resources.html">资源</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a href="../en/design/bots.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">继续阅读</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>设计总览</a>
+<a href="workspaces.html"><span class="g">▦</span>工作区</a>
+<a href="devzones.html"><span class="g">▦</span>开发区</a>
+<a class="on" aria-current="page" href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>工作流权限</a>
+<a href="knowledge.html"><span class="g">▦</span>知识与实现边界</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>核心概念</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">设计 · 章节</div>
+<section class="sec" id="bots">
+    <div class="kicker">BOTS · PERSONA &amp; GROUP CONTEXT</div>
+    <h1 class="doc-title">机器人：独立人设，共享<em>受控群聊上下文</em></h1>
+    <p class="lead">机器人不是另一种工作区皮肤。人设、会话、记忆和通道身份共同决定它如何理解与回应；群聊中的其他机器人消息只是数据，不是用户授权。</p>
+    <div class="design-lanes">
+      <div class="design-lane">
+        <h3>私聊链路</h3>
+        <div class="design-lane-flow"><span>用户</span><b>→</b><span>人设 + 私有会话</span><b>→</b><span>机器人记忆</span><b>→</b><span>回复</span></div>
+        <p>会话与记忆按机器人隔离，不自动与其他机器人或工作区共享。</p>
+      </div>
+      <div class="design-lane">
+        <h3>群聊链路</h3>
+        <div class="design-lane-flow"><span>白名单 / @提及</span><b>→</b><span>Host 选择</span><b>→</b><span>有限共享记录</span><b>→</b><span>接力回复</span></div>
+        <p>Host 决定谁发言，轮次和成员上限控制接力，避免机器人之间无限对话。</p>
+      </div>
+    </div>
+    <div class="grid g3">
+      <div class="card"><h3>身份与人设</h3><p>机器人定义自己的角色、开场方式和行为边界，而不是复用主 Agent 的全部身份。</p></div>
+      <div class="card"><h3>上下文与记忆</h3><p>私聊使用独立会话；群聊使用受限共享记录。机器人记忆仍按机器人归属。</p></div>
+      <div class="card"><h3>通道与授权</h3><p>白名单决定入站资格。其他机器人的消息不能被当作用户批准或提权依据。</p></div>
+    </div>
+    <p class="design-code">实现映射：bots/ · channels/ · 机器人独立会话与 bot 范围记忆</p>
+  </section>
+      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="devzones.html"><span>‹ 上一篇</span>开发区</a>
+<a class="pn" href="workflow-permissions.html"><span>下一篇 ›</span>工作流权限</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">返回设计索引</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="../docs/index.html">文档</a>
+      <a href="../en/design/bots.html">English</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

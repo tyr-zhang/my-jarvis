@@ -22,7 +22,6 @@ ZH_PAGES = (
     "index.html",
     "install.html",
     "features.html",
-    "design.html",
     "resources.html",
 )
 EN_PAGES = tuple(f"en/{p}" for p in ZH_PAGES)
@@ -49,6 +48,20 @@ DOCS_TOPICS = (
 DOCS_ZH = tuple(f"docs/{t}.html" for t in DOCS_TOPICS)
 DOCS_EN = tuple(f"en/docs/{t}.html" for t in DOCS_TOPICS)
 DOC_PAGES = (*DOCS_ZH, *DOCS_EN, "docs/index.html", "en/docs/index.html")
+
+DESIGN_TOPICS = (
+    "index",
+    "workspaces",
+    "devzones",
+    "bots",
+    "workflow-permissions",
+    "knowledge",
+)
+DESIGN_ZH = tuple(f"design/{t}.html" for t in DESIGN_TOPICS)
+DESIGN_EN = tuple(f"en/design/{t}.html" for t in DESIGN_TOPICS)
+DESIGN_PAGES = (*DESIGN_ZH, *DESIGN_EN)
+LEGACY_DESIGN_PAGES = ("design.html", "en/design.html")
+SITE_PAGES = (*ALL_PAGES, *DOC_PAGES, *DESIGN_PAGES)
 
 IMAGES = (
     "assets/img/workspaces.png",
@@ -119,17 +132,15 @@ def _resolve(page_rel: str, ref: str) -> Path | None:
 
 
 def test_site_structure_is_complete():
-    for rel in ALL_PAGES:
+    for rel in (*SITE_PAGES, *LEGACY_DESIGN_PAGES):
         assert (SITE / rel).is_file(), rel
     assert (SITE / "assets" / "style.css").is_file()
     for img in IMAGES:
         assert (SITE / img).is_file(), img
-    for rel in DOC_PAGES:
-        assert (SITE / rel).is_file(), rel
 
 
 def test_every_page_declares_utf8_lang_title_description():
-    for rel in (*ALL_PAGES, *DOC_PAGES):
+    for rel in (*SITE_PAGES, *LEGACY_DESIGN_PAGES):
         _, p = _page(rel)
         assert p.charset.upper() == "UTF-8", rel
         assert p.lang == ("en" if rel.startswith("en/") else "zh-CN"), rel
@@ -138,13 +149,13 @@ def test_every_page_declares_utf8_lang_title_description():
 
 
 def test_internal_links_resolve_and_anchors_exist():
-    for rel in (*ALL_PAGES, *DOC_PAGES):
+    for rel in (*SITE_PAGES, *LEGACY_DESIGN_PAGES):
         _, p = _page(rel)
         for ref in p.refs:
             resolved = _resolve(rel, ref)
             if resolved is None:
                 continue
-            if rel in ALL_PAGES:
+            if rel in (*ALL_PAGES, *DESIGN_PAGES):
                 # 站点自包含:营销页的一切站内引用都必须落在 site/ 内,
                 # 不得借仓库 docs/ 的资源(文档站已自包含于 site/docs/)
                 assert resolved.is_relative_to(SITE), f"{rel}: 引用逃出 site/ — {ref}"
@@ -193,18 +204,24 @@ def test_console_page_count_matches_webui_routes():
 
 
 def test_nav_and_github_on_every_page():
-    for rel in (*ALL_PAGES, *DOC_PAGES):
+    for rel in SITE_PAGES:
         _, p = _page(rel)
         for needed in (
             "index.html",
             "install.html",
             "features.html",
-            "design.html",
             "resources.html",
         ):
             assert any(r.split("#", 1)[0].endswith(needed) for r in p.refs), (
                 f"{rel}: 导航缺 {needed}"
             )
+        design_index = (
+            "en/design/index.html" if rel.startswith("en/") else "design/index.html"
+        )
+        expected = (SITE / design_index).resolve()
+        assert any(_resolve(rel, ref) == expected for ref in p.refs), (
+            f"{rel}: 导航缺 {design_index}"
+        )
         assert GITHUB in p.refs, rel
 
 
@@ -309,7 +326,7 @@ def test_pages_do_not_drift_from_repo_facts():
 
 
 def test_design_navigation_is_between_features_and_docs():
-    for rel in (*ALL_PAGES, *DOC_PAGES):
+    for rel in SITE_PAGES:
         text = (SITE / rel).read_text(encoding="utf-8")
         header = text.split('<nav class="links">', 1)[1].split("</nav>", 1)[0]
         labels = (
@@ -321,28 +338,44 @@ def test_design_navigation_is_between_features_and_docs():
         assert positions[0] < positions[1] < positions[2], rel
 
 
+def test_design_zh_en_pages_link_to_each_other():
+    for topic in DESIGN_TOPICS:
+        _, zh = _page(f"design/{topic}.html")
+        assert f"../en/design/{topic}.html" in zh.refs
+        _, en = _page(f"en/design/{topic}.html")
+        assert f"../../design/{topic}.html" in en.refs
+
+
 def test_design_pages_explain_agent_execution_and_module_boundaries():
     expected = {
-        "design.html": (
-            "上下文装配",
-            "Agent Cell",
-            "工作区",
-            "开发区",
-            "机器人",
+        "design/index.html": ("上下文装配", "Agent Cell"),
+        "design/workspaces.html": ("工作区", "工作目录", "固定技能"),
+        "design/devzones.html": ("开发区", "工作目录不等于安全沙箱", "日志不等于知识"),
+        "design/bots.html": ("机器人", "私聊链路", "群聊链路"),
+        "design/workflow-permissions.html": (
             "工作流权限",
-            "工作目录不等于安全沙箱",
-            "日志不等于知识",
-            "当前实现",
-            "后续演进",
+            "machine-health-check",
+            "fterm-run",
+            "analyze",
+            "summary",
         ),
-        "en/design.html": (
-            "Context assembly",
-            "Agent Cell",
-            "Workspaces",
+        "design/knowledge.html": ("日志不等于知识", "当前实现", "后续演进"),
+        "en/design/index.html": ("Context assembly", "Agent Cell"),
+        "en/design/workspaces.html": ("Workspaces", "workdir", "Pinned skills"),
+        "en/design/devzones.html": (
             "Dev zones",
-            "Bots",
-            "Workflow permissions",
             "not a security sandbox",
+            "Logs are not knowledge",
+        ),
+        "en/design/bots.html": ("Bots", "Private chat", "Group chat"),
+        "en/design/workflow-permissions.html": (
+            "Workflow permissions",
+            "machine-health-check",
+            "fterm-run",
+            "analyze",
+            "summary",
+        ),
+        "en/design/knowledge.html": (
             "Logs are not knowledge",
             "Current implementation",
             "Roadmap",
@@ -350,16 +383,42 @@ def test_design_pages_explain_agent_execution_and_module_boundaries():
     }
     for rel, terms in expected.items():
         text = (SITE / rel).read_text(encoding="utf-8")
-        for anchor in (
-            "execution-loop",
-            "workspaces",
-            "devzones",
-            "bots",
-            "workflow-permissions",
-        ):
-            assert f'id="{anchor}"' in text, (rel, anchor)
-        for term in (*terms, "machine-health-check", "fterm-run", "analyze", "summary"):
+        for term in terms:
             assert term in text, (rel, term)
+        assert 'class="doc-aside"' in text and 'aria-current="page"' in text
+        for topic in DESIGN_TOPICS:
+            assert f'href="{topic}.html"' in text, (rel, topic)
+
+
+def test_design_index_and_permission_diagrams_are_accessible():
+    for rel in (
+        "design/index.html",
+        "en/design/index.html",
+        "design/workflow-permissions.html",
+        "en/design/workflow-permissions.html",
+    ):
+        text = (SITE / rel).read_text(encoding="utf-8")
         assert 'role="img"' in text and "aria-labelledby=" in text
         assert "<title" in text and "<desc" in text and "<figcaption" in text
-        assert 'aria-current="page"' in text
+
+
+def test_design_prev_next_navigation_and_legacy_redirects():
+    expected_next = {
+        "index": "workspaces",
+        "workspaces": "devzones",
+        "devzones": "bots",
+        "bots": "workflow-permissions",
+        "workflow-permissions": "knowledge",
+    }
+    previous = "index"
+    for current, following in expected_next.items():
+        for prefix in ("design/", "en/design/"):
+            text = (SITE / prefix / f"{current}.html").read_text(encoding="utf-8")
+            assert f'href="{previous}.html"' in text
+            assert f'href="{following}.html"' in text
+        previous = current
+    for rel in LEGACY_DESIGN_PAGES:
+        text = (SITE / rel).read_text(encoding="utf-8")
+        assert 'http-equiv="refresh" content="0; url=design/index.html"' in text
+        assert 'rel="canonical" href="design/index.html"' in text
+        assert 'href="design/index.html"' in text

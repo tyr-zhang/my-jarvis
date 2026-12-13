@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Design overview — my jarvis 设计</title>
+<meta name="description" content="Agent execution loop and the Agent Cell model">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">Product</a>
+      <a href="../install.html">Install</a>
+      <a href="../features.html">Features</a>
+      <a class="on" aria-current="page" href="index.html">Design</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../resources.html">Resources</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a href="../../design/index.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
+<a class="on" aria-current="page" href="index.html"><span class="g">▦</span>Design overview</a>
+<a href="workspaces.html"><span class="g">▦</span>Workspaces</a>
+<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
+<a href="knowledge.html"><span class="g">▦</span>Knowledge & boundaries</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">DESIGN · CHAPTER</div>
+<section class="sec" id="execution-loop">
+    <div class="kicker">AGENT EXECUTION LOOP</div>
+    <h1 class="doc-title">How context becomes <em>guarded action</em></h1>
+    <p class="lead">The main Agent understands and orchestrates; executor Agents and tools perform concrete work. Every execution leaves observations and audit evidence. Only curated knowledge is reintroduced into a later context.</p>
+
+    <figure class="design-figure">
+      <div class="design-figure-scroll">
+        <svg class="design-loop-svg" viewBox="0 0 1100 410" role="img" aria-labelledby="loop-title loop-desc">
+          <title id="loop-title">Agent execution loop</title>
+          <desc id="loop-desc">Context assembly, Agent decision, guarded execution, observations and artifacts, knowledge lifecycle, and bounded reinjection into a later context.</desc>
+          <defs>
+            <marker id="design-arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
+              <path d="M0,0 L9,4.5 L0,9 z" class="design-svg-arrow-fill" />
+            </marker>
+          </defs>
+
+          <g class="design-svg-node context">
+            <rect x="20" y="62" width="190" height="116" rx="12" />
+            <text class="design-svg-num" x="38" y="88">01</text>
+            <text class="design-svg-title" x="115" y="116" text-anchor="middle">Context assembly</text>
+            <text class="design-svg-text" x="115" y="143" text-anchor="middle">Identity · history · memory · tools</text>
+          </g>
+          <line class="design-svg-line" x1="210" y1="120" x2="232" y2="120" marker-end="url(#design-arrow)" />
+
+          <g class="design-svg-node decision">
+            <rect x="235" y="62" width="190" height="116" rx="12" />
+            <text class="design-svg-num" x="253" y="88">02</text>
+            <text class="design-svg-title" x="330" y="116" text-anchor="middle">Agent decision</text>
+            <text class="design-svg-text" x="330" y="143" text-anchor="middle">Main Agent → sub-agents</text>
+          </g>
+          <line class="design-svg-line" x1="425" y1="120" x2="447" y2="120" marker-end="url(#design-arrow)" />
+
+          <g class="design-svg-node guard">
+            <rect x="450" y="62" width="190" height="116" rx="12" />
+            <text class="design-svg-num" x="468" y="88">03</text>
+            <text class="design-svg-title" x="545" y="116" text-anchor="middle">Guarded execution</text>
+            <text class="design-svg-text" x="545" y="143" text-anchor="middle">Entry · node · tool checks</text>
+          </g>
+          <line class="design-svg-line" x1="640" y1="120" x2="662" y2="120" marker-end="url(#design-arrow)" />
+
+          <g class="design-svg-node observation">
+            <rect x="665" y="62" width="190" height="116" rx="12" />
+            <text class="design-svg-num" x="683" y="88">04</text>
+            <text class="design-svg-title" x="760" y="116" text-anchor="middle">Observations</text>
+            <text class="design-svg-text" x="760" y="143" text-anchor="middle">Replies · logs · files · audit</text>
+          </g>
+          <line class="design-svg-line" x1="855" y1="120" x2="877" y2="120" marker-end="url(#design-arrow)" />
+
+          <g class="design-svg-node knowledge">
+            <rect x="880" y="62" width="200" height="116" rx="12" />
+            <text class="design-svg-num" x="898" y="88">05</text>
+            <text class="design-svg-title" x="980" y="116" text-anchor="middle">Knowledge lifecycle</text>
+            <text class="design-svg-text" x="980" y="143" text-anchor="middle">Summaries · memory · SOPs</text>
+          </g>
+
+          <path class="design-svg-feedback" d="M980 178 L980 274 Q980 306 948 306 L152 306 Q120 306 120 274 L120 181" marker-end="url(#design-arrow)" />
+          <text class="design-svg-feedback-label" x="550" y="292" text-anchor="middle">Reinject by scope, relevance, and budget</text>
+          <text class="design-svg-note" x="550" y="360" text-anchor="middle">Observations are evidence, not automatically knowledge; reuse requires curation and boundaries</text>
+        </svg>
+      </div>
+      <figcaption>The execution loop: context assembly → Agent decision and orchestration → entry, node, and tool permission checks → replies, logs, files, and audit → summaries, memory, and SOPs → bounded, scoped reinjection.</figcaption>
+    </figure>
+
+    <h3 class="design-subtitle">Agent Cell: one model for different runtimes</h3>
+    <p class="lead">Workspaces, Dev zones, Bots, and workflows can be understood through one design unit. This is an analytical model, not a fictitious class in the current codebase.</p>
+    <div class="grid g3 design-cell-grid">
+      <div class="card"><div class="glyph">◉</div><h3>Identity &amp; model</h3><p>The responsibilities of the main Agent, executor Agent, coding CLI, Bot, or workflow engine.</p></div>
+      <div class="card"><div class="glyph">▤</div><h3>Context &amp; tool surface</h3><p>Where inputs come from, how they are prioritized and compacted, and which tools are visible.</p></div>
+      <div class="card"><div class="glyph">⛨</div><h3>Permission &amp; execution state</h3><p>Who launches, where execution happens, how cancellation and recovery work, and what needs approval.</p></div>
+      <div class="card"><div class="glyph">◔</div><h3>Memory scope</h3><p>What global, workspace, Bot, project, or task context each runtime may read.</p></div>
+      <div class="card"><div class="glyph">⇧</div><h3>Observations &amp; knowledge</h3><p>How raw output, run summaries, long-term memory, SOPs, and reusable workflows are layered.</p></div>
+      <div class="card"><div class="glyph">⌗</div><h3>Audit ownership</h3><p>Which session, task, and Agent owns each permission decision, exit code, duration, log, and artifact.</p></div>
+    </div>
+  </section>
+<h2>Explore by chapter</h2><div class="grid g3 docs-cards"><a class="card" href="workspaces.html"><div class="glyph">▦</div><h3>Workspaces</h3><p>How project, session, pinned skills, and scoped memory form each turn's context.</p></a>
+<a class="card" href="devzones.html"><div class="glyph">▦</div><h3>Dev zones</h3><p>Code + Agent Profiles + managed execution, and the layers from logs to reusable knowledge.</p></a>
+<a class="card" href="bots.html"><div class="glyph">▦</div><h3>Bots</h3><p>How personas, sessions, and memories stay bounded in private and group chats.</p></a>
+<a class="card" href="workflow-permissions.html"><div class="glyph">▦</div><h3>Workflow permissions</h3><p>How entry risk and independent node checks work together.</p></a>
+<a class="card" href="knowledge.html"><div class="glyph">▦</div><h3>Knowledge & boundaries</h3><p>How raw evidence is summarized, curated, and reinjected into later Agent contexts.</p></a></div>
+      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="workspaces.html"><span>Next ›</span>Workspaces</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../../design/index.html">中文</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

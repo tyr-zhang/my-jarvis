@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>设计总览 — my jarvis 设计</title>
+<meta name="description" content="Agent 执行闭环与 Agent Cell 概念模型">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">产品</a>
+      <a href="../install.html">安装</a>
+      <a href="../features.html">功能</a>
+      <a class="on" aria-current="page" href="index.html">设计</a>
+      <a href="../docs/index.html">文档</a>
+      <a href="../resources.html">资源</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a href="../en/design/index.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">继续阅读</div><div class="aside-links">
+<a class="on" aria-current="page" href="index.html"><span class="g">▦</span>设计总览</a>
+<a href="workspaces.html"><span class="g">▦</span>工作区</a>
+<a href="devzones.html"><span class="g">▦</span>开发区</a>
+<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>工作流权限</a>
+<a href="knowledge.html"><span class="g">▦</span>知识与实现边界</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>核心概念</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">设计 · 章节</div>
+<section class="sec" id="execution-loop">
+    <div class="kicker">AGENT EXECUTION LOOP</div>
+    <h1 class="doc-title">上下文如何变成<em>受控行动</em></h1>
+    <p class="lead">主 Agent 负责理解与编排，执行 Agent 和工具完成具体动作。每次执行留下观察与审计；只有经过整理和确认的知识，才会重新进入后续上下文。</p>
+
+    <figure class="design-figure">
+      <div class="design-figure-scroll">
+        <svg class="design-loop-svg" viewBox="0 0 1100 410" role="img" aria-labelledby="loop-title loop-desc">
+          <title id="loop-title">Agent 执行闭环</title>
+          <desc id="loop-desc">上下文装配、Agent 决策、权限执行、观察产物、知识沉淀，最后按范围与预算重新注入下一轮上下文。</desc>
+          <defs>
+            <marker id="design-arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
+              <path d="M0,0 L9,4.5 L0,9 z" class="design-svg-arrow-fill" />
+            </marker>
+          </defs>
+
+          <g class="design-svg-node context">
+            <rect x="20" y="62" width="190" height="116" rx="12" />
+            <text class="design-svg-num" x="38" y="88">01</text>
+            <text class="design-svg-title" x="115" y="116" text-anchor="middle">上下文装配</text>
+            <text class="design-svg-text" x="115" y="143" text-anchor="middle">身份 · 历史 · 记忆 · 工具</text>
+          </g>
+          <line class="design-svg-line" x1="210" y1="120" x2="232" y2="120" marker-end="url(#design-arrow)" />
+
+          <g class="design-svg-node decision">
+            <rect x="235" y="62" width="190" height="116" rx="12" />
+            <text class="design-svg-num" x="253" y="88">02</text>
+            <text class="design-svg-title" x="330" y="116" text-anchor="middle">Agent 决策</text>
+            <text class="design-svg-text" x="330" y="143" text-anchor="middle">主 Agent → 子 Agent</text>
+          </g>
+          <line class="design-svg-line" x1="425" y1="120" x2="447" y2="120" marker-end="url(#design-arrow)" />
+
+          <g class="design-svg-node guard">
+            <rect x="450" y="62" width="190" height="116" rx="12" />
+            <text class="design-svg-num" x="468" y="88">03</text>
+            <text class="design-svg-title" x="545" y="116" text-anchor="middle">权限执行</text>
+            <text class="design-svg-text" x="545" y="143" text-anchor="middle">入口 · 节点 · 工具判定</text>
+          </g>
+          <line class="design-svg-line" x1="640" y1="120" x2="662" y2="120" marker-end="url(#design-arrow)" />
+
+          <g class="design-svg-node observation">
+            <rect x="665" y="62" width="190" height="116" rx="12" />
+            <text class="design-svg-num" x="683" y="88">04</text>
+            <text class="design-svg-title" x="760" y="116" text-anchor="middle">观察与产物</text>
+            <text class="design-svg-text" x="760" y="143" text-anchor="middle">回复 · 日志 · 文件 · 审计</text>
+          </g>
+          <line class="design-svg-line" x1="855" y1="120" x2="877" y2="120" marker-end="url(#design-arrow)" />
+
+          <g class="design-svg-node knowledge">
+            <rect x="880" y="62" width="200" height="116" rx="12" />
+            <text class="design-svg-num" x="898" y="88">05</text>
+            <text class="design-svg-title" x="980" y="116" text-anchor="middle">知识沉淀</text>
+            <text class="design-svg-text" x="980" y="143" text-anchor="middle">摘要 · 记忆 · SOP</text>
+          </g>
+
+          <path class="design-svg-feedback" d="M980 178 L980 274 Q980 306 948 306 L152 306 Q120 306 120 274 L120 181" marker-end="url(#design-arrow)" />
+          <text class="design-svg-feedback-label" x="550" y="292" text-anchor="middle">按范围、相关性与预算重新注入</text>
+          <text class="design-svg-note" x="550" y="360" text-anchor="middle">观察是证据，不自动等于知识；复用必须经过整理与边界控制</text>
+        </svg>
+      </div>
+      <figcaption>执行闭环：上下文装配 → Agent 决策与编排 → 入口、节点和工具权限判定 → 回复、日志、文件与审计 → 摘要、记忆和 SOP → 按范围与预算重新注入。</figcaption>
+    </figure>
+
+    <h3 class="design-subtitle">Agent Cell：统一理解不同运行形态</h3>
+    <p class="lead">工作区、开发区、机器人和工作流可以抽象为同一个设计单元。它是分析模型，不是对现有代码中某个类的虚构。</p>
+    <div class="grid g3 design-cell-grid">
+      <div class="card"><div class="glyph">◉</div><h3>身份与模型</h3><p>主 Agent、执行 Agent、编码 CLI、机器人或流程引擎分别承担什么职责。</p></div>
+      <div class="card"><div class="glyph">▤</div><h3>上下文与工具面</h3><p>输入来自哪里，如何排序和压缩；哪些工具对当前 Agent 可见。</p></div>
+      <div class="card"><div class="glyph">⛨</div><h3>权限域与执行状态</h3><p>谁发起、在哪执行、如何取消和恢复，以及哪些动作必须确认。</p></div>
+      <div class="card"><div class="glyph">◔</div><h3>记忆范围</h3><p>全局、工作区、机器人、项目或任务上下文各自能读什么。</p></div>
+      <div class="card"><div class="glyph">⇧</div><h3>观察与知识产物</h3><p>原始输出、运行摘要、长期记忆、SOP 与可复用工作流如何分层。</p></div>
+      <div class="card"><div class="glyph">⌗</div><h3>审计归属</h3><p>权限判定、退出码、耗时、日志和产物归属于哪个会话、任务与 Agent。</p></div>
+    </div>
+  </section>
+<h2>按章节深入</h2><div class="grid g3 docs-cards"><a class="card" href="workspaces.html"><div class="glyph">▦</div><h3>工作区</h3><p>项目、会话、固定技能与按域记忆如何形成每轮上下文。</p></a>
+<a class="card" href="devzones.html"><div class="glyph">▦</div><h3>开发区</h3><p>代码目录 + Agent Profile + 受管执行，以及从日志到可复用知识的分层。</p></a>
+<a class="card" href="bots.html"><div class="glyph">▦</div><h3>机器人</h3><p>私聊与群聊中，人设、会话和记忆如何保持边界。</p></a>
+<a class="card" href="workflow-permissions.html"><div class="glyph">▦</div><h3>工作流权限</h3><p>入口风险与节点独立判定如何共同工作。</p></a>
+<a class="card" href="knowledge.html"><div class="glyph">▦</div><h3>知识与实现边界</h3><p>原始证据如何经过摘要与整理进入后续 Agent 上下文。</p></a></div>
+      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="workspaces.html"><span>下一篇 ›</span>工作区</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">返回设计索引</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="../docs/index.html">文档</a>
+      <a href="../en/design/index.html">English</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

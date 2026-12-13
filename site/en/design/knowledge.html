@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Knowledge and boundaries — my jarvis 设计</title>
+<meta name="description" content="Knowledge lifecycle, current implementation, and roadmap">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">Product</a>
+      <a href="../install.html">Install</a>
+      <a href="../features.html">Features</a>
+      <a class="on" href="index.html">Design</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../resources.html">Resources</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a href="../../design/knowledge.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>Design overview</a>
+<a href="workspaces.html"><span class="g">▦</span>Workspaces</a>
+<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
+<a class="on" aria-current="page" href="knowledge.html"><span class="g">▦</span>Knowledge & boundaries</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">DESIGN · CHAPTER</div>
+<section class="sec" id="status">
+    <div class="kicker">KNOWLEDGE &amp; IMPLEMENTATION BOUNDARIES</div>
+    <h1 class="doc-title">Knowledge lifecycle and <em>implementation boundaries</em></h1>
+    <p class="lead">Every module shares the same knowledge chain, while every stage preserves provenance, scope, and user control.</p>
+    <ol class="design-flow knowledge-flow" aria-label="Cross-module knowledge lifecycle">
+      <li><span>Evidence</span><strong>Messages and run records</strong><small>Logs, audit, files, and tests</small></li>
+      <li><span>Summary</span><strong>Short-term context</strong><small>Decisions worth retaining for the current task</small></li>
+      <li><span>Curation</span><strong>Memory and SOPs</strong><small>Editable, archivable, and scoped</small></li>
+      <li><span>Reuse</span><strong>Budgeted injection</strong><small>Not unlimited autonomous self-modification</small></li>
+    </ol>
+    <div class="grid g2">
+      <div class="card design-status-current"><span class="design-status-label">Current implementation</span><h3>Verifiable boundaries today</h3><p>Workspace context isolation, guarded tool execution, Dev zone PTY/tasks/logs, private and group Bot context, workflow entry and node guards, and reviewed memory and workflow candidates.</p></div>
+      <div class="card design-status-roadmap"><span class="design-status-label">Roadmap</span><h3>Not claimed as shipped</h3><p>Automatic Dev zone log distillation into SOPs/memory, stronger worker isolation, automatic candidate activation, or approval-free replay of risky operations are not promised as current capabilities.</p></div>
+    </div>
+    <div class="design-callout"><strong>Logs are not knowledge.</strong> Raw evidence needs summarization, filtering, and review. Automatic knowledge distillation and stronger execution isolation are roadmap items, not capabilities claimed on this page.</div>
+  </section>
+  <section class="sec">
+    <div class="cta-band">
+      <h2>Continue into implementation details</h2>
+      <p class="lead" style="margin:0 auto">Move from the design model to concrete configuration, nodes, and execution.</p>
+      <div class="h-cta">
+        <a class="btn" href="../docs/architecture.html">Architecture</a>
+        <a class="btn ghost" href="../docs/devzones.html">Dev zones docs</a>
+        <a class="btn ghost" href="../docs/workflows.html">Workflow docs</a>
+        <a class="btn ghost" href="../docs/concepts.html">Core concepts</a>
+      </div>
+    </div>
+  </section>
+      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="workflow-permissions.html"><span>‹ Previous</span>Workflow permissions</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../../design/knowledge.html">中文</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
