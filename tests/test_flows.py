@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import permutil
@@ -539,6 +541,69 @@ class TestRunner:
         assert len(rows) == 1 and rows[0]["status"] == "succeeded"
         got = store.get_run(r["run_id"])
         assert got["steps_json"][0]["id"] == "a"
+
+
+# ── WebUI 工作流搜索 ──
+
+class TestWorkflowWebUISearch:
+    def test_match_behavior_in_real_javascript(self):
+        """直接执行真实 JS：ID/描述、中文、大小写、空查询与字面值语义。"""
+        node = shutil.which("node")
+        if node is None:
+            pytest.skip("Node.js 不可用，跳过 WebUI JavaScript 行为测试")
+        script = Path(__file__).parent.parent / "my_jarvis/webui/workflows.js"
+        harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+const context = {register: function () {}, t: function (s) { return s; }};
+vm.createContext(context);
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
+function matches(item, query) {
+  context.item = item;
+  context.query = query;
+  return vm.runInContext("workflowMatches(item, query)", context);
+}
+const item = {
+  id: "Daily-Report",
+  description: "每天生成项目[日报]",
+  nodes: [{id: "not-searchable"}],
+  script_text: "also-not-searchable"
+};
+assert.strictEqual(matches(item, "daily-report"), true);
+assert.strictEqual(matches(item, "项目[日报]"), true);
+assert.strictEqual(matches(item, "  日报  "), true);
+assert.strictEqual(matches(item, ""), true);
+assert.strictEqual(matches(item, "   "), true);
+assert.strictEqual(matches(item, "不存在"), false);
+assert.strictEqual(matches(item, "not-searchable"), false);
+assert.strictEqual(matches(item, "also-not-searchable"), false);
+assert.strictEqual(matches({id: null, description: null}, "x"), false);
+assert.strictEqual(matches({id: null, description: null}, ""), true);
+assert.strictEqual(matches({id: "abc", description: "x"}, "."), false);
+"""
+        result = subprocess.run(
+            [node, "-e", harness, str(script)],
+            capture_output=True, text=True, encoding="utf-8", timeout=10, check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_search_is_wired_to_cached_list_and_translated(self):
+        """搜索必须接入缓存渲染、IME 与双语文案，而非孤立的匹配函数。"""
+        root = Path(__file__).parent.parent
+        source = (root / "my_jarvis/webui/workflows.js").read_text(encoding="utf-8")
+        for fragment in (
+            'id="wf-search"', 'id="wf-count"', "function workflowMatches(",
+            "function renderList()", "workflowMatches(w,kw)",
+            'items=await api("GET","/api/workflows")',
+            'addEventListener("compositionstart"', 'addEventListener("compositionend"',
+            "isComposing", 'el.querySelector("#wf-search").oninput',
+            't("(无匹配工作流——调整搜索或过滤条件)")',
+        ):
+            assert fragment in source
+        catalog = (root / "my_jarvis/webui/i18n.js").read_text(encoding="utf-8")
+        for key in ("搜索（ID/描述）", "(无匹配工作流——调整搜索或过滤条件)"):
+            assert catalog.count(json.dumps(key, ensure_ascii=False)) == 2
 
 
 # ── API ──

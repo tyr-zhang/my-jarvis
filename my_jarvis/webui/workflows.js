@@ -5,6 +5,15 @@ var WF_SKILLS=[];
 var WF_SHORTCUTS=[];
 var WF_CONNECTORS=[];
 
+function workflowMatches(w, query) {
+  var needle = String(query || "").trim().toLowerCase();
+  if (!needle) return true;
+  var hay = [w.id, w.description].map(function (value) {
+    return String(value || "");
+  }).join(" ").toLowerCase();
+  return hay.indexOf(needle) >= 0;
+}
+
 register("workflows",{title:t("工作流"),render:async function(el){
   el.innerHTML=
    '<div class="page-head"><h1>'+esc(t("工作流"))+'</h1>'+
@@ -18,34 +27,57 @@ register("workflows",{title:t("工作流"),render:async function(el){
    '<div class="tabs" id="wf-tabs">'+
    '<button data-f="all" class="on">'+esc(t("全部"))+'</button><button data-f="active">'+esc(t("已启用"))+'</button>'+
    '<button data-f="candidate">'+esc(t("草稿"))+'</button><button data-f="disabled">'+esc(t("已禁用"))+'</button></div>'+
+   '<div style="display:flex;gap:10px;align-items:center;margin:10px 0;flex-wrap:wrap">'+
+   '<input type="text" id="wf-search" autocomplete="off" placeholder="'+t("搜索（ID/描述）")+
+   '" aria-label="'+t("搜索（ID/描述）")+'" style="flex:1;min-width:200px">'+
+   '<span class="meta" id="wf-count"></span></div>'+
    '<div id="wf-list"></div>' + '</div>';
 
   WF_SKILLS=await api("GET","/api/skills").catch(function(){return[]});
   WF_SHORTCUTS=await api("GET","/api/shortcuts").catch(function(){return[]});
   WF_CONNECTORS=await api("GET","/api/connectors").catch(function(){return[]});
-  var filter="all";
+  var filter="all",kw="",items=[],scriptItems=[],composing=false;
   el.querySelectorAll("#wf-tabs button").forEach(function(b){
     b.onclick=function(){filter=b.dataset.f;
-      el.querySelectorAll("#wf-tabs button").forEach(function(x){x.classList.toggle("on",x===b)});load();};
+      el.querySelectorAll("#wf-tabs button").forEach(function(x){x.classList.toggle("on",x===b)});renderList();};
   });
   el.querySelector("#wf-new").onclick=function(){openEditor(null)};
   el.querySelector("#wf-nl").onclick=openNL;
   el.querySelector("#wf-export").onclick=openExport;
   el.querySelector("#wf-import").onclick=function(){el.querySelector("#wf-import-file").click()};
   el.querySelector("#wf-import-file").onchange=onImportFile;
+  var search=el.querySelector("#wf-search");
+  search.addEventListener("compositionstart",function(){composing=true});
+  search.addEventListener("compositionend",function(){
+    composing=false;kw=this.value;renderList();
+  });
+  el.querySelector("#wf-search").oninput=function(ev){
+    if(composing||ev.isComposing)return;
+    kw=this.value;renderList();
+  };
 
   async function load(){
-    var wfs=await api("GET","/api/workflows").catch(function(){return[]});
-    var scs=await api("GET","/api/scripts").catch(function(){return[]});
+    items=await api("GET","/api/workflows").catch(function(){return[]});
+    scriptItems=await api("GET","/api/scripts").catch(function(){return[]});
+    renderList();
+  }
+
+  function renderList(){
     // 主列表 = 用户工作流；脚本库（内置 + 用户配置目录脚本）折叠在底部——
     // 脚本经 script 节点 kind=builtin 被工作流直接调用，不占用工作流注册表
-    var rows=filter==="all"?wfs:wfs.filter(function(w){return w.status===filter});
+    var rows=items.filter(function(w){
+      if(filter!=="all"&&w.status!==filter)return false;
+      return workflowMatches(w,kw);
+    });
+    el.querySelector("#wf-count").textContent=rows.length===items.length?
+      items.length+t(" 个"):rows.length+" / "+items.length+t(" 个");
     var html=rows.length?rows.map(card).join(""):
-      "<div class=empty>"+esc(t("(无流程——点「新建流程」开始编排)"))+"</div>";
-    if(scs.length){
+      (items.length?"<div class=empty>"+esc(t("(无匹配工作流——调整搜索或过滤条件)"))+"</div>":
+       "<div class=empty>"+esc(t("(无流程——点「新建流程」开始编排)"))+"</div>");
+    if(scriptItems.length){
       html+="<details class=builtin-group><summary class=meta>"+
-        esc(t("脚本库（")+scs.length+t(" 个：内置随包发布 + 配置目录自建，供工作流 kind=builtin 调用）"))+
-        "</summary>"+scs.map(scriptCard).join("")+"</details>";
+        esc(t("脚本库（")+scriptItems.length+t(" 个：内置随包发布 + 配置目录自建，供工作流 kind=builtin 调用）"))+
+        "</summary>"+scriptItems.map(scriptCard).join("")+"</details>";
     }
     el.querySelector("#wf-list").innerHTML=html;
     bind();
