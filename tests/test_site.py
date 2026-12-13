@@ -245,6 +245,28 @@ def test_features_page_covers_console_modules():
         assert name in en, name
 
 
+def test_core_concepts_cover_current_domains():
+    """核心概念总览与正文必须覆盖当前主要产品对象，而非停留在早期六对象模型。"""
+    zh = (SITE / "docs/concepts.html").read_text(encoding="utf-8")
+    en = (SITE / "en/docs/concepts.html").read_text(encoding="utf-8")
+    zh_sections = set(re.findall(r'<h2 id="([^"]+)"', zh))
+    en_sections = set(re.findall(r'<h2 id="([^"]+)"', en))
+    assert {
+        "工作区", "技能", "快捷指令", "连接器", "通道", "工作流", "笔记本",
+        "机器人", "子-agent", "记忆", "开发区", "定时任务", "候选", "确认与审计",
+    } <= zh_sections
+    assert {
+        "workspaces", "skills", "shortcuts", "connectors", "channels", "workflows",
+        "notebooks", "bots", "sub-agents", "memory", "dev-zones", "schedules",
+        "candidates", "confirmations-and-audit",
+    } <= en_sections
+    for text in (zh, en):
+        overview = text.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
+        assert overview.count("<tr>") == 12
+        assert "triggers:" not in text
+    assert "六个对象" not in zh and "Six objects" not in en
+
+
 def test_resources_page_lists_curated_sources_matching_market_py():
     """资源页的精选源数量与市场常量一致(7 源 16 技能),防止文案滞后。"""
     from my_jarvis.skills.market import CURATED_SKILLS

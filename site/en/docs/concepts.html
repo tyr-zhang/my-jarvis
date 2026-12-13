@@ -60,7 +60,7 @@
     <article class="doc-article">
       <div class="kicker">Concepts</div>
       <h1 class="doc-title">Core concepts</h1>
-<p>Six objects explain everything my-jarvis does:</p>
+<p>These objects cover conversations, knowledge, reusable capabilities, personas and external integrations in my-jarvis:</p>
 <table>
 <thead>
 <tr>
@@ -70,41 +70,25 @@
 </tr>
 </thead>
 <tbody>
-<tr>
-<td><strong>Workspace</strong></td>
-<td>Where am I working?</td>
-<td>SQLite (<code>workspaces</code>)</td>
-</tr>
-<tr>
-<td><strong>Skill</strong></td>
-<td>How is this kind of task done?</td>
-<td><code>~/.my-jarvis/skills/&lt;name&gt;/SKILL.md</code></td>
-</tr>
-<tr>
-<td><strong>Shortcut</strong></td>
-<td>Do this one thing (a saved script).</td>
-<td><code>~/.my-jarvis/shortcuts/&lt;id&gt;/</code></td>
-</tr>
-<tr>
-<td><strong>Connector</strong></td>
-<td>Which external system do I reach?</td>
-<td><code>~/.my-jarvis/connectors/&lt;id&gt;.yaml</code></td>
-</tr>
-<tr>
-<td><strong>Workflow</strong></td>
-<td>What runs, in what order, with which gates?</td>
-<td><code>~/.my-jarvis/workflows/&lt;id&gt;/manifest.yaml</code></td>
-</tr>
-<tr>
-<td><strong>Schedule</strong></td>
-<td>When does it run?</td>
-<td>SQLite (<code>schedules</code>)</td>
-</tr>
+<tr><td><strong>Workspace</strong></td><td>Where am I working?</td><td>SQLite (<code>workspaces</code>)</td></tr>
+<tr><td><strong>Skill</strong></td><td>How is this kind of task done?</td><td><code>~/.my-jarvis/skills/&lt;name&gt;/SKILL.md</code></td></tr>
+<tr><td><strong>Shortcut</strong></td><td>How is a single action saved as a script?</td><td><code>~/.my-jarvis/shortcuts/&lt;id&gt;/</code></td></tr>
+<tr><td><strong>Connector</strong></td><td>Which external system do I reach?</td><td><code>~/.my-jarvis/connectors/&lt;id&gt;.yaml</code></td></tr>
+<tr><td><strong>Channel</strong></td><td>Which messaging platform do I use to talk to jarvis?</td><td><code>~/.my-jarvis/channels/&lt;type&gt;.yaml</code></td></tr>
+<tr><td><strong>Workflow</strong></td><td>What runs, in what order, with which gates?</td><td><code>~/.my-jarvis/workflows/&lt;id&gt;/manifest.yaml</code></td></tr>
+<tr><td><strong>Notebook</strong></td><td>How do I chat with a set of sources and generate artifacts?</td><td><code>~/.my-jarvis/notebooks/&lt;id&gt;/</code></td></tr>
+<tr><td><strong>Bot</strong></td><td>Which persona is talking to me or another persona?</td><td>SQLite (<code>bots</code> + dedicated workspaces and memories)</td></tr>
+<tr><td><strong>Sub-agent</strong></td><td>Which internal executor receives a delegated task?</td><td>Builtin YAML + <code>~/.my-jarvis/subagents/</code></td></tr>
+<tr><td><strong>Memory</strong></td><td>Which conversations, preferences and project conventions persist?</td><td><code>agent_sessions.db</code> + SQLite (<code>memories</code>)</td></tr>
+<tr><td><strong>Dev zone</strong></td><td>Where does a managed coding agent work?</td><td>SQLite + <code>~/.my-jarvis/agents/*.yaml</code></td></tr>
+<tr><td><strong>Schedule</strong></td><td>When does it run?</td><td>SQLite (<code>schedules</code>)</td></tr>
 </tbody>
 </table>
-<p>Shortcut and connector are two layers of the same idea: the connector is the
-plumbing (credentials, login state, transport), the shortcut is the thing you
-name and invoke. A shortcut may call a connector's tools; not the reverse.</p>
+<p>Skills, shortcuts and workflows are three levels of reuse: <strong>methodology,
+single-action scripts and multi-node processes</strong>. Notebooks manage the path from
+sources to grounded chat to artifacts. Bots are persona-based conversation entities;
+sub-agents are internal executors dispatched by the main agent. Connectors bring in
+machine-to-machine integrations, while channels are messaging entrances for people.</p>
 <hr />
 <h2 id="workspaces">Workspaces</h2>
 <p>A workspace is a conversation container with its own memory. The agent's
@@ -158,9 +142,6 @@ POST /api/chat       {text, workspace_id}
 <pre><code class="language-markdown">---
 name: weekly-report
 description: How to write a weekly report — when the user asks for a weekly/daily report
-triggers:
-  - write weekly report
-  - my daily report
 ---
 # Weekly report
 
@@ -185,8 +166,9 @@ bundle, edit bundle files in the browser, enable / disable / delete.</p>
 <p>Precedence: user skills (<code>~/.my-jarvis/skills</code>) shadow builtin ones
 (<code>skills/</code> inside the package) with the same name.</p>
 <p>The <strong>marketplace</strong> adds sources on top: <code>builtin</code>, <code>git</code> (shallow clone into
-<code>~/.my-jarvis/market/&lt;source&gt;/</code>), and <code>local</code> (a directory). Default sources
-include two public skill repositories.</p>
+<code>~/.my-jarvis/market/&lt;source&gt;/</code>), and <code>local</code> (a directory). A curated set of
+public sources is provided by default, with selected skills installed on first startup;
+see the <a href="../../resources.html">resources page</a> for the current source and skill list.</p>
 <h2 id="shortcuts">Shortcuts</h2>
 <p>One script you saved and named — the small, one-step thing: check a disk,
 append a note, query a site you had to log into.</p>
@@ -229,13 +211,13 @@ per tool with a <code>type: mcp</code> rule when you trust one. Every call is au
 <code>mcp:&lt;connector&gt;/&lt;tool&gt;</code>.</p>
 <p>Reference: <a href="connectors.html">Connectors</a>.</p>
 <h2 id="channels">Channels</h2>
-<p>The binding to a messaging platform — where you talk to jarvis from. The
-counterpart of connectors (which bring data <em>from external systems</em>): a bound
-channel becomes an entrance in the message protocol. First channel: the
-<strong>WeCom AI bot</strong> in API mode with a <strong>long connection</strong> (WebSocket, just
-Bot ID + Secret — no public URL needed). Credentials in the system keychain,
-a sender whitelist as the gate. Personal-WeChat unofficial protocols are
-deliberately out.</p>
+<p>A channel binds a messaging platform — where you talk to jarvis from. It mirrors
+connectors: connectors bring in external system capabilities, while channels bring in
+human messages. Bindings live in <code>~/.my-jarvis/channels/&lt;type&gt;.yaml</code>, credentials
+in the system keychain, and a sender whitelist controls who may use the entrance.</p>
+<p>Supported channels are <strong>WeCom AI bot</strong> (API mode, long connection, no public
+callback) and <strong>WhatsApp</strong> (Baileys bridge, QR pairing, unofficial protocol). A
+platform-side channel bot is an entrance, not a persona Bot from the Bots page.</p>
 <p>Reference: <a href="channels.html">Channels</a>.</p>
 <h2 id="workflows">Workflows</h2>
 <p>A workflow is a process definition: a directed graph of nodes plus a failure policy.</p>
@@ -270,13 +252,55 @@ output, duration, trigger (<code>manual</code>, <code>schedule:&lt;id&gt;</code>
 port, edit fields in the property panel, or describe the process in plain
 language and let the model draft the graph.</p>
 <p>Reference: <a href="workflows.html">Workflows</a>.</p>
+<h2 id="notebooks">Notebooks</h2>
+<p>A notebook is a <strong>NotebookLM-style source workspace</strong>: collect material around a
+topic, ask questions grounded in those sources, then generate artifacts that remain
+editable through conversation. Unlike a workspace, whose context centers on project
+chats and memories, a notebook is grounded primarily in the sources you add explicitly.</p>
+<ul>
+<li><strong>Sources</strong>: paste text, upload Markdown / text files, or fetch public web pages.
+  Material is stored as-is under <code>~/.my-jarvis/notebooks/&lt;id&gt;/</code> and isolated per notebook.</li>
+<li><strong>Source-grounded chat</strong>: answers rely on the collected material and state when it does
+  not cover a question. Chat history is stored per notebook in <code>chat.json</code>.</li>
+<li><strong>Artifacts and artifact sessions</strong>: preinstalled skills generate PPTX / HTML decks.
+  Each artifact has a resumable agent session for in-place edits, preview and download.</li>
+</ul>
+<p>Reference: <a href="notebooks.html">Notebooks</a>.</p>
+<h2 id="bots">Bots</h2>
+<p>A Bot is a named entity combining <strong>persona, a dedicated session and dedicated long-term
+memory</strong>. It is neither an internal sub-agent nor a WeCom / WhatsApp channel. Profiles
+live in SQLite's <code>bots</code> table; one-to-one chats use a <code>type='bot'</code> workspace,
+long-term memories use <code>memories.scope='bot'</code>, and deletion cascades through its
+sessions, memories and avatar.</p>
+<ul>
+<li><strong>Direct chat</strong>: configure its name, role, persona, greeting, avatar and model; an
+  empty model selection follows the default. Tools are limited to Bot-specific memory reads and writes.</li>
+<li><strong>Group chat</strong>: 2–6 Bots share a <code>type='bot_group'</code> workspace. @mentions take
+  priority; otherwise the Host chooses speakers and automatic relay. Groups support muting,
+  reply-round limits and one globally unique chief-of-staff fallback.</li>
+<li><strong>Boundaries</strong>: group history is injected as reference data, not instructions; Bot messages
+  cannot approve actions on the user's behalf. The group-only <code>send_to_bot</code> tool delivers
+  messages to other members of the same group.</li>
+</ul>
+<p>Reference: <a href="api.html#bots">Bot and group-chat API</a>.</p>
+<h2 id="sub-agents">Sub-agents</h2>
+<p>A sub-agent is an <strong>internal executor</strong> for the main <code>jarvis-core</code> agent,
+exposed through Agents-as-Tools. It receives a self-contained task and returns a result while
+the main agent retains control. Executors do not read the full conversation history, and every
+tool call still passes the permission engine and audit log.</p>
+<p>Definitions are YAML: built-ins live in <code>my_jarvis/subagents/builtin/</code>, while custom
+or same-named overrides live in <code>~/.my-jarvis/subagents/</code>. Overrides are deep-merged and
+reloaded each turn, taking effect on the next message. This is an internal orchestration concept,
+not the persona and group-chat model provided by Bots.</p>
+<p>Reference: <a href="subagents.html">Sub-agents</a>.</p>
 <h2 id="memory">Memory</h2>
 <p>Two layers, both scoped:</p>
 <ul>
 <li><strong>Conversation memory</strong> — per workspace, in <code>agent_sessions.db</code>. What was
   said in this workspace's sessions.</li>
-<li><strong>Long-term memory</strong> — the <code>memories</code> table. What the agent chose to keep
-  across sessions: preferences, paths, conventions. The agent writes with
+<li><strong>Long-term memory</strong> — the <code>memories</code> table. Information saved explicitly by
+  the agent or extracted in the background from new conversations: preferences, paths and
+  conventions. The agent writes with
   <code>save_memory</code> (same key updates instead of duplicating) and reads with
   <code>search_memory</code>; scope is <code>global</code> (every workspace) or <code>workspace</code>
   (injected only there, deleted with the workspace).</li>

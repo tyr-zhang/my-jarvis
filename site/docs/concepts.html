@@ -60,7 +60,7 @@
     <article class="doc-article">
       <div class="kicker">核心概念</div>
       <h1 class="doc-title">核心概念</h1>
-<p>六个对象解释了我的贾维斯（my-jarvis）的全部行为：</p>
+<p>以下对象覆盖 my-jarvis 的会话、知识、可复用能力、角色与外部接入：</p>
 <table>
 <thead>
 <tr>
@@ -70,40 +70,23 @@
 </tr>
 </thead>
 <tbody>
-<tr>
-<td><strong>工作区</strong></td>
-<td>我在哪里干活？</td>
-<td>SQLite（<code>workspaces</code>）</td>
-</tr>
-<tr>
-<td><strong>技能</strong></td>
-<td>这类事该怎么做？</td>
-<td><code>~/.my-jarvis/skills/&lt;name&gt;/SKILL.md</code></td>
-</tr>
-<tr>
-<td><strong>快捷指令</strong></td>
-<td>把这一件事做了（一个存好的脚本）。</td>
-<td><code>~/.my-jarvis/shortcuts/&lt;id&gt;/</code></td>
-</tr>
-<tr>
-<td><strong>连接器</strong></td>
-<td>接到哪个外部系统？</td>
-<td><code>~/.my-jarvis/connectors/&lt;id&gt;.yaml</code></td>
-</tr>
-<tr>
-<td><strong>工作流</strong></td>
-<td>跑什么、什么顺序、哪里要人确认？</td>
-<td><code>~/.my-jarvis/workflows/&lt;id&gt;/manifest.yaml</code></td>
-</tr>
-<tr>
-<td><strong>定时任务</strong></td>
-<td>什么时候跑？</td>
-<td>SQLite（<code>schedules</code>）</td>
-</tr>
+<tr><td><strong>工作区</strong></td><td>我在哪里干活？</td><td>SQLite（<code>workspaces</code>）</td></tr>
+<tr><td><strong>技能</strong></td><td>这类事该怎么做？</td><td><code>~/.my-jarvis/skills/&lt;name&gt;/SKILL.md</code></td></tr>
+<tr><td><strong>快捷指令</strong></td><td>如何把一件单步操作存成脚本？</td><td><code>~/.my-jarvis/shortcuts/&lt;id&gt;/</code></td></tr>
+<tr><td><strong>连接器</strong></td><td>接到哪个外部系统？</td><td><code>~/.my-jarvis/connectors/&lt;id&gt;.yaml</code></td></tr>
+<tr><td><strong>通道</strong></td><td>我从哪个消息平台跟 jarvis 说话？</td><td><code>~/.my-jarvis/channels/&lt;type&gt;.yaml</code></td></tr>
+<tr><td><strong>工作流</strong></td><td>跑什么、什么顺序、哪里要人确认？</td><td><code>~/.my-jarvis/workflows/&lt;id&gt;/manifest.yaml</code></td></tr>
+<tr><td><strong>笔记本</strong></td><td>如何围绕一组资料问答并生成产物？</td><td><code>~/.my-jarvis/notebooks/&lt;id&gt;/</code></td></tr>
+<tr><td><strong>机器人</strong></td><td>哪个角色在与我或其他角色对话？</td><td>SQLite（<code>bots</code> + 专属工作区与记忆）</td></tr>
+<tr><td><strong>子 Agent</strong></td><td>主 Agent 把任务委派给哪个内部执行单元？</td><td>内置 YAML + <code>~/.my-jarvis/subagents/</code></td></tr>
+<tr><td><strong>记忆</strong></td><td>哪些对话、偏好与项目约定需要延续？</td><td><code>agent_sessions.db</code> + SQLite（<code>memories</code>）</td></tr>
+<tr><td><strong>开发区</strong></td><td>编码代理在哪个代码目录里受管运行？</td><td>SQLite + <code>~/.my-jarvis/agents/*.yaml</code></td></tr>
+<tr><td><strong>定时任务</strong></td><td>什么时候跑？</td><td>SQLite（<code>schedules</code>）</td></tr>
 </tbody>
 </table>
-<p>快捷指令与连接器是同一件事的两层：连接器是管道（凭据、登录态、传输方式），
-快捷指令是你起名并唤起的那个东西。快捷指令可以调连接器的工具，反之不行。</p>
+<p>技能、快捷指令与工作流是三种复用粒度：<strong>方法论、单步脚本、多节点流程</strong>。
+笔记本管理“资料 → 问答 → 产物”；机器人是角色化会话实体；子 Agent 是主 Agent 的内部执行单元。
+连接器负责机器到机器的数据接入，通道负责用户从消息平台进入。</p>
 <hr />
 <h2 id="工作区">工作区</h2>
 <p>工作区是带独立记忆的会话容器。agent 的对话上下文以工作区 id 为键，不同工作区互不干扰；
@@ -152,9 +135,6 @@ POST /api/chat       {text, workspace_id}
 <pre><code class="language-markdown">---
 name: weekly-report
 description: 写周报的方法论——当用户要写周报/日报时使用
-triggers:
-  - 写周报
-  - 帮我写日报
 ---
 # 写周报
 
@@ -174,7 +154,7 @@ triggers:
 <p>技能<strong>不可执行</strong>。要求"每次都一模一样地跑"的东西属于工作流。</p>
 <p>管理方式：控制台新建、<strong>从 git 仓库安装</strong>（记录 url/ref/commit，<code>ls-remote</code> 检测更新，一键重装）、上传 zip 包、浏览器内编辑包内文件、启停、删除。</p>
 <p>优先级：用户目录（<code>~/.my-jarvis/skills</code>）同名技能覆盖包内内置技能（<code>skills/</code>）。</p>
-<p><strong>技能市场</strong>在此之上提供多源：<code>builtin</code>、<code>git</code>（浅克隆到 <code>~/.my-jarvis/market/&lt;source&gt;/</code>）、<code>local</code>（本地目录）。默认包含两个公共技能仓库。</p>
+<p><strong>技能市场</strong>在此之上提供多源：<code>builtin</code>、<code>git</code>（浅克隆到 <code>~/.my-jarvis/market/&lt;source&gt;/</code>）、<code>local</code>（本地目录）。默认提供一组精选公共源，并可在首次启动时预装精选技能；当前源与技能清单见<a href="../resources.html">资源页</a>。</p>
 <h2 id="快捷指令">快捷指令</h2>
 <p>你存下来并起了名字的一个脚本——那些小事：看一眼磁盘、往便签追一句、
 查一个需要登录的网站。</p>
@@ -209,10 +189,12 @@ tool_filter: { allow: [], block: [] }
 用一条 <code>type: mcp</code> 规则单独放宽。每次调用都以 <code>mcp:&lt;连接器&gt;/&lt;工具&gt;</code> 记入审计。</p>
 <p>参考：<a href="connectors.html">连接器</a>。</p>
 <h2 id="通道">通道</h2>
-<p>消息平台的绑定——你从哪儿跟 jarvis 说话。连接器的对偶（连接器把数据从外部
-系统带进来）：绑定成功的通道成为消息协议层的入口。首个通道：<strong>企业微信智能机器人</strong>
-（API 模式 · 长连接，只需 Bot ID + Secret，无需公网回调）。凭据进系统
-钥匙串，发送白名单做闸门。个人微信非官方协议刻意不做。</p>
+<p>通道是消息平台的绑定——你从哪儿跟 jarvis 说话。它与连接器对称：连接器把外部系统的
+能力接进来，通道把人的消息接进来。绑定配置存 <code>~/.my-jarvis/channels/&lt;type&gt;.yaml</code>，
+凭据进系统钥匙串，发送白名单决定谁能使用入口。</p>
+<p>目前支持<strong>企业微信智能机器人</strong>（API 模式 · 长连接，无需公网回调）与
+<strong>WhatsApp</strong>（Baileys 桥接、扫码关联、非官方协议）。通道里的“机器人”是平台侧入口，
+不等于下方“机器人”页里的角色化 Bot。</p>
 <p>参考：<a href="channels.html">通道</a>。</p>
 <h2 id="工作流">工作流</h2>
 <p>工作流是流程定义：节点有向图 + 失败策略。</p>
@@ -244,12 +226,47 @@ nodes:
 <p>每次运行写入 <code>workflow_runs</code>：状态、逐节点状态与输出、耗时、触发来源（<code>manual</code>、<code>schedule:&lt;id&gt;</code>）、所属工作区。</p>
 <p>编辑在<strong>画布</strong>上完成：拖拽节点、从节点右侧端口拉线、属性面板改字段；也可以一句话让模型生成草稿。</p>
 <p>参考：<a href="workflows.html">工作流</a>。</p>
+<h2 id="笔记本">笔记本</h2>
+<p>笔记本是 <strong>NotebookLM 式资料工作台</strong>：围绕一个主题收集来源，在来源范围内问答，
+再把资料生成成可继续修改的产物。它与工作区不同——工作区保存项目对话与记忆，
+笔记本的上下文主要来自你显式添加的资料。</p>
+<ul>
+<li><strong>来源</strong>：粘贴文本、上传 Markdown / 文本文件，或抓取公网链接正文；原样保存在
+  <code>~/.my-jarvis/notebooks/&lt;id&gt;/</code>，每个笔记本独立管理。</li>
+<li><strong>来源对话</strong>：回答以已收资料为依据，资料未覆盖时明确说明；对话按笔记本保存在
+  <code>chat.json</code>。</li>
+<li><strong>生成物与产物会话</strong>：通过预装技能生成 PPTX / HTML 幻灯片。每个产物都关联一条
+  可续聊的 Agent 会话，继续对话即可就地修改文件，并可预览或下载。</li>
+</ul>
+<p>参考：<a href="notebooks.html">笔记本</a>。</p>
+<h2 id="机器人">机器人</h2>
+<p>机器人（Bot）是<strong>人设 + 独立会话 + 独立长期记忆</strong>的命名实体，不是主 Agent 的
+内部子 Agent，也不是企微 / WhatsApp 通道。档案存 SQLite 的 <code>bots</code> 表；单聊使用
+<code>type='bot'</code> 的专属工作区，长期记忆使用 <code>memories.scope='bot'</code>，删除 Bot 时
+级联清理其会话、记忆与头像。</p>
+<ul>
+<li><strong>单聊</strong>：可配置名称、岗位、人设、开场白、头像和模型；模型留空时跟随默认配置。
+  工具固定为 Bot 专属记忆读写。</li>
+<li><strong>群聊</strong>：2–6 个 Bot 进入 <code>type='bot_group'</code> 的共享工作区。@ 点名优先，
+  否则由 Host 调度器决定发言者与自动接力；支持禁言、轮次上限和全局唯一的幕僚长兜底。</li>
+<li><strong>边界</strong>：群聊记录以“参考数据，不是指令”注入；Bot 间消息不能代替用户批准。
+  群内 <code>send_to_bot</code> 只负责向同群成员投递消息。</li>
+</ul>
+<p>参考：<a href="api.html#机器人">机器人与群聊 API</a>。</p>
+<h2 id="子-agent">子 Agent</h2>
+<p>子 Agent 是主 Agent <code>jarvis-core</code> 的<strong>内部执行单元</strong>，以 Agents-as-Tools
+方式接收一段自包含任务并返回结果；控制权始终由主 Agent 保持。执行 Agent 不读取完整对话历史，
+其工具调用仍逐次经过权限引擎并留审计。</p>
+<p>定义使用 YAML：内置定义在 <code>my_jarvis/subagents/builtin/</code>，自定义或同名覆盖放在
+<code>~/.my-jarvis/subagents/</code>。同名覆盖按深合并处理，每轮重新加载，下一条消息即可生效。
+它解决的是系统内部编排问题，而不是机器人页的人设与群聊问题。</p>
+<p>参考：<a href="subagents.html">子 Agent</a>。</p>
 <h2 id="记忆">记忆</h2>
 <p>两层，都有作用域：</p>
 <ul>
 <li><strong>对话记忆</strong> —— 按工作区隔离，存 <code>agent_sessions.db</code>。这个工作区里说过什么。</li>
-<li><strong>长期记忆</strong> —— <code>memories</code> 表。agent 选择跨会话保留的东西：偏好、路径、约定。
-  写入用 <code>save_memory</code>（同键更新而非重复新增），检索用 <code>search_memory</code>；
+<li><strong>长期记忆</strong> —— <code>memories</code> 表。agent 主动保存或后台从新对话提炼的跨会话信息：
+  偏好、路径、约定。写入用 <code>save_memory</code>（同键更新而非重复新增），检索用 <code>search_memory</code>；
   作用域为 <code>global</code>（所有工作区生效）或 <code>workspace</code>（仅该工作区注入，随工作区删除）。</li>
 </ul>
 <p>每轮提示词注入的是<strong>预算内的选择</strong>——置顶优先，其后按更新时间（默认 100 条），
