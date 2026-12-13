@@ -6,6 +6,7 @@ import asyncio
 import importlib
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -503,6 +504,70 @@ String(n);
         assert p.returncode == 0, err
         assert any('"start"' in l for l in lines)
         assert any('"end"' in l for l in lines), "SIGTERM 后没写 end，缓冲会丢"
+
+
+# ── WebUI 快捷指令搜索 ──
+
+class TestWebUISearch:
+    def test_match_behavior_in_real_javascript(self):
+        """直接执行真实 JS：三个字段、中文、大小写、空查询及字面值语义。"""
+        node = shutil.which("node")
+        if node is None:
+            pytest.skip("Node.js 不可用，跳过 WebUI JavaScript 行为测试")
+        script = Path(__file__).parent.parent / "my_jarvis/webui/shortcuts.js"
+        harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+const context = {register: function () {}, t: function (s) { return s; }};
+vm.createContext(context);
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
+function matches(item, query) {
+  context.item = item;
+  context.query = query;
+  return vm.runInContext("shortcutMatches(item, query)", context);
+}
+const item = {
+  id: "Power-Login",
+  name: "登录平台",
+  description: "第一行\n打开项目需求并登录",
+  script_text: "not-searchable"
+};
+assert.strictEqual(matches(item, "登录"), true);
+assert.strictEqual(matches(item, "power-login"), true);
+assert.strictEqual(matches(item, "项目需求"), true);
+assert.strictEqual(matches(item, "  登录  "), true);
+assert.strictEqual(matches(item, ""), true);
+assert.strictEqual(matches(item, "   "), true);
+assert.strictEqual(matches(item, "不存在"), false);
+assert.strictEqual(matches(item, "not-searchable"), false);
+assert.strictEqual(matches({name: null, description: null}, "x"), false);
+assert.strictEqual(matches({name: null, description: null}, ""), true);
+assert.strictEqual(matches({id: "abc", name: "x", description: "y"}, "."), false);
+assert.strictEqual(matches({id: "x", name: "生成[日报]", description: ""}, "[日报]"), true);
+"""
+        result = subprocess.run(
+            [node, "-e", harness, str(script)],
+            capture_output=True, text=True, encoding="utf-8", timeout=10, check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_search_is_wired_to_cached_list_and_translated(self):
+        """搜索必须接入缓存渲染、IME 与双语文案，而非孤立的匹配函数。"""
+        root = Path(__file__).parent.parent
+        source = (root / "my_jarvis/webui/shortcuts.js").read_text(encoding="utf-8")
+        for fragment in (
+            'id="sc-search"', 'id="sc-count"', "function shortcutMatches(",
+            "function renderList()", "shortcutMatches(s, kw)",
+            'addEventListener("compositionstart"', 'addEventListener("compositionend"',
+            "isComposing",
+            'el.querySelector("#sc-search").oninput',
+            't("(无匹配快捷指令——调整搜索或过滤条件)")',
+        ):
+            assert fragment in source
+        catalog = (root / "my_jarvis/webui/i18n.js").read_text(encoding="utf-8")
+        for key in ("搜索（名称/ID/描述）", "(无匹配快捷指令——调整搜索或过滤条件)"):
+            assert catalog.count(json.dumps(key, ensure_ascii=False)) == 2
 
 
 # ── API ──

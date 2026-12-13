@@ -3,6 +3,15 @@
 
 var SC_META = {categories: [], script_kinds: [], tree: []};
 
+function shortcutMatches(s, query) {
+  var needle = String(query || "").trim().toLowerCase();
+  if (!needle) return true;
+  var hay = [s.name, s.id, s.description].map(function (value) {
+    return String(value || "");
+  }).join(" ").toLowerCase();
+  return hay.indexOf(needle) >= 0;
+}
+
 register("shortcuts", {title: t("快捷指令"), render: async function (el) {
   el.innerHTML =
    '<div class="page-head"><h1>' + t("快捷指令") + '</h1>' +
@@ -21,9 +30,13 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
    '<div><div class="tabs" id="sc-tabs">' +
    '<button data-f="all" class="on">' + t("全部") + '</button><button data-f="active">' + t("启用") + '</button>' +
    '<button data-f="disabled">' + t("禁用") + '</button></div>' +
+   '<div style="display:flex;gap:10px;align-items:center;margin:10px 0;flex-wrap:wrap">' +
+   '<input type="text" id="sc-search" autocomplete="off" placeholder="' + t("搜索（名称/ID/描述）") +
+   '" aria-label="' + t("搜索（名称/ID/描述）") + '" style="flex:1;min-width:200px">' +
+   '<span class="meta" id="sc-count"></span></div>' +
    '<div id="sc-list"></div></div></div>' + '</div>';
 
-  var filter = "all", cat = null, sub = null;
+  var filter = "all", cat = null, sub = null, kw = "", items = [], composing = false;
 
   el.querySelector("#sc-new").onclick = function () { openEditor(null); };
   el.querySelector("#sc-rec-browser").onclick = function () { openRecord("browser"); };
@@ -35,9 +48,21 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
     b.onclick = function () {
       filter = b.dataset.f;
       el.querySelectorAll("#sc-tabs button").forEach(function (x) { x.classList.toggle("on", x === b); });
-      load();
+      renderList();
     };
   });
+  var search = el.querySelector("#sc-search");
+  search.addEventListener("compositionstart", function () { composing = true; });
+  search.addEventListener("compositionend", function () {
+    composing = false;
+    kw = this.value;
+    renderList();
+  });
+  el.querySelector("#sc-search").oninput = function (ev) {
+    if (composing || ev.isComposing) return;
+    kw = this.value;
+    renderList();
+  };
 
   async function loadMeta() {
     SC_META = await api("GET", "/api/shortcut-categories").catch(function () {
@@ -74,11 +99,21 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
     var q = [];
     if (cat) q.push("category=" + encodeURIComponent(cat));
     if (sub !== null) q.push("subcategory=" + encodeURIComponent(sub));
-    var items = await api("GET", "/api/shortcuts" + (q.length ? "?" + q.join("&") : ""))
+    items = await api("GET", "/api/shortcuts" + (q.length ? "?" + q.join("&") : ""))
       .catch(function () { return []; });
-    var rows = filter === "all" ? items : items.filter(function (s) { return s.status === filter; });
+    renderList();
+  }
+
+  function renderList() {
+    var rows = items.filter(function (s) {
+      if (filter !== "all" && s.status !== filter) return false;
+      return shortcutMatches(s, kw);
+    });
+    el.querySelector("#sc-count").textContent = rows.length === items.length ?
+      items.length + t(" 个") : rows.length + " / " + items.length + t(" 个");
     el.querySelector("#sc-list").innerHTML = rows.length ? rows.map(card).join("") :
-      '<div class=empty>' + t("(此分类下暂无快捷指令——点「新建」，或直接录制一次人工操作)") + '</div>';
+      (items.length ? '<div class=empty>' + t("(无匹配快捷指令——调整搜索或过滤条件)") + '</div>' :
+       '<div class=empty>' + t("(此分类下暂无快捷指令——点「新建」，或直接录制一次人工操作)") + '</div>');
     bind();
   }
 
