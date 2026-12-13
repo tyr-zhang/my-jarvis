@@ -77,7 +77,7 @@ register("workflows",{title:t("工作流"),render:async function(el){
      "<div class=actions>"+
      "<button class='btn sm' data-act=edit>"+esc(t("流程图编排"))+"</button>"+
      "<button class='btn sm' data-act=run>"+esc(t("运行"))+"</button>"+
-     "<button class='btn sm' data-act=history>"+esc(t("历史"))+"</button>"+
+     "<button class='btn sm' data-act=history>"+esc(t("执行记录"))+"</button>"+
      (w.status!=="active"?"<button class='btn sm primary' data-act=promote>"+esc(t("启用"))+"</button>":
        "<button class='btn sm danger' data-act=disable>"+esc(t("禁用"))+"</button>")+
      (w.source==="user"?"<button class='btn sm danger' data-act=del>"+esc(t("删除"))+"</button>":"")+
@@ -205,7 +205,7 @@ register("workflows",{title:t("工作流"),render:async function(el){
   
   async function openHistory(id){
     var d=document.createElement("div");d.className="drawer";
-    d.innerHTML="<div class=drawer-body><div class=drawer-head><h2>"+t("运行历史")+" · "+esc(id)+"</h2>"+
+    d.innerHTML="<div class=drawer-body><div class=drawer-head><h2>"+t("执行记录")+" · "+esc(id)+"</h2>"+
       "<button class=btn id=wh-close>"+esc(t("关闭"))+"</button></div><div id=wh-list>"+esc(t("加载中…"))+"</div></div>";
     document.body.appendChild(d);
     d.querySelector("#wh-close").onclick=function(){d.remove()};
@@ -218,8 +218,25 @@ register("workflows",{title:t("工作流"),render:async function(el){
        return "<tr><td class=mono>"+esc(r.run_id)+"</td><td><span class='badge "+cls+"'>"+esc(r.status)+
          "</span></td><td class=mono>"+esc(r.mode)+"</td><td class=mono>"+esc(r.trigger||"")+
          "</td><td class=mono>"+esc(fmtTime(r.started_at).slice(5))+"</td><td class=mono>"+dur+
-         "</td><td><button class='btn sm' data-run='"+esc(r.run_id)+"'>"+esc(t("详情"))+"</button></td></tr>";
+         "</td><td><button class='btn sm' data-run='"+esc(r.run_id)+"'>"+esc(t("详情"))+"</button>"+
+         (r.status==="failed"?" <button class='btn sm' data-fix='"+esc(r.run_id)+"'>🔧 "+t("AI 修复")+"</button>":"")+"</td></tr>";
      }).join("")+"</table>":"<div class=empty>"+esc(t("(无运行记录)"))+"</div>";
+    d.querySelectorAll("[data-fix]").forEach(function(b){
+      b.onclick=async function(){
+        if(!confirm(t("让 AI 分析失败原因并修复失败的 script 节点？修复会自动写回工作流。")))return;
+        b.disabled=true;b.textContent="⏳";
+        var res=await api("POST","/api/workflows/"+id+"/fix",{run_id:b.dataset.fix,apply:true})
+          .catch(function(e){return{ok:false,error:e.message}});
+        if(res.ok&&res.applied){
+          toast(t("已应用修复")+": "+String(res.explanation||"").slice(0,80));
+          d.remove();openHistory(id);
+        }else if(res.ok&&res.message){
+          toast(res.message);b.disabled=false;b.textContent="🔧 "+t("AI 修复");
+        }else{
+          toast((res.error||t("修复失败")).slice(0,140));b.disabled=false;b.textContent="🔧 "+t("AI 修复");
+        }
+      };
+    });
     d.querySelectorAll("[data-run]").forEach(function(b){
       b.onclick=async function(){
         var det=await api("GET","/api/runs/"+b.dataset.run);

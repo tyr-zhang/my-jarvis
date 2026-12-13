@@ -1444,6 +1444,87 @@ async def workflow_runs(wf_id: str, limit: int = 20, _: None = Depends(auth)) ->
     return store.list_runs(wf_id, limit)
 
 
+class _WfFixIn(BaseModel):
+    run_id: str = ""
+    apply: bool = True
+
+
+@app.post("/api/workflows/{wf_id}/fix")
+async def workflow_fix(
+    wf_id: str, body: _WfFixIn | None = None, _: None = Depends(auth)
+) -> dict:
+    """AI 修复工作流里失败的 script 节点。
+
+    失败现场直接取运行记录（steps_json 已捕获节点输出），不需要重新试跑；
+    LLM 提案修复后的节点脚本，apply=true 时经 update_workflow 完整校验写回。
+    与快捷指令 /fix 同源（refine.fix_script）；只支持 script 类型节点
+    （shortcut/llm/human 节点没有可修复的脚本文本）。
+    """
+    from my_jarvis.shortcuts.refine import fix_script
+    from my_jarvis.workflow.registry import get_workflow, update_workflow
+
+    body = body or _WfFixIn()
+    wf = get_workflow(wf_id)
+    if wf is None:
+        raise HTTPException(404, "workflow not found")
+    nodes_by_id = {n["id"]: n for n in wf.nodes if isinstance(n, dict)}
+    run_id = (body.run_id or "").strip()
+    run = store.get_run(run_id) if run_id else None
+    if run is None or run.get("workflow_id") != wf_id:
+        run = next((r for r in store.list_runs(wf_id, limit=20)
+                    if r.get("status") == "failed"), None)
+        if run is None:
+            return {"ok": False, "error": "没有失败的运行记录"}
+        run = store.get_run(run["run_id"]) or run
+        run_id = run.get("run_id") or run_id
+    steps = run.get("steps_json") or []
+    failed = [s for s in steps if s.get("status") == "failed"]
+    if not failed:
+        return {"ok": True, "message": "该运行没有失败节点，无需修复",
+                "run_id": run_id}
+    target = None
+    for s in failed:
+        n = nodes_by_id.get(str(s.get("id"))) or {}
+        if n.get("type") == "script":
+            target = (s, n)
+            break
+    if target is None:
+        return {"ok": False, "run_id": run_id,
+                "error": "失败节点不含可修复的 script 节点（当前仅支持 script 类型）",
+                "failed_nodes": [str(s.get("id")) for s in failed]}
+    step, node = target
+    script_text = str((node.get("script") or {}).get("text", ""))
+    error_output = (str(step.get("output", ""))[:2000]
+                    or str(run.get("error") or "")[:2000])
+    if not script_text.strip():
+        return {"ok": False, "run_id": run_id,
+                "error": f"节点 {node.get('id')} 的脚本文本为空"}
+    result = await fix_script(script_text, "", error_output,
+                              str((node.get("script") or {}).get("kind", "shell")))
+    if "error" in result:
+        return {"ok": False, "run_id": run_id, "error": result["error"]}
+    fixed = result.get("fixed_script") or ""
+    applied = False
+    if body.apply and fixed:
+        new_nodes = []
+        for n in wf.nodes:
+            if isinstance(n, dict) and n.get("id") == node.get("id"):
+                n2 = dict(n)
+                n2["script"] = {**n.get("script", {}), "text": fixed}
+                new_nodes.append(n2)
+            else:
+                new_nodes.append(dict(n))
+        updated = update_workflow(wf_id, {"nodes": new_nodes})
+        applied = updated is not None
+        log.info("workflow AI-fix applied for %s node %s: %s",
+                 wf_id, node.get("id"), applied)
+    return {"ok": True, "run_id": run_id, "node_id": node.get("id"),
+            "original": script_text, "fixed": fixed,
+            "explanation": result.get("explanation") or "", "applied": applied,
+            "failed_nodes": [str(s.get("id")) for s in failed]}
+
+
+
 @app.get("/api/runs/{run_id}")
 async def run_detail(run_id: str, _: None = Depends(auth)) -> dict:
     r = store.get_run(run_id)

@@ -1015,3 +1015,77 @@ class TestAuditFilters:
         monkeypatch.setattr(core_mod, "test_model_route", fake_test)
         d = c.post("/api/config/test-model?id=ds", headers=h).json()
         assert d["route"]["gateway"] == "ds"
+
+class TestWorkflowFix:
+    def test_fix_applies_fixed_script_to_failed_node(self, client, monkeypatch):
+        """AI 修复：失败运行的 script 节点 → LLM 提案 → apply 写回工作流节点。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        wid = c.post("/api/workflows", headers=h, json={
+            "description": "巡检",
+            "steps": [
+                {"id": "probe", "inline": {"type": "shell",
+                 "script_text": "echo old-probe\nexit 1", "risk": "readonly"}},
+                {"id": "gate", "confirm": "继续？"}]}).json()["id"]
+        # 造一条失败的运行记录（probe 节点 failed，错误输出已在 steps_json 捕获）
+        app_mod.store.create_run({
+            "run_id": "run-fix-1", "workflow_id": wid, "description": "巡检",
+            "status": "failed", "mode": "full",
+            "params": {"host": "9.134.238.192"},
+            "steps": [
+                {"id": "probe", "type": "script", "status": "failed",
+                 "output": "旧脚本退出码 1：探针版本过旧"},
+                {"id": "gate", "type": "human", "status": "skipped", "output": ""}],
+            "error": "", "started_at": "2026-12-12T10:00:00",
+            "finished_at": "2026-12-12T10:00:05"})
+        import my_jarvis.shortcuts.refine as refine_mod
+
+        async def fake_fix(script_text, failing, error, kind):
+            assert "old-probe" in script_text
+            assert "探针版本过旧" in error
+            return {"fixed_script": "echo fixed-probe",
+                    "explanation": "探针版本过旧，已换新"}
+
+        monkeypatch.setattr(refine_mod, "fix_script", fake_fix)
+        r = c.post(f"/api/workflows/{wid}/fix", headers=h,
+                   json={"run_id": "run-fix-1", "apply": True}).json()
+        assert r["ok"] is True and r["applied"] is True and r["node_id"] == "probe", r
+        assert "fixed-probe" in r["fixed"]
+        got = c.get(f"/api/workflows/{wid}", headers=h).json()
+        node = next(n for n in got["nodes"] if n["id"] == "probe")
+        assert node["script"]["text"] == "echo fixed-probe"
+        assert next(n for n in got["nodes"] if n["id"] == "gate")["type"] == "human"
+
+    def test_fix_without_failed_nodes(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        wid = c.post("/api/workflows", headers=h, json={
+            "description": "ok 流程", "steps": [
+                {"id": "s1", "inline": {"type": "shell",
+                 "script_text": "echo hi", "risk": "readonly"}}]}).json()["id"]
+        app_mod.store.create_run({
+            "run_id": "run-ok", "workflow_id": wid, "description": "ok 流程",
+            "status": "succeeded", "mode": "full", "params": {},
+            "steps": [{"id": "s1", "type": "script", "status": "ok", "output": "hi"}],
+            "error": "", "started_at": "2026-12-12T10:00:00",
+            "finished_at": "2026-12-12T10:00:01"})
+        r = c.post(f"/api/workflows/{wid}/fix", headers=h,
+                   json={"run_id": "run-ok", "apply": True}).json()
+        assert r["ok"] is True and "无需修复" in r.get("message", "")
+
+    def test_fix_non_script_failed_node(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        wid = c.post("/api/workflows", headers=h, json={
+            "description": "gate 失败", "steps": [{"id": "gate", "confirm": "推送？"}]}).json()["id"]
+        app_mod.store.create_run({
+            "run_id": "run-gate-fail", "workflow_id": wid, "description": "gate 失败",
+            "status": "failed", "mode": "full", "params": {},
+            "steps": [{"id": "gate", "type": "human", "status": "failed", "output": "拒绝或超时"}],
+            "error": "", "started_at": "2026-12-12T10:00:00",
+            "finished_at": "2026-12-12T10:00:01"})
+        r = c.post(f"/api/workflows/{wid}/fix", headers=h,
+                   json={"run_id": "run-gate-fail", "apply": True}).json()
+        assert r["ok"] is False and "仅支持 script 类型" in r.get("error", "")
+        assert r["failed_nodes"] == ["gate"]
+
