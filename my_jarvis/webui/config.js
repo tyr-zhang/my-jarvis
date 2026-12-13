@@ -12,6 +12,7 @@ register("config",{title:t("配置"),render:async function(el){
    '<button data-t="main-agent">'+t("主 Agent")+'</button>'+
    '<button data-t="sub-agents">'+t("子 Agent")+'</button>'+
    '<button data-t="policy">'+t("调度与确认")+'</button>'+
+   '<button data-t="distill">'+t("会话沉淀")+'</button>'+
    '<button data-t="perm">'+t("权限")+'</button>'+
    '<button data-t="market">'+t("技能市场")+'</button>'+
    '<button data-t="system">'+t("系统")+'</button>'+
@@ -243,6 +244,56 @@ register("config",{title:t("配置"),render:async function(el){
           cron:el.querySelector("#cf-hb-cron").value.trim(),
           prompt:el.querySelector("#cf-hb-prompt").value.trim()}});
           toast(t("已保存（重启生效）"))}catch(e){toast(e.message,true)}
+      };
+    }
+
+    else if(tab==="distill"){
+      el.querySelector("#cf-body").innerHTML=
+       '<div class="panel"><h3>'+t("会话沉淀")+'</h3>'+
+       '<p class=meta>'+t("从指定工作区的聊天与执行审计生成候选知识；生成后到该工作区的「沉淀」侧栏审核。")+'</p>'+
+       '<div class=pick-grid>'+
+       '<label class=wide>'+t("工作区")+'<select id=cf-distill-ws><option value="">'+t("加载中…")+'</option></select></label>'+
+       '<label>'+t("资产类型")+'<select id=cf-distill-kind>'+
+       '<option value="auto">'+t("自动选择")+'</option>'+
+       '<option value="skill">'+t("技能")+'</option>'+
+       '<option value="shortcut">'+t("快捷指令")+'</option>'+
+       '<option value="workflow">'+t("工作流")+'</option></select></label>'+
+       '<label>'+t("最多读取消息数")+'<input type=number id=cf-distill-limit value=40 min=2 max=100></label>'+
+       '</div>'+
+       '<p class=meta>'+t("只生成不可执行候选；确认发布前不会写入或启用资产。聊天和参数中的常见凭据会先脱敏。")+'</p>'+
+       '<div class=pick-foot><span class="meta" id=cf-distill-status></span><span class=grow></span>'+
+       '<button class="btn" id=cf-distill-open>'+t("到工作区查看")+'</button>'+
+       '<button class="btn primary" id=cf-distill-run>'+t("生成候选知识")+'</button></div></div>';
+      var wsSelect=el.querySelector("#cf-distill-ws");
+      var currentWs=localStorage.getItem("jarvis-ws")||"";
+      api("GET","/api/workspaces").then(function(items){
+        if(tab!=="distill")return;
+        wsSelect.innerHTML=items.map(function(w){
+          return '<option value="'+esc(w.id)+'">'+esc(w.name)+' · '+esc(w.id)+'</option>';
+        }).join("")||'<option value="">'+t("(无工作区)")+'</option>';
+        if(items.length)wsSelect.value=items.some(function(w){return w.id===currentWs})?currentWs:items[0].id;
+        el.querySelector("#cf-distill-run").disabled=!items.length;
+        el.querySelector("#cf-distill-open").disabled=!items.length;
+      }).catch(function(e){wsSelect.innerHTML='<option value="">'+esc(e.message)+'</option>'});
+      el.querySelector("#cf-distill-open").onclick=function(){
+        var wid=wsSelect.value;if(!wid)return;
+        localStorage.setItem("jarvis-ws",wid);
+        if(typeof WS_STATE!=="undefined")WS_STATE.current=wid;
+        location.hash="#/workspaces";
+      };
+      el.querySelector("#cf-distill-run").onclick=async function(){
+        var wid=wsSelect.value;if(!wid){toast(t("请选择工作区"),true);return}
+        var btn=el.querySelector("#cf-distill-run"),out=el.querySelector("#cf-distill-status");
+        btn.disabled=true;out.textContent=t("提炼中…（模型只输出结构化草稿，不执行工具）");
+        try{
+          var r=await api("POST","/api/candidates/from-session",{
+            workspace_id:wid,target_kind:el.querySelector("#cf-distill-kind").value,
+            message_limit:parseInt(el.querySelector("#cf-distill-limit").value,10)||40});
+          out.textContent=r.created?t("已生成候选，请到工作区「沉淀」审核"):
+            t("相同证据已有候选，请到工作区「沉淀」查看");
+          toast(r.created?t("已生成候选，请审核"):t("相同证据已有候选"));
+        }catch(e){out.textContent=e.message;toast(e.message,true)}
+        finally{btn.disabled=false}
       };
     }
 

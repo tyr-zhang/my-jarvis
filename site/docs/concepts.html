@@ -320,15 +320,17 @@ CLI——CodeBuddy、Claude Code、Codex、opencode、Cursor Agent。一次运�
 <p>每条记录保存 <code>last_run_at</code> / <code>last_status</code>，支持「立即执行」，结果推送到 <code>web</code>（控制台）、<code>cli</code> 或 <code>wecom</code>。</p>
 <p>声明了 <code>on.schedule</code> 的工作流会以受保护的 <code>wf:&lt;id&gt;</code> 条目出现——在定时任务页不能删除或启停，请改工作流本身。</p>
 <h2 id="候选">候选</h2>
-<p>把临时工作沉淀为 SOP 的飞轮：</p>
-<pre><code>成功会话 ──► 候选 ──审核 + 演练──► 启用的工作流
+<p>把临时工作沉淀为可复用资产的飞轮：</p>
+<pre><code>成功会话 ──► 统一资产候选 ──审核 + 校验/演练──► 技能 / 快捷指令 / 工作流
 </code></pre>
-<p>两个来源：</p>
+<p>三个来源：</p>
 <ul>
-<li>agent 在多步任务成功后调用 <code>propose_sop</code>（结构化步骤 + 参数，可参数化的值抽成 <code>{{params.x}}</code>）；</li>
-<li>在对话页点"把本会话固化为工作流"——从审计库挖掘执行成功（<code>exit_code = 0</code>）的命令，生成步骤序列。</li>
+<li>agent 在成功且值得复用的任务后调用 <code>propose_asset</code>：方法论生成技能，单脚本或 prompt 生成快捷指令，多节点编排生成工作流；</li>
+<li>在「配置 → 会话沉淀」选择工作区，从最近聊天与执行审计中由受限 LLM 生成结构化草稿，可选择自动判断或指定资产类型；</li>
+<li>旧版 <code>propose_sop</code> 与会话审计命令拼接仍保留，产物按原路径转为工作流。</li>
 </ul>
-<p>转正会写出真实的工作流 manifest；单条命令转成单节点工作流。</p>
+<p>候选统一保存 <code>payload</code>、来源消息/审计 ID、校验结果与发布去向，并按工作区隔离。工作区页头的「沉淀」只打开当前工作区的候选知识侧栏并显示候选数量，切换工作区会清除旧候选状态、关闭旧侧栏，卡片不会占用聊天区域；侧栏中可查看、编辑、演练、发布或忽略。候选不可执行、不会注入技能清单；只有用户确认发布后才写出并启用资产。发布会重新完整校验并查重，同名资产不会被覆盖，自动提炼也不会携带定时触发器。</p>
+<p>候选演练进一步收紧：只有声明与内容都只读的 shell 可能真实执行，prompt 仅预览，其他生成脚本及写入、LLM、技能、连接器步骤均跳过。创建、编辑、演练、发布与忽略都会写生命周期审计。稳定偏好仍应进入长期记忆，而不是生成资产。</p>
 <h2 id="确认与审计">确认与审计</h2>
 <p>判定为 <code>confirm</code> 的调用会以快照形式挂起，通过发起请求的入口征询用户。批准 → 执行 → <code>done</code>；拒绝或超时 → <code>rejected</code>。与此同时，无论允许、确认还是拒绝，每次工具调用都留下一条审计记录，可在<strong>审计</strong>页按判定、工具、入口、工作区过滤查询。</p>
       <div class="pn-row"><a class="pn" href="install.html"><span>‹ 上一篇</span>安装</a><a class="pn" href="architecture.html"><span>下一篇 ›</span>Architecture</a></div>

@@ -836,28 +836,17 @@ so nothing un-reviewed runs unattended.</p>
 </tr>
 </thead>
 <tbody>
-<tr>
-<td>GET</td>
-<td><code>/api/candidates</code></td>
-<td>—</td>
-</tr>
-<tr>
-<td>POST</td>
-<td><code>/api/candidates/from-session</code></td>
-<td><code>{session_id}</code> or <code>{workspace_id}</code> — mine a successful session</td>
-</tr>
-<tr>
-<td>POST</td>
-<td><code>/api/candidates/{id}/promote</code></td>
-<td><code>{}</code> — write and enable a workflow</td>
-</tr>
-<tr>
-<td>DELETE</td>
-<td><code>/api/candidates/{id}</code></td>
-<td>—</td>
-</tr>
+<tr><td>GET</td><td><code>/api/candidates</code></td><td>optional <code>?status=candidate&amp;session_id=…</code></td></tr>
+<tr><td>GET</td><td><code>/api/candidates/{id}</code></td><td>candidate detail (payload / source / validation / published_ref)</td></tr>
+<tr><td>POST</td><td><code>/api/candidates/from-session</code></td><td><code>{workspace_id, target_kind: "auto"|"skill"|"shortcut"|"workflow", message_limit?}</code> — tool-less LLM distillation; legacy <code>{session_id}</code> without target_kind still captures successful audit commands as a workflow candidate</td></tr>
+<tr><td>PUT</td><td><code>/api/candidates/{id}</code></td><td><code>{description, payload}</code> — normalize, validate and save; published candidates are immutable</td></tr>
+<tr><td>POST</td><td><code>/api/candidates/{id}/validate</code></td><td><code>{}</code> — rerun asset-specific validation</td></tr>
+<tr><td>POST</td><td><code>/api/candidates/{id}/dry-run</code></td><td><code>{params}</code> — read-only candidate rehearsal; other generated scripts and side-effecting steps are skipped</td></tr>
+<tr><td>POST</td><td><code>/api/candidates/{id}/promote</code></td><td><code>{}</code> — validate, check duplicates, then write and enable a skill/shortcut/workflow</td></tr>
+<tr><td>DELETE</td><td><code>/api/candidates/{id}</code></td><td>dismiss an unpublished candidate</td></tr>
 </tbody>
 </table>
+<p><code>payload_json</code> holds the typed asset draft; <code>source_json</code> records message/audit IDs, platform, model and content hash; <code>validation_json</code> stores validation and dry-run summaries. Automatic creation only produces a <code>candidate</code>: it cannot activate an asset or create a schedule. Publication returns <code>{ok, kind, id, script_id, description, status}</code>. Duplicate IDs return 409 and leave the candidate editable.</p>
 <h2 id="channels">Channels</h2>
 <table>
 <thead>

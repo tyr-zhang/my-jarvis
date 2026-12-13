@@ -82,7 +82,7 @@ from my_jarvis.gateway.paths import (
     ensure_dirs,
 )
 from my_jarvis.gateway.permission import PermissionEngine
-from my_jarvis.gateway.protocol import Entrance, InboundMessage, OutboundMessage
+from my_jarvis.gateway.protocol import Entrance, InboundMessage, OutboundMessage, OutboundType
 from my_jarvis.gateway.router import MessageRouter
 from my_jarvis.gateway.scheduler import JarvisScheduler
 from my_jarvis.gateway.store import Store
@@ -924,45 +924,151 @@ async def workflow_rename(wf_id: str, body: WorkflowRenameIn,
 
 
 @app.get("/api/candidates")
-async def candidates(status: str | None = None, _: None = Depends(auth)) -> list:
-    return store.candidates(status)
+async def candidates(status: str | None = None, session_id: str | None = None,
+                     _: None = Depends(auth)) -> list:
+    return store.candidates(status, session_id=session_id)
 
 
 class SessionIn2(BaseModel):
-    session_id: str
+    session_id: str | None = None
+    workspace_id: str | None = None
+    target_kind: str | None = None
+    message_limit: int = 40
+
+
+class CandidateUpdateIn(BaseModel):
+    description: str
+    payload: dict
+
+
+class CandidateRunIn(BaseModel):
+    params: dict = {}
 
 
 @app.post("/api/candidates/from-session")
 async def candidates_from_session(body: SessionIn2, _: None = Depends(auth)) -> dict:
-    """从历史会话提炼候选：审计库中执行成功的命令 → 多步候选（转正为工作流）。"""
-    from my_jarvis.scripts import candidate_from_session
-    cand = candidate_from_session(store, body.session_id)
-    if not cand:
-        raise HTTPException(404, "该会话无可提炼的成功步骤（命令执行成功才有记录）")
+    """从会话提炼候选；未指定 target_kind 时保留旧版审计命令拼接行为。"""
+    session_id = body.workspace_id or body.session_id
+    if not session_id:
+        raise HTTPException(400, "session_id 或 workspace_id 必填")
+    if body.target_kind is None:
+        from my_jarvis.scripts import candidate_from_session
+        cand = candidate_from_session(store, session_id)
+        if not cand:
+            raise HTTPException(404, "该会话无可提炼的成功步骤（命令执行成功才有记录）")
+        return {"ok": True, "candidate": cand, "created": True}
+
+    if store.workspace(session_id) is None:
+        raise HTTPException(404, "workspace not found")
+    from my_jarvis.assets import distill_session
+    try:
+        cand, created = await distill_session(
+            store, session_id, target_kind=body.target_kind,
+            message_limit=body.message_limit,
+        )
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    await broadcast(OutboundMessage(
+        session_id=session_id, type=OutboundType.asset_candidate,
+        candidate=cand, entrance=Entrance.web,
+    ))
+    return {"ok": True, "candidate": cand, "created": created}
+
+
+@app.get("/api/candidates/{cid}")
+async def candidate_get(cid: str, _: None = Depends(auth)) -> dict:
+    cand = store.candidate(cid)
+    if cand is None:
+        raise HTTPException(404, "candidate not found")
+    return cand
+
+
+@app.put("/api/candidates/{cid}")
+async def candidate_update(cid: str, body: CandidateUpdateIn,
+                           _: None = Depends(auth)) -> dict:
+    from my_jarvis.assets import update_candidate
+    try:
+        cand = update_candidate(store, cid, body.description, body.payload)
+    except KeyError:
+        raise HTTPException(404, "candidate not found")
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
     return {"ok": True, "candidate": cand}
+
+
+@app.post("/api/candidates/{cid}/validate")
+async def candidate_validate(cid: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.assets import revalidate_candidate
+    try:
+        validation = revalidate_candidate(store, cid)
+    except KeyError:
+        raise HTTPException(404, "candidate not found")
+    return {"ok": validation["ok"], "validation": validation}
+
+
+@app.post("/api/candidates/{cid}/dry-run")
+async def candidate_dry_run(cid: str, body: CandidateRunIn,
+                            _: None = Depends(auth)) -> dict:
+    """候选只读演练；写入/破坏性步骤按既有 dry 语义跳过。"""
+    from my_jarvis.assets import dry_run_candidate
+    try:
+        return await dry_run_candidate(store, cid, body.params, engine, broadcast)
+    except KeyError:
+        raise HTTPException(404, "candidate not found")
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/candidates/{cid}/promote")
 async def promote_candidate(cid: str, _: None = Depends(auth)) -> dict:
-    """候选转正：有步骤 → 工作流；单命令 → 技能。写入用户目录 + 热加载。"""
-    from my_jarvis.scripts import promote_candidate as do_promote
-    try:
-        s = do_promote(store, cid)
-    except KeyError:
+    """用户确认发布；新候选按 kind 分流，旧候选保持工作流转正行为。"""
+    row = store.candidate(cid)
+    if row is None:
         raise HTTPException(404, "candidate not found")
-    router.reload_scripts()
+    kind = row.get("kind")
     try:
-        scheduler.sync_workflow_triggers()
-    except Exception:
-        log.warning("workflow trigger sync skipped", exc_info=True)
-    return {"ok": True, "script_id": s.id, "kind": s.kind,
-            "description": s.description, "status": s.manifest.get("status")}
+        if row.get("payload_json") and kind in ("skill", "shortcut", "workflow"):
+            from my_jarvis.assets import publish_candidate
+            result = publish_candidate(store, cid)
+        else:
+            from my_jarvis.scripts import promote_candidate as do_promote
+            asset = do_promote(store, cid)
+            result = {
+                "ok": True, "script_id": asset.id, "id": asset.id, "kind": asset.kind,
+                "description": asset.description, "status": asset.manifest.get("status"),
+            }
+            session_id = row.get("created_from_session") or ""
+            store.audit(
+                "web", session_id, "asset_candidate.publish",
+                {"candidate_id": cid, "kind": asset.kind, "asset_id": asset.id},
+                "allow", "user_confirmed_legacy", exit_code=0, workspace_id=session_id,
+            )
+    except FileExistsError as e:
+        raise HTTPException(409, str(e))
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    router.reload_scripts()
+    if result["kind"] == "workflow":
+        try:
+            scheduler.sync_workflow_triggers()
+        except Exception:
+            log.warning("workflow trigger sync skipped", exc_info=True)
+    return result
 
 
 @app.delete("/api/candidates/{cid}")
 async def delete_candidate(cid: str, _: None = Depends(auth)) -> dict:
+    row = store.candidate(cid)
     if not store.delete_candidate(cid):
         raise HTTPException(404, "candidate not found (或已转正不可删)")
+    session_id = (row or {}).get("created_from_session") or ""
+    store.audit(
+        "web", session_id, "asset_candidate.delete",
+        {"candidate_id": cid, "kind": (row or {}).get("kind")},
+        "allow", "user_dismissed", exit_code=0, workspace_id=session_id,
+    )
     return {"ok": True}
 
 

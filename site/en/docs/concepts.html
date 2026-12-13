@@ -364,18 +364,17 @@ its outcome to <code>web</code> (console), <code>cli</code>, or <code>wecom</cod
 they cannot be deleted or toggled from the schedule page; edit the workflow
 instead.</p>
 <h2 id="candidates">Candidates</h2>
-<p>The flywheel that turns ad-hoc work into SOPs:</p>
-<pre><code>successful session ──► candidate ──review + dry-run──► active workflow
+<p>The flywheel that turns ad-hoc work into reusable assets:</p>
+<pre><code>successful session ──► unified asset candidate ──review + validate/dry-run──► skill / shortcut / workflow
 </code></pre>
-<p>Two sources:</p>
+<p>Three sources:</p>
 <ul>
-<li>the agent calls <code>propose_sop</code> after a successful multi-step task (structured
-  steps + params, parameterisable values extracted as <code>{{params.x}}</code>);</li>
-<li><em>"Turn this session into a workflow"</em> mines the audit log for commands that
-  succeeded (<code>exit_code = 0</code>) and turns them into a step sequence.</li>
+<li>after successful, reusable work, the agent calls <code>propose_asset</code>: methodology becomes a skill, one script or prompt becomes a shortcut, and multi-node orchestration becomes a workflow;</li>
+<li><em>Config → Chat Distillation</em> selects a workspace and uses a tool-less LLM call to turn recent chat and execution audits into a structured draft, with automatic or explicit asset-type selection;</li>
+<li>the legacy <code>propose_sop</code> and audit-based command capture remain available and still promote to workflows.</li>
 </ul>
-<p>Promotion writes a real workflow manifest; a single command becomes a one-node
-workflow.</p>
+<p>Every candidate stores its <code>payload</code>, source message/audit IDs, validation result and published reference, all scoped to its workspace. The workspace <em>Distill</em> button only opens the current workspace's candidate-knowledge sidebar and shows its candidate count. Switching workspaces clears stale candidate state and closes the old sidebar, and cards never consume chat space. Review, edit, dry-run, publish and dismiss actions stay in that sidebar. Candidates cannot execute and skills are not injected. Assets are written and enabled only after explicit user publication. Publishing validates again, rejects duplicate IDs, and generated candidates never carry schedules.</p>
+<p>Candidate dry runs are stricter than normal runs: only shell commands classified as read-only may actually execute; prompts are preview-only, while other generated scripts and write, LLM, skill and connector steps are skipped. Create, edit, dry-run, publish and dismiss all write lifecycle audit entries. Stable preferences belong in long-term memory, not in assets.</p>
 <h2 id="confirmations-and-audit">Confirmations and audit</h2>
 <p>Anything judged <code>confirm</code> is suspended as a snapshot and offered to the user
 through whichever entrance originated the request. Approve → execute → <code>done</code>;

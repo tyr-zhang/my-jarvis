@@ -792,28 +792,17 @@ decider 无法决策时由 <code>is_primary</code> 的幕僚长兜底。Bot 收�
 </tr>
 </thead>
 <tbody>
-<tr>
-<td>GET</td>
-<td><code>/api/candidates</code></td>
-<td>—</td>
-</tr>
-<tr>
-<td>POST</td>
-<td><code>/api/candidates/from-session</code></td>
-<td><code>{session_id}</code> 或 <code>{workspace_id}</code>——从成功会话挖掘</td>
-</tr>
-<tr>
-<td>POST</td>
-<td><code>/api/candidates/{id}/promote</code></td>
-<td><code>{}</code>——写出并启用工作流</td>
-</tr>
-<tr>
-<td>DELETE</td>
-<td><code>/api/candidates/{id}</code></td>
-<td>—</td>
-</tr>
+<tr><td>GET</td><td><code>/api/candidates</code></td><td>可选 <code>?status=candidate&amp;session_id=…</code></td></tr>
+<tr><td>GET</td><td><code>/api/candidates/{id}</code></td><td>候选详情（含 payload / source / validation / published_ref）</td></tr>
+<tr><td>POST</td><td><code>/api/candidates/from-session</code></td><td><code>{workspace_id, target_kind: "auto"|"skill"|"shortcut"|"workflow", message_limit?}</code>——受限 LLM 提炼；旧格式 <code>{session_id}</code> 不带 target_kind 时仍按成功审计命令拼接工作流候选</td></tr>
+<tr><td>PUT</td><td><code>/api/candidates/{id}</code></td><td><code>{description, payload}</code>——规整并校验后保存草稿，已发布候选不可改</td></tr>
+<tr><td>POST</td><td><code>/api/candidates/{id}/validate</code></td><td><code>{}</code>——重新执行对应资产校验</td></tr>
+<tr><td>POST</td><td><code>/api/candidates/{id}/dry-run</code></td><td><code>{params}</code>——候选只读演练，其他生成脚本与有副作用步骤跳过</td></tr>
+<tr><td>POST</td><td><code>/api/candidates/{id}/promote</code></td><td><code>{}</code>——按 kind 校验、查重、写出并启用技能/快捷指令/工作流</td></tr>
+<tr><td>DELETE</td><td><code>/api/candidates/{id}</code></td><td>忽略未发布候选</td></tr>
 </tbody>
 </table>
+<p>候选的 <code>payload_json</code> 是类型化资产草稿；<code>source_json</code> 保存消息/审计 ID、平台、模型与内容哈希；<code>validation_json</code> 保存校验及演练摘要。自动创建只产生 <code>candidate</code>，不能直接激活资产，也不会创建定时触发器。发布返回 <code>{ok, kind, id, script_id, description, status}</code>；同名返回 409，候选保留供编辑。</p>
 <h2 id="通道">通道</h2>
 <table>
 <thead>

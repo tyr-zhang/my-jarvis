@@ -129,8 +129,13 @@ class Store:
                                 ("max_rounds", "INTEGER DEFAULT 6")])
         add_cols("bots", [("avatar_image", "TEXT DEFAULT ''"),
                           ("is_primary", "INTEGER DEFAULT 0")])
-        add_cols("candidate_templates", [("params_json", "TEXT"), ("steps_json", "TEXT"),
-                                         ("kind", "TEXT DEFAULT 'script'")])
+        add_cols("candidate_templates", [
+            ("params_json", "TEXT"), ("steps_json", "TEXT"),
+            ("kind", "TEXT DEFAULT 'script'"),
+            ("payload_json", "TEXT"), ("source_json", "TEXT"),
+            ("validation_json", "TEXT"), ("content_hash", "TEXT DEFAULT ''"),
+            ("published_ref", "TEXT DEFAULT ''"), ("updated_at", "TEXT"),
+        ])
         add_cols("schedules", [("kind", "TEXT"), ("payload_json", "TEXT"), ("name", "TEXT"),
                                ("last_run_at", "TEXT"), ("last_status", "TEXT")])
         add_cols("workflow_runs", [("workspace_id", "TEXT"), ("trigger", "TEXT")])
@@ -244,6 +249,9 @@ class Store:
             "DELETE FROM memories WHERE scope='workspace' AND workspace_id=?",
             (ws_id,))
         self.conn.execute("DELETE FROM chat_msgs WHERE workspace_id=?", (ws_id,))
+        self.conn.execute(
+            "DELETE FROM candidate_templates WHERE created_from_session=? AND status!='active'",
+            (ws_id,))
         self.conn.commit()
         return cur.rowcount > 0
 
@@ -263,7 +271,7 @@ class Store:
 
     def chat_history(self, workspace_id: str, limit: int = 200) -> list[dict]:
         rows = self.conn.execute(
-            "SELECT role, text, created_at FROM chat_msgs"
+            "SELECT id, role, text, created_at FROM chat_msgs"
             " WHERE workspace_id=? ORDER BY id DESC LIMIT ?",
             (workspace_id, limit)).fetchall()
         return [dict(r) for r in reversed(rows)]
@@ -546,47 +554,96 @@ class Store:
     # ── candidates ──
     def add_candidate(self, origin_tool: str, script_text: str, description: str,
                       created_from_session: str = "", steps: list | None = None,
-                      params: dict | None = None, kind: str = "script") -> str:
+                      params: dict | None = None, kind: str = "script",
+                      payload: dict | None = None, source: dict | None = None,
+                      validation: dict | None = None, content_hash: str = "") -> str:
         cid = uuid.uuid4().hex
+        now = datetime.now().isoformat()
         self.conn.execute(
             "INSERT INTO candidate_templates "
             "(id, created_from_session, origin_tool, script_text, description, status,"
-            " promoted_at, created_at, params_json, steps_json, kind) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            " promoted_at, created_at, params_json, steps_json, kind, payload_json,"
+            " source_json, validation_json, content_hash, published_ref, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (cid, created_from_session, origin_tool, script_text, description, "candidate",
-             None, datetime.now().isoformat(),
-             _json(params or {}), _json(steps or []), kind))
+             None, now, _json(params or {}), _json(steps or []), kind,
+             _json(payload or {}), _json(source or {}), _json(validation or {}),
+             content_hash, "", now))
         self.conn.commit()
         return cid
 
-    def candidates(self, status: Optional[str] = None) -> list[dict]:
+    def candidates(self, status: str | None = None,
+                   session_id: str | None = None) -> list[dict]:
+        conds, args = [], []
         if status:
-            rows = self.conn.execute("SELECT * FROM candidate_templates WHERE status=?", (status,)).fetchall()
-        else:
-            rows = self.conn.execute("SELECT * FROM candidate_templates").fetchall()
+            conds.append("status=?")
+            args.append(status)
+        if session_id:
+            conds.append("created_from_session=?")
+            args.append(session_id)
+        sql = "SELECT * FROM candidate_templates"
+        if conds:
+            sql += " WHERE " + " AND ".join(conds)
+        sql += " ORDER BY created_at DESC"
+        rows = self.conn.execute(sql, args).fetchall()
         return [self._candidate_row(r) for r in rows]
 
-    def candidate(self, cid: str) -> Optional[dict]:
+    def candidate(self, cid: str) -> dict | None:
         row = self.conn.execute("SELECT * FROM candidate_templates WHERE id=?", (cid,)).fetchone()
+        return self._candidate_row(row) if row else None
+
+    def candidate_by_hash(self, session_id: str, kind: str, content_hash: str) -> dict | None:
+        if not content_hash:
+            return None
+        row = self.conn.execute(
+            "SELECT * FROM candidate_templates WHERE created_from_session=? AND kind=?"
+            " AND content_hash=? AND status='candidate' ORDER BY created_at DESC LIMIT 1",
+            (session_id, kind, content_hash)).fetchone()
         return self._candidate_row(row) if row else None
 
     @staticmethod
     def _candidate_row(row) -> dict:
         import json as _jsonlib
         d = dict(row)
-        for k in ("params_json", "steps_json"):
+        defaults = {
+            "params_json": {}, "steps_json": [], "payload_json": {},
+            "source_json": {}, "validation_json": {},
+        }
+        for k, default in defaults.items():
             try:
-                d[k] = _jsonlib.loads(d.get(k) or ("{}" if k == "params_json" else "[]"))
-            except Exception:
-                d[k] = {} if k == "params_json" else []
+                d[k] = _jsonlib.loads(d.get(k) or _jsonlib.dumps(default))
+            except (TypeError, ValueError):
+                d[k] = default
         return d
 
-    def promote_candidate(self, cid: str) -> Optional[dict]:
+    def update_candidate_draft(self, cid: str, description: str, payload: dict,
+                               script_text: str, params: dict, steps: list,
+                               validation: dict, content_hash: str = "") -> dict | None:
+        self.conn.execute(
+            "UPDATE candidate_templates SET description=?, payload_json=?, script_text=?,"
+            " params_json=?, steps_json=?, validation_json=?, content_hash=?, updated_at=?"
+            " WHERE id=? AND status='candidate'",
+            (description, _json(payload), script_text, _json(params), _json(steps),
+             _json(validation), content_hash, datetime.now().isoformat(), cid))
+        self.conn.commit()
+        return self.candidate(cid)
+
+    def set_candidate_validation(self, cid: str, validation: dict) -> dict | None:
+        self.conn.execute(
+            "UPDATE candidate_templates SET validation_json=?, updated_at=?"
+            " WHERE id=? AND status='candidate'",
+            (_json(validation), datetime.now().isoformat(), cid))
+        self.conn.commit()
+        return self.candidate(cid)
+
+    def promote_candidate(self, cid: str, published_ref: str = "") -> dict | None:
         row = self.conn.execute("SELECT * FROM candidate_templates WHERE id=?", (cid,)).fetchone()
         if not row:
             return None
-        self.conn.execute("UPDATE candidate_templates SET status='active', promoted_at=? WHERE id=?",
-                          (datetime.now().isoformat(), cid))
+        self.conn.execute(
+            "UPDATE candidate_templates SET status='active', promoted_at=?, published_ref=?,"
+            " updated_at=? WHERE id=? AND status='candidate'",
+            (datetime.now().isoformat(), published_ref, datetime.now().isoformat(), cid))
         self.conn.commit()
         row = self.conn.execute("SELECT * FROM candidate_templates WHERE id=?", (cid,)).fetchone()
         return self._candidate_row(row)

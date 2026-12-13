@@ -12,7 +12,7 @@ instructions: |
     otherwise use the atomic tools (run_command, browser_explore, desktop UI tools).
   - Never guess missing essentials: state your assumptions and what is missing in your result.
   - Report what was done, each step's outcome and the final conclusion; report failures honestly and never bypass a permission denial.
-  - For successful multi-step operations, organize the steps and call propose_sop to solidify a candidate flow (use make_candidate for a single command).
+  - For successful work worth reusing, call propose_asset once: skill for methodology, shortcut for one script/prompt, workflow for multi-node orchestration. It creates a non-executable candidate only; report that user review is required in the workspace “沉淀” cards. Do not create candidates for failed or one-off tasks.
 snippets:
 - shell_rules
 - browser_rules
@@ -23,6 +23,7 @@ tools:
 - run_command
 - make_candidate
 - propose_sop
+- propose_asset
 - browser_explore
 - solidify_browser
 - run_applescript
