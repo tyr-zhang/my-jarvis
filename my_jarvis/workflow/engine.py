@@ -97,6 +97,7 @@ class ProcessEngine:
         self.wf_root = None
         self.wf_params: dict = {}
         self.workflow_id = ""
+        self.workspace_id = ""
 
     async def run(self, wf, params: dict, mode: str = "dry",
                   workspace_id: str = "", trigger: str = "manual") -> dict:
@@ -114,6 +115,7 @@ class ProcessEngine:
         if param_errs:
             return {"error": f"参数不合法: {'; '.join(param_errs)}"}
         self.workflow_id = wf.id
+        self.workspace_id = workspace_id
 
         run_id = uuid.uuid4().hex[:12]
         record = {"run_id": run_id, "workflow_id": wf.id, "description": wf.description,
@@ -518,7 +520,8 @@ class ProcessEngine:
                            engine=self.perm_engine, store=self.store, send=self.send,
                            confirm_timeout_min=self.confirm_timeout_min, dry_run=dry,
                            readonly_at_night=readonly_at_night,
-                           destructive_timeout_min=self.destructive_timeout_min)
+                           destructive_timeout_min=self.destructive_timeout_min,
+                           workspace_id=self.workspace_id)
 
     async def _run_guarded_node(self, fn, what: str, dry: bool = False,
                                 readonly_at_night: bool = False) -> dict:
@@ -562,7 +565,8 @@ class ProcessEngine:
             entrance = Entrance.web
         ctx = ToolContext(entrance=entrance, session_id=f"workflow-{self.workflow_id}",
                           engine=self.perm_engine, store=self.store, send=self.send,
-                          confirm_timeout_min=self.confirm_timeout_min)
+                          confirm_timeout_min=self.confirm_timeout_min,
+                          workspace_id=self.workspace_id)
         token = CURRENT_CTX.set(ctx)
         try:
             return await run_agent(prompt, session=None)

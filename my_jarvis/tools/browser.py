@@ -51,6 +51,10 @@ async def solidify_browser(description: str, steps: str) -> str:
     ctx = CURRENT_CTX.get()
     if ctx is None:
         return "no gateway context"
+    from my_jarvis.assets.service import candidate_workspace
+    workspace_id = candidate_workspace(ctx)
+    if not workspace_id:
+        return "当前执行上下文不属于有效工作区，未创建候选；请在工作区会话中提炼"
     script = "# playwright-cli 固化脚本（候选）\n# steps:\n# " + "\n# ".join(steps.splitlines())
-    ctx.store.add_candidate("browser", script, description, ctx.session_id)
+    ctx.store.add_candidate("browser", script, description, workspace_id)
     return "已生成 playwright 候选脚本模板，等待人工审核转正"

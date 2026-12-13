@@ -45,6 +45,11 @@ async def _propose_sop_impl(
     ctx = CURRENT_CTX.get()
     if ctx is None:
         return "no gateway context"
+    from my_jarvis.assets.service import candidate_workspace
+
+    workspace_id = candidate_workspace(ctx)
+    if not workspace_id:
+        return "当前执行上下文不属于有效工作区，未创建候选；请在工作区会话中提炼"
     try:
         steps = json.loads(steps_json)
         params = json.loads(params_json or "{}")
@@ -69,7 +74,7 @@ async def _propose_sop_impl(
         "sop",
         "\n".join(s.get("script_text", "") for s in steps),
         description,
-        created_from_session=ctx.session_id,
+        created_from_session=workspace_id,
         steps=steps,
         params=params,
         kind="workflow",
@@ -79,7 +84,7 @@ async def _propose_sop_impl(
             "UPDATE candidate_templates SET description=? WHERE id=("
             "SELECT id FROM candidate_templates WHERE created_from_session=? "
             "ORDER BY created_at DESC LIMIT 1)",
-            (description + "｜触发词: " + "、".join(triggers[:5]), ctx.session_id),
+            (description + "｜触发词: " + "、".join(triggers[:5]), workspace_id),
         )
         ctx.store.conn.commit()
     return (
@@ -114,10 +119,13 @@ async def _propose_asset_impl(kind: str, description: str, payload_json: str) ->
     if not isinstance(payload, dict):
         return "payload_json 必须是 JSON 对象"
     from my_jarvis.assets.models import build_evidence
-    from my_jarvis.assets.service import create_candidate
+    from my_jarvis.assets.service import candidate_workspace, create_candidate
 
+    workspace_id = candidate_workspace(ctx)
+    if not workspace_id:
+        return "当前执行上下文不属于有效工作区，未创建候选；请在工作区会话中提炼"
     try:
-        evidence = build_evidence(ctx.store, ctx.session_id, message_limit=20)
+        evidence = build_evidence(ctx.store, workspace_id, message_limit=20)
         source = dict(evidence["source"])
         source.update(
             {"generator": "agent-self-report-v1", "reported_msg_id": ctx.msg_id}
@@ -133,7 +141,7 @@ async def _propose_asset_impl(kind: str, description: str, payload_json: str) ->
             kind,
             description,
             payload,
-            ctx.session_id,
+            workspace_id,
             source=source,
             origin_tool="propose_asset",
             content_hash=content_hash,
@@ -145,7 +153,7 @@ async def _propose_asset_impl(kind: str, description: str, payload_json: str) ->
     try:
         await ctx.send(
             OutboundMessage(
-                session_id=ctx.session_id,
+                session_id=workspace_id,
                 type=OutboundType.asset_candidate,
                 candidate=candidate,
                 entrance=ctx.entrance,

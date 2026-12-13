@@ -45,10 +45,15 @@ def _patch_asset_dirs(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "WORKFLOWS_DIR", tmp_path / "workflows")
 
 
+def _store(tmp_path):
+    store = Store(tmp_path / "t.db")
+    store.create_workspace("test", ws_id="w1")
+    return store
+
+
 class TestEvidence:
     def test_evidence_has_sources_and_redacts_secrets(self, tmp_path):
-        store = Store(tmp_path / "t.db")
-        store.create_workspace("test", ws_id="w1")
+        store = _store(tmp_path)
         store.log_chat("w1", "user", "使用 sk-abcdefghijklmnop 调用")
         store.audit(
             "web",
@@ -69,8 +74,7 @@ class TestEvidence:
         assert evidence["source"]["content_hash"]
 
     def test_candidates_and_evidence_are_scoped_to_workspace(self, tmp_path):
-        store = Store(tmp_path / "t.db")
-        store.create_workspace("one", ws_id="w1")
+        store = _store(tmp_path)
         store.create_workspace("two", ws_id="w2")
         store.log_chat("w1", "user", "workspace-one-only")
         store.log_chat("w2", "user", "workspace-two-only")
@@ -143,7 +147,7 @@ class TestEvidence:
         assert payload["status"] == "disabled"
 
     def test_secret_param_is_rejected_and_unknown_fields_are_dropped(self, tmp_path):
-        store = Store(tmp_path / "t.db")
+        store = _store(tmp_path)
         with pytest.raises(ValueError, match="明文凭据"):
             create_candidate(
                 store,
@@ -176,7 +180,7 @@ class TestEvidence:
 class TestPublish:
     def test_skill_publishes_only_on_explicit_call(self, tmp_path, monkeypatch):
         _patch_asset_dirs(monkeypatch, tmp_path)
-        store = Store(tmp_path / "t.db")
+        store = _store(tmp_path)
         candidate, created = create_candidate(
             store,
             "skill",
@@ -206,7 +210,7 @@ class TestPublish:
         self, tmp_path, monkeypatch
     ):
         _patch_asset_dirs(monkeypatch, tmp_path)
-        store = Store(tmp_path / "t.db")
+        store = _store(tmp_path)
         candidate, _ = create_candidate(
             store,
             "shortcut",
@@ -231,7 +235,7 @@ class TestPublish:
         self, tmp_path, monkeypatch
     ):
         _patch_asset_dirs(monkeypatch, tmp_path)
-        store = Store(tmp_path / "t.db")
+        store = _store(tmp_path)
         candidate, _ = create_candidate(
             store, "workflow", "汇总会话结果", _workflow_payload(), "w1"
         )
@@ -258,7 +262,7 @@ class TestPublish:
         assert get_workflow("chat-summary").on == {}
 
     async def test_python_shortcut_dry_never_executes(self, tmp_path):
-        store = Store(tmp_path / "t.db")
+        store = _store(tmp_path)
         marker = tmp_path / "should-not-exist"
         script = (
             "from pathlib import Path\n"
@@ -286,7 +290,7 @@ class TestPublish:
         assert not marker.exists()
 
     async def test_non_shell_workflow_node_dry_is_forced_to_skip(self, tmp_path):
-        store = Store(tmp_path / "t.db")
+        store = _store(tmp_path)
         payload = _workflow_payload("jxa-dry")
         payload["nodes"][0]["next"] = "run-jxa"
         payload["nodes"][1] = {
@@ -313,7 +317,7 @@ class TestPublish:
 
     def test_duplicate_publish_keeps_candidate_for_editing(self, tmp_path, monkeypatch):
         _patch_asset_dirs(monkeypatch, tmp_path)
-        store = Store(tmp_path / "t.db")
+        store = _store(tmp_path)
         payload = {"name": "duplicate-skill", "body": "# 方法"}
         first, _ = create_candidate(store, "skill", "第一个", payload, "w1")
         second, _ = create_candidate(store, "skill", "第二个", payload, "w1")
@@ -323,7 +327,7 @@ class TestPublish:
         assert store.candidate(second["id"])["status"] == "candidate"
 
     def test_update_rejects_bad_id_without_overwriting(self, tmp_path):
-        store = Store(tmp_path / "t.db")
+        store = _store(tmp_path)
         candidate, _ = create_candidate(
             store,
             "skill",
@@ -369,8 +373,7 @@ class _FakeClient:
 
 class TestDistill:
     async def test_llm_distill_and_deduplicate(self, tmp_path, monkeypatch):
-        store = Store(tmp_path / "t.db")
-        store.create_workspace("test", ws_id="w1")
+        store = _store(tmp_path)
         store.log_chat("w1", "user", "以后复盘都先列事实再列改进")
         fake = _FakeClient(
             {
@@ -480,6 +483,7 @@ class TestAssetAPI:
     def test_workflow_dry_run_api(self, client):
         c, app_mod = client
         headers = {"X-Jarvis-Token": app_mod.TOKEN}
+        app_mod.store.create_workspace("dry", ws_id="w-api")
         candidate, _ = create_candidate(
             app_mod.store, "workflow", "dry only", _workflow_payload("dry-api"), "w-api"
         )
@@ -499,7 +503,7 @@ class TestProposeAsset:
         from my_jarvis.tools.context import CURRENT_CTX, ToolContext
         from my_jarvis.tools.sop import _propose_asset_impl
 
-        store = Store(tmp_path / "t.db")
+        store = _store(tmp_path)
         sent = []
 
         async def send(message):
@@ -507,7 +511,7 @@ class TestProposeAsset:
 
         ctx = ToolContext(
             entrance=Entrance.web,
-            session_id="w1",
+            session_id="workflow-review",
             engine=PermissionEngine(PERM_YAML),
             store=store,
             send=send,
@@ -531,7 +535,85 @@ class TestProposeAsset:
         result = json.loads(raw)
         assert result["ok"] is True and result["status"] == "candidate"
         assert store.candidate(result["candidate_id"])["kind"] == "skill"
+        assert store.candidate(result["candidate_id"])["created_from_session"] == "w1"
         assert sent and sent[0].type == OutboundType.asset_candidate
+        assert sent[0].session_id == "w1"
+
+    async def test_non_workspace_execution_cannot_create_orphan_candidate(
+        self, tmp_path
+    ):
+        from my_jarvis.gateway.protocol import Entrance
+        from my_jarvis.tools.context import CURRENT_CTX, ToolContext
+        from my_jarvis.tools.sop import _propose_asset_impl, _propose_sop_impl
+
+        store = _store(tmp_path)
+
+        async def send(_message):
+            return None
+
+        ctx = ToolContext(
+            entrance=Entrance.web,
+            session_id="shortcut-machine-health-check",
+            engine=PermissionEngine(PERM_YAML),
+            store=store,
+            send=send,
+            workspace_id="",
+        )
+        token = CURRENT_CTX.set(ctx)
+        try:
+            asset_result = await _propose_asset_impl(
+                "skill",
+                "孤立候选",
+                json.dumps({"name": "orphan-skill", "body": "# no"}),
+            )
+            sop_result = await _propose_sop_impl(
+                "孤立候选",
+                '[{"kind":"shell","script_text":"echo ok","risk":"readonly"}]',
+            )
+        finally:
+            CURRENT_CTX.reset(token)
+        assert "有效工作区" in asset_result
+        assert "有效工作区" in sop_result
+        with pytest.raises(ValueError, match="有效工作区"):
+            create_candidate(
+                store,
+                "skill",
+                "孤立候选",
+                {
+                    "name": "orphan-service",
+                    "body": "# no",
+                },
+                "shortcut-machine-health-check",
+            )
+        assert store.candidates() == []
+
+
+class TestWorkflowWorkspace:
+    async def test_agent_node_receives_source_workspace(self, tmp_path):
+        from my_jarvis.agent import core
+        from my_jarvis.workflow.engine import ProcessEngine
+
+        store = _store(tmp_path)
+        engine = ProcessEngine(
+            store=store, engine=PermissionEngine(PERM_YAML), entrance="web"
+        )
+        engine.workspace_id = "w1"
+        assert engine._tool_context().workspace_id == "w1"
+        captured = {}
+
+        async def fake_run_agent(prompt, session=None):
+            from my_jarvis.tools.context import CURRENT_CTX
+
+            captured["workspace_id"] = CURRENT_CTX.get().workspace_id
+            return prompt
+
+        original = core.run_agent
+        core.run_agent = fake_run_agent
+        try:
+            assert await engine._run_agent("test") == "test"
+        finally:
+            core.run_agent = original
+        assert captured["workspace_id"] == "w1"
 
 
 class TestDistillLayout:

@@ -966,6 +966,7 @@ class TestCandidates:
     def test_capture_steps(self, client):
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
+        app_mod.store.create_workspace("capture", ws_id="sess-cap")
         for cmd, code in (("echo a", 0), ("echo b", 0), ("false", 1), ("echo old", None)):
             app_mod.store.audit("web", "sess-cap", "run_command", {"command": cmd}, "allow",
                                 "category:readonly", exit_code=code)
@@ -977,6 +978,7 @@ class TestCandidates:
     def test_capture_promote_becomes_workflow(self, client):
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
+        app_mod.store.create_workspace("capture 2", ws_id="sess-cap2")
         app_mod.store.audit("web", "sess-cap2", "run_command", {"command": "echo x"}, "allow",
                             "category:readonly", exit_code=0)
         app_mod.store.audit("web", "sess-cap2", "run_command", {"command": "echo y"}, "allow",
@@ -1028,6 +1030,7 @@ class TestProposeSop:
         from my_jarvis.gateway.store import Store
         from my_jarvis.tools.context import CURRENT_CTX, ToolContext
         store = Store(tmp_path / "t.db")
+        store.create_workspace("train", ws_id="train-1")
 
         async def send(out): pass
         ctx = ToolContext(entrance=Entrance.web, session_id="train-1",
@@ -1052,6 +1055,7 @@ class TestProposeSop:
         from my_jarvis.gateway.store import Store
         from my_jarvis.tools.context import CURRENT_CTX, ToolContext
         store = Store(tmp_path / "t.db")
+        store.create_workspace("train 2", ws_id="train-2")
 
         async def send(out): pass
         ctx = ToolContext(entrance=Entrance.web, session_id="train-2",

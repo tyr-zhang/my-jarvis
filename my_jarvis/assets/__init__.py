@@ -8,6 +8,7 @@ from my_jarvis.assets.models import (
     validate_asset,
 )
 from my_jarvis.assets.service import (
+    candidate_workspace,
     create_candidate,
     dry_run_candidate,
     publish_candidate,
@@ -18,6 +19,7 @@ from my_jarvis.assets.service import (
 __all__ = [
     "ASSET_KINDS",
     "build_evidence",
+    "candidate_workspace",
     "create_candidate",
     "distill_session",
     "dry_run_candidate",

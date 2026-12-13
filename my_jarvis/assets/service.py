@@ -15,6 +15,14 @@ from my_jarvis.assets.models import (
 )
 
 
+def candidate_workspace(ctx) -> str:
+    """解析候选真正归属的工作区，拒绝 shortcut/workflow 等执行上下文 ID。"""
+    for workspace_id in (ctx.workspace_id, ctx.session_id):
+        if workspace_id and ctx.store.workspace(workspace_id) is not None:
+            return workspace_id
+    return ""
+
+
 def create_candidate(
     store,
     kind: str,
@@ -28,6 +36,8 @@ def create_candidate(
     msg_id: str = "",
 ) -> tuple[dict, bool]:
     """只写不可执行候选；相同证据与类型重复提交时返回原候选。"""
+    if not session_id or store.workspace(session_id) is None:
+        raise ValueError("候选必须归属于有效工作区；请在真实工作区会话中提炼")
     normalized = normalize_asset(kind, description, payload, repair_ids=True)
     description = normalized.get("description") or str(description).strip()
     validation = validate_asset(kind, normalized)

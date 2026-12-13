@@ -951,6 +951,8 @@ async def candidates_from_session(body: SessionIn2, _: None = Depends(auth)) -> 
     session_id = body.workspace_id or body.session_id
     if not session_id:
         raise HTTPException(400, "session_id 或 workspace_id 必填")
+    if store.workspace(session_id) is None:
+        raise HTTPException(404, "workspace not found")
     if body.target_kind is None:
         from my_jarvis.scripts import candidate_from_session
         cand = candidate_from_session(store, session_id)
@@ -958,8 +960,6 @@ async def candidates_from_session(body: SessionIn2, _: None = Depends(auth)) -> 
             raise HTTPException(404, "该会话无可提炼的成功步骤（命令执行成功才有记录）")
         return {"ok": True, "candidate": cand, "created": True}
 
-    if store.workspace(session_id) is None:
-        raise HTTPException(404, "workspace not found")
     from my_jarvis.assets import distill_session
     try:
         cand, created = await distill_session(
