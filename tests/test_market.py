@@ -35,6 +35,7 @@ class TestMarket:
              "url": "https://github.com/anthropic/skills"}]})
         srcs = market.market_sources()
         assert [x["name"] for x in srcs] == [
+            "builtin",
             "anthropic-skills",
             "agent-browser",
             "diagram-design",
@@ -44,20 +45,25 @@ class TestMarket:
             "365-skills",
             "local-mkt",
         ]
-        assert all(x["curated"] is True and x["type"] == "git" for x in srcs[:7])
-        assert srcs[0]["url"] == "https://github.com/anthropics/skills"  # 精选 URL 胜出
+        assert srcs[0]["curated"] is True and srcs[0]["type"] == "builtin"
+        assert all(x["curated"] is True and x["type"] == "git" for x in srcs[1:8])
+        by_name = {x["name"]: x for x in srcs}
+        assert by_name["anthropic-skills"]["url"] == "https://github.com/anthropics/skills"
         # 多子树源：同一仓库的多个技能子树合并为一个源（不再重复建仓库条目）
-        assert srcs[3]["paths"] == ["skills/design", "skills/infrastructure"]
-        assert srcs[5]["path"] == "skills"
-        assert srcs[6]["paths"] == ["plugins/mermaid/skills", "plugins/plantuml/skills",
-                                    "plugins/excalidraw/skills"]
-        assert srcs[6]["cache"] == "365-skills"
+        assert by_name["design"]["paths"] == ["skills/design", "skills/infrastructure"]
+        assert by_name["fireworks-tech-graph"]["path"] == "skills"
+        assert by_name["365-skills"]["paths"] == [
+            "plugins/mermaid/skills", "plugins/plantuml/skills", "plugins/excalidraw/skills"
+        ]
+        assert by_name["365-skills"]["cache"] == "365-skills"
         entries = market.scan_market()
         names = {e.skill.name for e in entries}
         assert "m-skill-a" in names                  # local 源
+        assert "minimize-reader-load" in names              # 仓库内置源
         assert not names & set(sum(market.CURATED_SKILLS.values(), ()))  # 缓存未克隆
         inst = {e.skill.name: e.installed for e in entries}
         assert inst["m-skill-a"] is False
+        assert inst["minimize-reader-load"] is True
 
     def test_install_update_uninstall(self, tmp_path, monkeypatch):
         import my_jarvis.gateway.paths as paths
