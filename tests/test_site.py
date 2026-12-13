@@ -1,6 +1,6 @@
 """官网静态站(site/)的内容完整性:
 
-- 结构齐备:6 个页面 + 共享样式 + 截图资产
+- 结构齐备:营销页、设计页与共享样式 + 截图资产
 - 每页:UTF-8 声明、lang 正确、标题与描述存在
 - 链接完整性:站内 href/src 都解析到真实文件;跨页锚点(#id)在目标页真实存在
 - 双语互链:zh ↔ en 对应页互相指向
@@ -18,7 +18,13 @@ from pathlib import Path
 
 SITE = Path(__file__).resolve().parent.parent / "site"
 
-ZH_PAGES = ("index.html", "install.html", "features.html", "resources.html")
+ZH_PAGES = (
+    "index.html",
+    "install.html",
+    "features.html",
+    "design.html",
+    "resources.html",
+)
 EN_PAGES = tuple(f"en/{p}" for p in ZH_PAGES)
 ALL_PAGES = (*ZH_PAGES, *EN_PAGES)
 
@@ -189,7 +195,13 @@ def test_console_page_count_matches_webui_routes():
 def test_nav_and_github_on_every_page():
     for rel in (*ALL_PAGES, *DOC_PAGES):
         _, p = _page(rel)
-        for needed in ("index.html", "install.html", "features.html", "resources.html"):
+        for needed in (
+            "index.html",
+            "install.html",
+            "features.html",
+            "design.html",
+            "resources.html",
+        ):
             assert any(r.split("#", 1)[0].endswith(needed) for r in p.refs), (
                 f"{rel}: 导航缺 {needed}"
             )
@@ -294,3 +306,60 @@ def test_pages_do_not_drift_from_repo_facts():
     for name in names:
         tool = "execute_" + name.removesuffix("_execute")
         assert tool in text, (tool, "应出现在首页架构图")
+
+
+def test_design_navigation_is_between_features_and_docs():
+    for rel in (*ALL_PAGES, *DOC_PAGES):
+        text = (SITE / rel).read_text(encoding="utf-8")
+        header = text.split('<nav class="links">', 1)[1].split("</nav>", 1)[0]
+        labels = (
+            ("Features", "Design", "Docs")
+            if rel.startswith("en/")
+            else ("功能", "设计", "文档")
+        )
+        positions = [header.index(f">{label}<") for label in labels]
+        assert positions[0] < positions[1] < positions[2], rel
+
+
+def test_design_pages_explain_agent_execution_and_module_boundaries():
+    expected = {
+        "design.html": (
+            "上下文装配",
+            "Agent Cell",
+            "工作区",
+            "开发区",
+            "机器人",
+            "工作流权限",
+            "工作目录不等于安全沙箱",
+            "日志不等于知识",
+            "当前实现",
+            "后续演进",
+        ),
+        "en/design.html": (
+            "Context assembly",
+            "Agent Cell",
+            "Workspaces",
+            "Dev zones",
+            "Bots",
+            "Workflow permissions",
+            "not a security sandbox",
+            "Logs are not knowledge",
+            "Current implementation",
+            "Roadmap",
+        ),
+    }
+    for rel, terms in expected.items():
+        text = (SITE / rel).read_text(encoding="utf-8")
+        for anchor in (
+            "execution-loop",
+            "workspaces",
+            "devzones",
+            "bots",
+            "workflow-permissions",
+        ):
+            assert f'id="{anchor}"' in text, (rel, anchor)
+        for term in (*terms, "machine-health-check", "fterm-run", "analyze", "summary"):
+            assert term in text, (rel, term)
+        assert 'role="img"' in text and "aria-labelledby=" in text
+        assert "<title" in text and "<desc" in text and "<figcaption" in text
+        assert 'aria-current="page"' in text
