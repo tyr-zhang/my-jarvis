@@ -60,5 +60,9 @@ async def make_candidate(description: str, command: str) -> str:
     ctx = CURRENT_CTX.get()
     if ctx is None:
         return "no gateway context"
-    ctx.store.add_candidate("run_command", command, description, ctx.session_id)
+    from my_jarvis.assets.service import candidate_workspace
+    workspace_id = candidate_workspace(ctx)
+    if not workspace_id:
+        return "当前执行上下文不属于有效工作区，未创建候选；请在工作区会话中提炼"
+    ctx.store.add_candidate("run_command", command, description, workspace_id)
     return "已沉淀为候选模板，等待人工审核转正"

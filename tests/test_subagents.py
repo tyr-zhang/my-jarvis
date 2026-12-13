@@ -53,6 +53,7 @@ ORCH_TOOLS = [
     "save_memory",
     "search_memory",
     "propose_sop",
+    "propose_asset",
     "run_code_agent",
     "code_agent_status",
 ]

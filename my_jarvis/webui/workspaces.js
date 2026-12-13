@@ -1,7 +1,10 @@
 
 "use strict";
 
-var WS_STATE = {current: localStorage.getItem("jarvis-ws") || null, list: [], filter: "all"};
+var WS_STATE = {
+  current: localStorage.getItem("jarvis-ws") || null,
+  list: [], filter: "all", assetItems: [], assetDrawer: null, assetDrawerEl: null, assetWorkspace: ""
+};
 
 function fmtTok(n){
   if(n>=10000)return Math.round(n/1000)+"k";
@@ -58,6 +61,8 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
           d.textContent="["+t("已")+(pair[1]==="reject"?t("拒绝"):t("批准"))+"] "+c.summary};
         d.appendChild(b);
       });
+    } else if(o.type==="asset_candidate"){
+      if(o.candidate){toast(t("识别到候选知识，请在工作区「沉淀」中查看"));loadAssetCandidates()}
     } else if(o.type==="error"){add("confirm",o.text||"")}
     else if(o.type==="debug"){add("debug",o.text||"")}
     else if(o.text){add("jarvis",o.text);loadList()}
@@ -97,7 +102,11 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
   function renderHead(){
     var w=WS_STATE.list.find(function(x){return x.id===WS_STATE.current});
     var head=el.querySelector("#ws-head");
-    if(!w){head.innerHTML='<span class="meta" style="color:var(--dim)">'+t("未选择工作区")+'</span>';return}
+    if(!w){head.innerHTML='<span class="meta" style="color:var(--dim)">'+t("未选择工作区")+'</span>';
+      WS_STATE.assetItems=[];WS_STATE.assetWorkspace="";updateAssetButton();return}
+    if(WS_STATE.assetDrawer&&WS_STATE.assetDrawer!==w.id&&WS_STATE.assetDrawerEl){
+      WS_STATE.assetDrawerEl.remove();WS_STATE.assetDrawer=null;WS_STATE.assetDrawerEl=null;
+    }
     head.innerHTML="<h2>"+esc(w.name)+"</h2>"+
       (w.type==="project"?"<span class='badge info'>"+t("项目")+"</span>":"<span class='badge disabled'>"+t("临时会话")+"</span>")+
       (w.workdir?"<span class='meta'><code>"+esc(w.workdir)+"</code></span>":"")+
@@ -106,12 +115,18 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
         ">"+t("上下文 ")+"≈"+fmtTok(w.context.tokens)+" tok · "+
         w.context.percent+"%</span>":"")+
       "<div class='spacer'></div>"+
+      "<button class='btn sm' id='ws-distill' title='"+t("打开候选知识侧栏")+"'>✨ "+t("沉淀")+"</button>"+
       (FEATURES.debug?"<button class='btn sm' id='ws-debug'>"+t("调试")+"</button>":"")+
       "<button class='btn sm danger' id='ws-clear'>"+t("清除上下文")+"</button>"+
       "<button class='btn sm' id='ws-compact'>"+t("压缩上下文")+"</button>"+
       "<button class='btn sm"+(w.auto_compact?" primary":"")+"' id='ws-auto' title='"+t("上下文超阈值时自动压缩（阈值可配 agent.auto_compact_tokens）")+"'>"+t("自动压缩")+(w.auto_compact?" ✓":"")+"</button>"+
       "<button class='btn sm' id='ws-edit'>"+t("设置")+"</button>"+
       "<button class='btn sm danger' id='ws-del'>"+t("删除")+"</button>";
+    if(WS_STATE.assetWorkspace!==w.id){
+      WS_STATE.assetWorkspace=w.id;WS_STATE.assetItems=[];
+    }
+    updateAssetButton();
+    head.querySelector("#ws-distill").onclick=function(){openAssets(w)};
     if(FEATURES.debug)head.querySelector("#ws-debug").onclick=function(){openSessionDebug(w)};
     head.querySelector("#ws-clear").onclick=async function(){
       if(!confirm(t("清除该会话的上下文记忆？agent 将忘记之前的内容（聊天记录保留）。")))return;
@@ -163,9 +178,171 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
         (w.type==="project"&&w.workdir?"\n"+t("工作目录: ")+w.workdir:"")+
       "\n"+t("（对话上下文按工作区隔离）"));
     }
+    loadAssetCandidates();
   }
 
-  
+  function assetKindLabel(kind){
+    return {skill:t("技能"),shortcut:t("快捷指令"),workflow:t("工作流")}[kind]||kind;
+  }
+
+  function updateAssetButton(){
+    var btn=el.querySelector("#ws-distill");
+    if(!btn)return;
+    var count=WS_STATE.assetWorkspace===WS_STATE.current?WS_STATE.assetItems.length:0;
+    btn.innerHTML="✨ "+t("沉淀")+(count?" <span class='badge info'>"+count+"</span>":"");
+  }
+
+  async function loadAssetCandidates(wid){
+    wid=wid||WS_STATE.current;
+    if(!wid){WS_STATE.assetItems=[];WS_STATE.assetWorkspace="";updateAssetButton();return}
+    var items=await api("GET","/api/candidates?status=candidate&session_id="+encodeURIComponent(wid))
+      .catch(function(e){toast(e.message,true);return[]});
+    if(WS_STATE.assetWorkspace!==wid)return;
+    WS_STATE.assetItems=items;
+    updateAssetButton();
+    if(WS_STATE.assetDrawer===wid)renderAssetCandidates();
+  }
+
+  function renderAssetCandidates(){
+    var box=document.querySelector("#asset-candidates");
+    if(!box)return;
+    var items=WS_STATE.assetItems;
+    var count=document.querySelector("#ak-count");
+    if(count)count.textContent=items.length?t("共 ")+items.length+t(" 条"):"";
+    box.innerHTML=items.length?items.map(function(c){
+      var p=c.payload_json||{},src=c.source_json||{},v=c.validation_json||{};
+      var aid=c.kind==="skill"?p.name:p.id;
+      var risk=c.kind==="shortcut"?((p.script||{}).risk||""):(p.risk||"");
+      var errors=(v.errors||[]).slice(0,2);
+      var dry=v.dry_run?(" · "+(v.dry_run.ok?t("演练通过"):t("演练未通过"))):"";
+      return "<div class='asset-card' data-cid='"+esc(c.id)+"'>"+
+        "<div class='asset-card-head'><span class='badge info'>"+esc(assetKindLabel(c.kind))+"</span>"+
+        (risk?"<span class='badge "+esc(risk)+"'>"+esc(risk)+"</span>":"")+
+        "<span class='asset-card-title'>"+esc(c.description)+"</span>"+
+        "<span class='asset-card-id'>"+esc(aid||c.id)+"</span></div>"+
+        "<div class='asset-card-meta'>"+t("来源 ")+(src.message_ids||[]).length+t(" 条消息 / ")+
+        (src.audit_ids||[]).length+t(" 条审计")+(src.model?" · "+esc(src.model):"")+dry+"</div>"+
+        (errors.length?"<div class='asset-validation'>"+esc(errors.join("；"))+"</div>":"")+
+        "<div class='asset-card-actions'>"+
+        "<button class='btn sm' data-action='edit'>"+t("查看/编辑")+"</button>"+
+        "<button class='btn sm' data-action='dry'>"+t("演练（只读）")+"</button>"+
+        "<button class='btn sm primary' data-action='publish'>"+t("确认发布")+"</button>"+
+        "<button class='btn sm danger' data-action='delete'>"+t("忽略")+"</button>"+
+        "</div></div>";
+    }).join(""):"<div class=empty>"+t("(还没有候选知识)")+"<br><span class=meta>"+
+      t("可前往 配置 → 会话沉淀 生成，或等待 agent 在成功任务后提议。")+"</span></div>";
+    box.querySelectorAll("[data-action]").forEach(function(btn){
+      btn.onclick=function(){
+        var card=btn.closest(".asset-card"),cid=card.dataset.cid;
+        var c=items.find(function(x){return x.id===cid});
+        if(!c)return;
+        if(btn.dataset.action==="edit")openAssetEditor(c);
+        else if(btn.dataset.action==="dry")openAssetDry(c);
+        else if(btn.dataset.action==="publish")publishAsset(c,btn);
+        else dismissAsset(c);
+      };
+    });
+  }
+
+  function openAssets(w){
+    if(WS_STATE.assetWorkspace!==w.id){
+      WS_STATE.assetWorkspace=w.id;WS_STATE.assetItems=[];updateAssetButton();
+    }
+    WS_STATE.assetDrawer=w.id;
+    var d=document.createElement("div");d.className="drawer";
+    WS_STATE.assetDrawerEl=d;
+    d.innerHTML="<div class=drawer-body style='max-width:720px'>"+
+      "<div class=drawer-head><h2>"+t("候选知识")+" · "+esc(w.name)+"</h2>"+
+      "<span class=meta id=ak-count></span>"+
+      "<button class='btn' id=ak-refresh>"+t("刷新")+"</button>"+
+      "<button class='btn' id=ak-close>"+t("关闭")+"</button></div>"+
+      "<p class=meta>"+t("生成新候选请前往 配置 → 会话沉淀；此处只展示当前工作区已识别内容。")+"</p>"+
+      "<div id=asset-candidates class=asset-candidates></div></div>";
+    document.body.appendChild(d);
+    d.querySelector("#ak-close").onclick=function(){
+      WS_STATE.assetDrawer=null;WS_STATE.assetDrawerEl=null;d.remove()
+    };
+    d.querySelector("#ak-refresh").onclick=loadAssetCandidates;
+    renderAssetCandidates();
+    loadAssetCandidates(w.id);
+  }
+
+  function openAssetEditor(c){
+    var d=document.createElement("div");d.className="drawer";
+    var src=c.source_json||{};
+    d.innerHTML="<div class=drawer-body style='max-width:960px'>"+
+      "<div class=drawer-head><h2>"+esc(assetKindLabel(c.kind))+" · "+t("候选草稿")+"</h2>"+
+      "<button class='btn' id=ae-close>"+t("关闭")+"</button>"+
+      "<button class='btn primary' id=ae-save>"+t("校验并保存")+"</button></div>"+
+      "<p class=meta>"+t("候选 ID ")+esc(c.id)+" · "+t("来源消息 ")+
+      esc((src.message_ids||[]).join(", ")||"—")+" · "+t("审计 ")+esc((src.audit_ids||[]).join(", ")||"—")+"</p>"+
+      "<label>"+t("用途描述")+"</label><input type=text id=ae-desc value=\""+esc(c.description)+"\">"+
+      "<label>"+t("资产草稿 JSON")+"</label><textarea id=ae-payload rows=22 spellcheck=false></textarea>"+
+      "<p class=meta>"+t("保存会重新规整并调用对应资产校验器；status 和定时触发由服务端控制。")+"</p>"+
+      "<pre id=ae-result class=test-out></pre></div>";
+    d.querySelector("#ae-payload").value=JSON.stringify(c.payload_json||{},null,2);
+    d.querySelector("#ae-result").textContent=JSON.stringify(c.validation_json||{},null,2);
+    document.body.appendChild(d);
+    d.querySelector("#ae-close").onclick=function(){d.remove()};
+    d.querySelector("#ae-save").onclick=async function(){
+      var payload;
+      try{payload=JSON.parse(d.querySelector("#ae-payload").value)}
+      catch(e){toast(t("草稿 JSON 不合法"),true);return}
+      var btn=d.querySelector("#ae-save");btn.disabled=true;
+      try{
+        var r=await api("PUT","/api/candidates/"+c.id,{
+          description:d.querySelector("#ae-desc").value.trim(),payload:payload});
+        c=r.candidate;d.querySelector("#ae-payload").value=JSON.stringify(c.payload_json,null,2);
+        d.querySelector("#ae-result").textContent=JSON.stringify(c.validation_json,null,2);
+        await loadAssetCandidates(c.created_from_session);toast(t("草稿已保存并通过校验"));
+      }catch(e){d.querySelector("#ae-result").textContent=e.message;toast(e.message,true)}
+      finally{btn.disabled=false}
+    };
+  }
+
+  function openAssetDry(c){
+    var d=document.createElement("div");d.className="drawer";
+    d.innerHTML="<div class=drawer-body style='max-width:760px'>"+
+      "<div class=drawer-head><h2>"+t("候选演练")+" · "+esc(c.description)+"</h2>"+
+      "<button class='btn' id=adry-close>"+t("关闭")+"</button>"+
+      "<button class='btn primary' id=adry-run>"+t("开始演练")+"</button></div>"+
+      "<p class=meta>"+t("只读 shell 可能真实执行；prompt 仅预览，其他生成脚本及写入、LLM、技能、连接器步骤均跳过。")+"</p>"+
+      "<label>"+t("参数 JSON")+"</label><textarea id=adry-params rows=5>{}</textarea>"+
+      "<pre id=adry-result class=test-out>"+t("尚未运行")+"</pre></div>";
+    document.body.appendChild(d);
+    d.querySelector("#adry-close").onclick=function(){d.remove()};
+    d.querySelector("#adry-run").onclick=async function(){
+      var params;
+      try{params=JSON.parse(d.querySelector("#adry-params").value)}
+      catch(e){toast(t("参数 JSON 不合法"),true);return}
+      var btn=d.querySelector("#adry-run");btn.disabled=true;
+      d.querySelector("#adry-result").textContent=t("演练中…");
+      try{
+        var r=await api("POST","/api/candidates/"+c.id+"/dry-run",{params:params});
+        d.querySelector("#adry-result").textContent=JSON.stringify(r,null,2);
+        await loadAssetCandidates(c.created_from_session);
+      }catch(e){d.querySelector("#adry-result").textContent=e.message;toast(e.message,true)}
+      finally{btn.disabled=false}
+    };
+  }
+
+  async function publishAsset(c,btn){
+    if(!confirm(t("确认发布并启用「")+c.description+t("」？同名资产不会被覆盖。")))return;
+    btn.disabled=true;
+    try{
+      var r=await api("POST","/api/candidates/"+c.id+"/promote");
+      toast(t("已发布 ")+assetKindLabel(r.kind)+" · "+r.id);
+      await loadAssetCandidates(c.created_from_session);
+    }catch(e){toast(e.message,true);btn.disabled=false}
+  }
+
+  async function dismissAsset(c){
+    if(!confirm(t("忽略这条候选？此操作只删除草稿，不影响已发布资产。")))return;
+    try{await api("DELETE","/api/candidates/"+c.id);await loadAssetCandidates(c.created_from_session);toast(t("已忽略"))}
+    catch(e){toast(e.message,true)}
+  }
+
+
   function openSessionDebug(w){
     var drw=document.createElement("div");drw.className="drawer";
     drw.innerHTML="<div class=drawer-body style='max-width:960px'>"+

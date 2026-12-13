@@ -298,17 +298,21 @@ def _candidate_steps_to_wf(steps: list) -> list:
 
 
 def promote_candidate(store, cid: str) -> WorkflowDef:
-    """候选转正：有步骤 → 工作流；单命令 → 单步 inline 工作流。"""
-    row = store.promote_candidate(cid)
+    """旧候选转正：完整校验、查重、写工作流成功后才翻转候选状态。"""
+    row = store.candidate(cid)
     if row is None:
         raise KeyError(f"candidate {cid} not found")
+    if row.get("status") != "candidate":
+        raise ValueError("候选已发布")
 
     sid = _slugify(row["description"] or f"candidate-{cid[:8]}")
     steps = row.get("steps_json") or []
     if not steps:
         steps = [{"id": "main", "inline": {
             "type": "shell", "script_text": row["script_text"], "risk": "write"}}]
+    from my_jarvis.skills.registry import get_skill
     from my_jarvis.workflow.graph import normalize_manifest
+    from my_jarvis.workflow.registry import get_workflow, validate_workflow
     norm = normalize_manifest({"steps": _candidate_steps_to_wf(steps),
                                "description": row["description"]})
     data = {
@@ -316,12 +320,18 @@ def promote_candidate(store, cid: str) -> WorkflowDef:
         "trigger_examples": [row["description"]],
         "params": row.get("params_json") or {},
         "nodes": norm["nodes"], "start": norm.get("start", "start"),
-        "on": {}, "on_failure": "abort",
+        "on": {}, "on_failure": "abort", "risk": "write",
         "status": "active", "created_from": f"candidate:{cid}",
     }
+    errs = validate_workflow(data)
+    if errs:
+        raise ValueError("发布前校验失败: " + "; ".join(errs[:8]))
+    if get_workflow(sid) is not None or get_skill(sid) is not None:
+        raise FileExistsError(f"工作流 {sid} 已存在")
     s = write_workflow(sid, data)
     if s is None:
         raise RuntimeError(f"promoted {sid} not found after write")
+    store.promote_candidate(cid, f"workflow:{sid}")
     return s
 
 

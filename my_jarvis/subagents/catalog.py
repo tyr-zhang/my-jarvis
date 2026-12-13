@@ -17,7 +17,7 @@ from my_jarvis.tools.memory import save_memory, search_memory
 from my_jarvis.tools.shell import make_candidate, run_command
 from my_jarvis.tools.shortcuts import run_shortcut
 from my_jarvis.tools.skills import read_skill_file, use_skill
-from my_jarvis.tools.sop import propose_sop
+from my_jarvis.tools.sop import propose_asset, propose_sop
 from my_jarvis.tools.ui import UI_TOOLS
 
 TOOL_CATALOG: dict[str, Any] = {}
@@ -34,6 +34,7 @@ _register(
     run_command,
     make_candidate,
     propose_sop,
+    propose_asset,
     use_skill,
     read_skill_file,
     run_shortcut,

@@ -51,6 +51,7 @@ class OutboundType(str, Enum):
     task_progress = "task_progress"
     push = "push"
     debug = "debug"
+    asset_candidate = "asset_candidate"
 
 
 class OutboundMessage(BaseModel):
@@ -59,6 +60,7 @@ class OutboundMessage(BaseModel):
     type: OutboundType = OutboundType.reply
     text: str = ""
     confirm: Optional[ConfirmRequest] = None
+    candidate: Optional[dict] = None
     entrance: Optional[Entrance] = None
     # 群聊场景的发送者身份（{"kind":"bot"|"user","id","name"}）；私聊/主链路为 None
     sender: dict | None = None
