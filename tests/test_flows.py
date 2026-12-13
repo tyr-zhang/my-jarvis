@@ -48,7 +48,7 @@ def client(tmp_path, monkeypatch):
 class TestSkillRegistry:
     def test_parse_render_roundtrip(self):
         from my_jarvis.skills import parse_skill_md, render_skill_md
-        text = "---\nname: foo\ndescription: 测试\ntriggers:\n  - 整理\n---\n\n# 正文\n步骤一\n"
+        text = "---\nname: foo\ndescription: 测试\nstatus: active\n---\n\n# 正文\n步骤一\n"
         fm, body = parse_skill_md(text)
         assert fm["name"] == "foo" and "正文" in body
         out = render_skill_md(fm, body)
@@ -93,14 +93,37 @@ class TestSkillRegistry:
         assert len(errs) == 3  # name/description/body
         write_skill_doc("daily-report", {
             "name": "daily-report", "description": "日报方法论",
-            "triggers": ["出日报"], "body": "# 日报\n先收集再总结"})
+            "body": "# 日报\n先收集再总结"})
         s = get_skill("daily-report")
         assert s is not None and s.kind == "skill" and s.is_active()
-        assert "先收集再总结" in s.body and s.triggers == ["出日报"]
+        assert "先收集再总结" in s.body
+        assert "trigger_examples" not in s.manifest
         update_skill_doc("daily-report", {"body": "# v2\n新正文"})
         assert "新正文" in get_skill("daily-report").body
         assert delete_skill_doc("daily-report") is True
         assert "daily-report" not in [x.name for x in load_skills()]
+
+    def test_legacy_triggers_are_ignored_and_dropped(self, tmp_path, monkeypatch):
+        from my_jarvis.gateway import paths
+        monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")
+        from my_jarvis.skills import get_skill, parse_skill_md, update_skill_doc
+
+        root = tmp_path / "skills" / "legacy-skill"
+        root.mkdir(parents=True)
+        md = root / "SKILL.md"
+        md.write_text(
+            "---\nname: legacy-skill\ndescription: 旧技能\n"
+            "triggers:\n  - 旧触发词\nlicense: MIT\n---\n\n旧正文\n",
+            encoding="utf-8",
+        )
+        s = get_skill("legacy-skill")
+        assert s is not None and s.description == "旧技能"
+        assert not hasattr(s, "triggers")
+
+        update_skill_doc("legacy-skill", {"description": "新描述"})
+        fm, body = parse_skill_md(md.read_text(encoding="utf-8"))
+        assert fm["description"] == "新描述" and fm["license"] == "MIT"
+        assert "triggers" not in fm and body.strip() == "旧正文"
 
     def test_skill_prompt_section_and_status(self, tmp_path, monkeypatch):
         import my_jarvis.gateway.paths as paths
@@ -525,11 +548,12 @@ class TestSkillAPI:
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
         body = {"name": "echo-guide", "description": "回显方法论",
-                "triggers": ["怎么做回显"], "body": "# 回显\n1. 确认内容\n2. echo"}
+                "body": "# 回显\n1. 确认内容\n2. echo"}
         r = c.post("/api/skills", headers=h, json=body)
         assert r.status_code == 200, r.text
         got = c.get("/api/skills/echo-guide", headers=h).json()
         assert "回显" in got["body"] and got["status"] == "active"
+        assert "triggers" not in got
         # 非法结构 / 重名
         assert c.post("/api/skills", headers=h, json={"name": "bad name",
                       "description": "", "body": ""}).status_code == 400

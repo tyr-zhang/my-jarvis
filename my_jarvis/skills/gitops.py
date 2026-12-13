@@ -142,11 +142,11 @@ def install_from_git(
         commit = _git("-C", str(repo), "rev-parse", "HEAD")
         skill_dir = _locate_skill_dir(repo, path)
         fm, body = parse_skill_md((skill_dir / "SKILL.md").read_text(encoding="utf-8"))
+        fm.pop("triggers", None)
         skill_name = name or str(fm.get("name") or skill_dir.name)
         data = {
             "name": skill_name,
             "description": str(fm.get("description", "")),
-            "triggers": [str(t) for t in (fm.get("triggers") or [])],
             "status": str(fm.get("status", "active")),
             "body": body,
         }
@@ -169,7 +169,6 @@ def install_from_git(
                     **fm,
                     "name": skill_name,
                     "description": data["description"],
-                    "triggers": data["triggers"],
                     "status": data["status"],
                     "git_url": url,
                     "git_ref": ref or "",

@@ -78,9 +78,6 @@ Anything that must execute identically every time belongs in a
 name: weekly-report
 description: How to write a weekly report — use when the user asks for a
   weekly or daily report
-triggers:
-  - write weekly report
-  - my daily report
 ---
 # Weekly report
 
@@ -108,11 +105,6 @@ Run scripts/collect.sh for the raw material; format per references/template.md.
 <td><code>description</code></td>
 <td>yes</td>
 <td>one line telling the agent <em>when</em> to use it</td>
-</tr>
-<tr>
-<td><code>triggers</code></td>
-<td>no</td>
-<td>phrases that hint at relevance</td>
 </tr>
 <tr>
 <td><code>status</code></td>
@@ -163,7 +155,7 @@ create one."</p>
 <tbody>
 <tr>
 <td><strong>New</strong></td>
-<td>write <code>SKILL.md</code> in a form (name, description, triggers, body)</td>
+<td>write <code>SKILL.md</code> in a form (name, description, body)</td>
 </tr>
 <tr>
 <td><strong>Edit</strong></td>
