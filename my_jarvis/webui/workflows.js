@@ -102,8 +102,8 @@ register("workflows",{title:t("工作流"),render:async function(el){
     return "<div class=item data-id='"+esc(w.id)+"'>"+
      "<b>"+esc(w.id)+"</b> "+(w.source==="builtin"?"<span class=badge>"+esc(t("内置"))+"</span> ":"")+
      "<span class='badge "+esc(w.status)+"'>"+esc(w.status)+"</span>"+
-     " <span class=meta>v"+(w.version||1)+" · "+(w.nodes||[]).length+" "+t("节点")+" · "+t("失败策略")+" "+
-     esc(w.on_failure)+((w.on||{}).schedule?" · "+t("定时")+" "+esc(w.on.schedule):"")+"</span><br>"+
+     " <span class=meta>v"+(w.version||1)+" · "+(w.nodes||[]).length+" "+t("节点")+" · "+t("风险级")+" "+
+     esc(w.risk||"write")+"</span><br>"+
      esc(w.description)+
      "<div class=flow-strip>"+(strip||"<span class=meta>"+esc(t("(空流程)"))+"</span>")+"</div>"+
      "<div class=actions>"+
@@ -182,7 +182,7 @@ register("workflows",{title:t("工作流"),render:async function(el){
         d.remove();
         openFlowEditor({id:null,description:r.draft.description,
           params:r.draft.params||{},nodes:r.draft.nodes,
-          start:r.draft.start||"start",on:r.draft.on||{},
+          start:r.draft.start||"start",risk:r.draft.risk||"write",on:r.draft.on||{},
           on_failure:r.draft.on_failure||"abort",status:"candidate"},
           function(){load();});
       }catch(e){out.textContent="✘ "+e.message}

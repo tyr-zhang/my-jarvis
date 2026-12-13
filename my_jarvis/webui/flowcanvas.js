@@ -716,12 +716,11 @@ function openFlowEditor(wf, onSaved) {
     insp.innerHTML = '<h3>' + esc(t("流程属性")) + '</h3>' +
       '<label>' + esc(t("id（修改后保存即重命名）")) + '</label><input type="text" id="fv-id" value="' + esc(st.wf.id || "") + '" placeholder="' + esc(t("新建留空自动生成")) + '">' +
       '<label>' + esc(t("说明")) + '</label><input type="text" id="fv-desc" value="' + esc(w.description || "") + '">' +
-      '<label>' + esc(t("失败策略")) + '</label><select id="fv-onfail">' +
-      ["abort", "continue", "notify"].map(function (x) {
-        return '<option' + ((w.on_failure || "abort") === x ? " selected" : "") + '>' + x + '</option>';
+      '<label>' + esc(t("风险级（决定是否需要确认）")) + '</label><select id="fv-risk">' +
+      ["readonly", "write", "destructive", "network"].map(function (x) {
+        return '<option' + ((w.risk || "write") === x ? " selected" : "") + '>' + x + '</option>';
       }).join("") + '</select>' +
-      '<label>' + esc(t("定时触发 cron（留空不触发）")) + '</label>' +
-      '<input type="text" id="fv-cron" value="' + esc((w.on || {}).schedule || "") + '">' +
+      '<div class="meta">' + esc(t("工作流风险级只控制入口；节点命令仍独立判定。")) + '</div>' +
       '<label>' + esc(t("触发推送入口")) + '</label><select id="fv-entrance">' +
       ["web", "cli", "wecom", "whatsapp"].map(function (x) {
         return '<option' + (((w.on || {}).entrance || "web") === x ? " selected" : "") + '>' + x + '</option>';
@@ -733,11 +732,7 @@ function openFlowEditor(wf, onSaved) {
     function bind(id, ev, fn) { var e = insp.querySelector(id); if (e) e.addEventListener(ev, fn); }
     bind("#fv-id", "input", function () { st.wf.id = this.value.trim(); });
     bind("#fv-desc", "input", function () { w.description = this.value; });
-    bind("#fv-onfail", "change", function () { w.on_failure = this.value; });
-    bind("#fv-cron", "input", function () {
-      w.on = w.on || {};
-      w.on.schedule = this.value.trim();
-    });
+    bind("#fv-risk", "change", function () { w.risk = this.value; });
     bind("#fv-entrance", "change", function () { w.on = w.on || {}; w.on.entrance = this.value; });
 
     var pbox = insp.querySelector("#fv-params");
@@ -797,6 +792,7 @@ function openFlowEditor(wf, onSaved) {
       params: st.wf.params || {},
       nodes: nodes,
       start: startNode ? startNode.id : "start",
+      risk: st.wf.risk || "write",
       on: st.wf.on || {},
       on_failure: st.wf.on_failure || "abort"
     };

@@ -346,12 +346,46 @@ class JarvisScheduler:
             wf = get_workflow(str(payload.get("workflow") or ""))
             if wf is None or not wf.is_active():
                 return "failed", f"流程 {payload.get('workflow')} 不存在或未启用"
+            entry_row_id = None
+            if wf.risk:
+                from my_jarvis.tools.context import (
+                    CURRENT_CTX,
+                    PermissionDenied,
+                    ToolContext,
+                )
+                from my_jarvis.workflow.runner import workflow_entry_call
+                ctx = ToolContext(
+                    entrance=ent, session_id=f"cron-{schedule_id}",
+                    engine=self.router.engine, store=self.router.store,
+                    send=self.router.send, confirm_timeout_min=1,
+                    destructive_timeout_min=1,
+                )
+                try:
+                    token = CURRENT_CTX.set(ctx)
+                    try:
+                        entry_row_id = await guard(
+                            workflow_entry_call(wf),
+                            f"执行定时工作流 {wf.id}({wf.description})")
+                    finally:
+                        CURRENT_CTX.reset(token)
+                except PermissionDenied as e:
+                    return "failed", f"流程 {wf.id} 被权限系统拒绝：{e}"
             runner = make_runner(store=self.router.store, send=self.router.send,
                                  entrance=entrance, on_failure=wf.on_failure,
                                  engine=self.router.engine, confirm_timeout_min=1,
                                  destructive_timeout_min=1)
-            rec = await runner.run(wf, payload.get("params") or {}, mode="full",
-                                    trigger=f"schedule:{schedule_id}")
+            import time as _time
+            started = _time.monotonic()
+            rec: dict = {"status": "failed"}
+            try:
+                rec = await runner.run(wf, payload.get("params") or {}, mode="full",
+                                       trigger=f"schedule:{schedule_id}")
+            finally:
+                if entry_row_id is not None:
+                    self.router.store.audit_set_result(
+                        entry_row_id,
+                        0 if rec.get("status") in ("succeeded", "completed_with_errors") else 1,
+                        int((_time.monotonic() - started) * 1000))
             if rec.get("error"):
                 return "failed", f"流程 {wf.id} 失败：{rec['error']}"
             return rec["status"], self._summary(rec["steps"])

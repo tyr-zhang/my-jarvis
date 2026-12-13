@@ -421,6 +421,47 @@ class TestScheduleExecution:
         assert status == "succeeded" and "a" in out
         runs = c.get(f"/api/workflows/{wid}/runs", headers=h).json()
         assert runs and runs[0]["trigger"].startswith("schedule:")
+        row = app_mod.store.conn.execute(
+            "SELECT tool_name, decision FROM audit_log"
+            " WHERE session_id='cron-test-wf' ORDER BY id DESC LIMIT 1").fetchone()
+        assert row["tool_name"] == "run_workflow" and row["decision"] == "allow"
+
+    def test_workflow_destructive_entry_rejected_before_nodes(self, client):
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        response = c.post("/api/workflows", headers=h, json={
+            "id": "wf-schedule-destructive", "description": "定时破坏性入口",
+            "risk": "destructive",
+            "steps": [{"id": "a", "inline": {
+                "type": "shell", "script_text": "echo must-not-run", "risk": "readonly"}}],
+        })
+        assert response.status_code == 200
+        c.post("/api/workflows/wf-schedule-destructive/status", headers=h,
+               json={"status": "active"})
+        status, out = asyncio.run(app_mod.scheduler._execute(
+            "workflow", {"workflow": "wf-schedule-destructive"}, "web", "test-wf-destructive"))
+        assert status == "failed" and "权限" in out
+        assert c.get("/api/workflows/wf-schedule-destructive/runs", headers=h).json() == []
+        row = app_mod.store.conn.execute(
+            "SELECT tool_name, decision FROM audit_log"
+            " WHERE session_id='cron-test-wf-destructive'").fetchone()
+        assert row["tool_name"] == "run_workflow" and row["decision"] == "confirm"
+
+    def test_workflow_legacy_without_risk_keeps_entry(self, client):
+        _, app_mod = client
+        from my_jarvis.workflow import write_workflow
+        write_workflow("wf-schedule-legacy", {
+            "description": "旧定时入口", "status": "active",
+            "steps": [{"id": "a", "inline": {
+                "type": "shell", "script_text": "echo legacy-ok", "risk": "readonly"}}],
+        })
+        status, out = asyncio.run(app_mod.scheduler._execute(
+            "workflow", {"workflow": "wf-schedule-legacy"}, "web", "test-wf-legacy"))
+        assert status == "succeeded" and "a" in out
+        row = app_mod.store.conn.execute(
+            "SELECT tool_name FROM audit_log"
+            " WHERE session_id='cron-test-wf-legacy' AND tool_name='run_workflow'").fetchone()
+        assert row is None
 
 
 # ── 技能包文件管理 ──

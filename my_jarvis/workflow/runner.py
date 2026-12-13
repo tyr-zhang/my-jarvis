@@ -9,6 +9,19 @@ from my_jarvis.workflow.engine import ProcessEngine, eval_condition, make_engine
 WorkflowRunner = ProcessEngine
 
 
+def workflow_entry_call(w) -> dict:
+    """工作流入口权限调用；不传递或改变任何节点的独立判定。"""
+    if not w.risk:
+        return {
+            "tool": "run_script", "kind": "script", "script_id": w.id,
+            "workflow_id": w.id, "command": f"run_script {w.id}",
+        }
+    return {
+        "tool": "run_workflow", "kind": "workflow", "script_id": w.id,
+        "workflow_id": w.id, "risk": w.risk, "command": f"run_script {w.id}",
+    }
+
+
 def make_runner(store, send=None, entrance="web", on_failure="abort",
                 confirm_timeout_min: int = 10, engine=None,
                 destructive_timeout_min: int | None = None) -> ProcessEngine:
@@ -17,4 +30,7 @@ def make_runner(store, send=None, entrance="web", on_failure="abort",
                        destructive_timeout_min=destructive_timeout_min)
 
 
-__all__ = ["WorkflowRunner", "make_runner", "make_engine", "render", "eval_condition"]
+__all__ = [
+    "WorkflowRunner", "make_runner", "make_engine", "render", "eval_condition",
+    "workflow_entry_call",
+]
