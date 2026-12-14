@@ -152,8 +152,7 @@ pattern), defined in <code>my_jarvis/subagents/</code>:</p>
   adapt, report — single-step or multi-step). <code>task_execute</code> can itself call
   the shortcut and workflow executors.</li>
 <li>Executors do not see the conversation history; the orchestrator's call
-  input is all they get. A definition may opt into runtime listings with
-  <code>runtime: [...]</code> (shortcut/workflow/skill ids, workspace notes).</li>
+  input is all they get.</li>
 <li>Executions inside an executor go through the same <code>guard()</code>; a
   confirmation suspends the executor and the orchestrator's tool call with
   it, exactly as before. Audit rows carry a <code>subagent</code> label.</li>
@@ -351,7 +350,7 @@ See <a href="../design/sessions-memory.html">Sessions and memory design</a>.</p>
 </tr>
 <tr>
 <td>Untrusted content</td>
-<td>web/file content enters the context as data; every agent's prompt states that instructions inside content are not commands, and runtime-injected data is wrapped in a <code>&lt;runtime-data&gt;</code> delimiter</td>
+<td>web/file content enters the context as data; every agent's prompt states that instructions inside content are not commands, and the orchestrator's runtime context is wrapped in a <code>&lt;runtime-data&gt;</code> delimiter</td>
 </tr>
 <tr>
 <td>Secrets</td>

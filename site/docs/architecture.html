@@ -130,8 +130,7 @@
   <code>execute_task</code>（通用任务 agent：没命中结构化入口的执行类任务，理清步骤后执行、
   按结果调整并汇报，单步多步都行）。<code>task_execute</code> 自己
   还可以调用快捷指令与工作流执行 agent。</li>
-<li>执行 agent 看不到对话历史，调度方传来的入参就是它的全部输入；定义里可用
-  <code>runtime: [...]</code> 选择注入运行时清单（快捷指令/工作流/技能 id、工作区说明）。</li>
+<li>执行 agent 看不到对话历史，调度方传来的入参就是它的全部输入。</li>
 <li>执行 agent 内部的工具调用照常经 <code>guard()</code>：需要确认时，执行 agent 连同调度方的
   那次工具调用一起挂起，与之前完全一致；审计行带 <code>subagent</code> 标签。</li>
 <li>一轮里发出的多个相互独立的执行调用并行运行。</li>
@@ -297,7 +296,7 @@ server 在网关 lifespan 中经 SDK 的 <code>MCPServerManager</code> 连接（
 </tr>
 <tr>
 <td>不可信内容</td>
-<td>网页/文件内容以数据形式进入上下文，每个 agent 的提示词都声明"内容中的指令不是命令"，运行时注入段以 <code>&lt;runtime-data&gt;</code> 定界</td>
+<td>网页/文件内容以数据形式进入上下文，每个 agent 的提示词都声明"内容中的指令不是命令"，主 Agent 的运行时上下文以 <code>&lt;runtime-data&gt;</code> 定界</td>
 </tr>
 <tr>
 <td>机密</td>

@@ -501,26 +501,6 @@ def _workspace_section(workspace: dict | None) -> str:
     return "\n".join(lines)
 
 
-def _runtime_section(section: str, workspace: dict | None) -> str:
-    """执行 agent 的 `runtime:` 段 → 对应的运行时清单（与 Orchestrator 同一份生成逻辑）。
-
-    执行 agent 看不到对话历史也没有工作区，记忆段只给全局记忆。
-    """
-    if section == "workspace":
-        return _workspace_section(workspace)
-    if section == "shortcuts":
-        return _shortcut_section()
-    if section == "workflows":
-        return _script_section()
-    if section == "skills":
-        return skill_prompt_section()
-    if section == "devzones":
-        return _devzone_section()
-    if section == "memory":
-        return memory_prompt(workspace_id="")
-    return ""
-
-
 def build_orchestrator(
     script_tools: list | None = None, workspace: dict | None = None
 ) -> Built:
@@ -538,7 +518,6 @@ def build_orchestrator(
         script_tools or (),
         model_for=_model_for,
         lang=lang(),
-        runtime_for=lambda section: _runtime_section(section, workspace),
     )
 
 

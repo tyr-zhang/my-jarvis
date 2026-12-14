@@ -40,7 +40,6 @@ instructions: |
   Before answering, silently verify: valid JSON, one asset only, correct type, no credentials, no schedule, no invented success, and all graph references valid.
 tools: []
 subagents: []
-runtime: []
 inputs:
 - name: evidence_json
   type: string

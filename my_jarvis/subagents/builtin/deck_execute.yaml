@@ -47,16 +47,15 @@ instructions: |
   - Density guard: per slide, <=90 chars of body copy, <=5 bullets x 14 chars, at most 7 visual blocks. Overflow means split the slide — never shrink fonts.
 
   Delivery: write the artifact and meta.json per the task's output contract; report the outline, the template choice, what Stage 3 changed, per-layer QA results (including degradation: which QA layer is missing and what to install), and the artifact's absolute path.
-snippets:
-- shell_rules
+  Shell rules:
+  - Always state the command you are about to run BEFORE calling run_command (zsh on macOS, PowerShell on Windows).
+  - Never guess paths: confirm file locations with ls / Get-ChildItem first.
+  - Write only within authorized paths; deletions will require confirmation — that is expected.
 tools:
 - use_skill
 - read_skill_file
 - run_command
 - read_image
-runtime:
-- workspace
-- skills
 inputs:
 - name: task
   type: string

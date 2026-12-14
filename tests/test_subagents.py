@@ -266,9 +266,9 @@ class TestLoad:
             assert set(d.instructions) == {"en"}
             if d.kind == "executor":
                 assert d.source == "builtin"
-                assert d.description == {}  # 内置统一不写 description；工具描述回退到 title
-                for name in d.snippets:
-                    assert name in agents.snippets, (d.name, name)
+                assert (
+                    d.description == {}
+                )  # 内置统一不写 description；工具描述回退到 title
         orch = agents.orchestrator()
         public_executors = [name for name in EXECUTORS if name != "knowledge_distill"]
         assert (
@@ -277,10 +277,12 @@ class TestLoad:
         )
         from my_jarvis.subagents import BUILTIN_DIR
 
-        assert len(list(BUILTIN_DIR.glob("*.yaml"))) == 8
+        assert len(list(BUILTIN_DIR.glob("*.yaml"))) == 7
         for path in BUILTIN_DIR.glob("*.yaml"):
             lines = path.read_text(encoding="utf-8").splitlines()
             assert not any(line.startswith("description:") for line in lines), path.name
+            assert not any(line.startswith("snippets:") for line in lines), path.name
+        assert not (BUILTIN_DIR / "_shared.yaml").exists()
 
     def test_user_override_deep_merges_and_new_def_is_added(self, user_dir):
         _write(
@@ -412,15 +414,6 @@ class TestLoad:
         assert any("typo_execute 未装配（未知定义）" in w for w in built.warnings), (
             built.warnings
         )
-
-    def test_shared_snippets_can_be_added_by_the_user(self, user_dir):
-        _write(user_dir, "_shared", "snippets:\n  extra_rule: {zh-CN: 额外规则}\n")
-        _write(user_dir, "skill_execute", "snippets: [shell_rules, extra_rule]\n")
-        built = _build()
-        instructions = str(
-            _agent_of(built.executor_tools["skill_execute"]).instructions
-        )
-        assert "Shell rules:" in instructions and "额外规则" in instructions
 
     def test_unexpected_parse_errors_do_not_break_the_turn(self, user_dir, monkeypatch):
         """parse_def 抛出 DefError 之外的异常（畸形类型等）也不能让整轮对话失败：
@@ -670,9 +663,7 @@ class TestBuild:
             assert VALID_TOOL_NAME.fullmatch(tool.name), tool.name
         assert list(built.skipped) == ["workflow_execute"]
         assert sorted(built.executor_tools) == sorted(
-            e
-            for e in EXECUTORS
-            if e not in ("workflow_execute", "knowledge_distill")
+            e for e in EXECUTORS if e not in ("workflow_execute", "knowledge_distill")
         ), (built.skipped, built.warnings)
         assert built.executor_tools["skill_execute"].name == "execute_skill"
         schema = built.executor_tools["skill_execute"].params_json_schema
@@ -775,29 +766,26 @@ class TestBuild:
         built = _build()
         assert set(built.executor_tools) == {"skill_execute", "notetaker"}
 
-    def test_runtime_sections_are_injected_only_where_declared(self):
-        built = _build(runtime_for=lambda section: f"\n[{section}-listing]")
-        skill = str(_agent_of(built.executor_tools["skill_execute"]).instructions)
-        plan = str(_agent_of(built.executor_tools["task_execute"]).instructions)
-        short = str(_agent_of(built.executor_tools["shortcuts_execute"]).instructions)
-        assert "[workspace-listing]" in skill and "listing]" not in skill.replace(
-            "[workspace-listing]", ""
-        )
-        for section in ("workspace", "shortcuts", "workflows", "skills"):
-            assert f"[{section}-listing]" in plan
-        assert "listing]" not in short and "listing]" not in built.identity
-        for text in (skill, plan, short, built.identity):
-            assert (
-                "Untrusted content:" in text
-            )  # every agent carries the untrusted-content notice
-
-    def test_unknown_snippet_is_ignored_with_warning(self, user_dir):
-        _write(user_dir, "skill_execute", "snippets: [shell_rules, nope]\n")
+    def test_runtime_injection_is_removed_from_executor_definitions(self):
         built = _build()
-        assert any("未知 snippet nope" in w for w in built.warnings)
-        assert "Shell rules:" in str(
+        for name in ("skill_execute", "task_execute", "shortcuts_execute"):
+            text = str(_agent_of(built.executor_tools[name]).instructions)
+            assert "<runtime-data>" not in text
+            assert "Untrusted content:" in text
+        from my_jarvis.subagents import BUILTIN_DIR
+
+        for path in BUILTIN_DIR.glob("*.yaml"):
+            lines = path.read_text(encoding="utf-8").splitlines()
+            assert not any(line.startswith("runtime:") for line in lines), path.name
+
+    def test_shell_rules_are_inlined_without_shared_snippets(self, user_dir):
+        built = _build()
+        instructions = str(
             _agent_of(built.executor_tools["skill_execute"]).instructions
         )
+        assert "Shell rules:" in instructions
+        assert "Browser rules:" in instructions and "Desktop UI rules:" in instructions
+        assert "未知 snippet" not in "\n".join(built.warnings)
 
     def test_hot_reload_without_any_cache(self, user_dir):
         first = _build()

@@ -26,8 +26,6 @@ from my_jarvis.subagents.definition import (
     DEFAULT_MODEL,
     KIND_EXECUTOR,
     KIND_ORCHESTRATOR,
-    RUNTIME_NOTE,
-    RUNTIME_NOTE_END,
     UNTRUSTED,
     DefError,
     SubAgentDef,
@@ -40,7 +38,6 @@ from my_jarvis.tools.context import CURRENT_SUBAGENT
 log = logging.getLogger("jarvis.subagents")
 
 BUILTIN_DIR = Path(__file__).parent / "builtin"
-SHARED_FILE = "_shared.yaml"
 OUTPUT_LIMIT = 6000
 LEGACY_HANDOFF_PREFIX = "transfer_to_"
 
@@ -52,7 +49,6 @@ _LAST_ERRORS: dict[str, str] = {}
 class SubAgentSet:
     defs: list[SubAgentDef]
     errors: dict[str, str] = field(default_factory=dict)
-    snippets: dict[str, dict[str, str]] = field(default_factory=dict)
     cyclic: set[str] = field(default_factory=set)
 
     def get(self, name: str) -> SubAgentDef | None:
@@ -103,25 +99,6 @@ def _collect(
             continue
         out[name] = (data, path)
     return out
-
-
-def _load_snippets(
-    dir_path: Path, source: str, errors: dict[str, str]
-) -> dict[str, dict[str, str]]:
-    path = dir_path / SHARED_FILE
-    if not path.is_file():
-        return {}
-    try:
-        raw = _read_yaml(path).get("snippets") or {}
-        if not isinstance(raw, dict) or not all(
-            isinstance(v, dict) and all(isinstance(s, str) for s in v.values())
-            for v in raw.values()
-        ):
-            raise DefError("snippets 须为 {片段名: {语言: 文案}}")
-        return raw
-    except Exception as e:  # noqa: BLE001
-        errors[f"{source}:{path.name}"] = f"{type(e).__name__}: {str(e)[:200]}"
-        return {}
 
 
 def _find_cycles(defs: list[SubAgentDef]) -> set[str]:
@@ -184,8 +161,6 @@ def load(lang: str | None = None) -> SubAgentSet:
     import my_jarvis.gateway.paths as paths
 
     errors: dict[str, str] = {}
-    snippets = _load_snippets(BUILTIN_DIR, "builtin", errors)
-    snippets.update(_load_snippets(paths.SUBAGENTS_DIR, "user", errors))
     builtin = _collect(BUILTIN_DIR, "builtin", errors)
     user = _collect(paths.SUBAGENTS_DIR, "user", errors, partial_ok=set(builtin))
 
@@ -234,7 +209,7 @@ def load(lang: str | None = None) -> SubAgentSet:
     defs, dupes = _dedupe(defs)
     for name, why in dupes:
         errors[f"user:{name}"] = why
-    result = SubAgentSet(defs=defs, errors=errors, snippets=snippets)
+    result = SubAgentSet(defs=defs, errors=errors)
     result.cyclic = _find_cycles(defs)
     for name in sorted(result.cyclic):
         errors[f"definition:{name}"] = "subagents 引用成环，装配时跳过"
@@ -271,25 +246,13 @@ def instructions_for(
     agents: SubAgentSet,
     lang: str | None,
     warnings: list[str] | None = None,
-    runtime_for: Callable[[str], str] | None = None,
 ) -> str:
-    """instructions + snippets + 不可信内容声明 +（声明了 `runtime:` 的）运行时清单。
+    """instructions + 不可信内容声明。
 
     不可信内容声明每个 agent 都带（含用户自定义的）。
     """
     parts = [defn.instructions_for(lang)]
-    for name in defn.snippets:
-        snippet = agents.snippets.get(name)
-        if snippet is None:
-            if warnings is not None:
-                warnings.append(f"{defn.name}: 未知 snippet {name}")
-            continue
-        parts.append(pick_lang(snippet, lang))
     parts.append(pick_lang(UNTRUSTED, lang))
-    if defn.runtime and runtime_for:
-        sections = "".join(runtime_for(section) for section in defn.runtime)
-        if sections.strip():
-            parts.append(pick_lang(RUNTIME_NOTE, lang) + sections + RUNTIME_NOTE_END)
     return "\n".join(parts)
 
 
@@ -399,14 +362,12 @@ def build(
     model: Any = None,
     agents: SubAgentSet | None = None,
     platform: str | None = None,
-    runtime_for: Callable[[str], str] | None = None,
 ) -> Built:
     """把定义装配成 Orchestrator 与执行工具。
 
     script_tools：scripts 注册器动态生成的工具（run_script），workflow_execute 用；
     model_for(alias, gateway=None)：按别名（+ 可选网关名）取模型（core._model_for）；
     model：直接给模型（测试用假模型）；
-    runtime_for(section)：给声明了 `runtime:` 的执行 agent 提供运行时清单（core 注入）。
     只装配 Orchestrator 可达的执行 agent；每轮新建 Agent，不复用、不改共享对象。
     """
     from my_jarvis.gateway.sysconfig import lang as _lang
@@ -477,7 +438,7 @@ def build(
             continue
         agent = Agent(
             name=d.name,
-            instructions=instructions_for(d, agents, lang, warnings, runtime_for),
+            instructions=instructions_for(d, agents, lang, warnings),
             tools=[*tools, *refs],
             model=pick_model(d.model, d.gateway),
             **_model_settings_kw(d.model_settings),
@@ -629,11 +590,11 @@ def _validate_data(data: dict, name: str, path: Path) -> dict:
 
 
 def _write_def(name: str, data: dict) -> None:
+    from my_jarvis.subagents.form import dump_yaml
+
     path = _user_def_path(name)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8"
-    )
+    path.write_text(dump_yaml(data), encoding="utf-8")
 
 
 def get_yaml_text(name: str) -> dict | None:

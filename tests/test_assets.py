@@ -381,7 +381,6 @@ class TestKnowledgeAgentRunner:
         assert definition.max_turns == 1
         assert definition.tools == []
         assert definition.subagents == []
-        assert definition.runtime == []
         captured = {}
 
         async def fake_run(agent, user, **kwargs):
