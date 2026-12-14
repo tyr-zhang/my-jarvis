@@ -124,6 +124,11 @@ agent 运行作为后台任务继续（硬超时 30 分钟）。打开会话视�
 agent <strong>就地修改</strong>产物文件，视图轮询实时进度直到结束；UI 历史落盘在
 <code>&lt;data&gt;/notebooks/&lt;id&gt;/sessions/&lt;key&gt;.json</code>——失败的轮次也会落一条失败
 原因。此版本之前生成的产物没有会话，打开时会提示。</p>
+<h2 id="删除产物会话">删除产物会话</h2>
+<p>失败的生成项也可以删除。在「生成物」列表点删除图标，或打开产物会话后点右上「<strong>删除会话</strong>」。
+确认后会删除产物文件、界面聊天记录和对应模型上下文；同笔记本的来源与其他产物不受影响。</p>
+<p>运行中的任务会先取消并等待收尾，再执行删除；Gateway 重启后遗留的 running 记录可直接删除。
+清理失败会显示错误，请修复后重试，不要把失败响应当作已删除。删除操作不可恢复。</p>
 <h2 id="管理">管理</h2>
 <p>控制台可新建/改名/删除笔记本，增删查看来源；生成物可预览（HTML 幻灯片与
 思维导图内嵌预览，PPTX 走下载）与下载。
@@ -133,7 +138,8 @@ REST：<code>GET/POST/DELETE /api/notebooks</code>、<code>GET/PUT /api/notebook
 <code>POST /api/notebooks/{id}/generate</code>、
 <code>GET /api/notebooks/{id}/artifacts/{aid}[/download]</code>、
 <code>GET/POST /api/notebooks/{id}/artifacts/{aid}/chat</code>、
-<code>GET /api/notebooks/{id}/artifacts/{aid}/status</code>。</p>
+<code>GET /api/notebooks/{id}/artifacts/{aid}/status</code>、
+<code>DELETE /api/notebooks/{id}/artifacts/{aid}</code>（取消任务并删除文件、聊天与模型上下文）。</p>
       <div class="pn-row"><a class="pn" href="workflows.html"><span>‹ 上一篇</span>工作流</a><a class="pn" href="subagents.html"><span>下一篇 ›</span>子 agent</a></div>
       <p class="back-row"><a class="btn ghost" href="index.html">← 文档索引</a></p>
     </article>

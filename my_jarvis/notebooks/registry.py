@@ -162,7 +162,9 @@ class Notebook:
     def artifact_path(self, aid: str) -> Path | None:
         for a in self.manifest.get("artifacts") or []:
             if a["id"] == aid:
-                p = self.artifacts_dir / a["file"]
+                p = (self.artifacts_dir / a["file"]).resolve()
+                if self.artifacts_dir.resolve() not in p.parents:
+                    return None
                 return p if p.is_file() else None
         return None
 
@@ -181,6 +183,35 @@ class Notebook:
                 entry["title"] = (str(v or "").strip()[:120] or entry["title"])
             elif k in ("pages", "job"):
                 entry[k] = v
+        self._save()
+        return entry
+
+    def delete_artifact(self, aid: str) -> dict:
+        """删除一个产物及其文件／界面聊天；模型历史与后台任务由调用方清理。"""
+        entry = self.artifact_entry(aid)
+        if entry is None:
+            raise NotebookError("产物不存在")
+
+        root = self.artifacts_dir.resolve()
+        target = (self.artifacts_dir / str(entry.get("file") or "")).resolve()
+        if root not in target.parents:
+            raise NotebookError("产物文件路径非法")
+        for path in (target, target.with_suffix(".meta.json")):
+            if path.exists():
+                path.unlink()
+
+        key = str(entry.get("session") or "")
+        chat_path = self.artifact_chat_path(key) if key else None
+        if key and chat_path is None:
+            raise NotebookError("产物会话标识非法")
+        if chat_path is not None:
+            chat_path.unlink(missing_ok=True)
+
+        self.manifest["artifacts"] = [
+            item
+            for item in self.manifest.get("artifacts") or []
+            if item.get("id") != aid
+        ]
         self._save()
         return entry
 

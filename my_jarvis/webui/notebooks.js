@@ -133,6 +133,21 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     return NB_STATE.list.find(function (x) { return x.id === NB_STATE.current; });
   }
 
+  async function deleteArtifact(n, art) {
+    if (!confirm(t("删除产物会话「") + art.title +
+                 t("」？产物文件、聊天记录和模型上下文将一并删除，且不可恢复。"))) return;
+    try {
+      await api("DELETE", "/api/notebooks/" + n.id + "/artifacts/" + art.id);
+      if (NB_STATE.session === art.id) NB_STATE.session = null;
+      NB_STATE.current = n.id;
+      NB_STATE.expanded[n.id] = true;
+      delete NB_STATE.details[n.id];
+      await reload();
+      renderMain();
+      toast(t("已删除"));
+    } catch (e) { toast(e.message, true); }
+  }
+
   function renderMain() {
     var main = el.querySelector("#nb-main");
     var n = cur();
@@ -236,9 +251,11 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
      jobBadge(art.job) +
      '<span class=meta>' + t("产物会话——对话修改，agent 按技能方法论执行") + '</span>' +
      '<span class=spacer></span>' +
+     '<button class="btn sm danger" id=ns-del>' + t("删除会话") + '</button>' +
      '<button class="btn sm" id=ns-back>' + t("返回笔记本") + '</button></div>' +
      '<div class="nb-work"><div class="nb-chat" id="ns-chat"></div>' +
      '<div class="nb-side-panel" id="ns-prev"></div></div>';
+    main.querySelector("#ns-del").onclick = function () { deleteArtifact(n, art); };
     main.querySelector("#ns-back").onclick = function () {
       NB_STATE.session = null; renderSide(); renderMain();
     };
@@ -467,12 +484,14 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
           "<div class=mt>" + esc(fmtTime(a.created_at)) +
           (a.pages ? " · " + a.pages + t(" 页") : "") + "</div></div>" +
           (a.session ? "<button class='btn sm' data-sess='" + esc(a.id) + "' title='" + t("打开修改会话") + "'>💬</button>" : "") +
-          "<button class='btn sm' data-dl='" + esc(a.id) + "' data-fn='" + esc(a.file) + "'>⬇</button></div>";
+          "<button class='btn sm' data-dl='" + esc(a.id) + "' data-fn='" + esc(a.file) + "'>⬇</button>" +
+          "<button class='btn sm danger' data-art-del='" + esc(a.id) + "' title='" + t("删除会话") + "'>🗑</button></div>";
        }).join("") : "<div class=empty>" + t("(还没有生成物)") + "</div>") + '</div>';
       body.querySelector("#np-gen").onclick = function () { openGenerate(n.id, n.name); };
       body.querySelectorAll("[data-preview]").forEach(function (row) {
         row.onclick = function (e) {
-          if (e.target.closest("[data-dl]") || e.target.closest("[data-sess]")) return;
+          if (e.target.closest("[data-dl]") || e.target.closest("[data-sess]") ||
+              e.target.closest("[data-art-del]")) return;
           openPreview(n.id, arts.find(function (x) { return x.id === row.dataset.preview; }));
         };
       });
@@ -488,6 +507,12 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
         b.onclick = function (e) {
           e.stopPropagation();
           nbDownload("/api/notebooks/" + n.id + "/artifacts/" + b.dataset.dl + "/download", b.dataset.fn);
+        };
+      });
+      body.querySelectorAll("[data-art-del]").forEach(function (b) {
+        b.onclick = function (e) {
+          e.stopPropagation();
+          deleteArtifact(n, arts.find(function (x) { return x.id === b.dataset.artDel; }));
         };
       });
     }

@@ -148,6 +148,14 @@ place</strong>, the view polls live progress until it settles, and the UI histor
 persists at <code>&lt;data&gt;/notebooks/&lt;id&gt;/sessions/&lt;key&gt;.json</code> — including a
 failure line when a turn fails. Artifacts generated before this change have
 no session and show a hint instead.</p>
+<h2 id="deleting-artifact-sessions">Deleting artifact sessions</h2>
+<p>Failed generations can be deleted too. Use the delete icon in the Artifacts list or open
+the session and choose <strong>Delete session</strong>. After confirmation, the artifact file,
+UI chat history, and corresponding model context are deleted; sources and other artifacts
+in the same notebook are unaffected.</p>
+<p>A running job is cancelled and awaited before deletion. Stale running records left by a
+Gateway restart can be deleted directly. Cleanup failures show an error; fix the cause and
+retry rather than treating a failed response as deleted. Deletion cannot be undone.</p>
 <h2 id="management">Management</h2>
 <p>Create/rename/delete notebooks, add/remove/view sources from the console;
 artifacts can be previewed (HTML slides and mind maps inline, PPTX via
@@ -158,7 +166,8 @@ REST: <code>GET/POST/DELETE /api/notebooks</code>, <code>GET/PUT /api/notebooks/
 <code>POST /api/notebooks/{id}/generate</code>,
 <code>GET /api/notebooks/{id}/artifacts/{aid}[/download]</code>,
 <code>GET/POST /api/notebooks/{id}/artifacts/{aid}/chat</code>,
-<code>GET /api/notebooks/{id}/artifacts/{aid}/status</code>.</p>
+<code>GET /api/notebooks/{id}/artifacts/{aid}/status</code>,
+<code>DELETE /api/notebooks/{id}/artifacts/{aid}</code> (cancel the job and delete the file, chat, and model context).</p>
       <div class="pn-row"><a class="pn" href="workflows.html"><span>‹ Previous</span>Workflows</a><a class="pn" href="subagents.html"><span>Next ›</span>Sub-agents</a></div>
       <p class="back-row"><a class="btn ghost" href="index.html">← Docs index</a></p>
     </article>

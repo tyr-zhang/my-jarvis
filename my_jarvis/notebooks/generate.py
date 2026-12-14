@@ -676,6 +676,24 @@ def _spawn_job(
     task.add_done_callback(lambda _t: _JOBS.pop(job["id"], None))
 
 
+async def cancel_artifact_job(entry: dict) -> bool:
+    """取消并等待产物任务收尾；重启后的 stale 记录没有可等待的进程内任务。"""
+    job = entry.get("job") or {}
+    if job.get("status") != "running":
+        return False
+    task = _JOBS.get(str(job.get("id") or ""))
+    if task is None:
+        return False
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    finally:
+        _JOBS.pop(str(job.get("id") or ""), None)
+    return True
+
+
 async def start_generation(
     nb: Notebook,
     kind: str,

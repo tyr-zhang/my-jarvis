@@ -11,6 +11,7 @@ import importlib
 import io
 import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -906,3 +907,215 @@ class TestSourceExtract:
                       files={"file": ("empty.pdf", buf.getvalue(), "application/pdf")})
         # 空白 PDF → 抽不到文本 → 明确报错（非 500）
         assert resp.status_code == 400 and "PDF" in resp.text
+
+
+# ── 产物与修改会话删除 ──
+
+
+def test_delete_artifact_removes_only_owned_files_chat_and_manifest(nb_with_source):
+    nb = nb_with_source
+    nb.artifacts_dir.mkdir(parents=True, exist_ok=True)
+    keep = nb.add_artifact("html_ppt", "保留", "keep.html")
+    (nb.artifacts_dir / "keep.html").write_text("keep", encoding="utf-8")
+    drop = nb.add_artifact("html_ppt", "删除", "drop.html",
+                           {"session": "nbart-drop123"})
+    (nb.artifacts_dir / "drop.html").write_text("drop", encoding="utf-8")
+    (nb.artifacts_dir / "drop.meta.json").write_text("{}", encoding="utf-8")
+    nb.append_artifact_chat("nbart-drop123", "user", "删除这个")
+
+    nb.delete_artifact(drop["id"])
+
+    assert nb.artifact_entry(drop["id"]) is None
+    assert nb.artifact_entry(keep["id"]) is not None
+    assert nb.artifact_path(keep["id"]).is_file()
+    assert not (nb.artifacts_dir / "drop.html").exists()
+    assert not (nb.artifacts_dir / "drop.meta.json").exists()
+    assert not (nb.root / "sessions" / "nbart-drop123.json").exists()
+    assert nb.source_text(nb.manifest["sources"][0]["id"]) is not None
+
+    # 失败生成可能没有产物文件：删除仍然是合法且完整的。
+    failed = nb.add_artifact("ppt", "失败项", "missing.pptx",
+                             {"session": "nbart-failed1", "job": {"status": "failed"}})
+    nb.delete_artifact(failed["id"])
+    assert nb.artifact_entry(failed["id"]) is None
+
+
+def test_delete_artifact_rejects_path_escape(nb_with_source):
+    from my_jarvis.notebooks import NotebookError
+
+    nb = nb_with_source
+    outside = nb.root / "outside.txt"
+    outside.write_text("do not delete", encoding="utf-8")
+    art = nb.add_artifact("html_ppt", "逃逸", "../outside.txt")
+
+    assert nb.artifact_path(art["id"]) is None
+    with pytest.raises(NotebookError, match="路径非法"):
+        nb.delete_artifact(art["id"])
+    assert outside.is_file()
+    assert nb.artifact_entry(art["id"]) is not None
+
+
+@pytest.mark.asyncio
+async def test_cancel_artifact_job_waits_and_allows_stale_delete(nb_with_source, monkeypatch):
+    import my_jarvis.agent.core as core_mod
+    from my_jarvis.notebooks import generate
+
+    _fake_skill("pptx-writer")
+    started = asyncio.Event()
+
+    async def waiting_agent(text, script_tools=None, session=None, workspace=None):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(core_mod, "run_agent", waiting_agent)
+    art = await generate.start_generation(nb_with_source, "ppt", "等待取消")
+    task = generate._JOBS[art["job"]["id"]]
+    await asyncio.wait_for(started.wait(), timeout=2)
+    try:
+        assert await generate.cancel_artifact_job(art) is True
+        assert task.cancelled()
+        fresh = nb_with_source.artifact_entry(art["id"])
+        assert fresh["job"]["status"] == "failed"
+        nb_with_source.delete_artifact(art["id"])
+        await asyncio.sleep(0)
+        assert nb_with_source.artifact_entry(art["id"]) is None
+
+        stale = nb_with_source.add_artifact(
+            "ppt", "重启遗留", "stale.pptx",
+            {"job": {"id": "job-not-in-memory", "status": "running"}},
+        )
+        assert await generate.cancel_artifact_job(stale) is False
+        nb_with_source.delete_artifact(stale["id"])
+        assert nb_with_source.artifact_entry(stale["id"]) is None
+    finally:
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+
+class TestNotebookArtifactDeleteAPI:
+    def _artifact(self, c, app_mod, *, job=None):
+        from my_jarvis.notebooks import get_notebook
+
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        nid = c.post("/api/notebooks", headers=h, json={"name": "删除测试"}).json()["id"]
+        nb = get_notebook(nid)
+        nb.artifacts_dir.mkdir(parents=True, exist_ok=True)
+        (nb.artifacts_dir / "deck.html").write_text("deck", encoding="utf-8")
+        art = nb.add_artifact("html_ppt", "Agent 教程", "deck.html",
+                              {"session": "nbart-apidemo", "job": job or {"status": "failed"}})
+        nb.append_artifact_chat("nbart-apidemo", "user", "使用 Tencent 模板")
+        return nb, art, h
+
+    def test_delete_clears_model_history_and_audits(self, client, monkeypatch):
+        c, app_mod, _paths = client
+        nb, art, h = self._artifact(c, app_mod,
+                                    job={"id": "job-stale", "status": "running"})
+        cleared = []
+
+        class FakeSession:
+            async def clear_session(self):
+                cleared.append("cleared")
+
+        class FakeSessions:
+            def get(self, key):
+                assert key == "nbart-apidemo"
+                return FakeSession()
+
+        monkeypatch.setattr(app_mod.router, "sessions", FakeSessions())
+        path = f"/api/notebooks/{nb.id}/artifacts/{art['id']}"
+        assert c.delete(path).status_code == 401
+        assert c.delete(f"/api/notebooks/nb-other/artifacts/{art['id']}",
+                        headers=h).status_code == 404
+        response = c.delete(path, headers=h)
+
+        assert response.status_code == 200, response.text
+        assert cleared == ["cleared"]
+        from my_jarvis.notebooks import get_notebook
+        fresh = get_notebook(nb.id)
+        assert fresh.artifact_entry(art["id"]) is None
+        assert not (nb.artifacts_dir / "deck.html").exists()
+        assert not (nb.root / "sessions" / "nbart-apidemo.json").exists()
+        row = app_mod.store.conn.execute(
+            "SELECT tool_name FROM audit_log WHERE tool_name='notebook_artifact_delete'"
+        ).fetchone()
+        assert row is not None
+
+    def test_model_history_failure_does_not_claim_delete(self, client, monkeypatch):
+        c, app_mod, _paths = client
+        nb, art, h = self._artifact(c, app_mod)
+
+        class BrokenSession:
+            async def clear_session(self):
+                raise RuntimeError("database unavailable")
+
+        class BrokenSessions:
+            def get(self, key):
+                return BrokenSession()
+
+        monkeypatch.setattr(app_mod.router, "sessions", BrokenSessions())
+        response = c.delete(f"/api/notebooks/{nb.id}/artifacts/{art['id']}", headers=h)
+        assert response.status_code == 500
+        assert "模型会话" in response.json()["detail"]
+        assert nb.artifact_entry(art["id"]) is not None
+
+    def test_file_delete_failure_does_not_remove_manifest(self, client, monkeypatch):
+        c, app_mod, _paths = client
+        nb, art, h = self._artifact(c, app_mod)
+
+        class FakeSession:
+            async def clear_session(self):
+                return None
+
+        class FakeSessions:
+            def get(self, key):
+                return FakeSession()
+
+        monkeypatch.setattr(app_mod.router, "sessions", FakeSessions())
+
+        def fail_unlink(*args, **kwargs):
+            raise OSError("read-only filesystem")
+
+        monkeypatch.setattr(Path, "unlink", fail_unlink)
+        response = c.delete(f"/api/notebooks/{nb.id}/artifacts/{art['id']}", headers=h)
+        assert response.status_code == 500
+        assert nb.artifact_entry(art["id"]) is not None
+
+
+def test_notebook_delete_frontend_wiring_and_translations():
+    root = Path(__file__).resolve().parent.parent
+    source = (root / "my_jarvis/webui/notebooks.js").read_text(encoding="utf-8")
+    for fragment in (
+        "async function deleteArtifact(n, art)", 'id=ns-del', "data-art-del",
+        'api("DELETE", "/api/notebooks/" + n.id + "/artifacts/" + art.id)',
+        "deleteArtifact(n, art)", "NB_STATE.session = null",
+    ):
+        assert fragment in source
+    delete_block = source.split("async function deleteArtifact", 1)[1].split(
+        "function renderMain", 1)[0]
+    assert delete_block.index("confirm(") < delete_block.index('api("DELETE"')
+
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js 不可用，跳过真实翻译执行")
+    harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+const context = {lang: "en", localStorage: {getItem: function () { return context.lang; }}};
+vm.createContext(context);
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
+assert.strictEqual(vm.runInContext('t("删除会话")', context), "Delete session");
+context.lang = "zh-TW";
+assert.strictEqual(vm.runInContext('t("删除会话")', context), "刪除會話");
+"""
+    result = subprocess.run(
+        [node, "-e", harness, str(root / "my_jarvis/webui/i18n.js")],
+        capture_output=True, text=True, encoding="utf-8", timeout=10, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr

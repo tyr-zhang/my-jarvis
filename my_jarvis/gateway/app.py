@@ -4304,6 +4304,43 @@ async def notebook_chat_clear(nid: str, _: None = Depends(auth)) -> dict:
     return {"ok": True}
 
 
+@app.delete("/api/notebooks/{nid}/artifacts/{aid}")
+async def notebook_artifact_delete(nid: str, aid: str,
+                                   _: None = Depends(auth)) -> dict:
+    """取消并删除一个产物及其界面聊天和模型历史，不影响同笔记本其他对象。"""
+    from my_jarvis.notebooks import NotebookError, get_notebook
+    nb = get_notebook(nid)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    entry = nb.artifact_entry(aid)
+    if entry is None:
+        raise HTTPException(404, "artifact not found")
+
+    from my_jarvis.notebooks.generate import cancel_artifact_job
+    try:
+        await cancel_artifact_job(entry)
+    except Exception as e:  # noqa: BLE001 - 后台任务异常转为可读删除失败
+        raise HTTPException(500, f"取消产物任务失败: {str(e)[:200]}")
+
+    key = str(entry.get("session") or "")
+    if key:
+        from my_jarvis.agent.context import _maybe_await
+        try:
+            await _maybe_await(router.sessions.get(key).clear_session())
+        except Exception as e:  # noqa: BLE001 - 清理失败不能伪装成完整删除
+            raise HTTPException(500, f"清理产物模型会话失败: {str(e)[:200]}")
+    try:
+        nb.delete_artifact(aid)
+    except NotebookError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(500, f"删除产物文件失败: {str(e)[:200]}")
+    store.audit("web", f"notebook-{nid}", "notebook_artifact_delete",
+                {"artifact_id": aid, "title": entry.get("title") or ""},
+                "allow", "notebook")
+    return {"ok": True, "id": aid}
+
+
 @app.get("/api/notebooks/{nid}/artifacts/{aid}")
 async def notebook_artifact_get(nid: str, aid: str,
                                 _: None = Depends(auth)) -> dict:

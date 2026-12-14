@@ -195,3 +195,12 @@ Object.keys(SHORTCUT_NL_I18N).forEach(function(k){
   I18N_DICT["zh-TW"][k] = SHORTCUT_NL_I18N[k][0];
   I18N_DICT.en[k] = SHORTCUT_NL_I18N[k][1];
 });
+var NOTEBOOK_DELETE_I18N = {
+  "删除会话": ["刪除會話", "Delete session"],
+  "删除产物会话「": ["刪除產物會話「", "Delete artifact session \""],
+  "」？产物文件、聊天记录和模型上下文将一并删除，且不可恢复。": ["」？產物檔案、聊天記錄和模型上下文將一併刪除，且不可復原。", "\"? The artifact file, chat history, and model context will all be deleted permanently."]
+};
+Object.keys(NOTEBOOK_DELETE_I18N).forEach(function(k){
+  I18N_DICT["zh-TW"][k] = NOTEBOOK_DELETE_I18N[k][0];
+  I18N_DICT.en[k] = NOTEBOOK_DELETE_I18N[k][1];
+});
