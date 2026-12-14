@@ -79,7 +79,9 @@ irm https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.p
 ```
 
 Both scripts clone to `~/.my-jarvis-src`, create the environment, generate a
-token, and print your console URL and token. Requirements: **Python 3.12+**,
+token, and print your console URL and token. They also install `agent-pwd` and
+initialize the `jarvis` credential vault using that token as its master password
+(an existing initialized vault is left unchanged). Requirements: **Python 3.12+**,
 git.
 
 From source:

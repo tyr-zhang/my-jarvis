@@ -71,7 +71,7 @@ Windows（PowerShell）：
 irm https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.ps1 | iex
 ```
 
-脚本克隆到 `~/.my-jarvis-src`、装依赖、生成 Token，并打印控制台地址与 Token。
+脚本克隆到 `~/.my-jarvis-src`、装依赖、生成 Token，并打印控制台地址与 Token；同时安装 `agent-pwd`，用该 Token 作为主密码初始化 `jarvis` 凭据保险库（已初始化的保险库不会重置）。
 要求：**Python 3.12+**、git。
 
 从源码安装：

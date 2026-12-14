@@ -76,6 +76,31 @@ TOKEN=$(.venv/bin/jarvis token)
 kill $GW_PID 2>/dev/null || true
 ok "Token: $TOKEN"
 
+# ── agent-pwd：凭据代理与 jarvis 保险库 ──
+# 主密码使用上面的 jarvis token，与密码管理自动解锁保持一致。
+# 幂等：已有 agent-pwd 不重复安装；jarvis 已初始化时不重置主密码。
+say "配置 agent-pwd 与 jarvis 保险库…"
+AGENT_PWD_BIN="$(command -v agent-pwd 2>/dev/null || true)"
+if [ -z "$AGENT_PWD_BIN" ] && [ -x "$HOME/.local/bin/agent-pwd" ]; then
+  AGENT_PWD_BIN="$HOME/.local/bin/agent-pwd"
+fi
+if [ -z "$AGENT_PWD_BIN" ]; then
+  curl -fsSL https://raw.githubusercontent.com/tyr-zhang/agent-password/main/install.sh | bash \
+    || err "agent-pwd 安装失败；可稍后执行 agent-pwd 技能中的安装命令"
+  AGENT_PWD_BIN="$(command -v agent-pwd 2>/dev/null || true)"
+  [ -z "$AGENT_PWD_BIN" ] && [ -x "$HOME/.local/bin/agent-pwd" ] && AGENT_PWD_BIN="$HOME/.local/bin/agent-pwd"
+fi
+[ -n "$AGENT_PWD_BIN" ] && [ -x "$AGENT_PWD_BIN" ] || err "未找到 agent-pwd 可执行文件"
+"$AGENT_PWD_BIN" service install >/dev/null 2>&1 \
+  || say "agent-pwd 服务安装未完成；可稍后执行：agent-pwd service install"
+if ! "$AGENT_PWD_BIN" vault list | "$PYTHON" -c 'import json,sys
+v = json.load(sys.stdin).get("vaults", [])
+sys.exit(0 if any(x.get("name") == "jarvis" and x.get("initialized") for x in v) else 1)'; then
+  "$AGENT_PWD_BIN" init --vault jarvis --password "$TOKEN" >/dev/null \
+    || err "jarvis 保险库初始化失败；请检查 agent-pwd daemon 后重试"
+fi
+ok "agent-pwd 就绪，jarvis 保险库已初始化（主密码与 jarvis token 一致）"
+
 # ── 可选：安装系统服务 ──
 if [ "${1:-}" = "--service" ]; then
   if [[ "$OSTYPE" == "darwin"* ]]; then
