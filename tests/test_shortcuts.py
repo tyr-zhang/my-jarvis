@@ -1752,6 +1752,8 @@ class TestAgentPwdRecording:
         wrapper = s.script_text()
         assert "agent-pwd fill --vault jarvis --cred ceb.vb.woa.com --field SECRET1" in wrapper
         assert "fill apply" in wrapper and "unlock" in wrapper
+        assert "agent-pwd unlock --vault jarvis --password" not in wrapper
+        assert "/token" not in wrapper
         py = s.root / "script.py"
         assert py.exists() and "_vault_secret" in py.read_text(encoding="utf-8")
         assert s.params["secret1"]["secret"] is True

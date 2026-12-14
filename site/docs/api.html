@@ -671,6 +671,17 @@ decider 无法决策时由 <code>is_primary</code> 的幕僚长兜底。Bot 收�
 </table>
 <p>新建、更新、删除、改状态、写凭据都会<strong>重连全部连接器</strong>，并返回你刚操作那个的
 <code>online</code> / <code>error</code>。凭据值一律不返回：列表里只有 <code>credentials: [{name, has_value}]</code>。</p>
+<h2 id="密码管理">密码管理（agent-pwd）</h2>
+<table>
+<thead><tr><th>方法</th><th>路径</th><th>用途</th></tr></thead>
+<tbody>
+<tr><td>GET</td><td><code>/api/credentials/agent-pwd/status</code></td><td>固定 <code>jarvis</code> 保险库的解锁与审计状态</td></tr>
+<tr><td>GET</td><td><code>/api/credentials/agent-pwd/credentials</code></td><td>凭据元数据；永不返回密码明文</td></tr>
+<tr><td>POST</td><td><code>/api/credentials/agent-pwd/pty</code></td><td><code>{action: add|update, type?, label?, tags?}</code>——启动隐藏输入 PTY</td></tr>
+<tr><td>WebSocket</td><td><code>/api/credentials/agent-pwd/pty/{sid}/ws</code></td><td>隐藏输入流；输出与退出码，不记录输入</td></tr>
+<tr><td>POST</td><td><code>/api/credentials/agent-pwd/{label}/verify</code></td><td><code>{type, confirmed: true}</code>——固定只读验证</td></tr>
+</tbody></table>
+<p>查询、添加、修改和验证会自动使用网关 token 解锁；自动解锁失败返回 423，重复标签返回 409，凭据不存在返回 404。添加与修改均通过 <code>agent-pwd cred add</code>，修改时标签和类型锁定。<code>web</code> 与 <code>envvar</code> 当前返回 <code>unsupported</code>，不会把句柄签发成功冒充密码有效。</p>
 <h2 id="工作流">工作流</h2>
 <table>
 <thead>

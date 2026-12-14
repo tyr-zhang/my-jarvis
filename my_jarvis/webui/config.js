@@ -13,6 +13,7 @@ register("config",{title:t("配置"),render:async function(el){
    '<button data-t="sub-agents">'+t("子 Agent")+'</button>'+
    '<button data-t="policy">'+t("调度与确认")+'</button>'+
    '<button data-t="distill">'+t("会话沉淀")+'</button>'+
+   '<button data-t="credentials">'+t("密码管理")+'</button>'+
    '<button data-t="perm">'+t("权限")+'</button>'+
    '<button data-t="market">'+t("技能市场")+'</button>'+
    '<button data-t="system">'+t("系统")+'</button>'+

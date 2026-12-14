@@ -147,6 +147,9 @@ label{display:block;font-size:11.5px;color:var(--dim);margin:12px 0 4px;letter-s
   background:var(--panel);padding:6px 10px;max-height:220px;overflow-y:auto}
 .ag-multi-item{display:flex;align-items:center;gap:7px;margin:5px 0;font-size:12px;color:var(--text)}
 .ag-multi-item input[type=checkbox]{width:auto}
+.cr-term{height:360px;border:1px solid var(--line);border-radius:5px;
+  background:#03060b;padding:8px;margin-top:10px}
+.cr-row{margin:8px 0}
 @media(max-width:780px){.ag-form-grid{grid-template-columns:1fr}
   .ag-input-row{grid-template-columns:1fr 1fr;}}
 

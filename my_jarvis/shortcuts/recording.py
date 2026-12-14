@@ -354,7 +354,7 @@ def discard(rid: str) -> bool:
 
 
 def _login_wrapper(python_name: str, sc_dir: str, label: str,
-                   fields: list[str], py_exe: str, token_file: str) -> str:
+                   fields: list[str], py_exe: str) -> str:
     """生成 agent-pwd 包装脚本（script.sh）：fill 全部密钥字段 → fill apply
     → python 子进程经 env 读值。表单填了一次性值时直接运行（不入库）。"""
     upper = [f.upper() for f in fields]
@@ -381,20 +381,11 @@ if [ "${{ONE_SHOT:-}}" = "1" ]; then
   exec "$PY" "$DIR/{python_name}"
 fi
 H=$(agent-pwd fill --vault jarvis --cred {label} {fields_argv} 2>&1)
-if ! printf '%s' "$H" | grep -q '"handle"'; then
-  CODE=$(printf '%s' "$H" | "$PY" -c "import json,sys
-try: print(json.load(sys.stdin).get('error',{{}}).get('code',1))
-except Exception: print(1)")
-  if [ "$CODE" = "20" ] && [ -f "{token_file}" ]; then
-    agent-pwd unlock --vault jarvis --password "$(cat {token_file})" >/dev/null 2>&1
-    H=$(agent-pwd fill --vault jarvis --cred {label} {fields_argv} 2>&1)
-  fi
-fi
 HANDLE=$(printf '%s' "$H" | "$PY" -c "import json,sys
 try: print(json.load(sys.stdin).get('handle',''))
 except Exception: print('')")
 if [ -z "$HANDLE" ]; then
-  echo "fill 失败：请确认 vault jarvis 已解锁且凭据 {label} 存在" >&2
+  echo "fill 失败：请先在配置的密码管理中解锁 vault jarvis，或执行 agent-pwd unlock --vault jarvis；并确认凭据 {label} 存在" >&2
   exit 1
 fi
 exec agent-pwd fill apply --vault jarvis --handle "$HANDLE" -- "$PY" "$DIR/{python_name}"
@@ -444,8 +435,7 @@ def save_as_shortcut(rid: str, data: dict):
         label = str(data.get("vault_label") or "").strip() or host
         sc_dir = str(paths.SHORTCUTS_DIR / sc.id)
         wrapper = _login_wrapper(
-            "script.py", sc_dir, label, secret_fields,
-            _sys.executable, str(paths.DATA_DIR / "token"))
+            "script.py", sc_dir, label, secret_fields, _sys.executable)
         merged2 = {**merged, "script": {**merged["script"],
                                         "kind": "shell", "file": "script.sh"},
                    "script_text": wrapper}

@@ -276,6 +276,9 @@ notes: &quot;&quot;
 <p>见<a href="skills.html#技能市场">技能 → 市场</a>。源类型：<code>builtin</code>、<code>git</code>、<code>local</code>。</p>
 <h3 id="session"><code>session</code></h3>
 <p>空闲超过 <code>idle_timeout_min</code> 的临时工作区标记为不活跃；超过 <code>retention_days</code> 的记录被清理。项目工作区永不自动删除。</p>
+<h2 id="密码管理">密码管理（agent-pwd）</h2>
+<p>控制台 → 配置 → 密码管理固定使用 <code>jarvis</code> 保险库，通过 <code>agent-pwd</code> CLI 管理凭据元数据。<code>agent-pwd</code> 是凭据代理：页面不显示、不保存密码明文，也不提供明文读取接口。支持凭据查询、添加和修改；查询、添加、修改和验证时会使用网关 token 自动解锁，添加与修改通过独立 PTY 隐藏输入完成，密码不写入日志或数据库。</p>
+<p>凭据验证只执行固定只读命令：<code>db</code> 执行 <code>SELECT 1</code>，<code>redis</code> 执行 <code>PING</code>，<code>ssh</code> 执行 <code>true</code>。<code>web</code> 需要绑定登录脚本，<code>envvar</code> 只能证明变量可注入，当前版本明确标记为不支持有效性验证。自动解锁失败时接口返回 423；CLI 未安装或保险库未初始化时按页面提示在终端处理。</p>
 <h2 id="permissionsyaml"><code>permissions.yaml</code></h2>
 <pre><code class="language-yaml">version: 1
 default_policy: confirm          # allow | confirm | deny

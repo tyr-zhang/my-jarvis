@@ -714,6 +714,17 @@ coordinate steps.</p>
 connectors</strong> and report the resulting <code>online</code> / <code>error</code> for the one you touched.
 Credential values are never returned: listings carry
 <code>credentials: [{name, has_value}]</code>.</p>
+<h2 id="password-manager">Password management (agent-pwd)</h2>
+<table>
+<thead><tr><th>Method</th><th>Path</th><th>Purpose</th></tr></thead>
+<tbody>
+<tr><td>GET</td><td><code>/api/credentials/agent-pwd/status</code></td><td>unlock and audit status for the fixed <code>jarvis</code> vault</td></tr>
+<tr><td>GET</td><td><code>/api/credentials/agent-pwd/credentials</code></td><td>credential metadata; never returns plaintext passwords</td></tr>
+<tr><td>POST</td><td><code>/api/credentials/agent-pwd/pty</code></td><td><code>{action: add|update, type?, label?, tags?}</code> — start hidden-input PTY</td></tr>
+<tr><td>WebSocket</td><td><code>/api/credentials/agent-pwd/pty/{sid}/ws</code></td><td>hidden input stream; output and exit codes only, input is never logged</td></tr>
+<tr><td>POST</td><td><code>/api/credentials/agent-pwd/{label}/verify</code></td><td><code>{type, confirmed: true}</code> — fixed read-only verification</td></tr>
+</tbody></table>
+<p>Queries, additions, updates and verification unlock automatically using the gateway token; a failed automatic unlock returns 423, a duplicate label returns 409, and a missing credential returns 404. Add and update both use <code>agent-pwd cred add</code>; label and type are locked during update. <code>web</code> and <code>envvar</code> currently return <code>unsupported</code> rather than treating successful handle issuance as proof that a password is valid.</p>
 <h2 id="workflows">Workflows</h2>
 <table>
 <thead>

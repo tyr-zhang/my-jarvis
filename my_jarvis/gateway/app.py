@@ -2889,6 +2889,124 @@ async def term_ws(ws: WebSocket, sid: str) -> None:
         log.info("term ws detach: %s (%d client(s))", sid, len(s.clients))
 
 
+class CredentialPtyIn(BaseModel):
+    action: str
+    type: str = ""
+    label: str = ""
+    tags: list[str] = []
+
+
+class CredentialVerifyIn(BaseModel):
+    type: str
+    confirmed: bool = False
+
+
+def _credential_error(e: Exception) -> HTTPException:
+    code = getattr(e, "code", None)
+    status_code = 400
+    if code == 20:
+        status_code = 423
+    elif code in ("not_found", 40):
+        status_code = 404
+    elif code in ("exists", "type_locked"):
+        status_code = 409
+    return HTTPException(status_code, getattr(e, "message", str(e)))
+
+
+@app.get("/api/credentials/agent-pwd/status")
+async def credentials_status(_: None = Depends(auth)) -> dict:
+    from my_jarvis.credentials.agentpwd import AgentPwdError, status
+    try:
+        return {"ok": True, "status": await status()}
+    except AgentPwdError as e:
+        raise _credential_error(e)
+
+
+@app.get("/api/credentials/agent-pwd/credentials")
+async def credentials_list(_: None = Depends(auth)) -> dict:
+    from my_jarvis.credentials.agentpwd import (
+        AgentPwdError,
+        ensure_unlocked,
+        list_credentials,
+    )
+    try:
+        await ensure_unlocked()
+        return {"ok": True, "credentials": await list_credentials()}
+    except AgentPwdError as e:
+        raise _credential_error(e)
+
+
+@app.post("/api/credentials/agent-pwd/pty")
+async def credentials_pty(body: CredentialPtyIn, _: None = Depends(auth)) -> dict:
+    from my_jarvis.credentials.agentpwd import (
+        AgentPwdError,
+        prepare_add,
+        prepare_update,
+        start_pty,
+    )
+    try:
+        if body.action == "add":
+            await prepare_add(body.type, body.label, body.tags)
+        elif body.action == "update":
+            await prepare_update(body.type, body.label, body.tags)
+        elif body.action != "update":
+            raise HTTPException(400, "action 须为 add|update")
+        return {"ok": True, "session": await start_pty(
+            body.action, body.type, body.label, body.tags)}
+    except AgentPwdError as e:
+        raise _credential_error(e)
+
+
+@app.post("/api/credentials/agent-pwd/{label}/verify")
+async def credentials_verify(label: str, body: CredentialVerifyIn,
+                             _: None = Depends(auth)) -> dict:
+    from my_jarvis.credentials.agentpwd import AgentPwdError, verify
+    if not body.confirmed:
+        raise HTTPException(400, "请确认执行凭据验证")
+    try:
+        return {"ok": True, "result": await verify(label, body.type)}
+    except AgentPwdError as e:
+        raise _credential_error(e)
+
+
+@app.websocket("/api/credentials/agent-pwd/pty/{sid}/ws")
+async def credentials_pty_ws(ws: WebSocket, sid: str) -> None:
+    import base64 as _b64
+
+    from my_jarvis.credentials.agentpwd import get_pty, write_pty
+    if not _ws_origin_ok(ws):
+        await ws.close(code=4403)
+        return
+    supplied = ws.query_params.get("token", "")
+    if not TOKEN or not secrets.compare_digest(supplied, TOKEN):
+        await ws.close(code=4401)
+        return
+    session = get_pty(sid)
+    if session is None:
+        await ws.accept()
+        await ws.send_json({"t": "e", "code": None, "error": "session not found"})
+        await ws.close()
+        return
+    await ws.accept()
+    session.clients.add(ws)
+    try:
+        while True:
+            raw = await ws.receive_text()
+            try:
+                msg = json.loads(raw)
+            except Exception:  # noqa: BLE001
+                log.debug("invalid credential PTY message from %s", sid)
+                continue
+            if msg.get("t") == "i" and msg.get("d"):
+                write_pty(sid, _b64.b64decode(msg["d"]))
+    except WebSocketDisconnect:
+        pass
+    finally:
+        session.clients.discard(ws)
+        if not session.exited:
+            await session.kill()
+
+
 @app.get("/api/memories")
 async def memories_list(workspace_id: str | None = None, scope: str | None = None,
                         status: str = "active", q: str | None = None,

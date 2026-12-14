@@ -133,3 +133,52 @@ Object.keys(AGENT_FORM_I18N).forEach(function(k){
   I18N_DICT["zh-TW"][k] = AGENT_FORM_I18N[k][0];
   I18N_DICT.en[k] = AGENT_FORM_I18N[k][1];
 });
+var CREDENTIAL_I18N = {
+  "密码管理": ["密碼管理", "Password Manager"],
+  "自动解锁已启用": ["自動解鎖已啟用", "Auto-unlock enabled"],
+  "查询、添加、修改和验证时会自动解锁；密码使用网关 token。": ["查詢、新增、修改和驗證時會自動解鎖；密碼使用網關 token。", "Queries, additions, updates and verification unlock automatically using the gateway token."],
+  "固定使用 jarvis 保险库；只管理凭据元数据，不显示或保存密码明文。": ["固定使用 jarvis 保險庫；只管理憑據元數據，不顯示或保存密碼明文。", "Uses the fixed jarvis vault. Only credential metadata is managed; plaintext passwords are never shown or stored by my-jarvis."],
+  "凭据": ["憑據", "Credentials"],
+  "搜索凭据": ["搜尋憑據", "Search credentials"],
+  "添加凭据": ["新增憑據", "Add credential"],
+  "解锁": ["解鎖", "Unlock"],
+  "锁定": ["鎖定", "Lock"],
+  "无法读取状态": ["無法讀取狀態", "Unable to read status"],
+  "保险库 ": ["保險庫 ", "Vault "],
+  "凭据可直接使用；空闲超时后会自动锁定。": ["憑據可直接使用；閒置逾時後會自動鎖定。", "Credentials can be used; the vault locks automatically after the idle timeout."],
+  "请先解锁，再添加、修改或验证凭据。": ["請先解鎖，再新增、修改或驗證憑據。", "Unlock the vault before adding, modifying or verifying credentials."],
+  "验证通过": ["驗證通過", "Valid"],
+  "验证失败": ["驗證失敗", "Invalid"],
+  "不支持验证": ["不支援驗證", "Verification unsupported"],
+  "未验证": ["未驗證", "Not verified"],
+  "上次验证 ": ["上次驗證 ", "Last verified "],
+  "(无凭据)": ["（無憑據）", "(No credentials)"],
+  "修改凭据": ["修改憑據", "Edit credential"],
+  "保存并安全输入": ["保存並安全輸入", "Save & enter securely"],
+  "凭据类型": ["憑據類型", "Credential type"],
+  "凭据标签": ["憑據標籤", "Credential label"],
+  "标签（逗号分隔）": ["標籤（逗號分隔）", "Tags (comma-separated)"],
+  "密码输入直接发送到 agent-pwd，不写入日志或数据库。": ["密碼輸入直接傳送至 agent-pwd，不寫入日誌或資料庫。", "Password input goes directly to agent-pwd and is never written to logs or the database."],
+  "凭据标签必填": ["憑據標籤必填", "Credential label is required"],
+  "将覆盖标签为「": ["將覆蓋標籤為「", "This will overwrite the credential \""],
+  "」的凭据，继续？": ["」的憑據，繼續？", "\". Continue?"],
+  "验证将连接外部系统，继续？": ["驗證將連接外部系統，繼續？", "Verification will connect to an external system. Continue?"],
+  "安全输入": ["安全輸入", "Secure input"],
+  "终端组件未加载": ["終端元件未載入", "Terminal component not loaded"],
+  "正在启动安全输入…": ["正在啟動安全輸入…", "Starting secure input…"],
+  "进程退出代码 ": ["行程退出代碼 ", "Process exit code "],
+  "保险库已解锁": ["保險庫已解鎖", "Vault unlocked"],
+  "凭据已保存": ["憑據已保存", "Credential saved"],
+  "安全输入连接失败": ["安全輸入連線失敗", "Secure input connection failed"],
+  "保险库已锁定": ["保險庫已鎖定", "Vault locked"],
+  "审计链正常": ["審計鏈正常", "Audit chain OK"],
+  "审计链异常": ["審計鏈異常", "Audit chain error"],
+  "已解锁": ["已解鎖", "Unlocked"],
+  "未解锁": ["未解鎖", "Locked"],
+  "修改": ["修改", "Edit"],
+  "验证": ["驗證", "Verify"]
+};
+Object.keys(CREDENTIAL_I18N).forEach(function(k){
+  I18N_DICT["zh-TW"][k] = CREDENTIAL_I18N[k][0];
+  I18N_DICT.en[k] = CREDENTIAL_I18N[k][1];
+});
