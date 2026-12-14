@@ -252,6 +252,8 @@ class ProcessEngine:
             res = await self._script_node(nid, node, mode)
             base.update(status=res["status"], output=res["output"],
                         duration_ms=res["duration_ms"])
+            if "exit_code" in res:
+                base["exit_code"] = res["exit_code"]
             return base
 
         if t == "llm":
@@ -418,6 +420,7 @@ class ProcessEngine:
                     "duration_ms": int((time.monotonic() - t0) * 1000), **extra}
 
         s = node.get("script") or {}
+        allowed_exit_codes = frozenset(s.get("allowed_exit_codes") or ())
         text = render(str(s.get("text", "")), self.variables)
         declared = str(s.get("risk", "write"))
         kind = str(s.get("kind", "shell"))
@@ -464,8 +467,11 @@ class ProcessEngine:
                      "workflow_id": self.workflow_id, "node_id": nid}
 
         def finish(res: dict) -> dict:
+            stdout = res.pop("stdout", "")
+            if "exit_code" in res:
+                self.variables[f"steps.{nid}.exit_code"] = res["exit_code"]
             if res["status"] == "ok":
-                self.variables[f"steps.{nid}.output"] = res.pop("stdout", "")
+                self.variables[f"steps.{nid}.output"] = stdout
             return res
 
         if self.perm_engine is None or self.store is None:
@@ -473,23 +479,30 @@ class ProcessEngine:
                 return done("failed", f"脚本节点 {nid} 需要权限上下文"
                                       "（无 PermissionEngine/Store，已拒绝执行）")
             r = await run_spec(spec)
-            return finish(done("ok" if r.ok else "failed", r.brief(limit=1500),
-                               stdout=r.stdout.strip()[-2000:]))
+            ok = r.ok or r.exit_code in allowed_exit_codes
+            return finish(done("ok" if ok else "failed", r.brief(limit=1500),
+                               stdout=r.stdout.strip()[-2000:], exit_code=r.exit_code))
         if mode == "dry":
             verdict = self.perm_engine.judge(tool_call, self._entrance(), now=rehearsal_now())
             if verdict.decision != Decision.allow:
                 return done("skipped", f"[演练跳过：权限判定 {verdict.decision.value}"
                                        f"（{verdict.matched_rule}）] {display[:120]}")
         out = await self._run_guarded_node(
-            lambda: self._exec_script(tool_call, f"执行脚本节点 {nid}: {display[:200]}", spec),
+            lambda: self._exec_script(
+                tool_call, f"执行脚本节点 {nid}: {display[:200]}", spec, allowed_exit_codes),
             f"脚本节点 {nid}", dry=(mode == "dry"), readonly_at_night=True)
-        return finish(done(out["status"], out["output"], stdout=out.get("stdout", "")))
+        extra = {"stdout": out.get("stdout", "")}
+        if "exit_code" in out:
+            extra["exit_code"] = out["exit_code"]
+        return finish(done(out["status"], out["output"], **extra))
 
-    async def _exec_script(self, tool_call: dict, summary: str, spec) -> dict:
+    async def _exec_script(self, tool_call: dict, summary: str, spec,
+                           allowed_exit_codes: frozenset[int] = frozenset()) -> dict:
         from my_jarvis.tools.context import exec_guarded
         r = await exec_guarded(tool_call, summary, spec)
-        return {"status": "ok" if r.ok else "failed", "output": r.brief(limit=1500),
-                "stdout": r.stdout.strip()[-2000:]}
+        ok = r.ok or r.exit_code in allowed_exit_codes
+        return {"status": "ok" if ok else "failed", "output": r.brief(limit=1500),
+                "stdout": r.stdout.strip()[-2000:], "exit_code": r.exit_code}
 
     async def _run_shortcut(self, sc, params: dict, dry: bool = False) -> dict:
         from my_jarvis.shortcuts import run_shortcut_def

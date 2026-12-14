@@ -297,6 +297,27 @@ class TestGraphEngine:
         r2 = asyncio.run(make_runner(store=None).run(w, {"n": 50}, "full"))
         assert [s["id"] for s in r2["steps"] if s["type"] != "exclusive"] == ["big"]
 
+    def test_allowed_nonzero_exit_keeps_raw_audit(self, monkeypatch, tmp_path):
+        from my_jarvis.gateway.permission import PermissionEngine
+        from my_jarvis.gateway.store import Store
+        from my_jarvis.workflow import make_runner
+
+        store = Store(tmp_path / "guard.db")
+        w = _wf(monkeypatch, tmp_path, [
+            {"id": "start", "type": "start", "next": "probe"},
+            {"id": "probe", "type": "script", "next": "end", "script": {
+                "kind": "shell", "text": "echo business; exit 3", "risk": "readonly",
+                "allowed_exit_codes": [3],
+            }},
+            {"id": "end", "type": "end"}])
+        r = asyncio.run(make_runner(store=store, engine=PermissionEngine(PERM_YAML)).run(
+            w, {}, "full"))
+        assert r["status"] == "succeeded" and r["steps"][0]["status"] == "ok"
+        row = store.conn.execute(
+            "SELECT tool_name, decision, exit_code FROM audit_log"
+            " WHERE tool_name='workflow_script'").fetchone()
+        assert row["decision"] == "allow" and row["exit_code"] == 3
+
     def test_parallel_then_join(self, monkeypatch, tmp_path):
         w = _wf(monkeypatch, tmp_path, [
             {"id": "start", "type": "start", "next": "par"},

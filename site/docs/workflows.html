@@ -101,10 +101,12 @@ nodes: [...]
    kind: shell            # shell | applescript | jxa | browser | playwright | entry
    text: &quot;df -h / | awk 'NR==2{gsub(\&quot;%\&quot;,\&quot;\&quot;,$5); print $5}'&quot;
    risk: readonly         # readonly | write | destructive
-   timeout: 120}
+   timeout: 120
+   allowed_exit_codes: [0]  # 可选；业务码可按需加入，如 [0, 3]}
 </code></pre>
 <ul>
 <li><strong>输出</strong>：<code>stdout</code>（去首尾空白，取末 2000 字符）→ <code>{{steps.check.output}}</code>。</li>
+<li><strong>退出码</strong>：实际执行的脚本节点还会导出 <code>{{steps.check.exit_code}}</code>。默认非零码仍表示失败；显式列入 <code>allowed_exit_codes</code> 的业务码会被视为成功数据，可用于网关条件 <code>{{steps.check.exit_code}} == 3</code>。权限判定和审计仍记录原始退出码。</li>
 <li><strong>演练</strong>：仅当 <code>risk: readonly</code> 时真正执行，其余跳过并标记。</li>
 <li><code>kind: entry</code> 运行工作流目录中的旧式入口文件，参数经 <code>JARVIS_PARAMS</code> 传入。</li>
 </ul>
@@ -177,6 +179,10 @@ nodes: [...]
 <tr>
 <td><code>{{steps.&lt;id&gt;.output}}</code></td>
 <td>script → <strong>stdout</strong>；<code>llm</code> / <code>skill</code> → 最终回答；<code>human</code> → 无</td>
+</tr>
+<tr>
+<td><code>{{steps.&lt;id&gt;.exit_code}}</code></td>
+<td>script 节点实际执行后的退出码；未执行（dry-run/权限拒绝）时无此变量</td>
 </tr>
 <tr>
 <td><code>{{steps.&lt;id&gt;.&lt;name&gt;}}</code></td>

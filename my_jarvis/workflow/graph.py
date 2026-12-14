@@ -79,6 +79,19 @@ def validate_process(data: dict) -> list[str]:
                     errs.append(f"节点 {nid}.script.args 须为字符串数组")
                 if s.get("risk") and s["risk"] not in RISK_LEVELS:
                     errs.append(f"节点 {nid}.script.risk 须为 {'/'.join(RISK_LEVELS)}")
+                codes = s.get("allowed_exit_codes")
+                if codes is not None and (
+                    not isinstance(codes, list)
+                    or any(
+                        isinstance(code, bool)
+                        or not isinstance(code, int)
+                        or code < 0
+                        or code > 255
+                        for code in codes
+                    )
+                ):
+                    errs.append(
+                        f"节点 {nid}.script.allowed_exit_codes 须为 0-255 的整数数组")
         elif t == "llm":
             if not n.get("prompt"):
                 errs.append(f"节点 {nid}.prompt 必填")

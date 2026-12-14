@@ -104,6 +104,8 @@
       </table>
     </div>
 
+    <p class="lead">script 节点实际执行后还会导出 <code>{{steps.&lt;id&gt;.exit_code}}</code>。默认非零码仍表示节点失败；只有节点显式声明 <code>allowed_exit_codes</code> 时，列出的业务码才作为成功数据进入变量域。权限判定与审计始终保留原始退出码。</p>
+
     <h3 class="design-subtitle">案例：machine-health-check 为什么出现 4 次确认</h3>
     <ol class="design-confirmations">
       <li><span>01</span><strong>fetch_base → fterm-run</strong><small>实际内容分类为 destructive</small></li>

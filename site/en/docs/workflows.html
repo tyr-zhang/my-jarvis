@@ -106,10 +106,12 @@ nodes: [...]
    kind: shell            # shell | applescript | jxa | browser | playwright | entry
    text: &quot;df -h / | awk 'NR==2{gsub(\&quot;%\&quot;,\&quot;\&quot;,$5); print $5}'&quot;
    risk: readonly         # readonly | write | destructive
-   timeout: 120}
+   timeout: 120
+   allowed_exit_codes: [0]  # optional; add business codes, e.g. [0, 3]}
 </code></pre>
 <ul>
 <li><strong>Output</strong>: <code>stdout</code> (trimmed, last 2000 chars) → <code>{{steps.check.output}}</code>.</li>
+<li><strong>Exit code</strong>: an actually executed script node also exports <code>{{steps.check.exit_code}}</code>. Nonzero codes still mean failure by default; codes listed in <code>allowed_exit_codes</code> become success data and can drive <code>{{steps.check.exit_code}} == 3</code>. Permission checks and audit still record the raw exit code.</li>
 <li><strong>Dry-run</strong>: executed only when <code>risk: readonly</code>; otherwise skipped and logged.</li>
 <li><code>kind: entry</code> runs a legacy file from the workflow directory with parameters
   passed via <code>JARVIS_PARAMS</code>.</li>
@@ -194,6 +196,10 @@ node; the run continues after all of them finish.</p>
 <tr>
 <td><code>{{steps.&lt;id&gt;.output}}</code></td>
 <td>script → <strong>stdout</strong>; <code>llm</code> / <code>skill</code> → final answer; <code>human</code> → none</td>
+</tr>
+<tr>
+<td><code>{{steps.&lt;id&gt;.exit_code}}</code></td>
+<td>exit code of an actually executed script node; absent for dry-run/permission denials</td>
 </tr>
 <tr>
 <td><code>{{steps.&lt;id&gt;.&lt;name&gt;}}</code></td>

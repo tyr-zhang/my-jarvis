@@ -184,6 +184,25 @@ class TestWorkflowRegistry:
         assert any("script.kind" in e for e in errs)
         assert any("不存在的节点" in e for e in errs)
 
+    def test_validate_allowed_exit_codes(self):
+        from my_jarvis.workflow import validate_workflow
+
+        def spec(codes):
+            return {"description": "x", "nodes": [
+                {"id": "start", "type": "start", "next": "probe"},
+                {"id": "probe", "type": "script", "next": "end", "script": {
+                    "kind": "shell", "text": "exit 3", "risk": "readonly",
+                    **({"allowed_exit_codes": codes} if codes is not None else {}),
+                }},
+                {"id": "end", "type": "end"},
+            ]}
+
+        assert validate_workflow(spec(None)) == []
+        assert validate_workflow(spec([])) == []
+        assert validate_workflow(spec([0, 3])) == []
+        for bad in (True, 3, "3", ["3"], [-1], [256]):
+            assert any("allowed_exit_codes" in err for err in validate_workflow(spec(bad)))
+
     def test_validate_legacy_steps(self):
         from my_jarvis.workflow import validate_workflow
         ok = {"description": "x", "steps": [
@@ -500,6 +519,47 @@ class TestRunner:
         assert r["status"] == "completed_with_errors"
         assert any(s["id"] == "after" and s["status"] == "ok" for s in r["steps"])
 
+    def test_allowed_exit_code_is_data_and_drives_branch(self, monkeypatch, tmp_path):
+        from my_jarvis.gateway import paths
+        monkeypatch.setattr(paths, "WORKFLOWS_DIR", tmp_path / "workflows")
+        from my_jarvis.workflow import get_workflow, make_runner, write_workflow
+
+        nodes = [
+            {"id": "start", "type": "start", "next": "probe"},
+            {"id": "probe", "type": "script", "next": "gate", "script": {
+                "kind": "entry", "text": "probe.sh", "risk": "readonly",
+                "allowed_exit_codes": [3],
+            }},
+            {"id": "gate", "type": "exclusive", "transitions": [
+                {"when": "{{steps.probe.exit_code}} == 3", "to": "after"},
+                {"default": True, "to": "skipped"},
+            ]},
+            {"id": "after", "type": "script", "next": "end", "script": {
+                "kind": "shell", "text": "echo allowed", "risk": "readonly",
+            }},
+            {"id": "skipped", "type": "script", "next": "end", "script": {
+                "kind": "shell", "text": "echo wrong", "risk": "readonly",
+            }},
+            {"id": "end", "type": "end"},
+        ]
+        entry = paths.WORKFLOWS_DIR / "wf-exit" / "probe.sh"
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        entry.write_text("#!/usr/bin/env bash\necho business\nexit 3\n", encoding="utf-8")
+        write_workflow("wf-exit", {"description": "exit", "status": "active", "nodes": nodes})
+        r = asyncio.run(make_runner(store=None).run(get_workflow("wf-exit"), {}, "full"))
+        assert r["status"] == "succeeded"
+        step_ids = [s["id"] for s in r["steps"]]
+        assert "after" in step_ids and "skipped" not in step_ids
+        probe = next(s for s in r["steps"] if s["id"] == "probe")
+        assert probe["status"] == "ok" and "business" in probe["output"]
+
+        nodes[1]["script"].pop("allowed_exit_codes")
+        write_workflow("wf-exit", {"description": "exit", "status": "active", "nodes": nodes,
+                                   "version": 2})
+        r2 = asyncio.run(make_runner(store=None).run(get_workflow("wf-exit"), {}, "full"))
+        assert r2["status"] == "failed"
+        assert "after" not in [s["id"] for s in r2["steps"]]
+
     def test_if_branch(self, monkeypatch, tmp_path):
         w = self._wf(monkeypath := monkeypatch, tmp_path, [
             {"id": "gate", "if": "{{params.n}} < 10",
@@ -688,6 +748,29 @@ assert.strictEqual(matches({id: "abc", description: "x"}, "."), false);
         catalog = (root / "my_jarvis/webui/i18n.js").read_text(encoding="utf-8")
         for key in ("搜索（ID/描述）", "(无匹配工作流——调整搜索或过滤条件)"):
             assert catalog.count(json.dumps(key, ensure_ascii=False)) == 2
+
+
+class TestWorkflowScriptInspector:
+    def test_script_inspector_exposes_args_and_exit_codes(self):
+        root = Path(__file__).parent.parent
+        source = (root / "my_jarvis/webui/flowcanvas.js").read_text(encoding="utf-8")
+        for fragment in (
+            '"playwright"', '"entry"', '"builtin"', '"network"',
+            'id="fe-sargs"', 'id="fe-sexit"',
+            "function feParseLines(", "function feParseExitCodes(",
+            "n.script.args = feParseLines(this.value)",
+            "n.script.allowed_exit_codes = codes",
+            "renderInspector()",
+        ):
+            assert fragment in source, fragment
+        catalog = (root / "my_jarvis/webui/i18n.js").read_text(encoding="utf-8")
+        for key in (
+            "脚本路径（builtin / entry）",
+            "脚本参数（每行一个）",
+            "允许的业务退出码（逗号分隔，留空表示非零即失败）",
+            "退出码须为 0-255 的整数，逗号分隔",
+        ):
+            assert catalog.count(json.dumps(key, ensure_ascii=False)) == 2, key
 
 
 # ── API ──

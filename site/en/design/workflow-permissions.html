@@ -104,6 +104,8 @@
       </table>
     </div>
 
+    <p class="lead">An actually executed script node also exports <code>{{steps.&lt;id&gt;.exit_code}}</code>. Nonzero codes still fail by default; only codes explicitly listed in <code>allowed_exit_codes</code> become success data in the variable scope. Permission checks and audit always retain the raw exit code.</p>
+
     <h3 class="design-subtitle">Worked example: why machine-health-check produces 4 confirmations</h3>
     <ol class="design-confirmations">
       <li><span>01</span><strong>fetch_base → fterm-run</strong><small>Actual content is classified as destructive</small></li>

@@ -16,6 +16,24 @@ var FE_LABELS = {
 };
 var FE_TASK = ["script", "llm", "skill", "shortcut", "connector", "human"];
 
+function feParseLines(text) {
+  return String(text || "").split(/\r?\n/).map(function (line) {
+    return line.trim();
+  }).filter(Boolean);
+}
+
+function feParseExitCodes(text) {
+  var codes = [];
+  var parts = String(text || "").split(",").map(function (part) {
+    return part.trim();
+  }).filter(Boolean);
+  for (var i = 0; i < parts.length; i++) {
+    if (!/^\d+$/.test(parts[i]) || Number(parts[i]) > 255) return null;
+    codes.push(Number(parts[i]));
+  }
+  return codes;
+}
+
 
 function feShape(n) {
   return n && (n.type === "start" || n.type === "end" || n.type === "exclusive") ? n.type : "rect";
@@ -569,16 +587,24 @@ function openFlowEditor(wf, onSaved) {
 
     if (n.type === "script") {
       var s = n.script || {};
+      var pathKind = s.kind === "builtin" || s.kind === "entry";
       h += '<label>' + esc(t("脚本类型")) + '</label><select id="fe-skind">' +
-        ["shell", "applescript", "jxa", "browser"].map(function (k) {
-          return '<option' + (s.kind === k ? " selected" : "") + '>' + k + '</option>';
+        ["shell", "applescript", "jxa", "browser", "playwright", "entry", "builtin"].map(function (k) {
+          return '<option' + ((s.kind || "shell") === k ? " selected" : "") + '>' + k + '</option>';
         }).join("") + '</select>' +
         '<label>' + esc(t("风险级")) + '</label><select id="fe-srisk">' +
-        ["readonly", "write", "destructive"].map(function (r) {
-          return '<option' + (s.risk === r ? " selected" : "") + '>' + r + '</option>';
+        ["readonly", "write", "destructive", "network"].map(function (r) {
+          return '<option' + ((s.risk || "write") === r ? " selected" : "") + '>' + r + '</option>';
         }).join("") + '</select>' +
-        '<label>' + esc(t("脚本内容（可用 {{params.x}} / {{steps.节点id.output}}）")) + '</label>' +
+        '<label>' + esc(pathKind ? t("脚本路径（builtin / entry）") :
+          t("脚本内容（可用 {{params.x}} / {{steps.节点id.output}}）")) + '</label>' +
         '<textarea id="fe-stext" rows="6">' + esc(s.text || "") + '</textarea>';
+      if (pathKind) {
+        h += '<label>' + esc(t("脚本参数（每行一个）")) + '</label>' +
+          '<textarea id="fe-sargs" rows="3">' + esc((s.args || []).join("\n")) + '</textarea>';
+      }
+      h += '<label>' + esc(t("允许的业务退出码（逗号分隔，留空表示非零即失败）")) + '</label>' +
+        '<textarea id="fe-sexit" rows="2">' + esc((s.allowed_exit_codes || []).join(", ")) + '</textarea>';
     } else if (n.type === "llm") {
       h += '<label>' + esc(t("提示词")) + '</label><textarea id="fe-prompt" rows="5">' + esc(n.prompt || "") + '</textarea>' +
         '<label>' + esc(t("输出变量名（可选）")) + '</label><input type="text" id="fe-nout" value="' + esc(n.output || "") + '">';
@@ -650,9 +676,20 @@ function openFlowEditor(wf, onSaved) {
       st.sel = v;
       render(); renderInspector();
     });
-    bind("#fe-skind", "change", function () { n.script = n.script || {}; n.script.kind = this.value; render(); });
+    bind("#fe-skind", "change", function () {
+      n.script = n.script || {}; n.script.kind = this.value;
+      render(); renderInspector();
+    });
     bind("#fe-srisk", "change", function () { n.script = n.script || {}; n.script.risk = this.value; render(); });
     bind("#fe-stext", "input", function () { n.script = n.script || {}; n.script.text = this.value; });
+    bind("#fe-sargs", "input", function () {
+      n.script = n.script || {}; n.script.args = feParseLines(this.value);
+    });
+    bind("#fe-sexit", "change", function () {
+      var codes = feParseExitCodes(this.value);
+      if (codes === null) { toast(t("退出码须为 0-255 的整数，逗号分隔"), true); return; }
+      n.script = n.script || {}; n.script.allowed_exit_codes = codes;
+    });
     bind("#fe-prompt", "input", function () { n.prompt = this.value; });
     bind("#fe-nout", "input", function () { n.output = this.value.trim() || undefined; });
     bind("#fe-skill", "change", function () { n.skill = this.value; render(); });
