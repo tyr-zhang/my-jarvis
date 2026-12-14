@@ -98,20 +98,17 @@ jarvis-core ┼──────────── execute_workflow ──►  
 <td><code>skill_execute.yaml</code>, <code>shortcuts_execute.yaml</code>, <code>workflow_execute.yaml</code>, <code>task_execute.yaml</code></td>
 <td>The four executors</td>
 </tr>
-<tr>
-<td><code>_shared.yaml</code></td>
-<td>Reusable guidance snippets (<code>shell_rules</code>, <code>browser_rules</code>, <code>ui_rules</code>)</td>
-</tr>
 </tbody>
 </table>
 <p>Put your own definitions and overrides in <code>~/.my-jarvis/subagents/&lt;name&gt;.yaml</code>.
 Definitions are loaded on <strong>every turn</strong>, so an edit applies to the next
 message without a restart. <code>GET /api/subagents</code> lists what is loaded and
 reports invalid files.</p>
+<p>Config → Main agent / Sub-agents offers both <em>Edit Form</em> and <em>Edit YAML</em>. The editor can switch between the two modes and carries unsaved edits across through server-side conversion. The form covers common fields; advanced fields and per-language <code>instructions</code> remain available for direct viewing and editing in YAML mode.</p>
 <h3 id="override-a-builtin">Override a builtin</h3>
 <p>A user file named after a builtin (<code>&lt;name&gt;.yaml</code>; <code>name</code> itself may be omitted)
 is <strong>deep-merged</strong> over the builtin, so you only write what changes. Lists
-(<code>tools</code>, <code>subagents</code>, <code>snippets</code>) are replaced as a whole. For example, to
+(<code>tools</code>, <code>subagents</code>) are replaced as a whole. For example, to
 shorten the plan executor and add a rule in English only:</p>
 <pre><code class="language-yaml"># ~/.my-jarvis/subagents/task_execute.yaml
 max_turns: 20
@@ -155,12 +152,10 @@ instructions: |             # system prompt — a plain string like this, or a p
 # instructions:              # same prompt, per language (zh-CN / zh-TW / en)
 #   zh-CN: |
 #     …
-snippets: [shell_rules, browser_rules, ui_rules]   # appended after instructions
 tools: [use_skill, run_command, …]               # names from the tool catalog, or run_script
 subagents: [shortcuts_execute, workflow_execute]   # other executors as tools (no cycles)
 inputs:                     # the tool's parameters
   - {name: task, type: string, required: true, description: …}
-runtime: [workspace, shortcuts, workflows, skills, devzones, memory]   # runtime listings to inject
 tool_name: execute_task     # default execute_&lt;name&gt;; letters, digits, underscore; max 64 chars —
                             # if the name is long, give an explicit shorter tool_name
 max_turns: 30             # 1–60, default 25
@@ -232,7 +227,7 @@ model_settings: {parallel_tool_calls: true}   # optional, off by default
 <tr>
 <td><code>execute_task</code></td>
 <td><code>task_execute</code></td>
-<td>atomic tools + the two executors above, runtime listings</td>
+<td>atomic tools + the two executors above</td>
 <td><code>task</code> (required)</td>
 </tr>
 </tbody>
@@ -254,7 +249,7 @@ model_settings: {parallel_tool_calls: true}   # optional, off by default
 </tr>
 <tr>
 <td>Make an executor stricter</td>
-<td>its <code>instructions</code>, or <code>_shared.yaml</code> snippets</td>
+<td>its <code>instructions</code></td>
 </tr>
 <tr>
 <td>Give an executor another tool</td>

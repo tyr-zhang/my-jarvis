@@ -41,14 +41,6 @@ DEFAULT_INPUT = [
 ]
 DEFAULT_MAX_TURNS = 25
 MAX_TURNS_MAX = 60
-RUNTIME_SECTIONS = (
-    "workspace",
-    "shortcuts",
-    "workflows",
-    "skills",
-    "devzones",
-    "memory",
-)
 RESERVED_TOOL_PREFIX = "transfer_to_"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,63}$")
 IDENT_RE = re.compile(r"^[A-Za-z0-9_]+$")
@@ -133,7 +125,6 @@ class SubAgentDef:
     title: str
     description: dict[str, str]
     instructions: dict[str, str]
-    snippets: list[str] = field(default_factory=list)
     tools: list[str] = field(default_factory=list)
     subagents: list[str] = field(default_factory=list)
     inputs: list[dict[str, Any]] = field(default_factory=list)
@@ -144,7 +135,6 @@ class SubAgentDef:
     model_settings: dict[str, Any] = field(default_factory=dict)
     status: str = "active"
     platforms: list[str] | None = None
-    runtime: list[str] = field(default_factory=list)
     source: str = "builtin"  # builtin | user
     path: Path | None = None
 
@@ -194,7 +184,6 @@ class SubAgentDef:
             "model": self.model,
             "model_id": self.gateway,
             "platforms": self.platforms,
-            "runtime": list(self.runtime),
         }
 
 
@@ -249,8 +238,6 @@ def parse_def(data: Any, *, source: str, path: Path | None = None) -> SubAgentDe
     subagents = _str_list(data, "subagents")
     if kind == KIND_EXECUTOR and subagents and name in subagents:
         raise DefError("subagents 不能引用自己")
-
-    snippets = _str_list(data, "snippets")
 
     raw_inputs = data.get("inputs")
     if raw_inputs is None:
@@ -355,12 +342,6 @@ def parse_def(data: Any, *, source: str, path: Path | None = None) -> SubAgentDe
         or not all(isinstance(p, str) for p in platforms)
     ):
         raise DefError("platforms 须为平台名数组，如 [darwin, windows]")
-    runtime = _str_list(data, "runtime")
-    bad_runtime = [r for r in runtime if r not in RUNTIME_SECTIONS]
-    if bad_runtime:
-        raise DefError(
-            f"runtime 须为 {'/'.join(RUNTIME_SECTIONS)}，未知: {', '.join(bad_runtime)}"
-        )
 
     title = str(data.get("title") or name)
     return SubAgentDef(
@@ -369,7 +350,6 @@ def parse_def(data: Any, *, source: str, path: Path | None = None) -> SubAgentDe
         title=title,
         description=description,
         instructions=instructions,
-        snippets=snippets,
         tools=tools,
         subagents=subagents,
         inputs=inputs,
@@ -380,7 +360,6 @@ def parse_def(data: Any, *, source: str, path: Path | None = None) -> SubAgentDe
         model_settings=settings,
         status=status,
         platforms=platforms,
-        runtime=runtime,
         source=source,
         path=path,
     )

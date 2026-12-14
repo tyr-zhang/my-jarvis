@@ -94,17 +94,14 @@ jarvis-core ┼──────────── execute_workflow ──►  
 <td><code>skill_execute.yaml</code>、<code>shortcuts_execute.yaml</code>、<code>workflow_execute.yaml</code>、<code>task_execute.yaml</code></td>
 <td>四个执行 agent</td>
 </tr>
-<tr>
-<td><code>_shared.yaml</code></td>
-<td>可复用的指引片段（<code>shell_rules</code>、<code>browser_rules</code>、<code>ui_rules</code>）</td>
-</tr>
 </tbody>
 </table>
 <p>自己的定义与覆盖放在 <code>~/.my-jarvis/subagents/&lt;name&gt;.yaml</code>。定义<strong>每轮加载</strong>，改完下一条消息即生效，
 无需重启。<code>GET /api/subagents</code> 列出已加载的定义并报告非法文件。</p>
+<p>控制台 → 配置 → 主 Agent / 子 Agent 同时提供「表单编辑」与「编辑 YAML」；编辑器内可在两种模式间切换，未保存内容由服务端转换后带入。表单覆盖常用字段，高级字段与多语言 <code>instructions</code> 仍可在 YAML 模式直接查看和修改。</p>
 <h3 id="覆盖内置定义">覆盖内置定义</h3>
 <p>与内置定义同名的用户文件（<code>&lt;name&gt;.yaml</code>，可以不写 <code>name</code>）对内置定义做<strong>深合并</strong>，只写要改的部分。
-列表类字段（<code>tools</code>、<code>subagents</code>、<code>snippets</code>）整体替换。例如，缩短通用任务 agent 的轮数、只给英文加一条规则：</p>
+列表类字段（<code>tools</code>、<code>subagents</code>）整体替换。例如，缩短通用任务 agent 的轮数、只给英文加一条规则：</p>
 <pre><code class="language-yaml"># ~/.my-jarvis/subagents/task_execute.yaml
 max_turns: 20
 instructions:
@@ -142,12 +139,10 @@ instructions: |             # 系统提示词——直接写一份纯字符串�
 # instructions:              # 同一份提示词，按语言（zh-CN / zh-TW / en）
 #   zh-CN: |
 #     …
-snippets: [shell_rules, browser_rules, ui_rules]   # 追加在 instructions 之后
 tools: [use_skill, run_command, …]               # 工具目录里的名字，或 run_script
 subagents: [shortcuts_execute, workflow_execute]   # 把别的执行 agent 作为工具（不能成环）
 inputs:                     # 执行工具的入参
   - {name: task, type: string, required: true, description: …}
-runtime: [workspace, shortcuts, workflows, skills, devzones, memory]   # 注入的运行时清单
 tool_name: execute_task     # 缺省 execute_&lt;name&gt;；字母、数字、下划线；最多 64 字符——
                             # name 太长时须显式给出较短的 tool_name
 max_turns: 30             # 1–60，缺省 25
@@ -208,7 +203,7 @@ model_settings: {parallel_tool_calls: true}   # 可选，缺省不设
 <tr>
 <td><code>execute_task</code></td>
 <td><code>task_execute</code></td>
-<td>原子工具 + 上面两个执行 agent，带运行时清单</td>
+<td>原子工具 + 上面两个执行 agent</td>
 <td><code>task</code>（必填）</td>
 </tr>
 </tbody>
@@ -230,7 +225,7 @@ model_settings: {parallel_tool_calls: true}   # 可选，缺省不设
 </tr>
 <tr>
 <td>让某个执行 agent 更严格</td>
-<td>它的 <code>instructions</code>，或 <code>_shared.yaml</code> 片段</td>
+<td>它的 <code>instructions</code></td>
 </tr>
 <tr>
 <td>给执行 agent 加工具</td>

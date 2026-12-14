@@ -7,18 +7,34 @@ var _AG_TEMPLATE =
   "name: my_agent\n" +
   "kind: executor\n" +
   "title: 我的执行 agent\n" +
-  "description:\n" +
-  "  zh-CN: 一句话说明这个 agent 做什么（给调度中心的工具描述）\n" +
   "# instructions 直接写一份提示词即可；也可以写成 {zh-CN: …, en: …} 按语言区分\n" +
   "instructions: |\n" +
   "  你是执行 agent：完成派发给你的单一任务，把结果如实返回给调度中心。\n" +
-  "# gateway: 留空走当前启用的模型网关；也可填 models.gateways 里的网关名指定专属网关\n" +
   "tools: []\n" +
   "inputs:\n" +
   "  - name: task\n" +
   "    type: string\n" +
   "    required: true\n" +
   "    description: 任务描述（含约束与参数）\n";
+
+var _AG_NEW_FORM = {
+  name: "",
+  kind: "executor",
+  title: "我的执行 agent",
+  tool_name: "",
+  instructions_kind: "text",
+  instructions_lang: "en",
+  instructions_text: "你是执行 agent：完成派发给你的单一任务，把结果如实返回给调度中心。",
+  tools: [], subagents: [], platforms: [],
+  inputs: [{name: "task", type: "string", required: true,
+            description: "任务描述（含约束与参数）"}],
+  max_turns: 25, model: "", gateway: "", status: "active", model_settings: {}
+};
+
+function _agList(v){ return (Array.isArray(v) ? v : []).join(", "); }
+function _agParseList(s){
+  return String(s || "").split(/[\n,]/).map(function(x){return x.trim()}).filter(Boolean);
+}
 
 async function renderAgentPanel(container, mode) {
   container.innerHTML =
@@ -63,7 +79,6 @@ async function renderAgentPanel(container, mode) {
     var bits = [];
     bits.push(t("轮数上限") + ": " + d.max_turns);
     if (d.inputs && d.inputs.length) bits.push(t("入参") + ": " + d.inputs.join(", "));
-    if (d.runtime && d.runtime.length) bits.push(t("运行时注入") + ": " + d.runtime.join(", "));
     return bits.map(function (x) { return "<span class=meta>" + esc(x) + "</span>"; }).join(" · ");
   }
 
@@ -75,7 +90,6 @@ async function renderAgentPanel(container, mode) {
     var subs = (d.subagents || []).map(function (x) {
       return "<span class='badge info'>" + esc(x) + "</span>";
     }).join(" ");
-    // 路由徽章提到卡头：这个 agent 跑在哪个模型/网关上一眼可见
     var routing = "";
     if (d.model) routing += "<span class='badge info'>" + esc(t("模型") + " " + d.model) + "</span>";
     if (d.model_id) routing += "<span class='badge info'>" + esc(t("指定模型") + " " + d.model_id) + "</span>";
@@ -89,7 +103,6 @@ async function renderAgentPanel(container, mode) {
      (d.overridden ? " <span class='badge warn'>" + t("已覆盖") + "</span>" : "") +
      routing + " " + statusBadge(d) +
      "<span class=spacer></span>";
-    // 子 Agent：卡头右侧启停开关（主 Agent 锁定，不给开关）
     if (mode === "sub")
       head += "<label class=switch data-act=toggle title='" +
         esc(d.status === "disabled" ? t("启用") : t("停用")) + "'>" +
@@ -97,8 +110,9 @@ async function renderAgentPanel(container, mode) {
         "<span class=tr></span></label>";
     head += "</div>";
     var btns = "<div class=pick-foot style='margin-top:8px'>" +
+     "<button class='btn sm primary' data-act=form>" + t("表单编辑") + "</button>" +
      "<button class='btn sm' data-act=edit>" + t("编辑 YAML") + "</button>";
-    if (mode === "sub") {           // 主 Agent 只有「编辑」：禁用/删除/恢复都不给
+    if (mode === "sub") {
       if (d.overridden)
         btns += "<button class='btn sm danger' data-act=restore>" + t("恢复内置") + "</button>";
       else if (d.source === "user")
@@ -131,8 +145,11 @@ async function renderAgentPanel(container, mode) {
       var name = node.dataset.name;
       var d = (listing.items || []).find(function (x) { return x.name === name; });
       if (!d) return;
+      node.querySelectorAll("[data-act=form]").forEach(function (b) {
+        b.onclick = function () { openEditor(d.name, mode === "main", "form"); };
+      });
       node.querySelectorAll("[data-act=edit]").forEach(function (b) {
-        b.onclick = function () { openEditor(d.name, mode === "main"); };
+        b.onclick = function () { openEditor(d.name, mode === "main", "yaml"); };
       });
       node.querySelectorAll("input[data-act=toggle]").forEach(function (inp) {
         inp.onchange = async function () {
@@ -160,10 +177,13 @@ async function renderAgentPanel(container, mode) {
     });
   }
 
-  
-  async function openEditor(name, isMain) {
+  async function openEditor(name, isMain, startMode) {
     var isNew = !name;
     var doc = isNew ? null : await api("GET", "/api/subagents/" + name).catch(function () { return null; });
+    var formDoc = isNew ? null : await api("GET", "/api/subagents/" + name + "/form")
+      .catch(function () { return null; });
+    var cfg = await api("GET", "/api/config").catch(function () { return {}; });
+    var modelRoutes = cfg.model_routes || [];
     if (!isNew && !doc) { toast(t("定义不存在"), true); return; }
     var w = document.createElement("div"); w.className = "drawer";
     var title = isNew ? t("新建 Agent") : t("编辑 ") + name;
@@ -172,35 +192,166 @@ async function renderAgentPanel(container, mode) {
                                : t("用户定义（自定义或对内置的覆盖）"));
     if (isMain)
       hint += " " + t("调度中心（主 Agent）：name 与 kind 不可修改，也不支持禁用/删除；其余字段可改。");
-    w.innerHTML = "<div class=drawer-body style='max-width:860px'>" +
+    w.innerHTML = "<div class=drawer-body style='max-width:900px'>" +
      "<div class=drawer-head><h2>" + esc(title) + "</h2>" +
      "<button class='btn' id=ae-close>" + t("关闭") + "</button>" +
      "<button class='btn primary' id=ae-save>" + t("保存") + "</button></div>" +
      (isNew ? "<label>" + t("定义名（小写字母/数字/下划线/连字符，须与 yaml 的 name 一致）") + "</label>" +
       "<input type=text id=ae-name placeholder='my_agent'>" : "") +
      (hint ? "<div class=meta style='margin-top:6px'>" + esc(hint) + "</div>" : "") +
-     "<label>YAML</label>" +
-     "<textarea id=ae-yaml rows=22 class=mono spellcheck=false>" +
-       esc(isNew ? _AG_TEMPLATE : doc.yaml) + "</textarea>" +
-     "<div class=meta style='margin-top:6px'>" + t("校验失败会直接报错不落盘；保存成功后下一条对话消息生效。") + "</div>" +
-     "</div>";
+     "<div class='tabs ag-mode' id=ae-tabs>" +
+     "<button data-m=form" + (startMode !== "yaml" ? " class=on" : "") + ">" + t("表单") + "</button>" +
+     "<button data-m=yaml" + (startMode === "yaml" ? " class=on" : "") + ">YAML</button></div>" +
+     "<div id=ae-form class=ag-form></div>" +
+     "<div id=ae-yaml-wrap><label>" + t("YAML 原文（可直接修改）") + "</label>" +
+     "<textarea id=ae-yaml rows=24 class=mono spellcheck=false></textarea></div>" +
+     "<div class=meta style='margin-top:6px'>" +
+       t("切换模式会带入当前未保存内容；校验失败会直接报错不落盘，保存成功后下一条对话消息生效。") +
+     "</div></div>";
     document.body.appendChild(w);
-    w.querySelector("#ae-close").onclick = function () { w.remove(); };
-    w.querySelector("#ae-save").onclick = async function () {
-      var target = isNew ? w.querySelector("#ae-name").value.trim() : name;
-      if (isNew && !target) { toast(t("定义名必填"), true); return; }
-      try {
-        await api("PUT", "/api/subagents/" + target,
-                  {yaml_text: w.querySelector("#ae-yaml").value});
-        toast(t("已保存（下一条对话消息生效）")); w.remove(); await reload();
-      } catch (e) {
-        toast(e.message, true);   // 校验错误直接报出来：不落盘，抽屉留着改
-      }
+    var yamlBox = w.querySelector("#ae-yaml");
+    yamlBox.value = isNew ? _AG_TEMPLATE : doc.yaml;
+    var form = formDoc ? JSON.parse(JSON.stringify(formDoc.form)) :
+      JSON.parse(JSON.stringify(_AG_NEW_FORM));
+    var currentMode = startMode === "yaml" ? "yaml" : "form";
+    var tabs = w.querySelectorAll("#ae-tabs button");
+
+    function target(){
+      return isNew ? w.querySelector("#ae-name").value.trim() : name;
+    }
+    function collect(){
+      var f = w.querySelector("#ae-form");
+      var out = JSON.parse(JSON.stringify(form));
+      out.name = target();
+      ["title","tool_name","instructions_text","instructions_kind",
+       "status"].forEach(function(k){
+        var el=f.querySelector("#af-"+k); if(el)out[k]=el.value;
+      });
+      var mid=f.querySelector("#af-model_id");
+      if(mid){out.gateway=mid.value;out.model="";}
+      var turns=f.querySelector("#af-max_turns");
+      if(turns)out.max_turns=parseInt(turns.value,10)||25;
+      ["tools","subagents"].forEach(function(k){
+        var el=f.querySelector("#af-"+k); if(el)out[k]=_agParseList(el.value);
+      });
+      out.inputs=form.inputs||[];
+      return out;
+    }
+    function renderInputs(){
+      var body=w.querySelector("#af-inputs");
+      if(!body)return;
+      body.innerHTML=(form.inputs||[]).map(function(x,i){
+        return "<div class='ag-input-row' data-i='"+i+"'>"+
+          "<input data-k=name placeholder='"+esc(t("入参名"))+"' value=\""+esc(x.name||"")+"\">"+
+          "<select data-k=type>"+["string","integer","number","boolean"].map(function(k){
+            return "<option value='"+k+"'"+(x.type===k?" selected":"")+">"+k+"</option>";
+          }).join("")+"</select>"+
+          "<label class=inline><input type=checkbox data-k=required"+(x.required?" checked":"")+"> "+
+            t("必填")+"</label>"+
+          "<input data-k=description placeholder='"+esc(t("说明"))+"' value=\""+esc(x.description||"")+"\">"+
+          "<button class='btn sm danger' data-del='"+i+"'>×</button></div>";
+      }).join("")||"<div class=empty>"+t("(无参数)")+"</div>";
+      body.querySelectorAll(".ag-input-row").forEach(function(row){
+        var i=+row.dataset.i;
+        row.querySelectorAll("[data-k]").forEach(function(inp){
+          inp.oninput=inp.onchange=function(){
+            form.inputs[i][inp.dataset.k]=inp.dataset.k==="required"?inp.checked:inp.value;
+          };
+        });
+        row.querySelector("[data-del]").onclick=function(){
+          form.inputs.splice(i,1);renderInputs();
+        };
+      });
+    }
+    function renderForm(){
+      var box=w.querySelector("#ae-form");
+      var listField=function(k,label,hint){
+        return "<label class=wide>"+esc(label)+"<input id=af-"+k+" value=\""+esc(_agList(form[k]))+
+          "\" placeholder='"+esc(hint||"")+"'><span class=meta>"+esc(t("逗号或换行分隔"))+"</span></label>";
+      };
+      var modelOptions=[{value:"",label:t("跟随默认模型")}];
+      modelRoutes.forEach(function(r){
+        var id=r.id||"";
+        if(id)modelOptions.push({value:id,label:id+(r.model?" · "+r.model:"")});
+      });
+      if(form.gateway&&!modelOptions.some(function(o){return o.value===form.gateway}))
+        modelOptions.push({value:form.gateway,label:form.gateway});
+      if(modelOptions.length===1)modelOptions.push({value:"",label:t("(无已配置模型)"),disabled:true});
+      var modelSelect="<select id=af-model_id>"+modelOptions.map(function(o){
+        return "<option value='"+esc(o.value)+"'"+(form.gateway===o.value?" selected":"")+
+          (o.disabled?" disabled":"")+">"+esc(o.label)+"</option>";
+      }).join("")+"</select>";
+      box.innerHTML=
+       "<div class=ag-form-grid>"+
+       "<label>"+esc(t("标题"))+"<input id=af-title value=\""+esc(form.title||"")+"\"></label>"+
+       "<label>"+esc(t("工具名"))+"<input id=af-tool_name value=\""+esc(form.tool_name||"")+
+         "\" placeholder='execute_…'></label>"+
+       "<label>"+esc(t("最大轮数"))+"<input type=number id=af-max_turns min=1 max=60 value=\""+
+         esc(form.max_turns||25)+"\"></label>"+
+       "<label>"+esc(t("状态"))+"<select id=af-status"+(isMain?" disabled":"")+">"+
+         ["active","disabled"].map(function(s){
+           return "<option value='"+s+"'"+(form.status===s?" selected":"")+">"+
+             esc(s==="active"?t("启用"):t("已停用"))+"</option>";
+         }).join("")+"</select></label>"+
+       "<label class=wide>"+esc(t("模型"))+modelSelect+
+         "<span class=meta>"+esc(t("从配置页的模型列表选择；留空跟随默认模型"))+"</span></label>"+
+       "<input type=hidden id=af-instructions_kind value=\""+esc(form.instructions_kind||"text")+"\">"+
+       listField("tools",t("工具"),"use_skill, run_command")+
+       listField("subagents",t("子 Agent"),"shortcuts_execute, workflow_execute")+
+       "<label class=wide>"+esc(t("系统提示词"))+
+         "<textarea id=af-instructions_text rows=12 spellcheck=false>"+esc(form.instructions_text||"")+
+         "</textarea><span class=meta>"+esc(t("多语言映射请切换到 YAML 模式编辑"))+"</span></label>"+
+       "</div>"+
+       (isMain ? "" :
+         "<h3 class=ag-form-section>"+esc(t("入参"))+"</h3>"+
+         "<div id=af-inputs></div>"+
+         "<button class='btn sm' id=af-add-input>＋ "+esc(t("添加入参"))+"</button>");
+      if(!isMain)w.querySelector("#af-add-input").onclick=function(){
+        form.inputs=form.inputs||[];
+        form.inputs.push({name:"",type:"string",required:true,description:""});
+        renderInputs();
+      };
+      renderInputs();
+    }
+    async function setMode(next){
+      if(next===currentMode){showMode();return}
+      try{
+        if(next==="yaml"){
+          var r=await api("POST","/api/subagents/render-yaml",{name:target()||"preview_agent",form:collect()});
+          yamlBox.value=r.yaml_text;form=collect();
+        }else{
+          var p=await api("POST","/api/subagents/parse-yaml",{yaml_text:yamlBox.value});
+          var merged=JSON.parse(JSON.stringify(formDoc?formDoc.form:_AG_NEW_FORM));
+          (p.fields||[]).forEach(function(k){
+            if(Object.prototype.hasOwnProperty.call(p.form,k))merged[k]=p.form[k];
+          });
+          if(isMain){merged.name=name;merged.kind="orchestrator"}
+          form=merged;renderForm();
+        }
+        currentMode=next;showMode();
+      }catch(e){toast(e.message,true)}
+    }
+    function showMode(){
+      tabs.forEach(function(b){b.classList.toggle("on",b.dataset.m===currentMode)});
+      w.querySelector("#ae-form").style.display=currentMode==="form"?"":"none";
+      w.querySelector("#ae-yaml-wrap").style.display=currentMode==="yaml"?"":"none";
+    }
+    tabs.forEach(function(b){b.onclick=function(){setMode(b.dataset.m)}});
+    renderForm();showMode();
+    w.querySelector("#ae-close").onclick=function(){w.remove()};
+    w.querySelector("#ae-save").onclick=async function(){
+      var id=target();
+      if(isNew&&!id){toast(t("定义名必填"),true);return}
+      var body=currentMode==="yaml"?{yaml_text:yamlBox.value}:{form:collect()};
+      try{
+        await api("PUT","/api/subagents/"+id,body);
+        toast(t("已保存（下一条对话消息生效）"));w.remove();await reload();
+      }catch(e){toast(e.message,true)}
     };
   }
 
   var newBtn = container.querySelector("#ag-new");
-  if (newBtn) newBtn.onclick = function () { openEditor(null, false); };
+  if (newBtn) newBtn.onclick = function () { openEditor(null, false, "form"); };
   await reload();
 }
 

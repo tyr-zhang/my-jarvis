@@ -129,6 +129,20 @@ input:-webkit-autofill{-webkit-box-shadow:0 0 0 60px var(--input) inset;
 label{display:block;font-size:11.5px;color:var(--dim);margin:12px 0 4px;letter-spacing:.06em}
 .form-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
 
+/* Agent 配置编辑器：表单 / YAML 双模式 */
+.ag-mode{margin:14px 0 10px}
+.ag-form-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+.ag-form-grid .wide{grid-column:1 / -1}
+.ag-form label .meta{display:block;margin-top:4px;font-size:10.5px}
+.ag-form-section{font:600 12px var(--mono,monospace);color:var(--accent);
+  letter-spacing:.12em;margin:18px 0 6px}
+.ag-input-row{display:grid;grid-template-columns:1.1fr .8fr auto 1.4fr auto;
+  gap:8px;align-items:center;margin:6px 0}
+.ag-input-row label{margin:0;display:flex;align-items:center;gap:5px;white-space:nowrap}
+.ag-input-row input[type=checkbox]{width:auto}
+@media(max-width:780px){.ag-form-grid{grid-template-columns:1fr}
+  .ag-input-row{grid-template-columns:1fr 1fr;}}
+
 /* panels */
 .panel{border:1px solid var(--line);background:var(--panel);padding:16px 18px;
   border-radius:var(--radius);margin-bottom:14px;box-shadow:var(--shadow)}

@@ -3713,11 +3713,66 @@ async def subagents_list(_: None = Depends(auth)) -> dict:
 
 
 class SubAgentDocIn(BaseModel):
+    yaml_text: str | None = None
+    form: dict | None = None
+
+
+class SubAgentFormIn(BaseModel):
+    name: str = ""
+    form: dict
+
+
+class SubAgentParseIn(BaseModel):
     yaml_text: str
 
 
 class SubAgentStatusIn(BaseModel):
     status: str
+
+
+@app.get("/api/subagents/{name}/form")
+async def subagent_form_get(name: str, _: None = Depends(auth)) -> dict:
+    """当前生效定义的结构化表单数据与等效 YAML，供表单编辑器初始化。"""
+    from my_jarvis.subagents.form import dump_yaml, effective_definition, yaml_to_form
+
+    try:
+        data = effective_definition(name)
+    except (KeyError, ValueError) as e:
+        raise HTTPException(404, str(e))
+    return {
+        "ok": True,
+        "name": name,
+        "form": yaml_to_form(data),
+        "yaml_text": dump_yaml(data),
+    }
+
+
+@app.post("/api/subagents/render-yaml")
+async def subagent_render_yaml(body: SubAgentFormIn, _: None = Depends(auth)) -> dict:
+    """表单 → YAML 预览，不落盘。"""
+    from my_jarvis.subagents.form import form_to_yaml
+
+    try:
+        text = form_to_yaml(body.name or str(body.form.get("name") or "preview_agent"),
+                            body.form)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "yaml_text": text}
+
+
+@app.post("/api/subagents/parse-yaml")
+async def subagent_parse_yaml(body: SubAgentParseIn, _: None = Depends(auth)) -> dict:
+    """YAML → 表单预览，不落盘；完整校验仍在保存时进行。"""
+    from my_jarvis.subagents.form import FORM_FIELD_MAP, yaml_to_form
+
+    try:
+        data = yaml.safe_load(body.yaml_text)
+    except yaml.YAMLError as e:
+        raise HTTPException(400, f"YAML 语法错误: {e}")
+    if not isinstance(data, dict):
+        raise HTTPException(400, "YAML 顶层须为映射")
+    fields = [key for name in data for key in FORM_FIELD_MAP.get(name, ())]
+    return {"ok": True, "form": yaml_to_form(data), "fields": fields}
 
 
 @app.get("/api/subagents/{name}")
@@ -3735,9 +3790,15 @@ async def subagent_put(name: str, body: SubAgentDocIn,
                        _: None = Depends(auth)) -> dict:
     """新建/覆盖定义（写入用户目录；同名内置定义按深合并覆盖）。落盘前先校验。"""
     from my_jarvis.subagents import save_from_text
+    from my_jarvis.subagents.form import save_from_form
     try:
-        save_from_text(name, body.yaml_text)
-    except ValueError as e:
+        if body.form is not None:
+            save_from_form(name, body.form)
+        elif body.yaml_text is not None:
+            save_from_text(name, body.yaml_text)
+        else:
+            raise ValueError("yaml_text 或 form 必填")
+    except (ValueError, TypeError) as e:
         raise HTTPException(400, str(e))
     log.info("subagent saved: %s", name)
     return {"ok": True, "name": name}

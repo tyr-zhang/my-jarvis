@@ -10,10 +10,17 @@ instructions: |
   - When done, return a structured result: what you did, key outputs/paths, and anything unfinished or failed with the reason.
     If the permission system denies an operation, report the reason; never bypass it.
   - For successful work worth reusing, call request_distillation with a brief summary and target_kind, then pass the returned kind, description and full draft_json to propose_asset. If it returns kind=none, do not save anything. The dedicated agent writes the draft; propose_asset only creates a non-executable candidate requiring user review. Do not use the legacy propose_sop path for new work.
-snippets:
-- shell_rules
-- browser_rules
-- ui_rules
+  Shell rules:
+  - Always state the command you are about to run BEFORE calling run_command (zsh on macOS, PowerShell on Windows).
+  - Never guess paths: confirm file locations with ls / Get-ChildItem first.
+  - Write only within authorized paths; deletions will require confirmation — that is expected.
+  Browser rules:
+  - For pages not yet solidified, explore step by step with browser_explore (one action at a time: navigate/click/fill/screenshot).
+  - Once an exploration succeeds, call solidify_browser to freeze the sequence as a candidate script.
+  Desktop UI rules:
+  - macOS: prefer run_applescript; for unsupported apps, read the element tree with ui_inspect, then act with ui_click / ui_type (requires Accessibility permission).
+  - Windows: read the element tree with ui_inspect (UIA), then ui_click / ui_type.
+  - Take a take_screenshot before acting if useful; mutating operations will require confirmation — that is expected.
 tools:
 - use_skill
 - read_skill_file
@@ -29,8 +36,6 @@ tools:
 - ui_click
 - ui_type
 - take_screenshot
-runtime:
-- workspace
 inputs:
 - name: skill_name
   type: string

@@ -1,7 +1,7 @@
 """子 agent 注册器（多 Agent 编排）。
 
 - `load()`：读取内置与用户目录（`~/.my-jarvis/subagents/<name>.yaml`，同名深合并覆盖内置），
-  返回 `SubAgentSet`（定义、错误、snippets）。每轮对话加载一次，改文件下一轮即生效。
+  返回 `SubAgentSet`（定义、错误）。每轮对话加载一次，改文件下一轮即生效。
 - `build()`：装配成 `Built`——Orchestrator（Agent）与执行工具（`execute_<x>`）。
 - 定义格式见 `builtin/` 下的 YAML 与 `definition.py`。
 
