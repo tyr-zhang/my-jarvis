@@ -298,6 +298,10 @@ register("config",{title:t("配置"),render:async function(el){
       };
     }
 
+    else if(tab==="credentials"){
+      renderCredentialsTab(el.querySelector("#cf-body"));
+    }
+
     else if(tab==="perm"){
       el.querySelector("#cf-body").innerHTML=
        '<div class="panel"><h3>'+t("权限规则（permissions.yaml 全文）")+'</h3>'+

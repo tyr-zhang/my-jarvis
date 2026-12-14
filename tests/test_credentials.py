@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+from pathlib import Path
 
 import pytest
 
@@ -269,3 +270,16 @@ class TestCredentialAPI:
             "label": "host1",
             "tags": ["prod"],
         }
+
+
+def test_config_credentials_tab_is_wired_to_renderer():
+    root = Path(__file__).resolve().parent.parent
+    config = (root / "my_jarvis/webui/config.js").read_text(encoding="utf-8")
+    credentials = (root / "my_jarvis/webui/credentials.js").read_text(encoding="utf-8")
+    index = (root / "my_jarvis/webui/index.html").read_text(encoding="utf-8")
+
+    assert '<button data-t="credentials">' in config
+    branch = config.split('else if(tab==="credentials")', 1)[1].split("else if(", 1)[0]
+    assert 'renderCredentialsTab(el.querySelector("#cf-body"))' in branch
+    assert "function renderCredentialsTab(el)" in credentials
+    assert '<script src="credentials.js"></script>' in index
