@@ -107,6 +107,8 @@ async def _propose_asset_impl(kind: str, description: str, payload_json: str) ->
                  "script":{"kind":"shell|python|prompt","risk":"readonly|write|destructive|network"},
                  "params":{},"script_text":"..."}
       workflow: {"id":"lower-id","description":"...","params":{},"nodes":[...],"start":"start"}
+    也可直接传 knowledge_distill 的完整结果 {"kind":...,"payload":{...},"steps":[...]}；
+    此时保留其中的步骤证据、置信度和 open_questions。
     工作流节点必须包含唯一 start 和至少一个 end；不要设置 on.schedule。
     """
     ctx = CURRENT_CTX.get()
@@ -118,7 +120,12 @@ async def _propose_asset_impl(kind: str, description: str, payload_json: str) ->
         return f"JSON 解析失败: {e}"
     if not isinstance(payload, dict):
         return "payload_json 必须是 JSON 对象"
-    from my_jarvis.assets.models import build_evidence
+    draft = payload if isinstance(payload.get("payload"), dict) else {}
+    if draft:
+        if draft.get("kind") and draft["kind"] != kind:
+            return f"草稿 kind 与参数不一致: {draft['kind']} != {kind}"
+        payload = draft["payload"]
+    from my_jarvis.assets.models import build_evidence, redact_text
     from my_jarvis.assets.service import candidate_workspace, create_candidate
 
     workspace_id = candidate_workspace(ctx)
@@ -128,7 +135,16 @@ async def _propose_asset_impl(kind: str, description: str, payload_json: str) ->
         evidence = build_evidence(ctx.store, workspace_id, message_limit=20)
         source = dict(evidence["source"])
         source.update(
-            {"generator": "agent-self-report-v1", "reported_msg_id": ctx.msg_id}
+            {
+                "generator": "knowledge-distill-agent-v1"
+                if draft
+                else "agent-self-report-v1",
+                "reported_msg_id": ctx.msg_id,
+                "step_evidence": draft.get("steps") or [],
+                "open_questions": draft.get("open_questions") or [],
+                "confidence": draft.get("confidence"),
+                "rationale": redact_text(draft.get("rationale"), 500),
+            }
         )
         payload_hash = hashlib.sha256(
             json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")

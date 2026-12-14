@@ -19,6 +19,7 @@ EXECUTORS = [
     "workflow_execute",
     "task_execute",
     "deck_execute",
+    "knowledge_distill",
 ]
 HELPER = "name: helper\ndescription: {zh-CN: x}\ninstructions: {zh-CN: x}\n"
 VALID = {
@@ -72,6 +73,7 @@ def test_malformed_user_values_are_reported_not_crashing(user_dir, body, fragmen
     # workflow_execute 需要 run_script（此处未传）→ 装配缺位；deck_execute 随内置清单在场
     assert sorted(built.executor_tools) == [
         "deck_execute",
+        "knowledge_distill",
         "shortcuts_execute",
         "skill_execute",
         "task_execute",
@@ -179,7 +181,9 @@ def test_model_id_field_roundtrip_and_default():
     b = parse_def(VALID, source="user").brief()
     assert "model_id" in b and "gateway" not in b
     # 旧字段名 gateway 仍作为别名被接受
-    assert parse_def({**VALID, "gateway": "old-name"}, source="user").gateway == "old-name"
+    assert (
+        parse_def({**VALID, "gateway": "old-name"}, source="user").gateway == "old-name"
+    )
 
 
 @pytest.mark.parametrize(

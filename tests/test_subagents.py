@@ -41,6 +41,7 @@ EXECUTORS = [
     "workflow_execute",
     "task_execute",
     "deck_execute",
+    "knowledge_distill",
 ]
 TOOLS = [
     "execute_skill",
@@ -54,6 +55,7 @@ ORCH_TOOLS = [
     "search_memory",
     "propose_sop",
     "propose_asset",
+    "request_distillation",
     "run_code_agent",
     "code_agent_status",
 ]
@@ -264,15 +266,21 @@ class TestLoad:
             assert set(d.instructions) == {"en"}
             if d.kind == "executor":
                 assert d.source == "builtin"
-                if d.description:  # 可省略（deck_execute 不带）；有则仅 en
-                    assert set(d.description) == {"en"}
+                assert d.description == {}  # 内置统一不写 description；工具描述回退到 title
                 for name in d.snippets:
                     assert name in agents.snippets, (d.name, name)
         orch = agents.orchestrator()
-        assert sorted(orch.subagents) == sorted(EXECUTORS) and orch.tools == ORCH_TOOLS
+        public_executors = [name for name in EXECUTORS if name != "knowledge_distill"]
+        assert (
+            sorted(orch.subagents) == sorted(public_executors)
+            and orch.tools == ORCH_TOOLS
+        )
         from my_jarvis.subagents import BUILTIN_DIR
 
-        assert len(list(BUILTIN_DIR.glob("*.yaml"))) == 7
+        assert len(list(BUILTIN_DIR.glob("*.yaml"))) == 8
+        for path in BUILTIN_DIR.glob("*.yaml"):
+            lines = path.read_text(encoding="utf-8").splitlines()
+            assert not any(line.startswith("description:") for line in lines), path.name
 
     def test_user_override_deep_merges_and_new_def_is_added(self, user_dir):
         _write(
@@ -565,6 +573,10 @@ class TestManage:
         )
         got = get_yaml_text("nodesc")
         assert got is not None and got["source"] == "user"
+        from my_jarvis.subagents import listing
+
+        items = {d["name"]: d for d in listing()["items"]}
+        assert items["nodesc"]["description"] == "nodesc"
 
     def test_get_yaml_text_prefers_user_then_builtin(self, user_dir):
         from my_jarvis.subagents import get_yaml_text, save_from_text
@@ -658,7 +670,9 @@ class TestBuild:
             assert VALID_TOOL_NAME.fullmatch(tool.name), tool.name
         assert list(built.skipped) == ["workflow_execute"]
         assert sorted(built.executor_tools) == sorted(
-            e for e in EXECUTORS if e != "workflow_execute"
+            e
+            for e in EXECUTORS
+            if e not in ("workflow_execute", "knowledge_distill")
         ), (built.skipped, built.warnings)
         assert built.executor_tools["skill_execute"].name == "execute_skill"
         schema = built.executor_tools["skill_execute"].params_json_schema

@@ -2,8 +2,6 @@ name: workflow_execute
 kind: executor
 tool_name: execute_workflow
 title: 工作流执行 agent
-description:
-  en: 'Execute one registered (promoted) workflow: runs the defined node graph (condition branches, parallel branches, human gates) and returns the outcome. Requires the workflow_id and its parameters; ask the user first when parameters are missing.'
 instructions: |
   You are the workflow executor: run one registered workflow by the given workflow_id and parameters, and return the outcome to the caller.
   - Execute with run_script: pass workflow_id as script_id and the parameters as params_json unchanged.

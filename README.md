@@ -31,7 +31,7 @@ It is:
 - **Guarded** — a three-layer permission engine decides `allow / confirm / deny` for *every* tool call; destructive actions can never be downgraded.
 - **Auditable** — every tool call (params, decision, matched rule, exit code, duration) is recorded in SQLite and browsable in the console.
 - **Composable** — skills teach *how* to do things (methodology docs); shortcuts are single saved scripts; connectors reach external systems over MCP; workflows define *what* to run, in what order, with human gates — drawn on a canvas.
-- **Trainable** — successful sessions can become reviewable skill, shortcut or workflow candidates; nothing is enabled until you publish it.
+- **Trainable** — a dedicated, tool-less `knowledge_distill` agent turns successful sessions into reviewable skill, shortcut or workflow candidates; nothing is enabled until you publish it.
 
 ## Features
 

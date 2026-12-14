@@ -559,8 +559,6 @@ def listing(agents: SubAgentSet | None = None, platform: str | None = None) -> d
         {p.stem for p in user_dir.glob("*.yaml")} if user_dir.is_dir() else set()
     )
     builtin = builtin_names()
-    from my_jarvis.subagents.definition import pick_lang
-
     return {
         "items": [
             d.brief()
@@ -568,7 +566,7 @@ def listing(agents: SubAgentSet | None = None, platform: str | None = None) -> d
                 "enabled": d.is_enabled(platform),
                 "cyclic": d.name in agents.cyclic,
                 "overridden": d.name in builtin and d.name in user_names,
-                "description": pick_lang(d.description, None),
+                "description": d.description_for(None),
             }
             for d in agents.defs
         ],

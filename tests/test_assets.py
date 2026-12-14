@@ -352,30 +352,113 @@ class TestPublish:
         assert store.candidate(candidate["id"])["payload_json"]["name"] == "valid-skill"
 
 
-class _FakeCompletions:
-    def __init__(self, payload):
-        self.payload = payload
-        self.requests = []
+def _fake_distiller(payload):
+    calls = []
 
-    async def create(self, **kwargs):
-        self.requests.append(kwargs)
-        content = json.dumps(self.payload, ensure_ascii=False)
-        return SimpleNamespace(
-            choices=[SimpleNamespace(message=SimpleNamespace(content=content))]
+    async def run(
+        evidence, target_kind="auto", references="", agent_notes="", **_kwargs
+    ):
+        calls.append(
+            {
+                "evidence": evidence,
+                "target_kind": target_kind,
+                "references": references,
+                "agent_notes": agent_notes,
+            }
         )
+        return json.dumps(payload, ensure_ascii=False), "test-model"
+
+    run.calls = calls
+    return run
 
 
-class _FakeClient:
-    def __init__(self, payload):
-        self.completions = _FakeCompletions(payload)
-        self.chat = SimpleNamespace(completions=self.completions)
+class TestKnowledgeAgentRunner:
+    async def test_runner_is_tool_less_and_sessionless(self, monkeypatch):
+        from my_jarvis.assets import agent_runner
+
+        definition, _ = agent_runner._definition("en")
+        assert definition.name == "knowledge_distill"
+        assert definition.max_turns == 1
+        assert definition.tools == []
+        assert definition.subagents == []
+        assert definition.runtime == []
+        captured = {}
+
+        async def fake_run(agent, user, **kwargs):
+            captured["agent"] = agent
+            captured["user"] = user
+            captured["kwargs"] = kwargs
+            return SimpleNamespace(
+                final_output='{"kind":"none","reason":"test"}', new_items=[]
+            )
+
+        monkeypatch.setattr(agent_runner.Runner, "run", fake_run)
+        raw, model_name = await agent_runner.run_knowledge_distiller(
+            {"messages": [{"id": 1, "text": "workspace-one-only"}], "audits": []},
+            model="fake-model",
+            model_name="fake-model",
+            lang="en",
+        )
+        assert json.loads(raw)["kind"] == "none"
+        assert model_name == "fake-model"
+        assert captured["agent"].tools == []
+        assert captured["kwargs"]["max_turns"] == 1
+        assert "session" not in captured["kwargs"]
+        assert "workspace-one-only" in captured["user"]
+
+    async def test_runner_uses_declared_strong_route(self, monkeypatch):
+        from openai.types.chat import ChatCompletion, ChatCompletionMessage
+        from openai.types.chat.chat_completion import Choice
+
+        from my_jarvis.agent import core
+        from my_jarvis.assets import agent_runner
+
+        requests = []
+
+        class Completions:
+            async def create(self, **kwargs):
+                requests.append(kwargs)
+                content = '{"kind":"none","reason":"no reusable content"}'
+                return ChatCompletion(
+                    id="chatcmpl-test",
+                    object="chat.completion",
+                    created=0,
+                    model="test-model",
+                    choices=[
+                        Choice(
+                            index=0,
+                            message=ChatCompletionMessage(
+                                role="assistant", content=content
+                            ),
+                            finish_reason="stop",
+                        )
+                    ],
+                )
+
+        client = SimpleNamespace(
+            base_url="http://127.0.0.1/v1",
+            chat=SimpleNamespace(completions=Completions()),
+        )
+        monkeypatch.setattr(
+            core,
+            "_resolve_route",
+            lambda _route: ("test-model", "", "test-key", "test", ""),
+        )
+        monkeypatch.setattr(core, "_client_for", lambda _url, _key: client)
+        raw, model_name = await agent_runner.run_knowledge_distiller(
+            {"messages": [], "audits": []}, lang="en"
+        )
+        assert json.loads(raw)["kind"] == "none"
+        assert model_name == "test-model"
+        assert requests[0]["model"] == "test-model"
+        assert "knowledge_distill" in requests[0]["messages"][0]["content"]
 
 
 class TestDistill:
     async def test_llm_distill_and_deduplicate(self, tmp_path, monkeypatch):
         store = _store(tmp_path)
         store.log_chat("w1", "user", "以后复盘都先列事实再列改进")
-        fake = _FakeClient(
+        fake = _fake_distiller(
             {
                 "kind": "skill",
                 "confidence": 0.9,
@@ -385,24 +468,24 @@ class TestDistill:
                     "description": "事实优先复盘",
                     "body": "# 复盘\n\n先事实，后改进。",
                 },
+                "steps": [
+                    {"name": "复盘", "evidence": "observed_success", "audit_ids": []}
+                ],
             }
         )
-        from my_jarvis.agent import core
+        import my_jarvis.assets.distill as distill_module
 
-        monkeypatch.setattr(
-            core,
-            "_resolve_route",
-            lambda _route: ("test-model", "", "test-key", "test", ""),
-        )
-        monkeypatch.setattr(core, "_client_for", lambda _url, _key: fake)
-        from my_jarvis.assets.distill import distill_session
-
-        first, created1 = await distill_session(store, "w1", "auto")
-        second, created2 = await distill_session(store, "w1", "auto")
+        monkeypatch.setattr(distill_module, "run_knowledge_distiller", fake)
+        first, created1 = await distill_module.distill_session(store, "w1", "auto")
+        second, created2 = await distill_module.distill_session(store, "w1", "auto")
         assert created1 is True and created2 is False
         assert first["id"] == second["id"]
         assert first["kind"] == "skill"
         assert first["source_json"]["model"] == "test-model"
+        assert first["source_json"]["generator"] == "knowledge-distill-agent-v1"
+        assert (
+            first["source_json"]["step_evidence"][0]["evidence"] == "observed_success"
+        )
         assert first["validation_json"]["ok"] is True
 
 
@@ -441,7 +524,7 @@ class TestAssetAPI:
         headers = {"X-Jarvis-Token": app_mod.TOKEN}
         app_mod.store.create_workspace("test", ws_id="w-api")
         app_mod.store.log_chat("w-api", "user", "以后都按事实、原因、行动复盘")
-        fake = _FakeClient(
+        fake = _fake_distiller(
             {
                 "kind": "skill",
                 "confidence": 0.95,
@@ -452,14 +535,9 @@ class TestAssetAPI:
                 },
             }
         )
-        from my_jarvis.agent import core
+        import my_jarvis.assets.distill as distill_module
 
-        monkeypatch.setattr(
-            core,
-            "_resolve_route",
-            lambda _route: ("test-model", "", "test-key", "test", ""),
-        )
-        monkeypatch.setattr(core, "_client_for", lambda _url, _key: fake)
+        monkeypatch.setattr(distill_module, "run_knowledge_distiller", fake)
         response = c.post(
             "/api/candidates/from-session",
             headers=headers,
@@ -525,8 +603,17 @@ class TestProposeAsset:
                 "复盘方法",
                 json.dumps(
                     {
-                        "name": "agent-review",
-                        "body": "# 方法",
+                        "kind": "skill",
+                        "confidence": 0.88,
+                        "payload": {"name": "agent-review", "body": "# 方法"},
+                        "steps": [
+                            {
+                                "name": "复盘",
+                                "evidence": "observed_success",
+                                "audit_ids": [7],
+                            }
+                        ],
+                        "open_questions": [],
                     }
                 ),
             )
@@ -536,6 +623,10 @@ class TestProposeAsset:
         assert result["ok"] is True and result["status"] == "candidate"
         assert store.candidate(result["candidate_id"])["kind"] == "skill"
         assert store.candidate(result["candidate_id"])["created_from_session"] == "w1"
+        source = store.candidate(result["candidate_id"])["source_json"]
+        assert source["generator"] == "knowledge-distill-agent-v1"
+        assert source["step_evidence"][0]["audit_ids"] == [7]
+        assert source["confidence"] == 0.88
         assert sent and sent[0].type == OutboundType.asset_candidate
         assert sent[0].session_id == "w1"
 
@@ -614,6 +705,89 @@ class TestWorkflowWorkspace:
         finally:
             core.run_agent = original
         assert captured["workspace_id"] == "w1"
+
+
+class TestRequestDistillationTool:
+    async def test_request_builds_workspace_evidence_without_saving(
+        self, tmp_path, monkeypatch
+    ):
+        from my_jarvis.assets import agent_runner
+        from my_jarvis.gateway.protocol import Entrance
+        from my_jarvis.tools.assets import _request_distillation_impl
+        from my_jarvis.tools.context import CURRENT_CTX, ToolContext
+
+        store = _store(tmp_path)
+        store.log_chat("w1", "user", "workspace-one-only")
+        captured = {}
+        draft = {
+            "kind": "skill",
+            "confidence": 0.9,
+            "payload": {
+                "name": "tool-draft",
+                "description": "工具草稿",
+                "body": "# 方法",
+            },
+        }
+
+        async def fake_runner(evidence, target_kind="auto", agent_notes="", **_kwargs):
+            captured["evidence"] = evidence
+            captured["target_kind"] = target_kind
+            captured["agent_notes"] = agent_notes
+            return json.dumps(draft, ensure_ascii=False), "test-model"
+
+        monkeypatch.setattr(agent_runner, "run_knowledge_distiller", fake_runner)
+
+        async def send(_message):
+            return None
+
+        ctx = ToolContext(
+            entrance=Entrance.web,
+            session_id="workflow-run",
+            engine=PermissionEngine(PERM_YAML),
+            store=store,
+            send=send,
+            workspace_id="w1",
+        )
+        token = CURRENT_CTX.set(ctx)
+        try:
+            result = json.loads(
+                await _request_distillation_impl("auto", "先事实后行动")
+            )
+        finally:
+            CURRENT_CTX.reset(token)
+        assert result["workspace_id"] == "w1"
+        assert result["model"] == "test-model"
+        assert json.loads(result["draft_json"]) == draft
+        assert captured["target_kind"] == "auto"
+        assert captured["agent_notes"] == "先事实后行动"
+        assert "workspace-one-only" in json.dumps(
+            captured["evidence"], ensure_ascii=False
+        )
+        assert store.candidates() == []
+
+    async def test_request_rejects_non_workspace_context(self, tmp_path):
+        from my_jarvis.gateway.protocol import Entrance
+        from my_jarvis.tools.assets import _request_distillation_impl
+        from my_jarvis.tools.context import CURRENT_CTX, ToolContext
+
+        store = _store(tmp_path)
+
+        async def send(_message):
+            return None
+
+        ctx = ToolContext(
+            entrance=Entrance.web,
+            session_id="shortcut-machine-health-check",
+            engine=PermissionEngine(PERM_YAML),
+            store=store,
+            send=send,
+        )
+        token = CURRENT_CTX.set(ctx)
+        try:
+            result = await _request_distillation_impl("auto", "summary")
+        finally:
+            CURRENT_CTX.reset(token)
+        assert "有效工作区" in result
 
 
 class TestDistillLayout:

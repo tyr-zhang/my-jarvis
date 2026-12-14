@@ -129,8 +129,6 @@ once the orchestrator (or another executor) lists it under <code>subagents</code
 name: researcher
 kind: executor
 title: 调研 agent
-description:
-  zh-CN: 做一次只读调研并给出带证据的结论。
 tool_name: execute_researcher
 instructions:
   zh-CN: |
@@ -151,11 +149,7 @@ workflow <code>llm</code> node).</p>
 <h2 id="reference">Reference</h2>
 <pre><code class="language-yaml">name: task_execute            # required; must equal the file name
 kind: executor               # executor | orchestrator (only one orchestrator)
-title: 通用任务 agent         # label used in logs and in the task text
-description:                # tool description for the orchestrator, per language
-  zh-CN: …
-  zh-TW: …
-  en: …
+title: 通用任务 agent         # label for logs, task text and the orchestrator tool description
 instructions: |             # system prompt — a plain string like this, or a per-language map
   …
 # instructions:              # same prompt, per language (zh-CN / zh-TW / en)
@@ -184,8 +178,8 @@ model_settings: {parallel_tool_calls: true}   # optional, off by default
   strict, so optional fields appear as <em>required and nullable</em> — the model passes
   <code>null</code> when it has nothing. Empty values are left out of the task text.</li>
 <li><code>instructions</code> can be one plain string (used for every language) or a
-  <code>{lang: text}</code> map. <code>description</code> and map-form <code>instructions</code> fall back by
-  language: requested → zh-CN → en.</li>
+  <code>{lang: text}</code> map. Map-form <code>instructions</code> fall back by
+  language: requested → zh-CN → en. The orchestrator tool description uses <code>title</code> directly.</li>
 <li><code>subagents</code> must name existing executor definitions. A reference to an unknown
   name (or to the orchestrator) is reported under <code>errors</code> in
   <code>GET /api/subagents</code> and ignored; a cycle is reported the same way and its

@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from my_jarvis.tools.assets import request_distillation
 from my_jarvis.tools.browser import browser_explore, solidify_browser
 from my_jarvis.tools.devagents import code_agent_status, run_code_agent
 from my_jarvis.tools.images import read_image
@@ -35,6 +36,7 @@ _register(
     make_candidate,
     propose_sop,
     propose_asset,
+    request_distillation,
     use_skill,
     read_skill_file,
     run_shortcut,
