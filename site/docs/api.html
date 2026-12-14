@@ -521,6 +521,11 @@ decider 无法决策时由 <code>is_primary</code> 的幕僚长兜底。Bot 收�
 </tr>
 <tr>
 <td>POST</td>
+<td><code>/api/shortcuts/draft-from-nl</code></td>
+<td>自然语言生成快捷指令草稿 <code>{prompt}</code>；校验后返回 <code>{ok, draft}</code>，不保存、不执行</td>
+</tr>
+<tr>
+<td>POST</td>
 <td><code>/api/shortcuts</code></td>
 <td>新建 <code>{id, name, description, category, subcategory, script:{kind,risk,timeout}, script_text, params, triggers, status}</code></td>
 </tr>

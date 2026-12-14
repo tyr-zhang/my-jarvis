@@ -182,3 +182,16 @@ Object.keys(CREDENTIAL_I18N).forEach(function(k){
   I18N_DICT["zh-TW"][k] = CREDENTIAL_I18N[k][0];
   I18N_DICT.en[k] = CREDENTIAL_I18N[k][1];
 });
+var SHORTCUT_NL_I18N = {
+  "自然语言创建快捷指令": ["自然語言建立快捷指令", "Create Shortcut from Natural Language"],
+  "描述你想要的快捷指令（要做什么、需要哪些参数、是否涉及修改或联网）": ["描述你想要的快捷指令（要做什麼、需要哪些參數、是否涉及修改或連網）", "Describe the shortcut: what it does, which parameters it needs, and whether it changes data or uses the network"],
+  "例：输入一个目录，列出占用空间最大的 10 个文件；只读取，不删除": ["例：輸入一個目錄，列出佔用空間最大的 10 個檔案；只讀取，不刪除", "Example: given a directory, list its 10 largest files; read only, never delete"],
+  "生成的是可编辑草稿，不会自动保存或执行；请检查脚本、参数和风险级后再保存。": ["生成的是可編輯草稿，不會自動儲存或執行；請檢查腳本、參數和風險級後再儲存。", "Creates an editable draft only. It is not saved or executed; review the script, parameters, and risk level before saving."],
+  "生成中…（模型整理脚本与参数）": ["生成中…（模型整理腳本與參數）", "Generating… the model is drafting the script and parameters"],
+  "请描述想要的快捷指令": ["請描述想要的快捷指令", "Describe the shortcut you want"],
+  "也可通过自然语言生成可编辑草稿；生成后不自动保存或执行。": ["也可透過自然語言生成可編輯草稿；生成後不自動儲存或執行。", "You can also draft a shortcut from natural language. Generation neither saves nor runs it."]
+};
+Object.keys(SHORTCUT_NL_I18N).forEach(function(k){
+  I18N_DICT["zh-TW"][k] = SHORTCUT_NL_I18N[k][0];
+  I18N_DICT.en[k] = SHORTCUT_NL_I18N[k][1];
+});

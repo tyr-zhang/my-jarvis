@@ -1826,6 +1826,21 @@ async def record_discard(rid: str, _: None = Depends(auth)) -> dict:
     return {"ok": True}
 
 
+class NlShortcutIn(BaseModel):
+    prompt: str
+
+
+@app.post("/api/shortcuts/draft-from-nl")
+async def shortcut_draft_from_nl(body: NlShortcutIn, _: None = Depends(auth)) -> dict:
+    """自然语言 → 快捷指令草稿；只校验并返回，不保存、不执行。"""
+    from my_jarvis.shortcuts.nl import draft_from_nl
+    try:
+        draft = await draft_from_nl(body.prompt)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "draft": draft}
+
+
 @app.get("/api/shortcuts/{sc_id}")
 async def shortcut_get(sc_id: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.shortcuts import get_shortcut

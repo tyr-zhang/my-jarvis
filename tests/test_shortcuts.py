@@ -1902,3 +1902,183 @@ class TestAgentPwdRecording:
         rec = recording._SESSIONS[r["rid"]]
         assert rec.profile == "ceb-portal"  # 从登录脚本自动推导
         recording._SESSIONS.pop(r["rid"], None)
+
+
+# ── 自然语言创建快捷指令草稿 ──
+
+
+def _nl_draft(**overrides) -> dict:
+    draft = {
+        "id": "disk-usage",
+        "name": "磁盘占用",
+        "description": "查看目录的磁盘占用",
+        "category": "系统",
+        "subcategory": "巡检",
+        "script": {"kind": "shell", "risk": "readonly", "timeout": 30},
+        "script_text": "du -sh {{params.path}}",
+        "params": {"path": {"type": "string", "default": ".", "required": False}},
+        "status": "active",
+    }
+    draft.update(overrides)
+    return draft
+
+
+class TestShortcutNL:
+    def _fake_llm(self, monkeypatch, content="", error=None):
+        import types
+
+        import my_jarvis.agent.core as core_mod
+
+        async def create(**kwargs):
+            if error is not None:
+                raise error
+            return types.SimpleNamespace(choices=[types.SimpleNamespace(
+                message=types.SimpleNamespace(content=content))])
+
+        client = types.SimpleNamespace(chat=types.SimpleNamespace(
+            completions=types.SimpleNamespace(create=create)))
+        monkeypatch.setattr(core_mod, "_resolve_route", lambda alias: (
+            "test-model", "http://model.test", "key", None, None))
+        monkeypatch.setattr(core_mod, "_client_for",
+                            lambda base_url, api_key: client)
+
+    def test_llm_json_fence_becomes_validated_draft(self, monkeypatch):
+        from my_jarvis.shortcuts import nl
+
+        payload = "```json\n" + json.dumps(_nl_draft(), ensure_ascii=False) + "\n```"
+        self._fake_llm(monkeypatch, payload)
+        draft = asyncio.run(nl.draft_from_nl("帮我查看磁盘占用"))
+
+        assert draft["id"] == "disk-usage"
+        assert draft["script"]["kind"] == "shell"
+        assert draft["script"]["risk"] == "readonly"
+        assert draft["params"]["path"]["default"] == "."
+
+    def test_normalizes_id_category_and_prompt_defaults(self):
+        from my_jarvis.shortcuts import nl
+
+        draft = nl._normalize_draft({
+            "id": "not a valid id",
+            "name": "整理文字",
+            "description": "整理输入的文字",
+            "category": "不存在的分类",
+            "script": {"kind": "prompt"},
+            "script_text": "总结 {{params.text}}",
+            "params": {"text": {"type": "string", "required": True}},
+        }, "整理文字")
+
+        assert nl._ID_RE.fullmatch(draft["id"])
+        assert draft["category"] == "其他"
+        assert draft["script"]["risk"] == "readonly"
+        assert draft["script"]["timeout"] == 120
+        assert draft["status"] == "active"
+
+    @pytest.mark.parametrize("draft", [
+        _nl_draft(script={"kind": "unknown", "risk": "write"}),
+        _nl_draft(script={"kind": "shell", "risk": "safe"}),
+        _nl_draft(script={"kind": "shell", "timeout": 0}),
+        _nl_draft(script_text=""),
+        _nl_draft(params=[]),
+    ])
+    def test_invalid_model_fields_are_rejected(self, draft):
+        from my_jarvis.shortcuts import nl
+
+        with pytest.raises(ValueError):
+            nl._normalize_draft(draft, "测试")
+
+    def test_prompt_key_model_and_json_errors(self, monkeypatch):
+        import my_jarvis.agent.core as core_mod
+        from my_jarvis.shortcuts import nl
+
+        with pytest.raises(ValueError, match="请描述"):
+            asyncio.run(nl.draft_from_nl(" "))
+        monkeypatch.setattr(core_mod, "_resolve_route", lambda alias: (
+            "m", "http://model.test", "", None, None))
+        with pytest.raises(ValueError, match="API key"):
+            asyncio.run(nl.draft_from_nl("测试"))
+
+        self._fake_llm(monkeypatch, error=RuntimeError("provider unavailable"))
+        with pytest.raises(ValueError, match="模型调用失败"):
+            asyncio.run(nl.draft_from_nl("测试"))
+        self._fake_llm(monkeypatch, content="not-json")
+        with pytest.raises(ValueError, match="合法 JSON"):
+            asyncio.run(nl.draft_from_nl("测试"))
+
+    def test_api_returns_draft_without_saving_or_executing(self, client, monkeypatch):
+        from my_jarvis.gateway import paths
+        from my_jarvis.shortcuts import nl, runner
+
+        async def fake_draft(prompt):
+            return _nl_draft()
+
+        async def forbidden_execution(*args, **kwargs):
+            raise AssertionError("草稿生成不得执行快捷指令")
+
+        monkeypatch.setattr(nl, "draft_from_nl", fake_draft)
+        monkeypatch.setattr(runner, "run_shortcut_def", forbidden_execution)
+        c, app_mod = client
+        headers = {"X-Jarvis-Token": app_mod.TOKEN}
+        response = c.post("/api/shortcuts/draft-from-nl", headers=headers,
+                          json={"prompt": "查看磁盘占用"})
+
+        assert response.status_code == 200, response.text
+        draft = response.json()["draft"]
+        assert draft["id"] == "disk-usage"
+        assert not (paths.SHORTCUTS_DIR / draft["id"]).exists()
+
+        # 只有显式调用既有创建接口才落盘；生成接口自身没有保存路径。
+        saved = c.post("/api/shortcuts", headers=headers, json=draft)
+        assert saved.status_code == 200, saved.text
+        assert (paths.SHORTCUTS_DIR / draft["id"] / "manifest.yaml").is_file()
+
+    def test_api_turns_draft_errors_into_400(self, client, monkeypatch):
+        from my_jarvis.shortcuts import nl
+
+        async def invalid(prompt):
+            raise ValueError("模型返回的不是合法 JSON")
+
+        monkeypatch.setattr(nl, "draft_from_nl", invalid)
+        c, app_mod = client
+        response = c.post("/api/shortcuts/draft-from-nl",
+                          headers={"X-Jarvis-Token": app_mod.TOKEN},
+                          json={"prompt": "测试"})
+        assert response.status_code == 400
+        assert "合法 JSON" in response.json()["detail"]
+
+    def test_frontend_uses_new_draft_mode_and_translations(self):
+        root = Path(__file__).parent.parent
+        source = (root / "my_jarvis/webui/shortcuts.js").read_text(encoding="utf-8")
+        for fragment in (
+            'id="sc-nl"', "function openNL()", "function openEditor(s, asNew)",
+            "var isNew = !s || !!asNew", '"/api/shortcuts/draft-from-nl"',
+            "script_kind: s.script_kind || s.script.kind",
+            "openEditor(r.draft, true)",
+        ):
+            assert fragment in source
+        nl_block = source.split("function openNL()", 1)[1].split(
+            "function openEditor(", 1)[0]
+        assert 'api("POST", "/api/shortcuts", body)' not in nl_block
+
+        node = shutil.which("node")
+        if node is None:
+            pytest.skip("Node.js 不可用，跳过真实翻译执行")
+        harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+const context = {lang: "en", localStorage: {getItem: function () { return context.lang; }}};
+vm.createContext(context);
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
+assert.strictEqual(vm.runInContext('t("自然语言创建快捷指令")', context),
+  "Create Shortcut from Natural Language");
+assert.strictEqual(vm.runInContext('t("请描述想要的快捷指令")', context),
+  "Describe the shortcut you want");
+context.lang = "zh-TW";
+assert.strictEqual(vm.runInContext('t("自然语言创建快捷指令")', context),
+  "自然語言建立快捷指令");
+"""
+        result = subprocess.run(
+            [node, "-e", harness, str(root / "my_jarvis/webui/i18n.js")],
+            capture_output=True, text=True, encoding="utf-8", timeout=10, check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr

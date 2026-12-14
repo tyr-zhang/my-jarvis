@@ -124,6 +124,15 @@ runs without interruption while a <code>destructive</code> one always asks.</p>
 </code></pre>
 <p>Every run lands in the audit log under tool name <code>run_shortcut</code>, with the
 shortcut id, decision, matched rule, exit code and duration.</p>
+<h2 id="natural-language-creation">Natural-language creation</h2>
+<p>On the Shortcuts page, choose <strong>Create from natural language</strong> and describe what
+it should do, which parameters it needs, and whether changes or network access are allowed.
+The model drafts the name, id, categories, parameters, script kind, risk level, and body,
+then fills the normal new-shortcut form.</p>
+<p><strong>Generation is neither saving nor execution.</strong> The server validates the draft
+without writing to the shortcuts directory. Review every field before choosing Save; each later
+run still follows the current permission rules. Empty input, provider errors, malformed JSON,
+and validation failures show an error without leaving a partial asset.</p>
 <h2 id="recording-a-manual-operation">Recording a manual operation</h2>
 <p>You do not have to write the script. Record yourself doing the thing once.</p>
 <h3 id="browser-recording">Browser recording</h3>

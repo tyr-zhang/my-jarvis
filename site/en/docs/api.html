@@ -554,6 +554,11 @@ described in <a href="subagents.html">Sub-agents</a>.</p>
 </tr>
 <tr>
 <td>POST</td>
+<td><code>/api/shortcuts/draft-from-nl</code></td>
+<td>draft a shortcut from natural language <code>{prompt}</code>; returns <code>{ok, draft}</code> after validation without saving or executing</td>
+</tr>
+<tr>
+<td>POST</td>
 <td><code>/api/shortcuts</code></td>
 <td>create <code>{id, name, description, category, subcategory, script:{kind,risk,timeout}, script_text, params, triggers, status}</code></td>
 </tr>

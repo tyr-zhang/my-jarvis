@@ -16,6 +16,7 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
   el.innerHTML =
    '<div class="page-head"><h1>' + t("快捷指令") + '</h1>' +
    '<button class="btn primary" id="sc-new">' + t("新建") + '</button>' +
+   '<button class="btn" id="sc-nl">' + t("自然语言创建") + '</button>' +
    '<button class="btn" id="sc-rec-browser">' + t("录制网页操作") + '</button>' +
    '<button class="btn" id="sc-rec-ui">' + t("录制桌面操作") + '</button>' +
    '<button class="btn" id="sc-export">' + t("导出") + '</button>' +
@@ -23,6 +24,7 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
    '<input type="file" id="sc-import-file" accept=".json,application/json" class="hidden">' +
    '<div class="sub">' + t("快捷指令 = 一个<b>脚本</b>（单步到位），按「一级/二级」分类归档。") +
    t("可在对话里一句话唤起（run_shortcut）、作为工作流节点编排、也可定时执行。") +
+   t("也可通过自然语言生成可编辑草稿；生成后不自动保存或执行。") +
    t("多步带闸门的流程请用<b>工作流</b>。") + '</div></div>' +
    '<div class=page-body>' +
    '<div class="sc-layout">' +
@@ -39,6 +41,7 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
   var filter = "all", cat = null, sub = null, kw = "", items = [], composing = false;
 
   el.querySelector("#sc-new").onclick = function () { openEditor(null); };
+  el.querySelector("#sc-nl").onclick = openNL;
   el.querySelector("#sc-rec-browser").onclick = function () { openRecord("browser"); };
   el.querySelector("#sc-rec-ui").onclick = function () { openRecord("ui"); };
   el.querySelector("#sc-export").onclick = openExport;
@@ -162,8 +165,51 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
   }
 
   
-  function openEditor(s) {
-    var isNew = !s;
+  function openNL() {
+    var d = document.createElement("div");
+    d.className = "drawer";
+    d.innerHTML = "<div class=drawer-body style='max-width:660px'>" +
+     "<div class=drawer-head><h2>" + esc(t("自然语言创建快捷指令")) + "</h2>" +
+     "<button class=btn id=sc-nl-close>" + esc(t("关闭")) + "</button>" +
+     "<button class='btn primary' id=sc-nl-go>" + esc(t("生成草稿")) + "</button></div>" +
+     "<label>" + esc(t("描述你想要的快捷指令（要做什么、需要哪些参数、是否涉及修改或联网）")) + "</label>" +
+     "<textarea id=sc-nl-prompt rows=7 placeholder='" + esc(t("例：输入一个目录，列出占用空间最大的 10 个文件；只读取，不删除")) + "'></textarea>" +
+     "<div class=meta style='margin-top:8px'>" + esc(t("生成的是可编辑草稿，不会自动保存或执行；请检查脚本、参数和风险级后再保存。")) + "</div>" +
+     "<div class=test-out id=sc-nl-out style='display:none'></div></div>";
+    document.body.appendChild(d);
+    d.querySelector("#sc-nl-close").onclick = function () { d.remove(); };
+    var go = d.querySelector("#sc-nl-go");
+    go.onclick = async function () {
+      var out = d.querySelector("#sc-nl-out");
+      var prompt = d.querySelector("#sc-nl-prompt").value.trim();
+      out.style.display = "block";
+      if (!prompt) {
+        out.textContent = t("请描述想要的快捷指令");
+        return;
+      }
+      go.disabled = true;
+      out.textContent = t("生成中…（模型整理脚本与参数）");
+      try {
+        var r = await api("POST", "/api/shortcuts/draft-from-nl", {prompt: prompt});
+        if (!d.isConnected) return;
+        d.remove();
+        openEditor(r.draft, true);
+      } catch (e) {
+        out.textContent = "✘ " + e.message;
+        if (go.isConnected) go.disabled = false;
+      }
+    };
+  }
+
+  function openEditor(s, asNew) {
+    if (s && s.script) {
+      s = Object.assign({}, s, {
+        script_kind: s.script_kind || s.script.kind || "shell",
+        risk: s.risk || s.script.risk || "write",
+        timeout: s.timeout || s.script.timeout || 120,
+      });
+    }
+    var isNew = !s || !!asNew;
     s = s || {category: "其他", subcategory: "", status: "active", params: {},
               script_kind: "shell", risk: "write", timeout: 120, script_text: ""};
     var w = document.createElement("div"); w.className = "drawer";
