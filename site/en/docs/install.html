@@ -103,7 +103,9 @@ git, Python, and a model endpoint.</p>
 </code></pre>
 <p>The script clones the repository to <code>~/.my-jarvis-src</code>, creates a virtualenv,
 installs the package, and prints the console URL and the local API token when
-done.</p>
+done. It also installs <code>agent-pwd</code> and initializes the <code>jarvis</code>
+credential vault with that token as its master password; an already initialized
+vault is left unchanged.</p>
 <ul>
 <li><strong>Update</strong>: run the same command again.</li>
 <li><strong>Uninstall</strong>: <code>curl -fsSL https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/uninstall.sh | bash</code> (Windows: <code>uninstall.ps1</code>), or see <a href="#uninstall">Uninstall</a>.</li>

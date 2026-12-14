@@ -101,7 +101,7 @@
 <pre><code class="language-powershell">irm https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/install.ps1 | iex
 </code></pre>
 <p>脚本会把仓库克隆到 <code>~/.my-jarvis-src</code>，创建虚拟环境，安装依赖，最后打印
-控制台地址和本地 API token。</p>
+控制台地址和本地 API token；同时安装 <code>agent-pwd</code> 并用该 token 作为主密码初始化 <code>jarvis</code> 凭据保险库（已有初始化的保险库不会重置）。</p>
 <ul>
 <li><strong>更新</strong>：重跑同一命令。</li>
 <li><strong>卸载</strong>：<code>curl -fsSL https://raw.githubusercontent.com/tyr-zhang/my-jarvis/main/scripts/uninstall.sh | bash</code>（Windows 用 <code>uninstall.ps1</code>），或见<a href="#卸载">卸载</a>。</li>

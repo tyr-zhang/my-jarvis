@@ -78,6 +78,34 @@ if (-not $token) { Fail "Token 生成超时，查看日志：$env:TEMP\jarvis-in
 try { $proc.Kill() } catch {}
 Ok "Token: $token"
 
+# ── agent-pwd：凭据代理与 jarvis 保险库 ──
+# 主密码使用上面的 jarvis token，与密码管理自动解锁保持一致。
+# 幂等：已有 agent-pwd 不重复安装；jarvis 已初始化时不重置主密码。
+Say "配置 agent-pwd 与 jarvis 保险库…"
+$agentPwd = $null
+$cmd = Get-Command agent-pwd -ErrorAction SilentlyContinue
+if ($cmd) { $agentPwd = $cmd.Source }
+if (-not $agentPwd) {
+  Invoke-RestMethod https://raw.githubusercontent.com/tyr-zhang/agent-password/main/install.ps1 | Invoke-Expression
+  $cmd = Get-Command agent-pwd -ErrorAction SilentlyContinue
+  if ($cmd) { $agentPwd = $cmd.Source }
+}
+if (-not $agentPwd -and (Test-Path "$env:LOCALAPPDATA\Programs\agent-pwd\agent-pwd.exe")) {
+  $agentPwd = "$env:LOCALAPPDATA\Programs\agent-pwd\agent-pwd.exe"
+}
+if (-not $agentPwd) { Fail "未找到 agent-pwd 可执行文件；请检查安装脚本输出" }
+& $agentPwd service install 2>$null | Out-Null
+if ($LASTEXITCODE -ne 0) {
+  Say "agent-pwd 服务安装未完成；可稍后执行：agent-pwd service install"
+}
+$vaultList = & $agentPwd vault list 2>$null | & .venv\Scripts\python.exe -c "import json,sys; d=json.load(sys.stdin); print('1' if any(v.get('name') == 'jarvis' and v.get('initialized') for v in d.get('vaults', [])) else '0')"
+if ($LASTEXITCODE -ne 0) { Fail "无法读取 agent-pwd 保险库状态" }
+if ($vaultList.Trim() -ne "1") {
+  & $agentPwd init --vault jarvis --password $token 2>$null | Out-Null
+  if ($LASTEXITCODE -ne 0) { Fail "jarvis 保险库初始化失败；请检查 agent-pwd daemon 后重试" }
+}
+Ok "agent-pwd 就绪，jarvis 保险库已初始化（主密码与 jarvis token 一致）"
+
 Write-Host ""
 Say "========================================"
 Say "安装完成！"
