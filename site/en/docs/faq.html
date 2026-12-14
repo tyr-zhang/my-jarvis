@@ -108,19 +108,23 @@ in-flight calls fail. Reload when no long connector calls are running.</p>
 <p>There is no loop node yet. A <code>human</code> node also holds the run in-process while
 waiting, so unattended runs cannot approve themselves.</p>
 <h3 id="no-worker-sandbox">No worker sandbox</h3>
-<p>Browser and desktop-UI automation run as in-process subprocesses. Treat the
-gateway as privileged — it is on your machine on purpose.</p>
+<p>Browser CLIs, scripts and desktop recorders run as gateway-managed subprocesses;
+Windows desktop-UI control calls run on worker threads in the main process. None of
+these mechanisms is a general worker sandbox or security boundary. Treat the gateway
+as privileged — it is on your machine on purpose.</p>
 <h3 id="mcp-prompts-and-resources-are-not-surfaced">MCP prompts and resources are not surfaced</h3>
 <p>Connectors expose <strong>tools</strong> only today; MCP prompts and resources are not
 shown in the UI.</p>
 <h3 id="windows-text-input-is-clipboard-based">Windows text input is clipboard-based</h3>
 <p>Desktop-UI automation on Windows pastes text via the clipboard (it overwrites
 your clipboard). macOS uses JXA/Accessibility directly.</p>
-<h3 id="wecom-needs-a-public-tunnel-and-only-accepts-text">WeCom needs a public tunnel and only accepts text</h3>
-<p>The WeCom channel requires a tunnel (frp / cloudflared) so the platform can
-reach your callback, plus keyring credentials. Card buttons are not
-implemented — interactions are text messages (including replying <code>确认</code> to a
-confirmation card).</p>
+<h3 id="wecom-needs-a-public-tunnel-and-only-accepts-text">WeCom needs no public tunnel; agent interactions are text-only</h3>
+<p>The gateway establishes an outbound WebSocket long connection for the WeCom bot.
+Configure BotID + Secret in the keyring; no public callback, tunnel, callback token or
+AES key is required. See <a href="channels.html">Channels</a> and
+<a href="../design/integrations.html">Integrations design</a>. Card buttons are not
+implemented — agent interactions currently process text only (including replying
+<code>确认</code> to a confirmation card).</p>
 <h3 id="single-user-loopback-only">Single user, loopback only</h3>
 <p>There is no multi-user auth. The gateway binds <code>127.0.0.1:8080</code> on purpose —
 if you change <code>server.host</code>, put it behind a TLS + authentication proxy.</p>

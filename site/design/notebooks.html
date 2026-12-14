@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>笔记本与产物任务 — my jarvis 设计</title>
+<meta name="description" content="来源抽取、磁盘登记、持久会话、后台生成与重启边界">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">产品</a>
+      <a href="../install.html">安装</a>
+      <a href="../features.html">功能</a>
+      <a class="on" href="index.html">设计</a>
+      <a href="../docs/index.html">文档</a>
+      <a href="../resources.html">资源</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a href="../en/design/notebooks.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">继续阅读</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>设计总览</a>
+<a href="runtime.html"><span class="g">▦</span>运行时与控制面</a>
+<a href="agents.html"><span class="g">▦</span>Agent 与模型</a>
+<a href="workspaces.html"><span class="g">▦</span>工作区</a>
+<a href="sessions-memory.html"><span class="g">▦</span>会话、记忆与存储</a>
+<a href="workflow-engine.html"><span class="g">▦</span>工作流执行引擎</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>工作流权限</a>
+<a href="shortcuts.html"><span class="g">▦</span>快捷指令</a>
+<a href="schedules.html"><span class="g">▦</span>定时调度</a>
+<a href="integrations.html"><span class="g">▦</span>连接器与通道</a>
+<a class="on" aria-current="page" href="notebooks.html"><span class="g">▦</span>笔记本</a>
+<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="devzones.html"><span class="g">▦</span>开发区</a>
+<a href="processes.html"><span class="g">▦</span>终端与进程</a>
+<a href="knowledge.html"><span class="g">▦</span>知识与资产</a>
+<a href="security-operations.html"><span class="g">▦</span>安全与运维</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">设计 · 章节</div>
+<section class="sec" id="status">
+    <div class="kicker">NOTEBOOKS &amp; ARTIFACT JOBS</div>
+    <h1 class="doc-title">笔记本与<em>产物任务</em></h1>
+    <p class="lead">笔记本不是向量数据库，而是一组可读取的文本来源、一个磁盘登记册，以及围绕产物展开的持久会话和后台任务。</p>
+    <ol class="design-flow knowledge-flow" aria-label="笔记本实现链路">
+      <li><span>输入</span><strong>粘贴、上传、链接</strong><small>统一抽取为 UTF-8 文本</small></li>
+      <li><span>登记</span><strong>manifest 与来源文件</strong><small>服务端 ID，读取时重新载入</small></li>
+      <li><span>使用</span><strong>来源对话与产物会话</strong><small>有界上下文，JSON 历史落盘</small></li>
+      <li><span>生成</span><strong>PPT 或 HTML 幻灯片</strong><small>后台 agent，轮询状态与审计</small></li>
+    </ol>
+    <div class="grid g2">
+      <div class="card design-status-current"><span class="design-status-label">当前实现</span><h3>文本优先、文件即状态</h3><p>支持来源管理、网页抓取、文本对话、技能驱动的 PPT/HTML 生成及就地修改。产物登记、任务状态、标题和页数保存在 manifest；界面历史与 agent 会话分别持久化。</p></div>
+      <div class="card design-status-roadmap"><span class="design-status-label">后续演进 / 非目标</span><h3>不要推断为已有能力</h3><p>思维导图生成已停用；OCR、版面级还原文档、结构化引用定位、分布式任务队列、跨网关续跑和独立用户权限均不是当前承诺。保留的思维导图校验器与渲染器不等于开放入口。</p></div>
+    </div>
+    <div class="design-callout"><strong>核心不变量：</strong>原始文件不直接进入模型；先变成受限文本，再按来源标题拼装。登记成功、文件存在和模型任务成功是三个不同事实，必须分别检查。</div>
+  </section>
+<section class="sec">
+  <h2 id="storage">磁盘登记册与对象边界</h2>
+  <p>每个笔记本位于 <code>notebooks/&lt;nb-id&gt;/</code>。<code>manifest.yaml</code> 保存名称、说明、来源和产物登记；来源正文在 <code>sources/&lt;src-id&gt;.md</code>，产物在 <code>artifacts/</code>，笔记本问答在 <code>chat.json</code>，产物界面历史在 <code>sessions/&lt;nbart-key&gt;.json</code>。注册器每次操作重新读盘，不维护对象缓存。</p>
+  <div class="design-table-wrap"><table class="tbl">
+    <thead><tr><th>对象</th><th>当前契约</th><th>边界</th></tr></thead>
+    <tbody>
+      <tr><td>笔记本</td><td>名称必填，名称最长 120 字符，说明最长 500 字符</td><td>ID 为服务端生成的 <code>nb-</code> 加 UUID 片段；非法 ID 不进入路径</td></tr>
+      <tr><td>来源</td><td>每本最多 50 条；标题最长 120 字符；正文写入前截到 200,000 字符</td><td>空正文拒绝；删除同时移除登记项和对应 Markdown 文件</td></tr>
+      <tr><td>产物</td><td>登记 ID、类型、标题、相对文件名、创建时间，可带 session、job、pages</td><td>生成文件名由服务端随机生成；修改沿用同一路径</td></tr>
+      <tr><td>会话</td><td>每条界面消息截到 100,000 字符，仅保留最后 200 条</td><td>损坏或缺失 JSON 读作空历史；不是数据库事务日志</td></tr>
+    </tbody>
+  </table></div>
+  <p>列表只返回摘要，详情返回来源元数据和完整产物登记。所有笔记本 HTTP 路由都经过同一个 token 认证依赖；当前没有按用户划分的笔记本 ACL。</p>
+</section>
+<section class="sec">
+  <h2 id="sources">来源入口、抽取与网络安全</h2>
+  <p>粘贴文本直接登记。上传按扩展名分派：纯文本包括 <code>.md/.markdown/.txt/.text/.log/.csv/.json/.yaml/.yml/.xml/.py/.sh/.sql</code>，以 UTF-8 解码并替换非法字节；HTML 去除脚本、样式等标签内容；PDF 用 pypdf 提取文本页；DOCX 直接读取 ZIP 中的 <code>word/document.xml</code>；PPTX 用 python-pptx 读取文本框；XLSX 用 openpyxl 的只读、data-only 模式读取单元格。</p>
+  <div class="design-table-wrap"><table class="tbl">
+    <thead><tr><th>入口</th><th>接受上限</th><th>失败语义</th></tr></thead>
+    <tbody>
+      <tr><td>文本上传</td><td>2,000,000 字节</td><td>空文本拒绝；超限返回 400</td></tr>
+      <tr><td>HTML/PDF/DOCX/PPTX/XLSX</td><td>按文档类 10,000,000 字节</td><td>容器损坏、依赖缺失或抽不到文本均转为可读错误</td></tr>
+      <tr><td>链接抓取</td><td>响应内容 2,000,000 字节；客户端超时 20 秒</td><td>非 HTTP(S)、解析失败、HTTP 错误或空正文拒绝</td></tr>
+    </tbody>
+  </table></div>
+  <p>实现还接受 <code>.xlsm</code>，测试明确覆盖的是 <code>.xlsx</code>。旧版 <code>.doc/.xls</code> 明确拒绝；未知扩展名会尝试纯文本兜底，但前 4096 字节含 NUL 时拒绝。因此这是扩展名驱动的抽取器，不是 MIME 白名单。上传当前先完整读取再检查长度，所述上限是接受边界，不是流式接收配额。</p>
+  <p>PDF 扫描件、纯图片 PPTX 没有 OCR 通道。XLSX 在累计输出达到 5000 行时为当前工作表添加截断标记并停止该表遍历；它不是保真表格导出。HTML 的正文抽取也不保留链接、图片或样式语义。</p>
+  <p>链接抓取有独立 SSRF 护栏：字面量回环/非公网 IP、localhost，以及域名解析出的私网、回环、链路本地、未指定或保留地址均被拒绝。httpx 会自动跟随重定向；当前代码没有逐跳重新执行这项检查，所以不应宣称完整的重定向链隔离。<code>netpolicy.py</code> 的 <code>plain_http_problem</code> 则服务模型网关和连接器：公网明文 HTTP 禁带凭据，内网 HTTP 可放行。它与笔记本抓取的“只抓公网”方向相反，不能混用。</p>
+</section>
+<section class="sec">
+  <h2 id="context">截断、引用与两种持久会话</h2>
+  <p>来源文件可以保留 200,000 字符，但模型上下文更小：拼包时每条来源只取前 12,000 字符，并加“【来源：标题】”；来源对话和新生成再把整包截到 60,000 字符。来源问答还携带最近 12 条历史，每条历史最多 6000 字符，当前问题最多 8000 字符。这里按 Python 字符切片，不是 token 配额。</p>
+  <p>引用是提示词语义而非检索证据结构。系统提示要求只依据资料、可注明来源标题、资料缺失时坦承；没有段落坐标、相似度检索、引用锚点或答案级事实校验。PDF 页码和 PPTX 幻灯片标记虽进入抽取文本，仍可能因截断消失，不能承诺精确引用。</p>
+  <p>笔记本问答只有在模型成功返回后，路由才依次写入用户问题和助手回复；失败问题不会由该路由补写。产物则在任务启动时立即创建 <code>nbart-</code> 会话键并记录用户指令，完成或失败再追加助手消息。除 JSON 界面历史外，生产路由还把同一键交给 SessionManager/SQLiteSession，供 agent 延续上下文；重启后若拿不到该 agent 会话，修改任务会重建包含技能、产物路径和当前资料的提示词。</p>
+</section>
+<section class="sec">
+  <h2 id="jobs">后台生成、修改与完成判定</h2>
+  <p>当前生成类型只有 <code>ppt</code> 与 <code>html_ppt</code>，分别要求已安装且启用的 <code>pptx-writer</code> 和 <code>html-pptx-writer</code>。请求登记产物和 running job 后立即返回，agent 在 asyncio 后台任务中经 <code>execute_deck</code> 执行。任务文本内联完整技能正文、用户指令、有界资料、唯一产物绝对路径和配套 <code>.meta.json</code> 契约。</p>
+  <h3 class="design-subtitle">成功序列</h3>
+  <ol class="design-confirmations">
+    <li><code>POST /api/notebooks/{nid}/generate</code> 通过认证，检查类型、技能、来源和忙碌状态。</li>
+    <li>接口立即返回带 <code>session</code>、<code>job.status=running</code> 和 <code>audit_base</code> 的产物登记。</li>
+    <li>前端轮询 <code>GET …/artifacts/{aid}/status</code>；运行中返回该笔记本权限会话在 audit_base 之后最多 12 条审计行，倒序排列。</li>
+    <li>agent 写出非空目标文件；系统容忍 meta 缺失，存在有效 title/pages 时回写。</li>
+    <li>job 变为 ok，助手摘要进入产物历史；HTML 可读取文本，PPTX 通过下载路由取得。</li>
+  </ol>
+  <h3 class="design-subtitle">失败与续作序列</h3>
+  <ol class="design-confirmations">
+    <li>技能缺失、无来源、已有任务或非法类型在启动前返回 400；此时不会登记新任务。</li>
+    <li>运行异常、单轮 30 分钟超时、取消或结束仍无非空文件，会把 job 标为 failed，并把可见原因追加到产物历史。</li>
+    <li>只有输出含“超过最大轮数”且文件缺失时才自动续作一次；续作沿用会话、检查磁盘断点，仍失败则结束，不形成无限循环。</li>
+  </ol>
+  <p>HTML 自包含、动态文本转义和 PPTX 可打开是交给执行 agent 的约束；当前 job 层的硬完成检查是目标文件存在且非空，不是完整格式或视觉验收。代码会处理 asyncio 任务取消，但当前没有笔记本 job 取消路由。修改任务复用产物会话并要求就地更新同一路径；旧产物没有合法会话键时拒绝续聊。</p>
+</section>
+<section class="sec">
+  <h2 id="ownership">所有权、重启与删除</h2>
+  <p><code>_busy_entry</code> 在 manifest 中发现同本笔记任一 running 产物任务时，会拒绝新的生成或修改，用唯一文件名避免不同生成互相覆盖。这是单进程应用层的协作约束；检查与写入之间没有跨请求锁或跨进程事务，不能解释为强并发串行化保证。</p>
+  <p>网关门进程重启不会恢复 asyncio job。只有读取该产物状态时，系统才发现 running job 不在内存 <code>_JOBS</code> 中，将其改写为 failed，错误为“网关重启，任务中断”。没有启动时全量清理或自动重跑；未先查询的僵尸登记仍可能被忙碌检查看见。</p>
+  <p>删除笔记本会在校验注册根目录后递归删除整棵目录，包括来源、产物和两类 JSON 历史。删除路由不检查 running job，也不取消后台任务，所以删除不是取消接口；不要让仍在运行的任务继续被视为可恢复的所属关系。产物读取和下载必须同时命中该笔记本内的登记 ID 与现存文件，并接受 token 认证；文件缺失统一为 404。</p>
+</section>
+<section class="sec">
+  <h2 id="observability">观测面与已验证路径</h2>
+  <p>状态轮询把 manifest 的持久任务状态与 SQLite 审计增量合并；完成日志由 <code>jarvis.notebooks</code> 记录，生成和续聊启动还写入 notebook_generate / notebook_artifact_chat 审计动作。工具确认使用 <code>session_id=notebook-&lt;nid&gt;</code>，具体放行或确认由权限规则决定。失败原因同时进入 job.error 和产物界面历史，避免只留下“失败”状态。</p>
+  <ul>
+    <li><code>my_jarvis/notebooks/registry.py</code>：目录、ID、截断、登记、会话和删除。</li>
+    <li><code>my_jarvis/notebooks/extract.py</code>：文本与五类文档抽取、大小分类和明确失败。</li>
+    <li><code>my_jarvis/notebooks/generate.py</code>：URL 护栏、模型上下文、后台 job、续作与状态。</li>
+    <li><code>my_jarvis/gateway/app.py</code>：认证路由、上传、轮询、预览和下载；<code>my_jarvis/netpolicy.py</code> 定义另一套凭据出站策略。</li>
+    <li><code>tests/test_notebooks.py</code> 用临时目录、假模型和假 agent 验证 CRUD、真实文档抽取、任务立即返回、轮询、失败、续作、重启僵尸和修改历史；<code>tests/test_hardening.py</code> 覆盖明文 HTTP 凭据策略。测试中的 agent 不访问网络，也不证明真实技能产出质量。</li>
+  </ul>
+  <div class="design-callout"><strong>读状态而不是猜状态：</strong>running 只说明登记的任务尚未收尾，ok 只说明当前完成检查通过。需要内容可信度时仍应回到来源文件、产物文件和审计证据。</div>
+</section>
+      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="integrations.html"><span>‹ 上一篇</span>连接器与通道</a>
+<a class="pn" href="bots.html"><span>下一篇 ›</span>机器人</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">返回设计索引</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="../docs/notebooks.html">笔记本文档</a>
+      <a href="../en/design/notebooks.html">English</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

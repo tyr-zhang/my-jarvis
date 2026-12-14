@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Connectors and channels — my jarvis Design</title>
+<meta name="description" content="Credentials, permissions, sessions, and lifecycles for MCP connectors, WeCom, and WhatsApp channels">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">Product</a><a href="../install.html">Install</a><a href="../features.html">Features</a><a class="on" href="index.html">Design</a><a href="../docs/index.html">Docs</a><a href="../resources.html">Resources</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd"><summary>English</summary><div class="menu"><a href="../../design/integrations.html">中文</a></div></details>
+    </nav>
+  </div>
+</header>
+<main class="wrap"><div class="doc-layout">
+  <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>Design overview</a>
+<a href="runtime.html"><span class="g">▦</span>Runtime &amp; control plane</a>
+<a href="agents.html"><span class="g">▦</span>Agents &amp; models</a>
+<a href="workspaces.html"><span class="g">▦</span>Workspaces</a>
+<a href="sessions-memory.html"><span class="g">▦</span>Sessions, memory &amp; storage</a>
+<a href="workflow-engine.html"><span class="g">▦</span>Workflow engine</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
+<a href="shortcuts.html"><span class="g">▦</span>Shortcuts</a>
+<a href="schedules.html"><span class="g">▦</span>Scheduling</a>
+<a class="on" aria-current="page" href="integrations.html"><span class="g">▦</span>Connectors &amp; channels</a>
+<a href="notebooks.html"><span class="g">▦</span>Notebooks</a>
+<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a href="processes.html"><span class="g">▦</span>Terminals &amp; processes</a>
+<a href="knowledge.html"><span class="g">▦</span>Knowledge &amp; assets</a>
+<a href="security-operations.html"><span class="g">▦</span>Security &amp; operations</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
+</div></nav></aside>
+  <article class="doc-article design-page">
+    <div class="kicker">DESIGN · CHAPTER</div>
+    <section class="sec" id="status">
+      <div class="kicker">INTEGRATIONS · TWO PLANES</div>
+      <h1 class="doc-title">External integrations: <em>tool connections</em> and <em>human channels</em></h1>
+      <p class="lead">Connectors and channels share keyring storage, the Gateway lifecycle, and permission context, but solve different problems. An MCP connector exposes an external system as tools; an IM channel carries a person's messages to the Agent and routes replies back to the platform. Neither can replace the other, and neither assumes that a successful connection is permission to act.</p>
+      <div class="design-lanes">
+        <div class="design-lane"><h3>Connector plane</h3><div class="design-lane-flow"><span>Manifest + keyring</span><b>→</b><span>MCP server</span><b>→</b><span>Tool filter</span><b>→</b><span>Guard per call</span></div><p>Agent calls use an SDK guardrail; direct workflow calls guard explicitly. Online describes connectivity, not authority.</p></div>
+        <div class="design-lane"><h3>Channel plane</h3><div class="design-lane-flow"><span>Platform identity</span><b>→</b><span>Allowlist</span><b>→</b><span>Entrance default workspace</span><b>→</b><span>Platform-routed reply</span></div><p>WeCom uses a long connection and WhatsApp a local Baileys bridge; neither requires a public callback.</p></div>
+      </div>
+      <div class="grid g2"><div class="card design-status-current"><span class="design-status-label">Current implementation</span><h3>stdio / SSE / HTTP plus two IM drivers</h3><p>MCP supports three transports, static tool filters, and credential injection. IM supports the WeCom intelligent-bot long connection and WhatsApp QR linking.</p></div><div class="card design-status-roadmap"><span class="design-status-label">Boundaries and non-goals</span><h3>Not a zero-trust sandbox or universal protocol coverage</h3><p>An external MCP server is still third-party code, WhatsApp still uses an unofficial protocol, and IM sessions are not currently separated by contact.</p></div></div>
+    </section>
+
+    <section class="sec" aria-labelledby="connector-contract">
+      <h2 id="connector-contract">The MCP manifest and transport contract</h2>
+      <p>One connector maps to <code>connectors/&lt;id&gt;.yaml</code> and one MCP server. Its id uses the same 3–64 character lowercase slug rule as shortcuts, name is required, and status is active or disabled. Shared fields also include description, credentials, credential_target, tool_filter, and timeout. Loading ignores malformed YAML or an incompatible kind, whereas create and API update return validation errors explicitly.</p>
+      <div class="design-table-wrap"><table class="tbl">
+        <thead><tr><th>Transport</th><th>Required fields and normalization</th><th>Runtime instance</th></tr></thead>
+        <tbody>
+          <tr><td><code>stdio</code></td><td><code>stdio.command</code> is required, args is a list, and env is an object. A whole command line may be split on save; ~ is expanded in command, args, and cwd</td><td><code>MCPServerStdio</code>, launched as an executable plus argument list without a shell</td></tr>
+          <tr><td><code>sse</code></td><td><code>url</code> and optional headers</td><td><code>MCPServerSse</code></td></tr>
+          <tr><td><code>http</code></td><td>The same URL rules; this means Streamable HTTP, not a generic REST wrapper</td><td><code>MCPServerStreamableHttp</code></td></tr>
+        </tbody>
+      </table></div>
+      <p>Remote URLs accept only HTTP or HTTPS. Public hosts require HTTPS; plaintext HTTP is restricted to local, private, link-local, or intranet-style hostnames. This protects credentials and content in transit, not the trustworthiness of the destination. Ordinary <code>headers</code> are written to YAML and returned in the brief, so secrets belong in credentials rather than in a regular header.</p>
+    </section>
+
+    <section class="sec" aria-labelledby="connector-credentials">
+      <h2 id="connector-credentials">Credentials, restricted environment, and tool filters</h2>
+      <p>A credential name is 1–64 characters, starts with a letter or underscore, and may continue with letters, digits, underscores, or hyphens. Values live in the system keyring under service <code>my-jarvis</code> and key <code>connector/&lt;id&gt;/&lt;NAME&gt;</code>. The API writes and deletes but never reads values back; the brief reports only <code>has_value</code>. Resolution happens at connection time, and deleting a connector deletes its declared keyring entries. A missing value is absent from resolved credentials rather than becoming an automatically supplied empty password.</p>
+      <div class="design-table-wrap"><table class="tbl">
+        <thead><tr><th>Target</th><th>Injection</th><th>Boundary</th></tr></thead>
+        <tbody>
+          <tr><td><code>credential_target=env</code></td><td>Merged into the child environment for stdio only</td><td>SSE and HTTP do not use this environment channel</td></tr>
+          <tr><td><code>credential_target=header</code></td><td>Merged into SSE or HTTP request headers</td><td>Keyring values are not written back to YAML or status responses</td></tr>
+          <tr><td><code>tool_filter.allow/block</code></td><td>Creates an SDK static tool filter on the server instance</td><td>Narrows the tool surface but does not replace per-call permission checks</td></tr>
+        </tbody>
+      </table></div>
+      <p>A stdio child does not inherit the Gateway's complete environment. It starts with the MCP SDK's safe default set, falling back to only PATH, HOME, USER, and SHELL, then adds explicit manifest env values and environment credentials. A model API key therefore does not leak merely because the parent process has it. Values explicitly declared in env, headers, or credentials are nevertheless delivered as configured, so their scope remains the configurator's responsibility.</p>
+    </section>
+
+    <section class="sec" aria-labelledby="connector-lifecycle">
+      <h2 id="connector-lifecycle">Startup, discovery, reload, and failure</h2>
+      <p>The Gateway lifespan starts <code>MANAGER</code> and builds only active connectors. <code>MCPServerManager</code> connects in parallel with drop_failed_servers and strict=false, allowing one failure to leave other connectors operational. Its <code>connect_timeout_seconds</code> is the largest timeout among active configurations, with a 10-second minimum. Each online instance calls <code>list_tools()</code>; names and truncated descriptions are cached for the status view and Agent assembly.</p>
+      <div class="design-table-wrap"><table class="tbl">
+        <thead><tr><th>Event</th><th>Observable result</th><th>What follows</th></tr></thead>
+        <tbody>
+          <tr><td>Build or connection failure</td><td>online=false with a flattened, specific reason in errors</td><td>Other servers may remain online; direct calls report this connector as offline</td></tr>
+          <tr><td>Tool discovery failure</td><td>Records a list-tools error and an empty tools list</td><td>The instance may still be online; an empty list does not prove the peer has no tools</td></tr>
+          <tr><td>CRUD, status, or credential change</td><td>Stops every connector, then starts from current manifests</td><td>Hot reload is not seamless; in-flight calls will fail</td></tr>
+          <tr><td>Test action</td><td>One-off connect and list_tools with cleanup in finally</td><td>Does not replace the online instance; a successful test does not start a resident connection</td></tr>
+          <tr><td>Gateway shutdown</td><td>Closes AsyncExitStack and clears servers and tools</td><td>Stdio children are cleaned up through the SDK lifecycle</td></tr>
+        </tbody>
+      </table></div>
+      <p>The Agent takes only <code>active_servers()</code> on each assembly, so missing or failed connectors do not prevent ordinary conversation. Tool results concatenate text content, use type placeholders for non-text items, and prefix MCP <code>isError</code> results with “[工具报错]”. Offline state, timeout, and remote tool failure are separate signals; process existence alone is insufficient.</p>
+    </section>
+
+    <section class="sec" aria-labelledby="connector-guards">
+      <h2 id="connector-guards">Two mandatory guard paths: Agent and workflow</h2>
+      <p>Both paths share <code>guard_mcp_call</code>, producing <code>kind=mcp</code>, <code>risk=network</code>, <code>mcp_server</code>, and <code>mcp_tool</code>. A missing Gateway ToolContext fails closed. The default permissions.yaml sets network to confirm; <code>type: mcp</code> rules can allow or deny by server and tool wildcard. At most 2,000 argument characters enter the audit call, while the confirmation summary shows 300. A local audit exit code of 0 means the call was permitted, not that remote business logic succeeded.</p>
+      <div class="grid g2">
+        <div class="card"><h3>Agent path</h3><p><code>build_server</code> attaches <code>tool_input_guardrails</code> to every server. The SDK runs the guardrail before the tool, and rejection explicitly tells the Agent not to attempt a bypass.</p></div>
+        <div class="card"><h3>Workflow path</h3><p>A connector node bypasses SDK wrapping, so the engine must call guard itself before <code>MANAGER.call_tool</code>. Entry approval cannot replace node authorization, and dry mode skips the node.</p></div>
+      </div>
+      <p>This determines failure ordering: a permission denial means the external tool is never called; only an allowed call can then fail because the connector is offline. Every node records its own audit in the <code>workflow-&lt;workflow_id&gt;</code> context. Static filtering controls what is visible, guard controls whether this call may proceed, and connection health is the third condition for success.</p>
+    </section>
+
+    <section class="sec" aria-labelledby="channel-contract">
+      <h2 id="channel-contract">IM bindings, identity, and shared sessions</h2>
+      <p>A channel binding lives in <code>channels/&lt;type&gt;.yaml</code> with enabled, allowed_userids, default_chatid, and notes. WeCom continues to use keyring keys <code>wecom/bot_id</code> and <code>wecom/bot_secret</code>. WhatsApp declares no keyring credentials; its login state is in the runtime session/ directory. <code>bound()</code> requires a real type, an enabled binding, and every declared credential. Because WhatsApp declares none, enabling it satisfies this registry-level condition, while actual send and receive readiness still depends on bridge state.</p>
+      <div class="design-callout"><strong>The current session key is the entrance default workspace, not the contact.</strong>Both drivers construct InboundMessage with only entrance and text, so the router resolves <code>tmp-default-wecom</code> or <code>tmp-default-whatsapp</code>. userid, chatid, and participant drive allowlisting, retained messages, and reply addressing, not Agent session separation. Different contacts currently share the context of the corresponding entrance.</div>
+      <p>Allowlisting happens before routing, and an empty list denies everyone. Rejected text is also written to <code>channel_msgs</code>, allowing the console to display it and add the sender to the allowlist. The table retains at most 500 rows per channel, and the API clamps limit to 1–500. Rows contain userid, chatid, text, accepted, and created_at. Accepted messages subsequently enter chat_msgs and the persistent Agent session; these two forms of retention are not interchangeable.</p>
+    </section>
+
+    <section class="sec" aria-labelledby="wecom-flow">
+      <h2 id="wecom-flow">WeCom: long connection, reply window, and reconnect</h2>
+      <p>The driver connects to <code>wss://openws.work.weixin.qq.com</code> and sends aibot_subscribe with BotID and Secret. After errcode=0, it enters the frame loop. An application-level ping runs every 25 seconds, and a watchdog closes the connection after more than 75 seconds without a return frame. Reconnect backoff starts at two seconds, grows by 1.8, and caps at 30 seconds. Subscription rejection, missing credentials, and network failures are exposed through last_error or logs.</p>
+      <p>A text callback checks from.userid against the allowlist before Agent dispatch, with chatid falling back to userid. Non-text messages record only their msgtype and are not sent to the Agent. One bot permits only one long connection, and a new connection evicts the old one. The online test therefore reports the existing connection rather than opening another subscription. Binding restart cancels heartbeat and main tasks and closes the websocket before starting with new configuration, preventing zombie tasks from evicting one another.</p>
+      <div class="design-table-wrap"><table class="tbl">
+        <thead><tr><th>Outbound condition</th><th>Protocol and addressing</th><th>Failure path</th></tr></thead>
+        <tbody>
+          <tr><td>The workspace has a pending req_id no older than 150 seconds</td><td>aibot_respond_msg sends a finish=true stream beneath the original message and removes the pending entry</td><td>A second reply cannot reuse that req_id</td></tr>
+          <tr><td>Expired, follow-up, or scheduled push</td><td>aibot_send_msg markdown uses pending chatid, most recent chatid, then default_chatid</td><td>No usable chatid produces an explicit “no deliverable conversation” error</td></tr>
+          <tr><td>Any send</td><td>Text is capped at 4,000 characters; broadcast calls deliver with session_id</td><td>A disconnected client or send exception is logged by broadcast as channel send failed</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section class="sec" aria-labelledby="whatsapp-flow">
+      <h2 id="whatsapp-flow">WhatsApp: QR bridge and protocol risk</h2>
+      <p>When enabled, the Python driver copies bundled bridge.js and package.json into <code>DATA_DIR/whatsapp/</code>, runs npm install if dependencies are absent, and starts a Node child using JSON lines over stdin/stdout. States include off, installing, starting, qr, ready, auth_invalid, and error. QR is exposed by the status endpoint only in qr state. Authentication files live in session/, so an ordinary restart does not require another scan.</p>
+      <p>Node handles only realtime notify messages, extracting plain text and image or video captions; pure media and voice are not bridged. Python normalizes and allowlists the direct sender or group participant by phone number, with an empty list denying everyone. The bridge handles phone JIDs, device suffixes, and LIDs, mapping self-chat to an auditable phone number. Outbound delivery prefers the current session or entrance default workspace's recent chat, then default_chatid. With neither a recent chat nor a default it fails, and text is likewise capped at 4,000 characters.</p>
+      <p>Non-401 disconnects reconnect on a timer inside bridge.js. A 401 emits auth_invalid and exits with code 3; reset must remove session/ before scanning again. Any other Node process exit is marked as an error by Python rather than respawned forever from the read loop. Stop closes stdin and waits five seconds before killing. Binding, allowlist, or credential API changes restart both IM drivers.</p>
+      <div class="design-callout"><strong>Protocol risk is a product fact.</strong>Baileys is an unofficial WhatsApp protocol with terms-of-service and account-ban exposure; use an informed, dedicated account. The session/ directory is itself a login credential: bypassing keyring does not make it a disposable cache that can be shared or committed.</div>
+    </section>
+
+    <section class="sec" aria-labelledby="operations-boundaries">
+      <h2 id="operations-boundaries">Operations, evidence, and explicit non-goals</h2>
+      <p>Connector online/tools/error, WeCom connected/last_error, and WhatsApp state/QR/me/last_error are exposed through <code>/api/channels</code> or <code>/api/connectors</code>. Channel history and one-click allowlisting, WhatsApp reset, and WeCom test have separate routes. Gateway shutdown cleans up the execution base, MCP manager, WeCom, and WhatsApp in sequence. Send failures are logged rather than presented as success; reload interruption and third-party disconnects must be diagnosed through these states and logs.</p>
+      <div class="design-table-wrap"><table class="tbl">
+        <thead><tr><th>Implementation evidence</th><th>Test evidence</th></tr></thead>
+        <tbody>
+          <tr><td><code>my_jarvis/connectors/registry.py</code>, <code>my_jarvis/connectors/manager.py</code>, <code>my_jarvis/connectors/guardrail.py</code></td><td><code>tests/test_connectors.py</code>: keyring confidentiality, environment isolation, filters, both guard paths, reload, and workflow failures</td></tr>
+          <tr><td><code>my_jarvis/channels/registry.py</code>, <code>my_jarvis/entrances/wecom.py</code>, <code>my_jarvis/entrances/whatsapp.py</code>, <code>my_jarvis/whatsapp/bridge.js</code></td><td><code>tests/test_channels.py</code>: allowlists, long connection, reply windows, default addressing, stop, and outbound delivery; <code>tests/test_history_channels.py</code>: retention and reads for accepted and rejected messages</td></tr>
+          <tr><td><code>my_jarvis/gateway/protocol.py</code>, <code>router.py</code>, <code>app.py</code>, <code>store.py</code>, <code>my_jarvis/workflow/engine.py</code></td><td>The same suites exercise entrance default workspaces, bound-aware broadcast, lifecycle APIs, and connector nodes rather than only data structures</td></tr>
+        </tbody>
+      </table></div>
+      <p>The current design does not restore the legacy WeCom custom-app public callback, AES, or tunnel architecture, and it does not claim WhatsApp Cloud API support. MCP has no universal server sandbox, automatic credential rotation, or proof of truthful tool semantics. IM has no per-contact or per-group sessions, full media bridge, or durable delivery-receipt queue. These are non-goals or future boundaries; bound, online, and ready must not be read as evidence that they already exist.</p>
+    </section>
+    <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="schedules.html"><span>‹ Previous</span>Scheduling</a>
+<a class="pn" href="notebooks.html"><span>Next ›</span>Notebooks</a></nav>
+    <div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
+  </article>
+</div></main>
+<footer><div class="wrap"><p>my jarvis · Agent system design · MIT License</p><div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="../docs/index.html">Docs</a><a href="../../design/integrations.html">中文</a></div></div></footer>
+</body>
+</html>

@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Workflow engine — my jarvis 设计</title>
+<meta name="description" content="Committed workflow graph, execution semantics, failure recovery, and run audit design">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">Product</a>
+      <a href="../install.html">Install</a>
+      <a href="../features.html">Features</a>
+      <a class="on" href="index.html">Design</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../resources.html">Resources</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu"><a href="../../design/workflow-engine.html">中文</a></div>
+      </details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>Design overview</a>
+<a href="runtime.html"><span class="g">▦</span>Runtime &amp; control plane</a>
+<a href="agents.html"><span class="g">▦</span>Agents &amp; models</a>
+<a href="workspaces.html"><span class="g">▦</span>Workspaces</a>
+<a href="sessions-memory.html"><span class="g">▦</span>Sessions, memory &amp; storage</a>
+<a class="on" aria-current="page" href="workflow-engine.html"><span class="g">▦</span>Workflow engine</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
+<a href="shortcuts.html"><span class="g">▦</span>Shortcuts</a>
+<a href="schedules.html"><span class="g">▦</span>Scheduling</a>
+<a href="integrations.html"><span class="g">▦</span>Connectors &amp; channels</a>
+<a href="notebooks.html"><span class="g">▦</span>Notebooks</a>
+<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a href="processes.html"><span class="g">▦</span>Terminals &amp; processes</a>
+<a href="knowledge.html"><span class="g">▦</span>Knowledge &amp; assets</a>
+<a href="security-operations.html"><span class="g">▦</span>Security &amp; operations</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">DESIGN · CHAPTER</div>
+      <section class="sec" id="status">
+        <div class="kicker">WORKFLOW ENGINE · CURRENT IMPLEMENTATION</div>
+        <h1 class="doc-title">Workflow engine: <em>auditable graph execution</em></h1>
+        <p class="lead">This chapter describes only committed origin/main behavior. A workflow is a node graph driven by a persistent manifest, not an Agent-generated script bundle that immediately acquires execution rights. Definition checks, run state, permission boundaries, and history each leave separate evidence.</p>
+        <ol class="design-flow knowledge-flow" aria-label="Workflow lifecycle">
+          <li><span>Define</span><strong>Manifest and graph</strong><small>Parameters, edges, status, failure policy</small></li>
+          <li><span>Validate</span><strong>Structure and inputs</strong><small>Normalize legacy forms before execution</small></li>
+          <li><span>Run</span><strong>Dry or full</strong><small>Sequences, choices, and parallel joins</small></li>
+          <li><span>Observe</span><strong>Runs and audit</strong><small>Status, outputs, duration, trigger source</small></li>
+        </ol>
+        <div class="grid g2">
+          <div class="card design-status-current"><span class="design-status-label">Current implementation</span><h3>Single-process async traversal</h3><p>The registry reads the user workflow directory, ProcessEngine executes nodes, and SQLite stores runs. Script, human, and Agent nodes each have explicit execution or skip paths.</p></div>
+          <div class="card design-status-roadmap"><span class="design-status-label">Roadmap</span><h3>Not a shipped promise</h3><p>Origin/main has no run-cancellation API, post-crash resume, enforced whole-graph timeout, distributed lock, or automatic history-retention policy. Those require separate designs rather than being implied here.</p></div>
+        </div>
+      </section>
+
+      <section class="sec" id="manifest">
+        <h2 id="graph-model">Graph and validation invariants</h2>
+        <p>The central manifest fields are <code>id/version/description/params</code>, <code>nodes/start</code>, <code>on</code>, <code>on_failure</code>, <code>status</code>, and optional <code>risk</code>. The registry scans only <code>WORKFLOWS_DIR/*/manifest.yaml</code>. Packaged scripts can be referenced with <code>script.kind=builtin</code>; that does not load them as a second set of workflows.</p>
+        <div class="design-table-wrap"><table class="tbl">
+          <thead><tr><th>Node type</th><th>Required declaration and wiring</th><th>Execution role</th></tr></thead>
+          <tbody>
+            <tr><td><code>start / end</code></td><td>Exactly one start and at least one end</td><td>Entry and termination; start may use next</td></tr>
+            <tr><td><code>script</code></td><td>script.kind and text; task nodes require next</td><td>Inline or file-backed scripts; args must be strings</td></tr>
+            <tr><td><code>llm / skill</code></td><td>A prompt, or a skill name with optional task</td><td>Invoke the Agent; skills must exist and be active</td></tr>
+            <tr><td><code>shortcut / connector</code></td><td>A target id; connectors also require tool</td><td>Invoke a shortcut or MCP tool; parameters are objects</td></tr>
+            <tr><td><code>human</code></td><td>summary and optional timeout_min</td><td>Use the confirmation queue and map approval to a result</td></tr>
+            <tr><td><code>exclusive / parallel</code></td><td>Ordered transitions; at least two branches and a join</td><td>Choose a path or coordinate branches, not task work</td></tr>
+          </tbody>
+        </table></div>
+        <p><code>validate_process()</code> requires a description, a nonempty nodes list, unique node ids matching <code>^[A-Za-z_][A-Za-z0-9_-]{0,63}$</code>, and valid next, to, branches, and join references. Script validation accepts shell, applescript, jxa, browser, playwright, entry, and builtin; risk values are readonly, write, destructive, and network. Passing structural checks does not prove that external targets will remain available at runtime, and it is not a whole-graph reachability check.</p>
+        <p>Legacy <code>steps[]</code> actions—inline, agent, confirm, if, parallel, entry, and builtin—are converted by <code>normalize_manifest()</code>. The registry also synthesizes a one-script graph from an old exec or single-entry manifest. Writes and updates persist nodes rather than steps. write_workflow defaults an absent status to candidate; <code>update_workflow()</code> merges the existing status and increments version, while new API-created workflows are always forced to candidate.</p>
+      </section>
+
+      <section class="sec" id="execution">
+        <h2 id="run-modes">Run gates, sequences, and parallel branches</h2>
+        <p><code>POST /api/workflows/{wf_id}/run</code> accepts only dry or full. Dry runs are available to candidates: a script whose declaration and content are both verifiably readonly can execute, and a readonly shortcut can enter its dry path. Write scripts, non-readonly shortcuts, llm, skill, connector, and human nodes are marked skipped. Full runs require an active workflow. See <a href="workflow-permissions.html">Workflow permissions</a> for the normative entry-versus-node rules; this chapter deliberately does not duplicate them.</p>
+        <p>The sequential walker begins at the node selected by manifest.start, follows next after each task, and stops at end or an empty edge. An exclusive gateway evaluates transitions in order: the first true when wins, otherwise the last default encountered is used. Conditions are restricted comparisons and truth tests, not Python eval. The main walker has a 300-node budget to stop suspected cycles; this is neither a whole-run timeout nor a shared quota for parallel branches.</p>
+        <p>A parallel gateway advances its branches with <code>asyncio.gather</code>. Each branch stops before join; after every branch returns, traversal continues from join, and a task used as join executes once. Branches share one variable dictionary and append results in completion order, so there is no branch-local variable isolation or stable result ordering. Under abort/notify, a branch failure ends that branch rather than immediately cancelling the others. Traversal can still reach join before the final status is derived from failed records. Abort must therefore not be read as global cancellation inside a parallel block.</p>
+      </section>
+
+      <section class="sec" id="variables">
+        <h2 id="scope-output">Variables, output limits, and exit codes</h2>
+        <p>Inputs receive declared defaults and are normalized by <code>coerce_params()</code> as integer, number, boolean, or text. Undeclared inputs are discarded. Text is limited to 4,000 characters and rejects most control characters. Template keys include <code>params.*</code>, <code>steps.&lt;nodeId&gt;.output</code>, optional named outputs, and <code>env.*</code>. Today env.* is populated from the same normalized workflow parameters; it does not read operating-system environment variables. Rendering scans the original template once: placeholders contained in a parameter value are not expanded again, and unknown placeholders remain unchanged.</p>
+        <p>Only successful nodes export output. llm, skill, shortcut, and connector retain at most the first 2,000 characters. A script exports the last 2,000 characters of stdout, while its displayed summary uses <code>ExecResult.brief(1500)</code> to preserve the head and tail of stdout and stderr separately, with an explicit omission marker. Node output is neither unlimited context nor a complete log.</p>
+        <p>A script subprocess succeeds only when returncode is zero. A nonzero exit, launch failure, or node timeout produces failed; launch and timeout failures use exit_code -1. <code>exec_guarded()</code> backfills the actual exit code and duration into the node audit row, and the run summary includes <code>exit=N</code>. The workflow_runs table has no exit_code column. Guarded entry audit rows receive only 0 or 1 from overall run status, never the original exit code of an individual script.</p>
+        <h3 class="design-subtitle">Failure policies</h3>
+        <p><code>abort</code> raises at the first failed node in a sequential chain; <code>continue</code> follows next; <code>notify</code> aborts and sends a failure summary through send. If traversal finishes normally with failed nodes, abort maps to failed while continue/notify map to completed_with_errors. A sequential notify failure that already raised instead leaves the run failed. A skipped node alone does not fail the run.</p>
+      </section>
+
+      <section class="sec" id="control">
+        <h2 id="human-restart">Human gates, timeouts, shutdown, and restart</h2>
+        <p>In full mode, a human node renders summary into pending_actions and waits for approval. Without store or send it is immediately treated as unapproved. Rejection and timeout both make the node failed and then follow on_failure. The default wait is ten minutes, a node can override it, and scheduled runs pass one minute. The expiry sweep runs every 60 seconds, but it is not a workflow cancellation facility.</p>
+        <p>Script timeout belongs to ExecSpec: entry defaults to 300 seconds, while builtin and other inline scripts default to 120. On timeout, run_spec terminates the process tree and returns failure. Although the manifest writes and exposes a default timeout of 1,800 seconds, ProcessEngine never reads it; there is no enforced whole-workflow deadline. There is also no dedicated route to cancel a run or clear its history.</p>
+        <p>Each run creates an in-memory run_id, variable map, and budget. It writes status=running at start, then updates steps, error, and finished_at together only at the end; steps are not persisted incrementally. Gateway shutdown attempts kill_all for subprocesses and stops the scheduler with wait=False. Startup contains no workflow_runs recovery or resume component. A crash or cancelled coroutine can therefore leave a row at running with its initial empty step list, and restart does not replay it.</p>
+      </section>
+
+      <section class="sec" id="delivery">
+        <h2 id="history-boundaries">History, transport, and natural-language boundaries</h2>
+        <p>The history endpoint returns up to 20 metadata rows in reverse started_at order by default. <code>GET /api/runs/{run_id}</code> returns params_json and steps_json. Records include mode, trigger, and workspace_id; scheduled provenance is <code>schedule:&lt;schedule_id&gt;</code>. Origin/main has no automatic workflow_runs cleanup job.</p>
+        <p>Export uses <code>jarvis-workflows</code> format v1, either all workflows or selected ids. Legacy steps are normalized and script text is inline. Import validates each item independently: skip preserves an existing id, overwrite replaces it, and one bad item does not block the rest. Workflows and skills share a routing namespace. The API synchronizes triggers after import, so an imported active item with on.schedule can become live immediately; import is not a side-effect-free preview. Export makes no redaction promise, so review script text and parameter defaults before transferring a bundle.</p>
+        <p>The natural-language endpoint uses the strong model route, supplies active skills and the packaged-script catalog, and passes generated JSON through the same validate_workflow. By default it only returns a draft: nothing executes or is saved. With save=true it still writes a candidate with created_from=nl and cannot bypass the active gate for full runs. Automatic promotion, resume, or retention would need new confirmation, audit, and migration semantics rather than following implicitly from draft generation.</p>
+      </section>
+
+      <section class="sec" id="examples">
+        <h2 id="concrete-cases">One success and one failure</h2>
+        <div class="grid g2">
+          <div class="card design-status-current"><h3>Success: readonly parameter chaining</h3><p>An active workflow gives x the default hello. Node a runs <code>echo {{params.x}}</code>, then b runs <code>echo {{steps.a.output}}</code>; both are declared and classified readonly. Full returns succeeded, and the tail of a's stdout feeds b. With a store, the run_id retrieves both node records. See <code>test_linear_inline_and_template</code> and <code>test_runs_recorded</code>.</p></div>
+          <div class="card design-status-roadmap"><h3>Failure: abort blocks the successor</h3><p>An active workflow has bad running <code>false</code>, after running <code>echo never</code>, and on_failure=abort. The nonzero exit makes bad failed, after is absent from steps, and the run is failed. Switching to continue runs after and yields completed_with_errors. See <code>test_failure_abort</code> and <code>test_failure_continue</code>.</p></div>
+        </div>
+        <div class="design-callout"><strong>Fail-closed example:</strong> if a parameter renders an entry path as <code>../../outside.py</code>, resolved-path containment rejects it outside the workflow directory. Inactive status, invalid parameters, and entry denial are also detected before a normal run record can be mistaken for completed execution.</div>
+      </section>
+
+      <section class="sec" id="references">
+        <h2 id="evidence">Code and test evidence</h2>
+        <p class="design-code">graph.py::validate_process / steps_to_nodes / normalize_manifest · registry.py::load_workflows / write_workflow / import_workflows · engine.py::ProcessEngine.run / _walk / _run_parallel / _script_node · runner.py::workflow_entry_call · gateway/store.py::create_run / finish_run / get_run · gateway/app.py::workflow_run / workflow_runs / run_detail / workflows_import / workflow_draft_from_nl</p>
+        <p>The principal regressions live in <code>tests/test_flows.py::TestWorkflowRegistry</code>, <code>TestRunner</code>, and <code>TestWorkflowAPI</code>. Shortcut-node and dry behavior are covered by <code>tests/test_shortcuts.py::TestWorkflowNode</code>. These tests support the boundaries above, not cancellation, resume, or distributed execution.</p>
+      </section>
+      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="sessions-memory.html"><span>‹ Previous</span>Sessions, memory & storage</a>
+<a class="pn" href="workflow-permissions.html"><span>Next ›</span>Workflow permissions</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../../design/workflow-engine.html">中文</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

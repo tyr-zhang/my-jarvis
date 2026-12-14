@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Processes, terminals, and goal loops — my jarvis 设计</title>
+<meta name="description" content="Cross-platform PTYs, terminal sessions, Dev zone agents, goal loops, process recovery, and secret boundaries">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">Product</a>
+      <a href="../install.html">Install</a>
+      <a href="../features.html">Features</a>
+      <a class="on" href="index.html">Design</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../resources.html">Resources</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a href="../../design/processes.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>Design overview</a>
+<a href="runtime.html"><span class="g">▦</span>Runtime &amp; control plane</a>
+<a href="agents.html"><span class="g">▦</span>Agents &amp; models</a>
+<a href="workspaces.html"><span class="g">▦</span>Workspaces</a>
+<a href="sessions-memory.html"><span class="g">▦</span>Sessions, memory &amp; storage</a>
+<a href="workflow-engine.html"><span class="g">▦</span>Workflow engine</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
+<a href="shortcuts.html"><span class="g">▦</span>Shortcuts</a>
+<a href="schedules.html"><span class="g">▦</span>Scheduling</a>
+<a href="integrations.html"><span class="g">▦</span>Connectors &amp; channels</a>
+<a href="notebooks.html"><span class="g">▦</span>Notebooks</a>
+<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a class="on" aria-current="page" href="processes.html"><span class="g">▦</span>Terminals &amp; processes</a>
+<a href="knowledge.html"><span class="g">▦</span>Knowledge &amp; assets</a>
+<a href="security-operations.html"><span class="g">▦</span>Security &amp; operations</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">DESIGN · CHAPTER</div>
+<section class="sec" id="status">
+    <div class="kicker">PROCESSES, TERMINALS &amp; GOALS</div>
+    <h1 class="doc-title">Processes, terminals, and <em>goal loops</em></h1>
+    <p class="lead">One WebSocket session contract supports three terminal backends. Dev zones add agent profiles, one-shot runs, and DONE goal loops. These paths intentionally have different persistence and recovery properties.</p>
+    <ol class="design-flow knowledge-flow" aria-label="Managed process lifecycle">
+      <li><span>Select</span><strong>Shell, interactive CLI, one-shot</strong><small>Argument arrays and working directories</small></li>
+      <li><span>Authorize</span><strong>Terminal or agent guard</strong><small>Write confirmation by default; profile risk for agents</small></li>
+      <li><span>Run</span><strong>PTY, winpty, or pipe</strong><small>Output frames, resize, selective logs</small></li>
+      <li><span>Finish</span><strong>Exit, stop, timeout, recovery</strong><small>Run records and goal state advance separately</small></li>
+    </ol>
+    <div class="grid g2">
+      <div class="card design-status-current"><span class="design-status-label">Current implementation</span><h3>Cross-platform process management</h3><p>Real POSIX PTYs, Windows pywinpty and pipe fallback, multiple attached clients, selective output logs, one-shot agent runs, process-group termination, partial reattachment, and bounded multi-round goals with a fixed DONE marker.</p></div>
+      <div class="card design-status-roadmap"><span class="design-status-label">Roadmap / non-goals</span><h3>Not a security sandbox</h3><p>No filesystem isolation, syscall filtering, resource cgroups, Windows Job Object tree guarantees, automatic secret redaction, terminal output replay, or semantic acceptance of DONE. A working directory and risk field do not constrain what a child process can actually do.</p></div>
+    </div>
+    <div class="design-callout"><strong>Core invariant:</strong> the OS executes processes with the current user's permissions. The permission engine decides whether a process may start; it is not a syscall firewall afterward. Closing a browser disconnects an observer and input source, not the process itself.</div>
+  </section>
+<section class="sec">
+  <h2 id="backends">Three terminal backends, one duplex protocol</h2>
+  <div class="design-table-wrap"><table class="tbl">
+    <thead><tr><th>Backend</th><th>Launch and control</th><th>Capability and fallback</th></tr></thead>
+    <tbody>
+      <tr><td>POSIX <code>pty</code></td><td><code>pty.openpty()</code> attaches child standard streams to the slave; the event loop reads the master; TIOCSWINSZ changes dimensions</td><td>Provides isatty, echo, TERM, and job control; start_new_session creates a separate process group</td></tr>
+      <tr><td>Windows <code>winpty</code></td><td>pywinpty PtyProcess is adapted to asyncio; reads move to a thread and setwinsize changes the window</td><td>pywinpty supplies ConPTY, with winpty on older systems, preserving real-terminal semantics needed by TUIs</td></tr>
+      <tr><td>Windows <code>pipe</code></td><td>Without pywinpty, uses PIPE stdin/stdout and merges stderr into stdout</td><td>Input and output still work, but there is no TTY; resize is a no-op and TTY-dependent TUIs are unavailable</td></tr>
+    </tbody>
+  </table></div>
+  <p>The Windows-only dependency carries an environment marker. Initial dimensions come from the request or default to 120×32, and can be changed later. Unit tests exercise the Windows branch and a fake PTY to verify arguments, I/O, and dimension ordering; they are not real ConPTY integration proof across every Windows version.</p>
+</section>
+<section class="sec">
+  <h2 id="terminal-contract">Open, attach, reconnect, and terminate</h2>
+  <p><code>POST /api/term/sessions</code> accepts an argument array, cwd, zone/agent, and initial dimensions. The manager validates the command and directory, then calls guard with <code>tool=terminal</code> and <code>risk=write</code>; the complete command and zone ID participate in the decision. Denial returns ok=false without registering a session, while a directory error produces 400. HTTP requires a token. WebSocket additionally enforces same-origin Origin and a query token; non-browser clients without Origin still need the token.</p>
+  <div class="design-table-wrap"><table class="tbl">
+    <thead><tr><th>Direction</th><th>Frame or operation</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>Client to service</td><td><code>{"t":"i","d":"base64"}</code></td><td>Write to the PTY master or child stdin</td></tr>
+      <tr><td>Client to service</td><td><code>{"t":"r","c":120,"w":40}</code></td><td>c means columns and w means rows; invalid sizes are ignored and pipe does not resize</td></tr>
+      <tr><td>Service to client</td><td><code>{"t":"o","d":"base64"}</code></td><td>Raw output bytes are Base64-encoded and broadcast to all currently attached clients</td></tr>
+      <tr><td>Service to client</td><td><code>{"t":"e","code":…}</code></td><td>Process exit; an unknown session also uses an e frame carrying error</td></tr>
+    </tbody>
+  </table></div>
+  <h3 class="design-subtitle">Success and disconnect sequence</h3>
+  <ol class="design-confirmations">
+    <li>After permission is granted, the child starts and its sid is registered; the read loop and exit waiter run together.</li>
+    <li>One or more WebSockets can attach, reusing the same session for input, output, and resize frames.</li>
+    <li>Closing a browser removes only that connection from clients and leaves the process running. Reconnection resumes I/O, but there is no output replay buffer and offline output is not backfilled.</li>
+    <li>Natural exit emits e, closes descriptors and logs, runs the callback, and removes the session from the in-memory registry. An exited session cannot be attached again.</li>
+  </ol>
+  <p>Kill explicitly terminates rather than detaching. POSIX PTY sends signal 15 to the process group, waits five seconds, then sends signal 9. winpty and pipe call terminate first, then kill after a wait timeout. There is no terminal recovery entry point after gateway restart, so an in-memory sid is not a durable daemon handle.</p>
+</section>
+<section class="sec">
+  <h2 id="logging">Generic shells, Dev zone interaction, and selective logs</h2>
+  <p>A generic command comes directly from the request argument array. With shell=true or an empty command, POSIX chooses SHELL or /bin/zsh and Windows chooses COMSPEC or cmd.exe. Here “shell” means starting a terminal program, not Python's <code>shell=True</code>. A shell with zone but no agent gains zone ownership for filtering, but does not create an agent output log file.</p>
+  <p>When both zone and agent are present, the route validates both, checks the executable through detect, selects the profile's interactive command and the zone workdir, and creates a log under <code>devzones/&lt;id&gt;/runs/</code>. Interactive and generic zone-owned sessions both create agent_runs records. Agent-interactive output is logged; exit code zero becomes done and nonzero becomes failed.</p>
+  <p>Generic shells deliberately do not persist output because PTY echo can include everything typed. Dev zone agent-interactive and one-shot output is logged, and PTY echo can still contain passwords. A one-shot log header contains the expanded command, including the task text; an interactive log header contains the interactive command. Neither path automatically scrubs secrets. Both terminal and runner inherit the complete os.environ so user-owned CLIs can use their own credentials. If a child prints an environment secret, that secret enters output or logs.</p>
+</section>
+<section class="sec">
+  <h2 id="profiles">Agent profiles and one-shot runs</h2>
+  <p>Built-in profiles are claude, codebuddy, codex, cursor-agent, and opencode. They default to timeout_min=30 and risk=write, with explicit interactive commands. A same-named YAML file in the user directory overrides a packaged profile without modifying the built-in file. detect can default to the first command and uses shutil.which for installation checks.</p>
+  <div class="design-table-wrap"><table class="tbl">
+    <thead><tr><th>Field</th><th>One-shot</th><th>Interactive terminal</th></tr></thead>
+    <tbody>
+      <tr><td>command / interactive</td><td>command must contain {prompt}; replacement happens per argument without shell concatenation</td><td>Explicit interactive wins; otherwise arguments containing {prompt} are removed, which can leave unsuitable flags</td></tr>
+      <tr><td>risk / timeout_min</td><td>risk enters the run_code_agent guard; a request can override the profile value through timeout_min</td><td>Interactive open always uses the write-level terminal guard and has no automatic agent-timeout finalization</td></tr>
+      <tr><td>workdir / detect</td><td>The zone directory becomes cwd and detect is checked before API launch</td><td>The same zone cwd and installation check apply; cwd is not an access boundary</td></tr>
+    </tbody>
+  </table></div>
+  <p>After guard approval, one-shot creates a log, starts create_subprocess_exec, writes agent_runs, and attaches monitoring. stdout/stderr write directly to the file rather than depending on a gateway pipe. Natural exit becomes done or failed by code; timeout terminates the process group and records timeout with exit=-1; explicit stop records stopped with exit=null. Monitored, non-reattached runs reaching done, failed, or timeout attempt to push status, exit code, and the last 20 log lines back to the originating context.</p>
+</section>
+<section class="sec">
+  <h2 id="goals">A DONE goal loop is not proof of results</h2>
+  <p>Goals default to five rounds and clamp input to 1–50. The completion marker is fixed to DONE; the API's retained promise input is ignored. Without an explicit agent, the first installed profile is selected. Ordinary profiles invoke one-shot runner once per round, poll the run record every three seconds, and have a 45-minute outer wait per round. Up to 4000 bytes of log tail feed the next round. A DONE substring produces done, exhausted means the round budget ran out, and launch denial or exceptions produce failed.</p>
+  <h3 class="design-subtitle">Success, cancellation, and failure sequence</h3>
+  <ol class="design-confirmations">
+    <li>Goal creation persists to <code>runs/goals.json</code>. Every round passes guard again with goal-gid as its confirmation surface and records its run_id.</li>
+    <li>Round one carries the goal and DONE requirement; later rounds carry the previous tail. DONE completes the goal, otherwise it continues until exhausted.</li>
+    <li>Cancellation marks the goal cancelled, stops the latest round, cancels the loop task, and prevents another round. A running in-memory goal must be cancelled before deletion.</li>
+    <li>An outer wait timeout or loop exception becomes failed. A nonzero individual run does not directly determine goal state; the loop still reads its log tail. DONE is only a text substring and can even come from an echoed prompt, so it does not prove tests passed or independently verify the goal.</li>
+  </ol>
+  <p>Profiles whose first executable name contains claude use a special path. If the ralph-loop plugin is absent, the corresponding CLI first attempts automatic installation with a 180-second timeout. Round one dispatches <code>/ralph-loop:ralph-loop</code>, then checks for <code>.claude/ralph-loop.local.md</code> in the workdir. If present, the plugin owns iteration; otherwise execution falls back to the built-in round-loop, counting the first round against the budget.</p>
+</section>
+<section class="sec">
+  <h2 id="restart">Process groups, recovery, and concurrency boundaries</h2>
+  <p>On platforms with setsid, one-shot uses a separate process group and prefers killpg, falling back to a single pid. Recovery relies on POSIX <code>ps -p … -o command=</code> plus a first-command substring check. At gateway startup, live runs are reattached and dead processes become interrupted. Windows has no equivalent ps recovery path here and no process-tree termination guarantee. PID plus a command substring is only heuristic identity validation.</p>
+  <p>Reattachment only polls the pid. When it disappears, the run becomes done with an empty exit_code; the original timeout, originating context, and completion push are not restored. Goal loops themselves do not resume. After restart, the goal list presents a running goal without an in-memory task as interrupted. Even if its underlying one-shot is reattached, the goal does not automatically start another round. Interactive terminals support browser detach/attach only, not gateway-level recovery.</p>
+  <p>The runner can hold multiple concurrent runs, and there is no per-zone serial lock between goals. Terminals likewise allow multiple clients. Dev zone deletion is rejected while running records remain, preventing deletion of an active run's registry directory. These mechanisms manage lifecycle; they do not restrict the files, network, or other system resources a process can access.</p>
+</section>
+<section class="sec">
+  <h2 id="observability">Observability and verified paths</h2>
+  <p><code>GET /api/agent-runs/{id}</code> normally returns status, live, and up to 8000 bytes of log tail. With a since byte offset it returns chunk and next instead for incremental following. Terminal lists expose mode, cwd, client count, and log path; loggers are jarvis.terminal and jarvis.devzones. Dev zone and goal HTTP groups honor the system.devzones switch, while generic terminal and agent-runs retain their own authentication and stop paths.</p>
+  <ul>
+    <li><code>my_jarvis/terminal/manager.py</code>: three backends, session state for WebSocket broadcast, resize, and termination.</li>
+    <li><code>my_jarvis/devzones/registry.py</code> and <code>config/agents/*.yaml</code>: zones, built-in profiles, user overrides, and argument arrays.</li>
+    <li><code>my_jarvis/devzones/runner.py</code>: one-shot runs, direct logs, timeout, stop, status, push, and POSIX recovery; <code>goals.py</code> implements both loop engines.</li>
+    <li><code>my_jarvis/gateway/app.py</code>: startup recovery, authentication, Origin checks, terminal/run/goal routes, and the zone switch.</li>
+    <li><code>tests/test_terminal.py</code> covers real POSIX PTYs, duplex frames, denied permission, exit cleanup, generic no-log behavior, interactive records, and simulated Windows winpty/pipe. <code>tests/test_devzones.py</code> covers profile overrides, process-group stop, recovery, incremental logs, DONE, cancellation, and Claude fallback. <code>tests/test_hardening.py</code> verifies the shared WebSocket Origin guard.</li>
+  </ul>
+  <div class="design-callout"><strong>Do not widen the guarantee:</strong> test doubles verify branches and contracts, not the safety of arbitrary CLIs. Run state, DONE, and logs are observations, not substitutes for isolation, secret protection, or task correctness.</div>
+</section>
+      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="devzones.html"><span>‹ Previous</span>Dev zones</a>
+<a class="pn" href="knowledge.html"><span>Next ›</span>Knowledge & assets</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="../docs/devzones.html">Dev zones docs</a>
+      <a href="../../design/processes.html">中文</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

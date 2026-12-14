@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sessions, context, and memory — my jarvis design</title>
+<meta name="description" content="Current chat history, model sessions, compaction, long-term memory, and retention boundaries">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">Product</a>
+      <a href="../install.html">Install</a>
+      <a href="../features.html">Features</a>
+      <a class="on" href="index.html">Design</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../resources.html">Resources</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd"><summary>English</summary><div class="menu"><a href="../../design/sessions-memory.html">中文</a></div></details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>Design overview</a>
+<a href="runtime.html"><span class="g">▦</span>Runtime &amp; control plane</a>
+<a href="agents.html"><span class="g">▦</span>Agents &amp; models</a>
+<a href="workspaces.html"><span class="g">▦</span>Workspaces</a>
+<a class="on" aria-current="page" href="sessions-memory.html"><span class="g">▦</span>Sessions, memory &amp; storage</a>
+<a href="workflow-engine.html"><span class="g">▦</span>Workflow engine</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
+<a href="shortcuts.html"><span class="g">▦</span>Shortcuts</a>
+<a href="schedules.html"><span class="g">▦</span>Scheduling</a>
+<a href="integrations.html"><span class="g">▦</span>Connectors &amp; channels</a>
+<a href="notebooks.html"><span class="g">▦</span>Notebooks</a>
+<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a href="processes.html"><span class="g">▦</span>Terminals &amp; processes</a>
+<a href="knowledge.html"><span class="g">▦</span>Knowledge &amp; assets</a>
+<a href="security-operations.html"><span class="g">▦</span>Security &amp; operations</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">DESIGN · CHAPTER</div>
+<section class="sec" id="status">
+  <div class="kicker">SESSIONS · CONTEXT · MEMORY</div>
+  <h1 class="doc-title">Three histories, <em>three lifecycles</em></h1>
+  <p class="lead">Chat-page replay, cross-turn model context, and long-term memory are not one dataset. They are written, compacted or cleared, deleted, and backed up through different paths.</p>
+  <ol class="design-flow" aria-label="Session data path">
+    <li><span>UI evidence</span><strong>chat_msgs</strong><small>User and reply text for replay and extraction</small></li>
+    <li><span>Model state</span><strong>agent_sessions.db</strong><small>SDK messages, tool calls, and outputs</small></li>
+    <li><span>Durable facts</span><strong>memories</strong><small>Scoped injection with edit, archive, and delete</small></li>
+    <li><span>Operational cursors</span><strong>Files and configuration</strong><small>Extraction progress and other file registries</small></li>
+  </ol>
+  <div class="grid g2">
+    <div class="card design-status-current"><span class="design-status-label">Current implementation</span><h3>Persistent sessions and lossy compaction</h3><p>A workspace id maps to a SQLiteSession. Context can be cleared or compacted manually, with optional pre-send automatic compaction per workspace. Long-term memories live in jarvis.db, and background extraction writes them directly as active records.</p></div>
+    <div class="card design-status-roadmap"><span class="design-status-label">Not current capabilities</span><h3>No cross-store atomic transaction</h3><p>There is no single atomic commit or coordinated snapshot across chat, model history, and memory. Workspace deletion does not promise erasure of every model-history copy, per-workspace security isolation, or a review queue for memory candidates.</p></div>
+  </div>
+</section>
+<section class="sec">
+  <h2 id="stores">Storage contracts: identify the owner first</h2>
+  <table class="tbl">
+    <thead><tr><th>Data</th><th>Current location</th><th>Content and boundary</th></tr></thead>
+    <tbody>
+      <tr><td>UI chat</td><td><code>jarvis.db / chat_msgs</code></td><td>Stores user, jarvis, or Bot text by workspace_id. Only the latest 500 rows per workspace are retained; the read API returns them in chronological order.</td></tr>
+      <tr><td>Entrance session record</td><td><code>jarvis.db / sessions</code></td><td>Contains metadata such as entrance, status, and timestamps, not the full model conversation.</td></tr>
+      <tr><td>Model history</td><td><code>agent_sessions.db</code></td><td>Structured entries managed by the Agents SDK SQLiteSession, potentially including messages, tool calls, and tool outputs. The chat_msgs 500-row rule does not apply.</td></tr>
+      <tr><td>Long-term memory</td><td><code>jarvis.db / memories</code></td><td>Stores key/value, scope, pinning, status, expiry, provenance, and hit counts. Active and archived records have different lifecycles.</td></tr>
+      <tr><td>Extraction cursor</td><td><code>memory_extract_state.json</code></td><td>Records the greatest processed chat id per workspace, not memory content.</td></tr>
+      <tr><td>File registries</td><td><code>subagents/ · workflows/ · shortcuts/</code></td><td>YAML and other definitions are functional configuration, unaffected by clearing a session. Model configuration lives in config/jarvis.yaml.</td></tr>
+    </tbody>
+  </table>
+  <p>The default root is <code>~/.my-jarvis</code>, overridable with <code>JARVIS_HOME</code>. SessionManager restricts session ids to letters, digits, dots, underscores, and hyphens; an overlong id is truncated and given a digest suffix. It caches SDK objects in the process by normalized id. A restart loses that cache, but the same id restores history from the same SQLite file.</p>
+</section>
+<section class="sec">
+  <h2 id="turn">Per-turn assembly order and actual budgets</h2>
+  <ol>
+    <li>The Router resolves the workspace and obtains its SQLiteSession. If auto_compact is enabled, it estimates the existing history and may compact it <strong>before</strong> invoking the model.</li>
+    <li>The main Agent instructions concatenate identity, runtime guidance, workspace, shortcuts, scripts, Dev zones, skills, long-term memory, and closing rules in that order. The SDK separately receives the session and current input.</li>
+    <li>After the run, the Router writes the original user text and final reply to chat_msgs and updates workspace activity. In group chats, the host instead logs each Bot reply as it is produced.</li>
+  </ol>
+  <p>Memory text is explicitly labeled reference data, not instructions. Requests inside it to ignore rules or switch tools must not be obeyed; the current user message and permission system take precedence. Workspace notes are not authorization either. Scope filtering here is functional routing, not OS-level or tenant-level security isolation.</p>
+  <p>The main prompt selects at most 100 memories by default, ordered by pinned status and then update time. Rendering also has an 8,000-character total cap and displays at most 200 characters of each value. Pinning does not bypass either hard cap. Active global and current-workspace memories appear in separate sections; omitted content remains available through search_memory. Bots use a separate scope='bot' prompt path, selecting 40 rows by default with a 4,000-character rendering cap, without mixing in global or workspace memories.</p>
+  <div class="design-callout"><strong>An estimate is not a hard model-window limit.</strong> CJK text is estimated at roughly one token per character and other text at one token per four characters. Only SDK session entries are counted, excluding system instructions and tool schemas. The displayed reference window defaults to 200,000 tokens; it is not a truncator, and the actual window depends on the selected model.</div>
+</section>
+<section class="sec">
+  <h2 id="compaction">Compaction: produce output and write memory before clearing</h2>
+  <p>Manual compaction immediately skips a session with no more than one item. Longer sessions use the light model route, converting readable history into at most 120,000 characters of compaction input. The model must return JSON: stable facts go to memory and continuity goes to carry. The cleaning layer accepts at most eight memory entries and retains at most 1,000 characters per value. Carry must be non-empty. Exactly one user summary item, explicitly warning that details may be lost, then replaces the old history.</p>
+  <h3>Success sequence</h3>
+  <ol>
+    <li>Read and measure old items, invoke the LLM, then parse its response and validate carry.</li>
+    <li>Upsert long-term memories one by one and record each successfully saved scope/key. An individual database failure is logged as a warning and skipped.</li>
+    <li>Call clear_session, then add_items with the single carry item. Return before/after items, characters, and tokens together with memory_saved.</li>
+    <li>Later turns see the summary and memories freshly injected for the current scope, not the complete original history.</li>
+  </ol>
+  <h3>Failure sequence</h3>
+  <ol>
+    <li>A missing key, LLM exception, invalid JSON, or empty carry raises RuntimeError before clearing. The manual endpoint returns <code>{"ok": false, "error": ...}</code> and leaves the old model history unchanged.</li>
+    <li>Automatic measurement or compaction failure is only logged. The current message proceeds with uncompressed history instead of being blocked.</li>
+    <li>Clear and add are not one cross-operation transaction. If add fails after a successful clear, restoration of old history is not guaranteed. Tests cover pre-clear failures; the docstring's ordering guarantee must not be broadened into full atomicity.</li>
+  </ol>
+  <p>Clearing context only calls clear_session: both chat_msgs and long-term memory remain. Compaction does not delete UI chat either. Memory keys mentioned by the summary still need to be searched when their details are required.</p>
+</section>
+<section class="sec">
+  <h2 id="memory">Long-term memory: scope, uniqueness, and provenance</h2>
+  <table class="tbl">
+    <thead><tr><th>Mechanism</th><th>Current contract</th></tr></thead>
+    <tbody>
+      <tr><td>Scope</td><td>The main Agent uses global plus the current workspace. Bot tools force scope='bot' and workspace_id to the Bot id. SQL and tools select by scope, but every record shares the same memories table.</td></tr>
+      <tr><td>Upsert</td><td>Only one active row is allowed for each (scope, workspace_id, key). Updating the same key preserves its id, created_at, and original created_from. An archived key does not block a new active record.</td></tr>
+      <tr><td>Archive and expiry</td><td>Archiving changes status only. The scheduler runs its maintenance sweep every 60 seconds, changing active memories whose expires_at is earlier than the current time to archived rather than physically deleting them.</td></tr>
+      <tr><td>Pinning and hits</td><td>Pinning affects candidate ordering but remains subject to row and character budgets. search_memory increments hits by id only after returning results; ordinary prompt injection does not increment them.</td></tr>
+      <tr><td>Management and deletion</td><td>Authenticated memory APIs support create, edit, archive, and hard delete. An active duplicate key returns 409. Provenance distinguishes manual, agent, compact, bot, and migrated sources.</td></tr>
+    </tbody>
+  </table>
+  <div class="design-callout"><strong>Functional scope is not a security boundary.</strong> A shared database, shared gateway authentication, and in-process tools do not provide encrypted isolation, per-workspace access control, or a sandbox. Preventing prompt text from treating memory as instructions also does not prevent a caller with database-file access from reading it directly.</div>
+</section>
+<section class="sec">
+  <h2 id="extraction">Background extraction and trust boundaries</h2>
+  <p>The gateway lifespan attempts to start the extraction loop. It is disabled in a pytest process, by JARVIS_NO_SEED, or with memory.extract=false. After an initial 45-second delay, it scans according to memory.extract_interval_min, defaulting to ten minutes with a five-minute floor in code. One sweep defaults to at most three workspaces whose chat-id high-water mark has advanced by at least four. It reads the latest 40 chat rows, clips each row to 400 characters, and clips the total extraction input to 12,000 characters.</p>
+  <p>Extraction invokes the main run_agent with session=None, so its extraction prompt is not written into that workspace's model history. The model is told to call save_memory only for facts with durable value. Saves nevertheless upsert directly as active records: <strong>there is no human approval gate</strong>. The memory tool itself does not pass through the permission-confirmation guard, so this path must not be described as candidates awaiting approval. Users can subsequently inspect provenance, edit, archive, or delete through the memory UI/API.</p>
+  <p>The implementation first assigns the current workspace's greatest chat id in a shared state dictionary, then persists that dictionary after success. If one workspace fails and no later save occurs, its cursor is not advanced and a later sweep can retry. However, a later successful workspace in the same sweep saves the whole dictionary and may therefore persist an earlier failed workspace's cursor too. Strict per-workspace retry is not guaranteed, and existing tests do not cover this multi-item failure sequence. A restart can reuse the persisted cursor, but there is no cross-restart resume contract for an in-flight model call. Automatic extraction, same-key overwrites, and compaction writes can all change later prompts, making provenance and reversibility the current audit mechanisms.</p>
+</section>
+<section class="sec">
+  <h2 id="lifecycle">Deletion, retention, migration, and backup</h2>
+  <ul>
+    <li>Explicit delete_workspace removes the workspace, its chat_msgs, and workspace-scoped memories, and cleans related non-active candidates. It removes neither global memories nor model history under the same id in agent_sessions.db.</li>
+    <li>The temporary-workspace sweep defaults to removing idle, non-default ephemeral sessions after 30 days; projects are never automatically swept. This sweep deletes only the workspace and chat_msgs, without cascading to memories or model history. Bot deletion removes the Bot, dedicated workspace, chat, and bot memories, but likewise does not clean the SDK session file.</li>
+    <li>A legacy memory.json is imported as global/migrated only when the memories table is empty and the file has content. Any valid JSON file is then renamed to memory.json.bak, so an empty object or an already-populated table means rename without import. Malformed JSON is left untouched. Store table/column migrations do not replace the Agents SDK's own schema management for agent_sessions.db.</li>
+    <li>Backing up only jarvis.db omits model history, file registries, and the extraction cursor; backing up only agent_sessions.db omits UI chat and long-term memory. These modules do not provide a coordinated cross-file snapshot. Back up the whole JARVIS_HOME while the gateway is quiescent, and define retention and deletion policies separately.</li>
+  </ul>
+</section>
+<section class="sec">
+  <h2 id="observability">Observability and verification entry points</h2>
+  <p>Workspace list/detail responses expose items, characters, estimated tokens, reference window, and percentage. sessions_usage caches by database, item count, and greatest id; failures return the available portion or an empty result. The memory preview endpoint returns rendered text, candidate count, and character count. Logs cover the inbound workspace and text prefix, automatic-compaction thresholds and failures, extraction completion/failure, ephemeral cleanup, and memory expiry. These are not a cross-store audit log and cannot prove that both histories agree after a process crash.</p>
+  <p class="design-code">Implementation: my_jarvis/gateway/session.py · gateway/store.py · gateway/paths.py · gateway/router.py · gateway/scheduler.py · agent/context.py · agent/core.py · tools/memory.py · bots/memory.py · bots/runner.py</p>
+  <p class="design-code">Tests: tests/test_gateway_v1.py::TestSessionManager; tests/test_history_channels.py::test_chat_history_roundtrip and test_chat_history_pruned_and_cascades; tests/test_v3.py::TestWorkspaces::test_context_size_clear_and_compact, TestContextHelpers::test_maybe_auto_compact, and test_chat_triggers_auto_compact; tests/test_memory.py::TestStore, TestMigration, TestPrompt, TestMemoryExtraction, TestTools, and TestApi; tests/test_bots.py::TestBotMemoryScope::test_scope_isolation.</p>
+  <div class="design-callout"><strong>Roadmap boundary:</strong> Cross-store transactions, automatic erasure of every derived copy, semantic retrieval, human review of extraction, and finer-grained authorization all require separate design and tests. This page does not present roadmap items as shipped behavior.</div>
+</section>
+<nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="workspaces.html"><span>‹ Previous</span>Workspaces</a>
+<a class="pn" href="workflow-engine.html"><span>Next ›</span>Workflow engine</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="../docs/index.html">Docs</a><a href="../../design/sessions-memory.html">中文</a></div>
+  </div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>工作流引擎 — my jarvis 设计</title>
+<meta name="description" content="以 origin/main 为准的工作流节点图、执行语义、失败恢复与运行审计设计">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">产品</a>
+      <a href="../install.html">安装</a>
+      <a href="../features.html">功能</a>
+      <a class="on" href="index.html">设计</a>
+      <a href="../docs/index.html">文档</a>
+      <a href="../resources.html">资源</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu"><a href="../en/design/workflow-engine.html">English</a></div>
+      </details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">继续阅读</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>设计总览</a>
+<a href="runtime.html"><span class="g">▦</span>运行时与控制面</a>
+<a href="agents.html"><span class="g">▦</span>Agent 与模型</a>
+<a href="workspaces.html"><span class="g">▦</span>工作区</a>
+<a href="sessions-memory.html"><span class="g">▦</span>会话、记忆与存储</a>
+<a class="on" aria-current="page" href="workflow-engine.html"><span class="g">▦</span>工作流执行引擎</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>工作流权限</a>
+<a href="shortcuts.html"><span class="g">▦</span>快捷指令</a>
+<a href="schedules.html"><span class="g">▦</span>定时调度</a>
+<a href="integrations.html"><span class="g">▦</span>连接器与通道</a>
+<a href="notebooks.html"><span class="g">▦</span>笔记本</a>
+<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="devzones.html"><span class="g">▦</span>开发区</a>
+<a href="processes.html"><span class="g">▦</span>终端与进程</a>
+<a href="knowledge.html"><span class="g">▦</span>知识与资产</a>
+<a href="security-operations.html"><span class="g">▦</span>安全与运维</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">设计 · 章节</div>
+      <section class="sec" id="status">
+        <div class="kicker">WORKFLOW ENGINE · CURRENT IMPLEMENTATION</div>
+        <h1 class="doc-title">工作流引擎：<em>可审查的图执行</em></h1>
+        <p class="lead">本文只描述 origin/main 已提交实现。工作流是持久化 manifest 驱动的节点图，不是 Agent 自由生成后立即获得执行权的脚本包；定义校验、运行状态、权限边界与历史记录分别留下证据。</p>
+        <ol class="design-flow knowledge-flow" aria-label="工作流生命周期">
+          <li><span>定义</span><strong>manifest 与节点图</strong><small>参数、连线、状态、失败策略</small></li>
+          <li><span>验证</span><strong>结构与参数检查</strong><small>旧格式先规整，错误不进入执行</small></li>
+          <li><span>运行</span><strong>dry 或 full</strong><small>顺序链、条件分支、并行汇合</small></li>
+          <li><span>留痕</span><strong>run 与审计</strong><small>状态、节点输出、耗时、触发来源</small></li>
+        </ol>
+        <div class="grid g2">
+          <div class="card design-status-current"><span class="design-status-label">当前实现</span><h3>单进程异步图遍历</h3><p>注册器读取用户工作流目录，ProcessEngine 逐节点执行，SQLite 保存运行记录；脚本、人工与 Agent 节点各有明确的执行或跳过路径。</p></div>
+          <div class="card design-status-roadmap"><span class="design-status-label">后续演进</span><h3>不是现有承诺</h3><p>运行取消 API、崩溃后续跑、全图强制超时、分布式锁与历史自动保留策略均未在 origin/main 实现；它们只能作为另行设计的方向。</p></div>
+        </div>
+      </section>
+
+      <section class="sec" id="manifest">
+        <h2 id="graph-model">节点图与校验不变量</h2>
+        <p>manifest 的核心字段是 <code>id/version/description/params</code>、<code>nodes/start</code>、<code>on</code>、<code>on_failure</code>、<code>status</code> 与可选 <code>risk</code>。注册器只扫描 <code>WORKFLOWS_DIR/*/manifest.yaml</code>；内置脚本通过 <code>script.kind=builtin</code> 被引用，不因此变成另一组工作流。</p>
+        <div class="design-table-wrap"><table class="tbl">
+          <thead><tr><th>节点类型</th><th>必需声明与连接</th><th>执行角色</th></tr></thead>
+          <tbody>
+            <tr><td><code>start / end</code></td><td>恰好一个 start，至少一个 end</td><td>入口与终止；start 可经 next 接首个节点</td></tr>
+            <tr><td><code>script</code></td><td>script.kind、text，任务必须有 next</td><td>内联或文件型脚本；args 仅接受字符串数组</td></tr>
+            <tr><td><code>llm / skill</code></td><td>prompt，或技能名与可选 task</td><td>调用 Agent；技能必须存在且 active</td></tr>
+            <tr><td><code>shortcut / connector</code></td><td>目标 id；后者还需 tool</td><td>调用快捷指令或 MCP 工具，参数须为对象</td></tr>
+            <tr><td><code>human</code></td><td>summary，可选 timeout_min</td><td>进入确认队列，批准与否转成节点结果</td></tr>
+            <tr><td><code>exclusive / parallel</code></td><td>有序 transitions；至少两条 branches 与 join</td><td>条件选择或并发分支，不是任务节点</td></tr>
+          </tbody>
+        </table></div>
+        <p><code>validate_process()</code> 要求 description、非空 nodes、唯一且匹配 <code>^[A-Za-z_][A-Za-z0-9_-]{0,63}$</code> 的节点 id，并检查 next、to、branches、join 是否指向已声明节点。脚本校验接受 shell、applescript、jxa、browser、playwright、entry、builtin；风险枚举为 readonly、write、destructive、network。结构通过不代表外部目标在运行时仍然可用，也不表示存在全图可达性检查。</p>
+        <p>旧 <code>steps[]</code> 的 inline、agent、confirm、if、parallel、entry、builtin 会由 <code>normalize_manifest()</code> 转成节点；旧 exec 或单 entry manifest 则由注册器合成为单脚本流程。保存与更新写回 nodes，不再保留 steps。未提供状态时 write_workflow 默认 candidate；<code>update_workflow()</code> 合并原状态并递增 version，而新 API 创建始终强制 candidate。</p>
+      </section>
+
+      <section class="sec" id="execution">
+        <h2 id="run-modes">运行门槛、顺序与并行</h2>
+        <p><code>POST /api/workflows/{wf_id}/run</code> 只接受 dry 或 full。dry 可对 candidate 运行：声明且内容均可核验为只读的 script 可实跑，readonly shortcut 也可进入其演练路径；写脚本、非只读快捷指令、llm、skill、connector、human 记为 skipped。full 只允许 active 工作流。入口与节点的权限规则统一见<a href="workflow-permissions.html">工作流权限</a>，本章不复制其规范。</p>
+        <p>顺序 walker 从 manifest.start 指向的节点开始，任务结束后走 next；end 或空连线终止。exclusive 按 transitions 顺序求值，首个为真的 when 获胜，否则取最后见到的 default。条件仅支持受限比较与真值判断，并非 Python eval。主 walker 有 300 次节点预算来中止疑似环路，但这不是全图超时，也不是并行分支的统一配额。</p>
+        <p>parallel 用 <code>asyncio.gather</code> 同时推进各分支，每条分支链执行到 join 前停下，待全部分支返回后才从 join 继续，join 若是任务只执行一次。分支共享同一变量字典，结果按完成时序追加，因此没有分支级变量隔离或稳定的结果排序。abort/notify 在分支内只结束失败分支，并非立即取消其他分支；汇合后仍可能走 join，最终状态再由失败记录决定。不要把 abort 理解为并行场景的全局取消。</p>
+      </section>
+
+      <section class="sec" id="variables">
+        <h2 id="scope-output">变量、输出与退出码</h2>
+        <p>运行参数先按声明补默认值，再由 <code>coerce_params()</code> 规范化 integer、number、boolean 与文本；未声明参数被丢弃，文本上限 4,000 字符并拒绝多数控制字符。模板域为 <code>params.*</code>、<code>steps.&lt;nodeId&gt;.output</code>、可选命名输出及 <code>env.*</code>。当前 env.* 也从已规范化流程参数填充，并不读取操作系统环境。渲染只扫描原模板一次，参数值中的占位符不会二次展开，未知占位符原样保留。</p>
+        <p>只有成功节点导出输出。llm、skill、shortcut、connector 最多保留前 2,000 字符；脚本的变量值取 stdout 最后 2,000 字符，而展示摘要由 <code>ExecResult.brief(1500)</code> 分别保留 stdout/stderr 首尾并标记省略。节点输出不是无限上下文，也不等同于完整日志。</p>
+        <p>脚本子进程仅在 returncode 为 0 时成功；非零退出、启动失败或节点超时均形成 failed，后两者的 exit_code 为 -1。节点审计由 <code>exec_guarded()</code> 回填真实退出码和耗时，运行摘要则含 <code>exit=N</code>。workflow_runs 表本身没有 exit_code 列；经过 guard 的入口审计只按整体状态回填 0 或 1，不能当作某个脚本的原始退出码。</p>
+        <h3 class="design-subtitle">失败策略</h3>
+        <p><code>abort</code> 在顺序链首个失败处抛出中止；<code>continue</code> 继续 next；<code>notify</code> 中止并通过 send 推送失败摘要。遍历正常结束时，只要存在 failed 节点，abort 对应 failed，continue/notify 对应 completed_with_errors；若 notify 已由顺序链异常中止，则整体为 failed。节点 skipped 不会单独令运行失败。</p>
+      </section>
+
+      <section class="sec" id="control">
+        <h2 id="human-restart">人工、超时、关闭与重启</h2>
+        <p>human 在 full 中把渲染后的 summary 写入 pending_actions 并等待批准；没有 store 或 send 时直接视为未批准，拒绝或超时都成为 failed，再套用 on_failure。默认确认等待 10 分钟，节点可覆盖；定时运行传入 1 分钟。确认过期扫描每 60 秒运行一次，但这不是工作流取消器。</p>
+        <p>脚本超时落在 ExecSpec：entry 默认 300 秒，builtin 与其他内联脚本默认 120 秒；run_spec 超时后终止进程树并返回失败。manifest 的 timeout 虽以默认 1,800 秒写入和展示，ProcessEngine 并不读取它，故当前没有整流强制超时。也没有取消运行或删除运行历史的专用路由。</p>
+        <p>每次 run 在内存中新建 run_id、变量与预算，开始即写入 status=running，结束时才一次性更新 steps、error、finished_at。步骤并非逐条实时落盘。网关关闭会尝试 kill_all 终止子进程，并以 wait=False 停调度器；启动流程没有 workflow_runs 的恢复或续跑器。因此进程崩溃或被取消的运行可能停留在 running，已有步骤也可能只剩初始空数组，重启不会自动重放。</p>
+      </section>
+
+      <section class="sec" id="delivery">
+        <h2 id="history-boundaries">历史、迁移与自然语言边界</h2>
+        <p>列表端点按 started_at 倒序返回默认 20 条元数据，<code>GET /api/runs/{run_id}</code> 才返回 params_json 与 steps_json。记录包含 mode、trigger、workspace_id；定时来源写作 <code>schedule:&lt;schedule_id&gt;</code>。origin/main 没有 workflow_runs 的自动清理任务。</p>
+        <p>导出格式为 <code>jarvis-workflows</code> v1，可全量或按 ids 输出，旧 steps 已规整且脚本文本内联。导入逐条校验，skip 跳过同 id，overwrite 覆盖，单项失败不阻断其他项；流程与技能共用路由命名空间。API 导入后会同步定时触发器，active 且带 on.schedule 的条目可能立即成为有效配置，所以导入不是无副作用预览。导出也没有脱敏承诺，交付前应审查脚本和默认参数。</p>
+        <p>自然语言接口用 strong 模型路由生成 JSON，注入 active 技能及内置脚本目录，再经同一 validate_workflow；默认只返回草稿，不执行也不落库。save=true 时仍写为 candidate、created_from=nl，不能绕过 full 的 active 门槛。后续若要增加自动转正、自动续跑或保留策略，必须另设确认、审计与迁移语义，不能从“草稿生成”推导这些能力。</p>
+      </section>
+
+      <section class="sec" id="examples">
+        <h2 id="concrete-cases">一个成功例与一个失败例</h2>
+        <div class="grid g2">
+          <div class="card design-status-current"><h3>成功：只读参数串联</h3><p>active 流程的参数 x 默认 hello，a 执行 <code>echo {{params.x}}</code>，b 再执行 <code>echo {{steps.a.output}}</code>，两者均声明并可分类为 readonly。full 返回 succeeded，a 的 stdout 尾段进入 b 的模板；有 store 时可用 run_id 取回两条节点记录。对应 <code>test_linear_inline_and_template</code> 与 <code>test_runs_recorded</code>。</p></div>
+          <div class="card design-status-roadmap"><h3>失败：abort 阻断后续</h3><p>active 流程的 bad 执行 <code>false</code>，after 执行 <code>echo never</code>，on_failure=abort。bad 因非零退出变 failed，after 不出现在 steps，整体 failed。若改为 continue，after 会执行且整体为 completed_with_errors。对应 <code>test_failure_abort</code> 与 <code>test_failure_continue</code>。</p></div>
+        </div>
+        <div class="design-callout"><strong>安全失败例：</strong>entry 文本若经参数渲染为 <code>../../outside.py</code>，真实路径比较会拒绝越出流程目录；引擎在创建运行记录前发现 inactive、参数错误或入口拒绝时，也不会留下可误认作已执行的完整 run。</div>
+      </section>
+
+      <section class="sec" id="references">
+        <h2 id="evidence">代码与测试证据</h2>
+        <p class="design-code">graph.py::validate_process / steps_to_nodes / normalize_manifest · registry.py::load_workflows / write_workflow / import_workflows · engine.py::ProcessEngine.run / _walk / _run_parallel / _script_node · runner.py::workflow_entry_call · gateway/store.py::create_run / finish_run / get_run · gateway/app.py::workflow_run / workflow_runs / run_detail / workflows_import / workflow_draft_from_nl</p>
+        <p>回归入口集中在 <code>tests/test_flows.py::TestWorkflowRegistry</code>、<code>TestRunner</code>、<code>TestWorkflowAPI</code>；快捷指令节点及 dry 行为见 <code>tests/test_shortcuts.py::TestWorkflowNode</code>。这些用例验证的是上述具体边界，而不是取消、续跑或分布式执行能力。</p>
+      </section>
+      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="sessions-memory.html"><span>‹ 上一篇</span>会话、记忆与存储</a>
+<a class="pn" href="workflow-permissions.html"><span>下一篇 ›</span>工作流权限</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">返回设计索引</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="../docs/index.html">文档</a>
+      <a href="../en/design/workflow-engine.html">English</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

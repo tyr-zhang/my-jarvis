@@ -33,15 +33,26 @@
   <div class="doc-layout">
     <aside class="doc-aside"><nav><div class="aside-sec">继续阅读</div><div class="aside-links">
 <a href="index.html"><span class="g">▦</span>设计总览</a>
+<a href="runtime.html"><span class="g">▦</span>运行时与控制面</a>
+<a href="agents.html"><span class="g">▦</span>Agent 与模型</a>
 <a href="workspaces.html"><span class="g">▦</span>工作区</a>
-<a href="devzones.html"><span class="g">▦</span>开发区</a>
-<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="sessions-memory.html"><span class="g">▦</span>会话、记忆与存储</a>
+<a href="workflow-engine.html"><span class="g">▦</span>工作流执行引擎</a>
 <a class="on" aria-current="page" href="workflow-permissions.html"><span class="g">▦</span>工作流权限</a>
-<a href="knowledge.html"><span class="g">▦</span>知识与实现边界</a>
+<a href="shortcuts.html"><span class="g">▦</span>快捷指令</a>
+<a href="schedules.html"><span class="g">▦</span>定时调度</a>
+<a href="integrations.html"><span class="g">▦</span>连接器与通道</a>
+<a href="notebooks.html"><span class="g">▦</span>笔记本</a>
+<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="devzones.html"><span class="g">▦</span>开发区</a>
+<a href="processes.html"><span class="g">▦</span>终端与进程</a>
+<a href="knowledge.html"><span class="g">▦</span>知识与资产</a>
+<a href="security-operations.html"><span class="g">▦</span>安全与运维</a>
 </div>
 <div class="aside-sec">Reference</div><div class="aside-links">
 <a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
 <a href="../docs/concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
 </div></nav></aside>
     <article class="doc-article design-page">
       <div class="kicker">设计 · 章节</div>
@@ -116,8 +127,8 @@
     <div class="design-callout"><strong>summary 放行。</strong>destructive.always=true 时，会话/运行豁免不能覆盖这些节点；新增入口风险级也不会消除这 4 次确认。</div>
     <p class="lead">节点变量只保留 stdout 最后 2,000 字符，因此 analyze 保留详细报告，并在末尾生成小于 500 字符的有界摘要，由独立 summary 节点输出，而不是让 LLM 阅读长报告。</p>
   </section>
-      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="bots.html"><span>‹ 上一篇</span>机器人</a>
-<a class="pn" href="knowledge.html"><span>下一篇 ›</span>知识与实现边界</a></nav>
+      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="workflow-engine.html"><span>‹ 上一篇</span>工作流执行引擎</a>
+<a class="pn" href="shortcuts.html"><span>下一篇 ›</span>快捷指令</a></nav>
 <div class="back-row"><a class="btn ghost" href="index.html">返回设计索引</a></div>
     </article>
   </div>

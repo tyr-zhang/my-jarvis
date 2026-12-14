@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>进程、终端与目标循环 — my jarvis 设计</title>
+<meta name="description" content="跨平台 PTY、终端会话、开发区代理、目标循环、进程恢复与秘密边界">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">产品</a>
+      <a href="../install.html">安装</a>
+      <a href="../features.html">功能</a>
+      <a class="on" href="index.html">设计</a>
+      <a href="../docs/index.html">文档</a>
+      <a href="../resources.html">资源</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a href="../en/design/processes.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">继续阅读</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>设计总览</a>
+<a href="runtime.html"><span class="g">▦</span>运行时与控制面</a>
+<a href="agents.html"><span class="g">▦</span>Agent 与模型</a>
+<a href="workspaces.html"><span class="g">▦</span>工作区</a>
+<a href="sessions-memory.html"><span class="g">▦</span>会话、记忆与存储</a>
+<a href="workflow-engine.html"><span class="g">▦</span>工作流执行引擎</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>工作流权限</a>
+<a href="shortcuts.html"><span class="g">▦</span>快捷指令</a>
+<a href="schedules.html"><span class="g">▦</span>定时调度</a>
+<a href="integrations.html"><span class="g">▦</span>连接器与通道</a>
+<a href="notebooks.html"><span class="g">▦</span>笔记本</a>
+<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="devzones.html"><span class="g">▦</span>开发区</a>
+<a class="on" aria-current="page" href="processes.html"><span class="g">▦</span>终端与进程</a>
+<a href="knowledge.html"><span class="g">▦</span>知识与资产</a>
+<a href="security-operations.html"><span class="g">▦</span>安全与运维</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">设计 · 章节</div>
+<section class="sec" id="status">
+    <div class="kicker">PROCESSES, TERMINALS &amp; GOALS</div>
+    <h1 class="doc-title">进程、终端与<em>目标循环</em></h1>
+    <p class="lead">同一份 WebSocket 会话契约承载三种终端后端；开发区再在其上提供代理档案、一次性运行和 DONE 目标循环。每条路径的持久性与恢复能力并不相同。</p>
+    <ol class="design-flow knowledge-flow" aria-label="受管进程生命周期">
+      <li><span>选择</span><strong>shell、交互 CLI、one-shot</strong><small>参数数组与工作目录</small></li>
+      <li><span>授权</span><strong>终端或代理 guard</strong><small>写级默认确认，风险来自档案</small></li>
+      <li><span>运行</span><strong>PTY、winpty 或管道</strong><small>输出帧、尺寸同步、选择性输出日志</small></li>
+      <li><span>收尾</span><strong>退出、停止、超时、恢复</strong><small>运行记录与目标状态分别推进</small></li>
+    </ol>
+    <div class="grid g2">
+      <div class="card design-status-current"><span class="design-status-label">当前实现</span><h3>跨平台进程管理</h3><p>POSIX 真 PTY、Windows pywinpty 与管道回退、多客户端挂接、选择性输出日志、代理 one-shot 运行、进程组停止、部分重挂，以及固定 DONE 的多轮目标。</p></div>
+      <div class="card design-status-roadmap"><span class="design-status-label">后续演进 / 非目标</span><h3>不是安全沙箱</h3><p>不提供文件系统隔离、系统调用过滤、资源 cgroup、Windows Job Object 进程树保证、秘密自动脱敏、终端历史回放或 DONE 的语义验收。工作目录和风险字段不会限制子进程实际权限。</p></div>
+    </div>
+    <div class="design-callout"><strong>核心不变量：</strong>进程由操作系统按当前用户权限执行。权限引擎决定“能否启动”，不是启动后的系统调用防火墙；浏览器断开只断开观察者和输入端，不等于终止进程。</div>
+  </section>
+<section class="sec">
+  <h2 id="backends">三种终端后端，一份双向协议</h2>
+  <div class="design-table-wrap"><table class="tbl">
+    <thead><tr><th>后端</th><th>启动与控制</th><th>能力与降级</th></tr></thead>
+    <tbody>
+      <tr><td>POSIX <code>pty</code></td><td><code>pty.openpty()</code> 将子进程标准流接到 slave，master 用事件循环读取；TIOCSWINSZ 改尺寸</td><td>提供 isatty、回显、TERM 和作业控制；start_new_session 建独立进程组</td></tr>
+      <tr><td>Windows <code>winpty</code></td><td>pywinpty 的 PtyProcess，经适配器接入 asyncio；读操作放入线程，setwinsize 调整窗口</td><td>由 pywinpty 提供 ConPTY，旧系统走 winpty；保留 TUI 所需真终端语义</td></tr>
+      <tr><td>Windows <code>pipe</code></td><td>pywinpty 缺失时用 PIPE stdin/stdout，stderr 合并到 stdout</td><td>仍可输入输出，但没有 TTY，resize 为空操作，依赖 TTY 的 TUI 不可用</td></tr>
+    </tbody>
+  </table></div>
+  <p>Windows 专属依赖带环境 marker。打开时就以请求网格或默认 120×32 初始化，之后仍可调整。单元测试用 Windows 分支和伪 PTY 验证参数、输入输出与尺寸顺序；这不是对所有 Windows 版本的真实 ConPTY 集成证明。</p>
+</section>
+<section class="sec">
+  <h2 id="terminal-contract">打开、挂接、重连与终止</h2>
+  <p><code>POST /api/term/sessions</code> 接受参数数组、cwd、zone/agent 和初始尺寸。管理器先验证命令与目录，再以 <code>tool=terminal</code>、<code>risk=write</code> 调用 guard；完整命令和区 ID 进入判定。拒绝时返回 ok=false 且不注册会话，目录错误为 400。HTTP 需 token，WebSocket 还检查同源 Origin 和查询 token；无 Origin 的非浏览器客户端仍须 token。</p>
+  <div class="design-table-wrap"><table class="tbl">
+    <thead><tr><th>通道</th><th>帧或操作</th><th>语义</th></tr></thead>
+    <tbody>
+      <tr><td>客户端到服务</td><td><code>{"t":"i","d":"base64"}</code></td><td>写入 PTY master 或子进程 stdin</td></tr>
+      <tr><td>客户端到服务</td><td><code>{"t":"r","c":120,"w":40}</code></td><td>c 是列、w 是行；非法尺寸忽略，pipe 不处理</td></tr>
+      <tr><td>服务到客户端</td><td><code>{"t":"o","d":"base64"}</code></td><td>原始输出字节经 Base64 广播给当前全部客户端</td></tr>
+      <tr><td>服务到客户端</td><td><code>{"t":"e","code":…}</code></td><td>进程退出；未知会话也用 e 帧携带 error</td></tr>
+    </tbody>
+  </table></div>
+  <h3 class="design-subtitle">成功与断开序列</h3>
+  <ol class="design-confirmations">
+    <li>权限放行后启动子进程并注册 sid，读取循环与退出等待同时运行。</li>
+    <li>一个或多个 WebSocket 可 attach；输入、输出和尺寸帧在现有会话上复用。</li>
+    <li>浏览器关闭只从 clients 移除该连接，进程继续。重新连接可继续收发，但没有输出回放缓存，离线期间内容不会补发。</li>
+    <li>进程自然退出后发送 e、关闭描述符与日志、执行回调并从内存注册表移除；已退出会话不能再 attach。</li>
+  </ol>
+  <p>kill 是显式终止而非 detach。POSIX PTY 先向进程组发 15，等待 5 秒后发 9；winpty 和 pipe 先 terminate，再在等待超时后 kill。网关重启没有终端恢复入口，不能把内存 sid 当作持久守护句柄。</p>
+</section>
+<section class="sec">
+  <h2 id="logging">通用 shell、开发区交互与选择性日志</h2>
+  <p>通用命令由请求直接给参数数组；shell=true 或空命令时，POSIX 选择 SHELL 或 /bin/zsh，Windows 选择 COMSPEC 或 cmd.exe。这里的 shell 是启动一个终端程序，不是 Python 的 <code>shell=True</code>。只有 zone 而没有 agent 的 shell 会获得区归属以便筛选，但不会创建代理输出日志文件。</p>
+  <p>zone 与 agent 同时存在时，路由验证区和档案、用 detect 检查可执行文件、改用档案的交互命令及区工作目录，并在 <code>devzones/&lt;id&gt;/runs/</code> 建立日志。交互和通用区会话都会写 agent_runs；代理交互的输出写日志，退出码零记 done，非零记 failed。</p>
+  <p>普通 shell 刻意不落输出日志，因为 PTY 回显会把键入内容一并记录。开发区代理交互与 one-shot 都记录输出，而 PTY 回显仍可能包含密码。one-shot 日志头包含展开后的命令（其中含任务文本），交互日志头包含交互命令；两者都没有自动秘密擦除。终端和 runner 都继承完整 os.environ，让用户的 CLI 使用自有凭据；子进程若打印环境秘密，秘密就会进入输出或日志。</p>
+</section>
+<section class="sec">
+  <h2 id="profiles">代理档案与一次性运行</h2>
+  <p>内置档案为 claude、codebuddy、codex、cursor-agent、opencode，默认 timeout_min=30、risk=write，并显式给出交互命令。用户目录中的同名 YAML 覆盖随包内置文件，不修改内置文件。detect 默认可取首命令，通过 shutil.which 判断安装。</p>
+  <div class="design-table-wrap"><table class="tbl">
+    <thead><tr><th>字段</th><th>one-shot</th><th>交互终端</th></tr></thead>
+    <tbody>
+      <tr><td>command / interactive</td><td>command 必须含 {prompt}，逐参数替换，不经 shell 拼接</td><td>优先显式 interactive；缺省仅去掉含 {prompt} 的参数，可能留下不适用标志</td></tr>
+      <tr><td>risk / timeout_min</td><td>risk 进入 run_code_agent guard；请求可用 timeout_min 覆盖档案值</td><td>交互打开统一按终端写级 guard，不按代理超时自动收尾</td></tr>
+      <tr><td>workdir / detect</td><td>区目录成为 cwd，detect 在 API 启动前检查</td><td>同样使用区 cwd 和安装检查；cwd 不是访问边界</td></tr>
+    </tbody>
+  </table></div>
+  <p>one-shot 在 guard 放行后创建日志、用 create_subprocess_exec 启动，再写 agent_runs 并挂监控。stdout/stderr 直接写文件，不依赖网关管道。自然退出按码记 done/failed；超时先杀进程组并记 timeout/exit=-1；显式停止记 stopped/exit=null。非重挂的受监控运行在 done/failed/timeout 后，会尝试把状态、退出码和日志末 20 行推回发起上下文。</p>
+</section>
+<section class="sec">
+  <h2 id="goals">DONE 目标循环不是结果证明</h2>
+  <p>目标默认 5 轮，输入被夹到 1–50；结束标志固定为 DONE，API 中保留的 promise 输入会被忽略。未指定代理时选择首个已安装档案。普通档案每轮走一次 one-shot runner，每 3 秒查询运行记录，单轮外部等待上限 45 分钟；把日志尾部最多 4000 字节带入下一轮。出现 DONE 子串记 done，轮数用尽记 exhausted，启动拒绝或异常记 failed。</p>
+  <h3 class="design-subtitle">成功、取消与失败序列</h3>
+  <ol class="design-confirmations">
+    <li>创建目标并持久化到 <code>runs/goals.json</code>，每轮以 goal-gid 为确认面重新过 guard，并记录 run_id。</li>
+    <li>第一轮给出目标和 DONE 要求；后续轮带上轮尾部。检测到 DONE 即 done，否则继续至 exhausted。</li>
+    <li>取消会将目标记 cancelled，停止最近一轮并取消循环任务，不再开新轮；运行中的内存目标须先取消才能删除。</li>
+    <li>外层等待超时或循环异常记 failed；单个 run 非零退出并不直接决定目标状态，循环仍读取其日志尾部。DONE 只是文本子串，甚至可由回显提示词产生，不代表测试通过或目标被独立验证。</li>
+  </ol>
+  <p>首命令名含 claude 的档案走特殊路径：缺少 ralph-loop 插件时先用对应 CLI 自动安装，安装命令超时 180 秒。首轮派发 <code>/ralph-loop:ralph-loop</code>，再以工作目录的 <code>.claude/ralph-loop.local.md</code> 判断插件是否接管；接管时由插件执行迭代，未接管则回退内置 round-loop，并计算首轮已用预算。</p>
+</section>
+<section class="sec">
+  <h2 id="restart">进程组、恢复与并发边界</h2>
+  <p>one-shot 在支持 setsid 的平台使用独立进程组，优先 killpg，不能用时退化为单 pid。恢复逻辑依赖 POSIX <code>ps -p … -o command=</code> 和首命令子串检查 pid；网关启动时重挂仍存活运行，死进程记 interrupted。Windows 没有这条 ps 恢复等价物，也没有进程树终止保证。pid 加命令子串只是启发式身份校验。</p>
+  <p>重挂只轮询 pid：消失后记 done，exit_code 为空，不恢复原超时、发起上下文或完成推送。目标循环本身不续跑；重启后列表把没有内存任务的 running 目标显示为 interrupted。底层 one-shot 即使被重挂，也不会自动启动目标的下一轮。交互终端则只有浏览器级 detach/attach，没有网关级恢复。</p>
+  <p>runner 可并行持有多个运行，目标之间没有区级别名串行锁；终端也允许多个客户端。删除开发区前会拒绝仍有 running 记录的区，避免连带删除活动运行目录。上述机制管理生命周期，不限制进程可访问的文件、网络或其他系统资源。</p>
+</section>
+<section class="sec">
+  <h2 id="observability">观测面与已验证路径</h2>
+  <p><code>GET /api/agent-runs/{id}</code> 默认返回状态、live 和最多 8000 字节日志尾部；带 since 字节偏移时改返回 chunk 与 next，供增量跟随。终端列表公开模式、cwd、客户端数和日志路径，logger 使用 jarvis.terminal / jarvis.devzones。开发区与目标 HTTP 组受 system.devzones 开关保护，通用终端和 agent-runs 仍有各自认证与停止路径。</p>
+  <ul>
+    <li><code>my_jarvis/terminal/manager.py</code>：三种后端、WebSocket 广播所需会话状态、尺寸和终止。</li>
+    <li><code>my_jarvis/devzones/registry.py</code> 与 <code>config/agents/*.yaml</code>：区、内置档案、用户覆盖和参数数组。</li>
+    <li><code>my_jarvis/devzones/runner.py</code>：one-shot、日志直写、超时、停止、状态、推送和 POSIX 恢复；<code>goals.py</code> 实现两种循环。</li>
+    <li><code>my_jarvis/gateway/app.py</code>：启动恢复、认证、Origin 检查、终端/运行/目标路由和区开关。</li>
+    <li><code>tests/test_terminal.py</code> 验证 POSIX 真 PTY、双向帧、权限拒绝、退出清理、通用无日志、交互记录，以及模拟 Windows 的 winpty/pipe；<code>tests/test_devzones.py</code> 覆盖档案覆盖、进程组停止、恢复、增量日志、DONE、取消和 Claude 回退；<code>tests/test_hardening.py</code> 验证共享 WebSocket Origin 护栏。</li>
+  </ul>
+  <div class="design-callout"><strong>不要扩大保证：</strong>测试中的替身验证分支和契约，不证明任意 CLI 的安全；运行状态、DONE 和日志都只是观测证据，不是隔离、秘密保护或任务正确性的替代品。</div>
+</section>
+      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="devzones.html"><span>‹ 上一篇</span>开发区</a>
+<a class="pn" href="knowledge.html"><span>下一篇 ›</span>知识与资产</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">返回设计索引</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="../docs/devzones.html">开发区文档</a>
+      <a href="../en/design/processes.html">English</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

@@ -33,15 +33,26 @@
   <div class="doc-layout">
     <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
 <a href="index.html"><span class="g">▦</span>Design overview</a>
+<a href="runtime.html"><span class="g">▦</span>Runtime &amp; control plane</a>
+<a href="agents.html"><span class="g">▦</span>Agents &amp; models</a>
 <a href="workspaces.html"><span class="g">▦</span>Workspaces</a>
-<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
-<a class="on" aria-current="page" href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="sessions-memory.html"><span class="g">▦</span>Sessions, memory &amp; storage</a>
+<a href="workflow-engine.html"><span class="g">▦</span>Workflow engine</a>
 <a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
-<a href="knowledge.html"><span class="g">▦</span>Knowledge & boundaries</a>
+<a href="shortcuts.html"><span class="g">▦</span>Shortcuts</a>
+<a href="schedules.html"><span class="g">▦</span>Scheduling</a>
+<a href="integrations.html"><span class="g">▦</span>Connectors &amp; channels</a>
+<a href="notebooks.html"><span class="g">▦</span>Notebooks</a>
+<a class="on" aria-current="page" href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a href="processes.html"><span class="g">▦</span>Terminals &amp; processes</a>
+<a href="knowledge.html"><span class="g">▦</span>Knowledge &amp; assets</a>
+<a href="security-operations.html"><span class="g">▦</span>Security &amp; operations</a>
 </div>
 <div class="aside-sec">Reference</div><div class="aside-links">
 <a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
 <a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
 </div></nav></aside>
     <article class="doc-article design-page">
       <div class="kicker">DESIGN · CHAPTER</div>
@@ -68,8 +79,51 @@
     </div>
     <p class="design-code">Implementation map: bots/ · channels/ · independent Bot sessions and bot-scoped memory</p>
   </section>
-      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="devzones.html"><span>‹ Previous</span>Dev zones</a>
-<a class="pn" href="workflow-permissions.html"><span>Next ›</span>Workflow permissions</a></nav>
+  <section class="sec" id="bot-assembly">
+    <h2>The single-Bot contract: persona, model, history, and minimal tools</h2>
+    <p><code>run_bot</code> assembles an Agents SDK Agent directly rather than passing through jarvis-core. <code>model_id</code> refers to an entry on the model configuration page and is validated when the Bot is created or updated. An empty value follows the default model, using the same runtime model resolution and fallback chain as the main path. Every Bot also owns a bot-type workspace with the same id for private routing, sessions, and records.</p>
+    <div class="grid g2">
+      <div class="card"><h3>The tool allowlist is structural</h3><p>Private chats receive only <code>save_memory</code> and <code>search_memory</code>. In a group, the Host adds only <code>send_to_bot</code>. Persona text cannot grant shell, file, shortcut, workflow, or other main-Agent tools.</p></div>
+      <div class="card"><h3>Memory scope is enforced in code</h3><p>Both memory tools force <code>scope='bot'</code> and <code>workspace_id=bot_id</code>. Reads have the same restriction: global memories, other Bots, and ordinary workspaces are not mixed in. Injection defaults to at most 40 entries with a 4,000-character cap, pinned entries first.</p></div>
+    </div>
+    <p>Private chats use two distinct histories: SQLiteSession gives the model earlier turns keyed by Bot id, while <code>chat_msgs</code> stores user messages and replies for UI replay. Group runs explicitly use <code>session=None</code>. Each speaker instead receives a synthesized view of the latest 24 shared records, with each displayed message clipped to 400 characters; members do not own separate in-group model sessions. The chat replay table itself retains the latest 500 rows per workspace.</p>
+    <p>A Bot run uses <code>max_turns=6</code>. If its final output is blank, the runner issues one follow-up asking for a proper tool call or answer. A second blank result becomes an explicit no-reply notice rather than a successful empty response.</p>
+    <p class="design-code">Code: my_jarvis/bots/runner.py · bots/memory.py · bots/profile.py · gateway/store.py<br>Regression coverage: tests/test_bots.py (memory-only tools, model-run parameters, scope isolation, and private routing)</p>
+  </section>
+  <section class="sec" id="bot-group-protocol">
+    <h2>The group protocol: how one relay advances and stops</h2>
+    <ol class="design-flow" aria-label="Bot group dispatch success sequence">
+      <li><span>01</span><strong>Record the real user message</strong><small>Write the group transcript before selecting active, unmuted members</small></li>
+      <li><span>02</span><strong>Prefer mentions</strong><small>Deduplicate @mentions in appearance order, with at most three speakers per batch</small></li>
+      <li><span>03</span><strong>Let the Host decide</strong><small>Without a mention, and with auto_relay enabled, a light model emits validated JSON</small></li>
+      <li><span>04</span><strong>Speak sequentially</strong><small>await the Bot → record bot:&lt;id&gt; → broadcast with sender → select the next speaker</small></li>
+      <li><span>05</span><strong>Stop</strong><small>Explicit stop, no eligible speaker, relay disabled, or total reply cap reached</small></li>
+    </ol>
+    <p>Group creation deduplicates members and requires 2–6 Bots. <code>max_rounds</code> actually caps the total number of Bot replies in one dispatch, not user messages or rounds per member: the default is 6 and the hard cap is 10. Each batch contains at most three speakers and is awaited sequentially. With auto_relay disabled, only an explicit @mention can trigger a reply. If no active members remain, the group returns a visible explanation.</p>
+    <div class="design-callout"><strong>The Host is a system component, not a Bot with extra tools.</strong> It can select only known, unmuted group member ids; unknown ids returned by the model are discarded. Rosters, transcripts, and direct notes are all marked as reference data. Bot text never substitutes for user confirmation.</div>
+  </section>
+  <section class="sec" id="bot-direct-primary">
+    <h2>Direct notes and Primary Bot are shipped, with narrow non-goals</h2>
+    <div class="grid g2">
+      <div class="card"><h3>send_to_bot: asynchronous in-group notes</h3><p>The target must exist, belong to the current group, and differ from the sender. Delivery is fire-and-forget: it does not wake the target. Messages are consumed and injected the next time that Bot is scheduled. Each target has an in-process queue capped at 10 undelivered notes, with text clipped to 2,000 characters. Restart does not preserve the queue, and consumption has no durable retry.</p></div>
+      <div class="card"><h3>Primary Bot: constrained fallback</h3><p>Setting Primary through the create/update API clears the flag on other Bots. The fallback selects an active, unmuted Primary who belongs to the group only when there is no mention, auto_relay is enabled, and the Host selects nobody without explicitly stopping. An explicit Host stop remains silent.</p></div>
+    </div>
+    <p>Older roadmap language must therefore not describe Bot-to-Bot messaging and Primary fallback as wholly unimplemented. The precise boundary is asynchronous, in-process notes between members of one group, plus Primary fallback when group dispatch cannot choose. Cross-group or cross-workspace direct messages, a durable offline inbox, delivery-triggered wakeups, arbitrary direct sending to external IM users, and a Primary that automatically takes over every conversation are not current contracts.</p>
+  </section>
+  <section class="sec" id="bot-failure-observability">
+    <h2>Concurrency, duplicates, partial failure, and observability</h2>
+    <p>Speakers are sequential within one <code>dispatch_group</code>, but the Host has no per-group mutex or message-id idempotency table. Channels can also create a routing task for each inbound frame. Concurrent submissions to one group must therefore not be described as globally serialized, and duplicate callbacks are not guaranteed to produce only one reply. Using msg_id for run-scoped permission grants does not deduplicate group messages.</p>
+    <ol class="design-flow" aria-label="Bot group partial failure sequence">
+      <li><span>Completed</span><strong>The researcher replies</strong><small>The reply is already in the transcript and broadcast as bot:&lt;id&gt;</small></li>
+      <li><span>Failure</span><strong>The next Bot raises</strong><small>The Host has no per-member try/except, so the relay stops</small></li>
+      <li><span>Retained</span><strong>Earlier replies are not rolled back</strong><small>The router records and sends a group failure notice; remaining members are not retried</small></li>
+    </ol>
+    <p>Audit and diagnosis span different records: Bot/group configuration changes write audit_log; conversation evidence lives in chat_msgs and broadcasts carry Bot sender identity; channel input has channel_msgs with an accepted flag; memory searches increment hits. Host decision failures are logged. Ordinary Bot conversations have no Dev zone agent_runs process record because they are not separate child processes.</p>
+    <p>Channel bindings control external admission. For example, WeCom requires an enabled binding and an exact userid match in allowed_userids; an empty allowlist denies everyone. Rejected input can still leave accepted=false evidence. See the <a href="integrations.html">channels and integrations chapter</a> for configuration and platform details.</p>
+    <p class="design-code">Code: my_jarvis/bots/host.py · bots/runner.py · gateway/router.py · channels/registry.py · entrances/wecom.py<br>Regression coverage: tests/test_bots.py (mentions, total reply cap, mute, sender identity, inbox consumption, Primary uniqueness and stop fallback) · tests/test_channels.py / tests/test_history_channels.py (allowlists and inbound evidence)</p>
+  </section>
+      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="notebooks.html"><span>‹ Previous</span>Notebooks</a>
+<a class="pn" href="devzones.html"><span>Next ›</span>Dev zones</a></nav>
 <div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
     </article>
   </div>

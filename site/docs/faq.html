@@ -98,16 +98,14 @@
 <h3 id="工作流是无环图">工作流是无环图</h3>
 <p>暂不支持循环节点。<code>human</code> 节点等待时会阻塞该次运行，因此无人值守运行无法自我批准。</p>
 <h3 id="没有-worker-沙箱">没有 worker 沙箱</h3>
-<p>浏览器与桌面 UI 自动化以进程内子进程方式运行。请把网关当作特权进程对待——
-它在你的机器上是有意为之。</p>
+<p>浏览器 CLI、脚本与桌面录制器等由网关作为受管子进程运行；Windows 桌面 UI 控件调用在主进程的工作线程中执行。这些机制不构成通用的 worker 沙箱或安全隔离。请把网关当作特权进程对待——它在你的机器上是有意为之。</p>
 <h3 id="mcp-prompts-与-resources-未暴露">MCP prompts 与 resources 未暴露</h3>
 <p>连接器目前只暴露 <strong>工具</strong>；MCP prompts 与 resources 不在界面中展示。</p>
 <h3 id="windows-文本输入走剪贴板">Windows 文本输入走剪贴板</h3>
 <p>Windows 桌面 UI 自动化用剪贴板粘贴输入文本（会覆盖剪贴板）。macOS 直接走
 JXA/辅助功能。</p>
-<h3 id="企微需要公网隧道且仅支持文本">企微需要公网隧道且仅支持文本</h3>
-<p>企微通道需要隧道（frp / cloudflared）让平台回调到你，凭据入钥匙串。
-卡片按钮未实现——交互以文本为主（包括对确认卡片回复 <code>确认</code>）。</p>
+<h3 id="企微需要公网隧道且仅支持文本">企微无需公网隧道；智能体交互仅处理文本</h3>
+<p>企微智能机器人由网关主动建立 WebSocket 长连接，配置 BotID + Secret（存钥匙串）即可，无需公网回调、隧道、callback token 或 AES key。详见<a href="channels.html">通道</a>与<a href="../design/integrations.html">集成设计</a>。卡片按钮未实现——智能体交互目前仅处理文本（包括对确认卡片回复 <code>确认</code>）。</p>
 <h3 id="单用户仅本机">单用户、仅本机</h3>
 <p>没有多用户鉴权。网关默认绑定 <code>127.0.0.1:8080</code> 是刻意的——改 <code>server.host</code>
 时请放在 TLS + 鉴权代理之后。</p>

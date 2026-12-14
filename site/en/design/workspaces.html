@@ -33,15 +33,26 @@
   <div class="doc-layout">
     <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
 <a href="index.html"><span class="g">▦</span>Design overview</a>
+<a href="runtime.html"><span class="g">▦</span>Runtime &amp; control plane</a>
+<a href="agents.html"><span class="g">▦</span>Agents &amp; models</a>
 <a class="on" aria-current="page" href="workspaces.html"><span class="g">▦</span>Workspaces</a>
-<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
-<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="sessions-memory.html"><span class="g">▦</span>Sessions, memory &amp; storage</a>
+<a href="workflow-engine.html"><span class="g">▦</span>Workflow engine</a>
 <a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
-<a href="knowledge.html"><span class="g">▦</span>Knowledge & boundaries</a>
+<a href="shortcuts.html"><span class="g">▦</span>Shortcuts</a>
+<a href="schedules.html"><span class="g">▦</span>Scheduling</a>
+<a href="integrations.html"><span class="g">▦</span>Connectors &amp; channels</a>
+<a href="notebooks.html"><span class="g">▦</span>Notebooks</a>
+<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a href="processes.html"><span class="g">▦</span>Terminals &amp; processes</a>
+<a href="knowledge.html"><span class="g">▦</span>Knowledge &amp; assets</a>
+<a href="security-operations.html"><span class="g">▦</span>Security &amp; operations</a>
 </div>
 <div class="aside-sec">Reference</div><div class="aside-links">
 <a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
 <a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
 </div></nav></aside>
     <article class="doc-article design-page">
       <div class="kicker">DESIGN · CHAPTER</div>
@@ -78,8 +89,63 @@
       </div>
     </div>
   </section>
-      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="index.html"><span>‹ Previous</span>Design overview</a>
-<a class="pn" href="devzones.html"><span>Next ›</span>Dev zones</a></nav>
+  <section class="sec" id="workspace-lifecycle">
+    <h2>Lifecycle and ownership: establish who owns the message first</h2>
+    <p>The workspace id flows into routing context, the session key, chat history, and audit attribution. The router tries <code>workspace_id</code>, then the compatibility field <code>session_id</code>. If neither identifies an existing record, it falls back to <code>tmp-default-&lt;entrance&gt;</code> for that entrance instead of rejecting the message or creating a random project. A caller must therefore treat the returned workspace id, not merely the id in its request, as the effective owner.</p>
+    <div class="design-table-wrap"><table class="tbl">
+      <thead><tr><th>Type</th><th>Durable content</th><th>Cleanup semantics</th></tr></thead>
+      <tbody>
+        <tr><td>Ephemeral</td><td>Name, description, independent conversation state, and memory ownership; the prompt treats it as a lightweight session.</td><td>A background sweep removes idle entries after <code>session.retention_days</code>. The default and the fallback for invalid configuration are 30 days; per-entrance default sessions are excluded.</td></tr>
+        <tr><td>Project</td><td>Also injects the workdir, project notes, and pinned skills. Injected notes are clipped to their first 2,000 characters.</td><td>Never removed by the ephemeral sweep; changes and deletion are explicit operations.</td></tr>
+      </tbody>
+    </table></div>
+    <p>Both types retain state across turns. The distinction is not that ephemeral sessions have no memory, but that project context is richer and has a different retention policy. <code>SessionManager</code> sanitizes session ids and reuses SQLiteSession objects, while <code>ToolContext.workspace_id</code> carries the same ownership into memory and permission paths.</p>
+  </section>
+  <section class="sec" id="workspace-assembly">
+    <h2>Per-turn assembly: context order is not permission precedence</h2>
+    <ol class="design-flow" aria-label="Per-turn workspace context assembly">
+      <li><span>01</span><strong>Resolve the workspace</strong><small>Determine its id, type, and project fields</small></li>
+      <li><span>02</span><strong>Rebuild the orchestrator</strong><small>Read subagent definitions and model routing</small></li>
+      <li><span>03</span><strong>Compose runtime context</strong><small>Workspace → shortcuts → scripts/workflows → Dev zones → skills → memories</small></li>
+      <li><span>04</span><strong>Attach model history</strong><small>SQLiteSession supplies earlier turns; the current message is a separate input</small></li>
+      <li><span>05</span><strong>Run and record</strong><small>Tools still pass through permissions; replies are recorded by workspace</small></li>
+    </ol>
+    <p>These sections are text assembled in a deterministic order, not an authorization rule where later text overrides earlier constraints. Long-term memories and project notes remain reference data; the current user message, system constraints, and permission decisions still apply. Injection has concrete bounds: the main Agent selects at most 100 active memories by default, prioritizes pinned entries followed by recency, and applies an 8,000-character rendering cap. Omitted entries remain available through <code>search_memory</code>.</p>
+    <div class="grid g2">
+      <div class="card"><h3>What pinned skills actually do</h3><p><code>pinned_skills</code> adds names to the project section and asks the Agent to prefer their methodology for relevant work. It neither copies every SKILL.md into each turn nor activates a disabled skill. The active-skill catalog and the <code>use_skill</code> or executor read path remain separate runtime mechanisms.</p></div>
+      <div class="card"><h3>What runtime assembly includes</h3><p>Each turn rereads active shortcuts, scripts, workflows, and skills, plus existing Dev zones and installed profiles when the feature is enabled. Registry changes normally become visible on the next turn; that is distinct from clearing cached model clients.</p></div>
+    </div>
+    <div class="design-callout"><strong>A workdir is not a path ACL.</strong> The prompt only says to prefer that directory for file operations. It does not create traversal protection, a container, or an OS sandbox. Command classification, confirmation, and audit remain the responsibility of the execution path.</div>
+  </section>
+  <section class="sec" id="workspace-context-operations">
+    <h2>Clear, compact, and delete have different contracts</h2>
+    <div class="design-table-wrap"><table class="tbl">
+      <thead><tr><th>Operation</th><th>What changes</th><th>What explicitly does not</th></tr></thead>
+      <tbody>
+        <tr><td>Clear context</td><td>Clears the workspace's Agents SDK conversation history.</td><td>Preserves the workspace, chat replay, long-term memories, and project files.</td></tr>
+        <tr><td>Compact context</td><td>The model writes durable facts to memory, then one carry summary replaces the entire model history.</td><td>Does not delete chat replay. Compaction is lossy, not an archive of the original transcript.</td></tr>
+        <tr><td>Delete workspace</td><td>Deletes the workspace row, its scoped memories, chat records, and unpublished candidates.</td><td>Does not delete the workdir or global memories. It also does not call the SDK <code>clear_session</code>, so it is not a promise to erase every local conversation artifact.</td></tr>
+      </tbody>
+    </table></div>
+    <p>Memory eligibility follows the same ownership rule: the main Agent prompt combines only active global memories and active memories for the current workspace. Other workspaces and <code>scope='bot'</code> entries are excluded. An active memory is upserted by <code>(scope, workspace_id, key)</code>; archived entries are not injected. Preserving global memories when a workspace is deleted is an intentional ownership boundary.</p>
+  </section>
+  <section class="sec" id="workspace-failure-observability">
+    <h2>How one compaction succeeds, fails, and remains observable</h2>
+    <ol class="design-flow" aria-label="Workspace compaction success and failure sequence">
+      <li><span>Input</span><strong>Three deployment turns exist</strong><small>They include the project convention “run tests before release”</small></li>
+      <li><span>Split</span><strong>The model returns JSON</strong><small>The convention becomes workspace memory; the next action goes into carry</small></li>
+      <li><span>Replace</span><strong>Write memories, then clear history</strong><small>Add one summary; the next model turn sees that summary plus eligible memories</small></li>
+      <li><span>Failure</span><strong>Model or JSON validation fails</strong><small>Return a structured error before clearing; the original session remains unchanged</small></li>
+      <li><span>Fallback</span><strong>Automatic compaction fails</strong><small>Log the problem and continue uncompressed rather than blocking the user message</small></li>
+    </ol>
+    <p>This is not a cross-database transaction: memories and <code>agent_sessions.db</code> are separate. A failure writing an individual memory is logged and skipped before session replacement proceeds, so compaction must not be described as an atomic commit to every destination. Token counts in the usage panel are CJK/character heuristics too. The reference window supports display; it is not an exact measurement of the configured model's window.</p>
+    <p>A gateway restart drops SessionManager's in-process object cache and the in-memory exemptions for session-scoped or run-scoped approval. SQLiteSession, chat_msgs, and memories remain on disk, and the next turn recreates objects under the same workspace id. Restart is not the same operation as clearing context.</p>
+    <p>Observability includes per-workspace item/character/token estimates, chat replay, memory <code>created_from</code> and search hits, and tool audit rows carrying the workspace id. The <a href="sessions-memory.html">sessions and memory persistence chapter</a> separates model history, chat evidence, and long-term memory in more detail.</p>
+    <p class="design-code">Code: my_jarvis/gateway/router.py · gateway/store.py · gateway/session.py · agent/core.py · agent/context.py · tools/memory.py<br>Regression coverage: tests/test_v3.py (routing, clear, compaction, automatic compaction) · tests/test_memory.py (scope, budget, cascade, extraction) · tests/test_hardening.py (retention days)</p>
+    <div class="design-callout"><strong>Current implementation versus non-goals:</strong> per-turn assembly, scoped memory, clear/compact, and retention sweeps are implemented. Transactional erasure across every store, mandatory workdir confinement, exact token accounting, and automatic inheritance of full workspace history by every executor are not current contracts.</div>
+  </section>
+      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="agents.html"><span>‹ Previous</span>Agents & models</a>
+<a class="pn" href="sessions-memory.html"><span>Next ›</span>Sessions, memory & storage</a></nav>
 <div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
     </article>
   </div>

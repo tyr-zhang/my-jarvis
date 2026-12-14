@@ -33,15 +33,26 @@
   <div class="doc-layout">
     <aside class="doc-aside"><nav><div class="aside-sec">继续阅读</div><div class="aside-links">
 <a href="index.html"><span class="g">▦</span>设计总览</a>
+<a href="runtime.html"><span class="g">▦</span>运行时与控制面</a>
+<a href="agents.html"><span class="g">▦</span>Agent 与模型</a>
 <a class="on" aria-current="page" href="workspaces.html"><span class="g">▦</span>工作区</a>
-<a href="devzones.html"><span class="g">▦</span>开发区</a>
-<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="sessions-memory.html"><span class="g">▦</span>会话、记忆与存储</a>
+<a href="workflow-engine.html"><span class="g">▦</span>工作流执行引擎</a>
 <a href="workflow-permissions.html"><span class="g">▦</span>工作流权限</a>
-<a href="knowledge.html"><span class="g">▦</span>知识与实现边界</a>
+<a href="shortcuts.html"><span class="g">▦</span>快捷指令</a>
+<a href="schedules.html"><span class="g">▦</span>定时调度</a>
+<a href="integrations.html"><span class="g">▦</span>连接器与通道</a>
+<a href="notebooks.html"><span class="g">▦</span>笔记本</a>
+<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="devzones.html"><span class="g">▦</span>开发区</a>
+<a href="processes.html"><span class="g">▦</span>终端与进程</a>
+<a href="knowledge.html"><span class="g">▦</span>知识与资产</a>
+<a href="security-operations.html"><span class="g">▦</span>安全与运维</a>
 </div>
 <div class="aside-sec">Reference</div><div class="aside-links">
 <a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
 <a href="../docs/concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
 </div></nav></aside>
     <article class="doc-article design-page">
       <div class="kicker">设计 · 章节</div>
@@ -78,8 +89,63 @@
       </div>
     </div>
   </section>
-      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="index.html"><span>‹ 上一篇</span>设计总览</a>
-<a class="pn" href="devzones.html"><span>下一篇 ›</span>开发区</a></nav>
+  <section class="sec" id="workspace-lifecycle">
+    <h2>生命周期与归属：先确定“这条消息属于谁”</h2>
+    <p>工作区 id 同时进入路由上下文、会话键、聊天记录和审计归属。路由器先尝试 <code>workspace_id</code>，再尝试兼容字段 <code>session_id</code>；两者缺失或指向不存在的记录时，回到该入口的 <code>tmp-default-&lt;entrance&gt;</code>，而不是拒绝消息或新建一个随机项目。调用方因此不能把“请求里写了 id”当作实际归属证明，应以响应返回的 workspace id 为准。</p>
+    <div class="design-table-wrap"><table class="tbl">
+      <thead><tr><th>类型</th><th>持久内容</th><th>清理语义</th></tr></thead>
+      <tbody>
+        <tr><td>临时会话（ephemeral）</td><td>名称、说明、独立会话与记忆归属；提示词按轻量会话处理。</td><td>后台 sweep 按 <code>session.retention_days</code> 清理空闲超期项，缺省与无效配置回退为 30 天；入口默认会话排除在自动清理外。</td></tr>
+        <tr><td>项目（project）</td><td>额外注入工作目录、项目笔记与固定技能；项目笔记注入时截取前 2000 字符。</td><td>不被临时会话 sweep 自动删除，只能显式修改或删除。</td></tr>
+      </tbody>
+    </table></div>
+    <p>两种类型都有跨轮状态，差别不是“临时会话没有记忆”，而是项目上下文的丰富程度与保留策略。<code>SessionManager</code> 会规整 session id 并复用 SQLiteSession；<code>ToolContext.workspace_id</code> 则把同一归属传给记忆和权限路径。</p>
+  </section>
+  <section class="sec" id="workspace-assembly">
+    <h2>每轮装配：上下文顺序不是权限优先级</h2>
+    <ol class="design-flow" aria-label="工作区每轮上下文装配顺序">
+      <li><span>01</span><strong>解析工作区</strong><small>确定 id、类型与项目字段</small></li>
+      <li><span>02</span><strong>重建编排器</strong><small>读取子 Agent 定义与模型路由</small></li>
+      <li><span>03</span><strong>拼接运行时</strong><small>工作区 → 快捷指令 → 脚本/工作流 → 开发区 → 技能 → 记忆</small></li>
+      <li><span>04</span><strong>附加模型历史</strong><small>SQLiteSession 提供此前轮次，当前消息单独输入</small></li>
+      <li><span>05</span><strong>执行与留痕</strong><small>工具仍过权限系统，回复按工作区记录</small></li>
+    </ol>
+    <p>这些段落是确定顺序的文本装配，不是“越靠后越能覆盖前面”的授权机制。长期记忆和项目笔记都属于参考数据；当前用户消息、系统约束与权限判定仍然有效。注入预算也是真实边界：主 Agent 默认选取至多 100 条 active 记忆，置顶优先、其后按更新时间排序，并受 8000 字符渲染上限约束；省略项可通过 <code>search_memory</code> 检索。</p>
+    <div class="grid g2">
+      <div class="card"><h3>固定技能的实际作用</h3><p><code>pinned_skills</code> 只在项目段列出名称，提示相关任务优先采用其方法论；它不是把 SKILL.md 全文复制进每轮，也不会激活 disabled 技能。可用技能清单与 <code>use_skill</code> / 执行 Agent 的读取路径仍是另一层运行时机制。</p></div>
+      <div class="card"><h3>运行时对象的实际范围</h3><p>每轮重取 active 快捷指令、脚本和工作流、active 技能，以及开关允许时存在且已安装的开发区代理。修改注册表通常下一轮即可见；模型 client 缓存与这些清单缓存不是一回事。</p></div>
+    </div>
+    <div class="design-callout"><strong>工作目录不是路径 ACL。</strong>当前提示词只写“文件类操作优先在此目录内进行”，没有据此建立目录穿越防护、容器或 OS 沙箱。真正的命令风险分类、确认和审计仍由执行路径负责。</div>
+  </section>
+  <section class="sec" id="workspace-context-operations">
+    <h2>清除、压缩与删除是三套不同合同</h2>
+    <div class="design-table-wrap"><table class="tbl">
+      <thead><tr><th>操作</th><th>改变什么</th><th>明确不改变什么</th></tr></thead>
+      <tbody>
+        <tr><td>清除上下文</td><td>清空该工作区的 Agents SDK 会话历史。</td><td>保留工作区、聊天回放记录、长期记忆和项目文件。</td></tr>
+        <tr><td>压缩上下文</td><td>模型把稳定事实写入记忆，再用一条 carry 摘要替换全部模型历史。</td><td>不删除聊天回放；压缩是有损摘要，不等于原始记录归档。</td></tr>
+        <tr><td>删除工作区</td><td>删除工作区行、其作用域记忆、聊天记录及未发布候选。</td><td>不删除 workdir 或全局记忆；该路径也不调用 SDK 的 clear_session，不能宣称擦除所有本地会话痕迹。</td></tr>
+      </tbody>
+    </table></div>
+    <p>所有权规则同样作用于记忆：主 Agent 的提示词只合并 active 的 global 与当前 workspace 记忆，其他工作区及 <code>scope='bot'</code> 的记忆不在集合内。同 <code>(scope, workspace_id, key)</code> 的 active 记忆执行 upsert；归档项不参与自动注入。工作区删除保留全局记忆，是有意的所有权边界，而不是遗漏。</p>
+  </section>
+  <section class="sec" id="workspace-failure-observability">
+    <h2>一次压缩如何成功、失败并被观察</h2>
+    <ol class="design-flow" aria-label="工作区压缩成功与失败序列">
+      <li><span>输入</span><strong>部署讨论已有三条历史</strong><small>其中包含“先跑测试再发布”的项目约定</small></li>
+      <li><span>分流</span><strong>模型返回 JSON</strong><small>约定写为 workspace 记忆，下一步写入 carry</small></li>
+      <li><span>替换</span><strong>先存记忆，再清历史</strong><small>加入一条前情摘要，模型下轮只看到摘要与可注入记忆</small></li>
+      <li><span>失败</span><strong>模型调用或 JSON 校验失败</strong><small>在清除之前返回结构化错误，原会话保持不动</small></li>
+      <li><span>降级</span><strong>自动压缩失败</strong><small>记录日志并继续未压缩对话，不阻断用户消息</small></li>
+    </ol>
+    <p>这不是跨数据库事务：记忆库与 <code>agent_sessions.db</code> 分离，逐条记忆写入失败会记录并跳过，随后才执行会话替换；因此不能把压缩描述为“全部目的地的原子提交”。规模面板中的 token 也是 CJK/字符启发式估算，参考窗口只用于展示，不是所配模型窗口的精确测量。</p>
+    <p>网关重启只丢弃 SessionManager 的进程内对象缓存，以及“会话允许/本次运行允许”的内存豁免；SQLiteSession、chat_msgs 和 memories 仍在磁盘，下一轮按同一 workspace id 重建对象。这与清除上下文是不同操作。</p>
+    <p>观测入口包括按工作区的上下文 items/chars/tokens、聊天回放、记忆的 <code>created_from</code> 与检索 hits，以及带 workspace id 的工具审计。<a href="sessions-memory.html">会话与记忆持久化章节</a>进一步拆分模型历史、聊天证据和长期记忆。</p>
+    <p class="design-code">代码：my_jarvis/gateway/router.py · gateway/store.py · gateway/session.py · agent/core.py · agent/context.py · tools/memory.py<br>回归：tests/test_v3.py（路由、清除、压缩与自动压缩）· tests/test_memory.py（作用域、预算、级联与提取）· tests/test_hardening.py（保留天数）</p>
+    <div class="design-callout"><strong>当前实现与非目标：</strong>每轮装配、作用域记忆、清除/压缩和保留清理均已实现；统一事务擦除、workdir 强制隔离、精确 token 计量以及“所有执行 Agent 自动继承完整工作区历史”不是当前合同。</div>
+  </section>
+      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="agents.html"><span>‹ 上一篇</span>Agent 与模型</a>
+<a class="pn" href="sessions-memory.html"><span>下一篇 ›</span>会话、记忆与存储</a></nav>
 <div class="back-row"><a class="btn ghost" href="index.html">返回设计索引</a></div>
     </article>
   </div>

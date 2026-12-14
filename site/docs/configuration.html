@@ -60,7 +60,7 @@
     <article class="doc-article">
       <div class="kicker">参考</div>
       <h1 class="doc-title">配置</h1>
-<p>所有可配置项都在两个 YAML 文件里：</p>
+<p>核心服务配置在两个 YAML 文件里；通道绑定另存为 <code>~/.my-jarvis/channels/&lt;type&gt;.yaml</code>：</p>
 <table>
 <thead>
 <tr>
@@ -71,7 +71,7 @@
 <tbody>
 <tr>
 <td><code>~/.my-jarvis/config/jarvis.yaml</code></td>
-<td>服务、模型、确认、心跳、企微、技能市场、会话、日志</td>
+<td>服务、模型、确认、心跳、技能市场、会话、日志</td>
 </tr>
 <tr>
 <td><code>~/.my-jarvis/config/permissions.yaml</code></td>
@@ -101,15 +101,6 @@ heartbeat:
   cron: &quot;0 8 * * *&quot;
   prompt: &quot;今日简报：日期、桌面与下载目录现状、日志要点&quot;
   entrance: web                # web | cli | wecom
-
-wecom:
-  enabled: false
-  corp_id_ref: &quot;my-jarvis/wecom/corp_id&quot;
-  secret_ref: &quot;my-jarvis/wecom/secret&quot;
-  token_ref: &quot;my-jarvis/wecom/callback_token&quot;
-  aes_key_ref: &quot;my-jarvis/wecom/aes_key&quot;
-  agent_id: &quot;&quot;
-  allowed_userids: []
 
 skill_market:
   # 9 个精选 git 源（anthropic-skills / agent-browser / diagram-design / design / drawio-skill / fireworks-tech-graph / mermaid-skill / plantuml-skill / excalidraw）内置恒在；
@@ -271,7 +262,16 @@ token 且仅调试模式开放；日志轮转后旧记录取不到。</p>
 <h3 id="heartbeat"><code>heartbeat</code></h3>
 <p>内置的单条周期性 agent 任务。等价于创建 <code>kind: llm</code> 的定时任务，但写在配置里，保证全新安装也有示例。结果推送到 <code>entrance</code>。</p>
 <h3 id="wecom"><code>wecom</code></h3>
-<p>存引用而非密钥：<code>*_ref</code> 是钥匙串的服务/账户名。<code>allowed_userids</code> 为空表示不接受任何人，列出即允许这些用户与 agent 对话。回调端点会校验企微签名。</p>
+<p>当前绑定不在 <code>jarvis.yaml</code> 的 <code>wecom</code> 段配置，而在 <code>~/.my-jarvis/channels/wecom.yaml</code>：</p>
+<pre><code class="language-yaml">type: wecom
+enabled: false
+allowed_userids: []       # 空列表不接受任何人
+default_chatid: &quot;&quot;        # 可选：主动推送的默认会话
+notes: &quot;&quot;
+</code></pre>
+<p>企微智能机器人（API 模式）由网关主动建立 WebSocket 长连接，<strong>无需公网回调、隧道、callback token 或 AES key</strong>。凭据字段为 <code>bot_id</code>（BotID）与 <code>secret</code>（Secret），通过控制台通道页写入系统钥匙串：服务名 <code>my-jarvis</code>，账户名分别为 <code>wecom/bot_id</code> 与 <code>wecom/bot_secret</code>。凭据不写入 YAML；API 只提供写入、删除与 <code>has_value</code> 状态，不回显秘密值。旧 <code>jarvis.yaml</code> 的 <code>wecom</code> 段已弃用，仅为兼容保留。详见<a href="channels.html">通道</a>与<a href="../design/integrations.html">集成设计</a>。</p>
+<h3 id="whatsapp"><code>whatsapp</code></h3>
+<p>WhatsApp 绑定同样使用 <code>~/.my-jarvis/channels/whatsapp.yaml</code> 的 <code>enabled</code>、<code>allowed_userids</code>（含国家码的手机号）、<code>default_chatid</code> 与 <code>notes</code> 字段，没有钥匙串凭据字段。网关管理本地 Node/Baileys 桥接子进程，扫码关联，无需公网回调。</p>
 <h3 id="skill_market"><code>skill_market</code></h3>
 <p>见<a href="skills.html#技能市场">技能 → 市场</a>。源类型：<code>builtin</code>、<code>git</code>、<code>local</code>。</p>
 <h3 id="session"><code>session</code></h3>

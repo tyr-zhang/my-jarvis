@@ -33,15 +33,26 @@
   <div class="doc-layout">
     <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
 <a href="index.html"><span class="g">▦</span>Design overview</a>
+<a href="runtime.html"><span class="g">▦</span>Runtime &amp; control plane</a>
+<a href="agents.html"><span class="g">▦</span>Agents &amp; models</a>
 <a href="workspaces.html"><span class="g">▦</span>Workspaces</a>
-<a class="on" aria-current="page" href="devzones.html"><span class="g">▦</span>Dev zones</a>
-<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="sessions-memory.html"><span class="g">▦</span>Sessions, memory &amp; storage</a>
+<a href="workflow-engine.html"><span class="g">▦</span>Workflow engine</a>
 <a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
-<a href="knowledge.html"><span class="g">▦</span>Knowledge & boundaries</a>
+<a href="shortcuts.html"><span class="g">▦</span>Shortcuts</a>
+<a href="schedules.html"><span class="g">▦</span>Scheduling</a>
+<a href="integrations.html"><span class="g">▦</span>Connectors &amp; channels</a>
+<a href="notebooks.html"><span class="g">▦</span>Notebooks</a>
+<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a class="on" aria-current="page" href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a href="processes.html"><span class="g">▦</span>Terminals &amp; processes</a>
+<a href="knowledge.html"><span class="g">▦</span>Knowledge &amp; assets</a>
+<a href="security-operations.html"><span class="g">▦</span>Security &amp; operations</a>
 </div>
 <div class="aside-sec">Reference</div><div class="aside-links">
 <a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
 <a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
 </div></nav></aside>
     <article class="doc-article design-page">
       <div class="kicker">DESIGN · CHAPTER</div>
@@ -90,8 +101,59 @@
     <p class="lead"><strong>Logs are not knowledge.</strong> Logs are raw evidence; only curated information belongs in an Agent's long-term context.</p>
     <p class="design-code">Implementation map: devzones/runner.py · task and goal run records · logs and summaries</p>
   </section>
-      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="workspaces.html"><span>‹ Previous</span>Workspaces</a>
-<a class="pn" href="bots.html"><span>Next ›</span>Bots</a></nav>
+  <section class="sec" id="devzone-profiles">
+    <h2>Executable Profiles: built-in templates and user overrides</h2>
+    <p>A Dev zone manifest answers where the code lives; an Agent Profile answers how to launch a coding CLI. The loader reads packaged <code>config/agents/*.yaml</code> first and <code>~/.my-jarvis/agents/*.yaml</code> second. A same-named user profile overrides the built-in one, while saving writes only to the user directory. Dev zones themselves live under <code>~/.my-jarvis/devzones/&lt;id&gt;/</code>, and creation validates that the workdir already exists and is a directory.</p>
+    <div class="design-table-wrap"><table class="tbl">
+      <thead><tr><th>Profile field</th><th>Execution contract</th><th>Validation and boundary</th></tr></thead>
+      <tbody>
+        <tr><td><code>command</code></td><td>An argv array. The launcher replaces <code>{prompt}</code> inside elements and calls <code>create_subprocess_exec</code>.</td><td>Must be a non-empty string array containing the placeholder; no shell command concatenation is used.</td></tr>
+        <tr><td><code>interactive</code></td><td>A separate argv array for terminal interaction.</td><td>If omitted, elements containing <code>{prompt}</code> are removed, which can leave flags such as <code>-p</code>. Real TUIs should declare it explicitly.</td></tr>
+        <tr><td><code>detect</code></td><td>Determines <code>installed()</code> by locating an executable on PATH.</td><td>A template does not imply installation; an uninstalled profile cannot be dispatched.</td></tr>
+        <tr><td><code>risk</code> / <code>timeout_min</code></td><td>Risk input to the launch guard and the default timeout.</td><td>Risk is readonly/write/destructive; timeout must be a positive integer number of minutes.</td></tr>
+      </tbody>
+    </table></div>
+    <p class="design-code">Code: my_jarvis/devzones/registry.py · config/agents/*.yaml · gateway/paths.py<br>Regression coverage: tests/test_devzones.py::TestRegistry (built-ins, same-name overrides, argv and workdir validation)</p>
+  </section>
+  <section class="sec" id="devzone-launch-modes">
+    <h2>One-shot CLI and interactive PTY are separate entry points</h2>
+    <div class="grid g2">
+      <div class="card"><h3>One-shot task</h3><p><code>run_code_agent</code> and the run API select <code>profile.command</code>. The process starts only after guard approval; the caller immediately receives a run_id. A background monitor updates <code>agent_runs</code> and pushes status plus the final 20 log lines to the originating context. Every Goal round reuses this one-shot path.</p></div>
+      <div class="card"><h3>Interactive terminal</h3><p>When the terminal API receives both zone and agent, it selects <code>interactive_command</code>, launches in the zone workdir, and records an agent run and log. A zone without an agent denotes a shell owned by that zone; a generic terminal uses the caller's command. See the <a href="processes.html">processes and terminals chapter</a> for POSIX PTYs, Windows pipes, and WebSocket details.</p></div>
+    </div>
+    <p>Both entry points pass through permissions, but their records and completion delivery differ. The one-shot Runner owns the monitor task and original sender context; TerminalManager owns interactive bidirectional I/O and finishes records through an exit callback. Selecting a Profile never turns the workdir into a container boundary.</p>
+    <div class="design-callout"><strong>Exact environment contract:</strong> the current <code>AgentRunner</code> does not construct a filtered env. The coding CLI inherits the gateway's full environment, and the module explicitly groups this policy with run_command. The “child environment filtering” phrase in the safety table above is not a guarantee supplied by this Runner. Secret isolation still needs a separate implementation; it cannot be inferred from the workdir or Profile.</div>
+  </section>
+  <section class="sec" id="devzone-goals">
+    <h2>Goal / DONE: a cancellable multi-round state machine</h2>
+    <ol class="design-flow" aria-label="Dev zone goal success and failure sequence">
+      <li><span>Create</span><strong>Persist the goal and round budget</strong><small>Default five rounds, clamped to 1–50; completion marker fixed to DONE</small></li>
+      <li><span>Round 1</span><strong>Dispatch the goal</strong><small>guard → one-shot → read the log tail</small></li>
+      <li><span>Continue</span><strong>No DONE found</strong><small>Carry at most 4,000 bytes of the previous output tail into the next round</small></li>
+      <li><span>Complete</span><strong>Round 2 prints “all done DONE”</strong><small>goal=done, retaining run_ids, round count, and last output</small></li>
+      <li><span>Exhaust</span><strong>Budget ends without DONE</strong><small>goal=exhausted; process exit 0 is not misreported as goal completion</small></li>
+    </ol>
+    <p>DONE is a substring check on the log tail, not proof that tests passed or that the code is good. Ordinary Profiles use the built-in round loop. A claude-family Profile first dispatches <code>/ralph-loop</code>; plugin takeover is accepted only when its state file is detected, otherwise the goal falls back to the built-in rounds. Each launch passes through guard again, so approval of an earlier round does not imply that later rounds bypass policy.</p>
+    <p>Cancellation marks the goal cancelled, stops the current run, and prevents another round. A running goal cannot be deleted directly. After a gateway restart, a file-backed goal still marked running but lacking its in-memory Task appears as interrupted; current code does not automatically resume its remaining rounds.</p>
+  </section>
+  <section class="sec" id="devzone-restart-audit">
+    <h2>Failure, reattachment, and evidence retention</h2>
+    <div class="design-table-wrap"><table class="tbl">
+      <thead><tr><th>Event</th><th>Current transition</th><th>Visible evidence</th></tr></thead>
+      <tbody>
+        <tr><td>Process exits 0 / non-zero</td><td>done / failed, recording exit_code and duration</td><td>agent_runs + raw stdout/stderr log + completion push</td></tr>
+        <tr><td>Timeout or explicit stop</td><td>timeout (exit -1) / stopped (null exit); terminate by process group</td><td>Status, log, and finalized run record</td></tr>
+        <tr><td>Gateway restart, ps matches pid and command</td><td>Reattach using pid and the first command element</td><td>The log remains; reattached completion records done with null exit and no push to the original sender</td></tr>
+        <tr><td>Gateway restart, pid is absent</td><td>Mark the run interrupted</td><td>Interrupted status and the existing log remain</td></tr>
+      </tbody>
+    </table></div>
+    <p>stdout/stderr go directly to <code>devzones/&lt;zone&gt;/runs/&lt;run_id&gt;.log</code>, so a gateway pipe cannot strand the child's output. The log API supports byte-offset incremental reads, while ordinary status queries return only a tail. This recovery reattaches monitoring; it does not recover the exact exit code, original timeout clock, or completion push. Liveness detection currently depends on <code>ps</code>, so it is not a promise of uniform supervisor behavior across platforms.</p>
+    <p>The run record persists the prompt, expanded argv, workdir, pid, origin, status, and log path; guard writes the permission audit separately. The Runner does not automatically produce structured diffs, test reports, or generic artifacts, and these runs logs have no implemented age/size rotation contract. A zone with active runs cannot be deleted. Explicit zone deletion recursively removes the metadata directory containing its manifest and runs. The code does not separately recurse into the workdir value, but it also does not forbid configuring that workdir inside the zone directory.</p>
+    <p class="design-code">Code: my_jarvis/devzones/runner.py · devzones/goals.py · gateway/app.py · terminal/manager.py<br>Regression coverage: tests/test_devzones.py (completion push, process-group stop, denial, live/dead pid recovery, incremental logs, DONE/exhaustion/cancellation/interruption)</p>
+    <div class="design-callout"><strong>Current boundary:</strong> managed processes, logs, one-shot/interactive entry points, and Goal loops are implemented. Automatic Goal resume, faithful recovery of original exit codes, automatic log distillation into SOPs/memory, a general artifact-retention policy, and stronger worker isolation remain future work.</div>
+  </section>
+      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="bots.html"><span>‹ Previous</span>Bots</a>
+<a class="pn" href="processes.html"><span>Next ›</span>Terminals & processes</a></nav>
 <div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
     </article>
   </div>

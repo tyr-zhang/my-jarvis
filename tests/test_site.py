@@ -51,11 +51,21 @@ DOC_PAGES = (*DOCS_ZH, *DOCS_EN, "docs/index.html", "en/docs/index.html")
 
 DESIGN_TOPICS = (
     "index",
+    "runtime",
+    "agents",
     "workspaces",
-    "devzones",
-    "bots",
+    "sessions-memory",
+    "workflow-engine",
     "workflow-permissions",
+    "shortcuts",
+    "schedules",
+    "integrations",
+    "notebooks",
+    "bots",
+    "devzones",
+    "processes",
     "knowledge",
+    "security-operations",
 )
 DESIGN_ZH = tuple(f"design/{t}.html" for t in DESIGN_TOPICS)
 DESIGN_EN = tuple(f"en/design/{t}.html" for t in DESIGN_TOPICS)
@@ -281,13 +291,36 @@ def test_core_concepts_cover_current_domains():
     zh_sections = set(re.findall(r'<h2 id="([^"]+)"', zh))
     en_sections = set(re.findall(r'<h2 id="([^"]+)"', en))
     assert {
-        "工作区", "技能", "快捷指令", "连接器", "通道", "工作流", "笔记本",
-        "机器人", "子-agent", "记忆", "开发区", "定时任务", "候选", "确认与审计",
+        "工作区",
+        "技能",
+        "快捷指令",
+        "连接器",
+        "通道",
+        "工作流",
+        "笔记本",
+        "机器人",
+        "子-agent",
+        "记忆",
+        "开发区",
+        "定时任务",
+        "候选",
+        "确认与审计",
     } <= zh_sections
     assert {
-        "workspaces", "skills", "shortcuts", "connectors", "channels", "workflows",
-        "notebooks", "bots", "sub-agents", "memory", "dev-zones", "schedules",
-        "candidates", "confirmations-and-audit",
+        "workspaces",
+        "skills",
+        "shortcuts",
+        "connectors",
+        "channels",
+        "workflows",
+        "notebooks",
+        "bots",
+        "sub-agents",
+        "memory",
+        "dev-zones",
+        "schedules",
+        "candidates",
+        "confirmations-and-audit",
     } <= en_sections
     for text in (zh, en):
         overview = text.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
@@ -349,6 +382,40 @@ def test_design_zh_en_pages_link_to_each_other():
 def test_design_pages_explain_agent_execution_and_module_boundaries():
     expected = {
         "design/index.html": ("上下文装配", "Agent Cell"),
+        "design/runtime.html": ("组合根", "启动与停机", "WebSocket"),
+        "design/agents.html": ("Agents-as-Tools", "可达 DFS", "模型、provider"),
+        "design/sessions-memory.html": (
+            "agent_sessions.db",
+            "压缩：先产出与写记忆，再清历史",
+            "长期记忆",
+        ),
+        "design/workflow-engine.html": (
+            "节点图与校验",
+            "顺序与并行",
+            "成功例与一个失败例",
+        ),
+        "design/shortcuts.html": (
+            "资产与 manifest",
+            "六种执行语义",
+            "敏感输入与 AI 修复",
+        ),
+        "design/integrations.html": (
+            "MCP manifest",
+            "两条必经闸口",
+            "企业微信：长连接",
+        ),
+        "design/schedules.html": ("六类 payload", "wf:", "重叠、误火、时区与重启"),
+        "design/notebooks.html": ("来源入口", "后台生成", "所有权、重启与删除"),
+        "design/processes.html": (
+            "三种终端后端",
+            "DONE 目标循环",
+            "进程组、恢复与并发",
+        ),
+        "design/security-operations.html": (
+            "确认状态机与失败关闭",
+            "备份、迁移",
+            "恢复 runbook",
+        ),
         "design/workspaces.html": ("工作区", "工作目录", "固定技能"),
         "design/devzones.html": ("开发区", "工作目录不等于安全沙箱", "日志不等于知识"),
         "design/bots.html": ("机器人", "私聊链路", "群聊链路"),
@@ -361,6 +428,56 @@ def test_design_pages_explain_agent_execution_and_module_boundaries():
         ),
         "design/knowledge.html": ("日志不等于知识", "当前实现", "后续演进"),
         "en/design/index.html": ("Context assembly", "Agent Cell"),
+        "en/design/runtime.html": (
+            "Composition root",
+            "Startup and shutdown",
+            "WebSockets",
+        ),
+        "en/design/agents.html": (
+            "Agents-as-Tools",
+            "Reachable DFS",
+            "Models, providers",
+        ),
+        "en/design/sessions-memory.html": (
+            "agent_sessions.db",
+            "write memory before clearing",
+            "Long-term memory",
+        ),
+        "en/design/workflow-engine.html": (
+            "Graph and validation",
+            "Run gates",
+            "One success and one failure",
+        ),
+        "en/design/shortcuts.html": (
+            "asset and manifest contract",
+            "Six execution models",
+            "Sensitive input and the AI repair",
+        ),
+        "en/design/integrations.html": (
+            "MCP manifest and transport",
+            "Two mandatory guard paths",
+            "WeCom: long connection",
+        ),
+        "en/design/schedules.html": (
+            "Six payload kinds",
+            "wf:",
+            "Overlap, misfires, timezone, and restart",
+        ),
+        "en/design/notebooks.html": (
+            "Source entry",
+            "Background generation",
+            "Ownership, restart, and deletion",
+        ),
+        "en/design/processes.html": (
+            "Three terminal backends",
+            "DONE goal loop",
+            "Process groups, recovery, and concurrency",
+        ),
+        "en/design/security-operations.html": (
+            "fail-closed invariants",
+            "Backup, migration",
+            "recovery runbook",
+        ),
         "en/design/workspaces.html": ("Workspaces", "workdir", "Pinned skills"),
         "en/design/devzones.html": (
             "Dev zones",
@@ -402,21 +519,41 @@ def test_design_index_and_permission_diagrams_are_accessible():
         assert "<title" in text and "<desc" in text and "<figcaption" in text
 
 
+def test_design_sidebar_remains_usable_with_the_full_chapter_list():
+    css = (SITE / "assets/style.css").read_text(encoding="utf-8")
+    desktop = css.split(".doc-aside{", 1)[1].split("}", 1)[0]
+    mobile = css.split(".doc-aside{position:static", 1)[1].split("}", 1)[0]
+
+    assert "max-height:calc(100vh - 100px)" in desktop
+    assert "overflow-y:auto" in desktop
+    assert "max-height:none" in mobile
+    assert "overflow:visible" in mobile
+
+
+def test_long_inline_code_wraps_on_mobile_document_pages():
+    css = (SITE / "assets/style.css").read_text(encoding="utf-8")
+    selectors = ".doc-article :not(pre)>code"
+    rule = css.split(selectors + "{", 1)[1].split("}", 1)[0]
+    assert "overflow-wrap:anywhere" in rule
+    assert "word-break:break-word" in rule
+    code_path = css.split(".design-code{", 1)[1].split("}", 1)[0]
+    assert "overflow-wrap:anywhere" in code_path
+    table = css.split(".doc-article table{display:block", 1)[1].split("}", 1)[0]
+    assert "max-width:100%" in table
+    assert "overflow-x:auto" in table
+
+
 def test_design_prev_next_navigation_and_legacy_redirects():
-    expected_next = {
-        "index": "workspaces",
-        "workspaces": "devzones",
-        "devzones": "bots",
-        "bots": "workflow-permissions",
-        "workflow-permissions": "knowledge",
-    }
-    previous = "index"
-    for current, following in expected_next.items():
+    for position, current in enumerate(DESIGN_TOPICS):
         for prefix in ("design/", "en/design/"):
             text = (SITE / prefix / f"{current}.html").read_text(encoding="utf-8")
-            assert f'href="{previous}.html"' in text
-            assert f'href="{following}.html"' in text
-        previous = current
+            nav = text.split('<nav class="pn-row"', 1)[1].split("</nav>", 1)[0]
+            if position:
+                previous = DESIGN_TOPICS[position - 1]
+                assert f'href="{previous}.html"' in nav, (prefix, current, previous)
+            if position + 1 < len(DESIGN_TOPICS):
+                following = DESIGN_TOPICS[position + 1]
+                assert f'href="{following}.html"' in nav, (prefix, current, following)
     for rel in LEGACY_DESIGN_PAGES:
         text = (SITE / rel).read_text(encoding="utf-8")
         assert 'http-equiv="refresh" content="0; url=design/index.html"' in text

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Design overview — my jarvis 设计</title>
+<title>Design overview — my jarvis design</title>
 <meta name="description" content="Agent execution loop and the Agent Cell model">
 <link rel="stylesheet" href="../../assets/style.css">
 </head>
@@ -33,15 +33,26 @@
   <div class="doc-layout">
     <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
 <a class="on" aria-current="page" href="index.html"><span class="g">▦</span>Design overview</a>
+<a href="runtime.html"><span class="g">▦</span>Runtime &amp; control plane</a>
+<a href="agents.html"><span class="g">▦</span>Agents &amp; models</a>
 <a href="workspaces.html"><span class="g">▦</span>Workspaces</a>
-<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
-<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="sessions-memory.html"><span class="g">▦</span>Sessions, memory &amp; storage</a>
+<a href="workflow-engine.html"><span class="g">▦</span>Workflow engine</a>
 <a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
-<a href="knowledge.html"><span class="g">▦</span>Knowledge & boundaries</a>
+<a href="shortcuts.html"><span class="g">▦</span>Shortcuts</a>
+<a href="schedules.html"><span class="g">▦</span>Scheduling</a>
+<a href="integrations.html"><span class="g">▦</span>Connectors &amp; channels</a>
+<a href="notebooks.html"><span class="g">▦</span>Notebooks</a>
+<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a href="processes.html"><span class="g">▦</span>Terminals &amp; processes</a>
+<a href="knowledge.html"><span class="g">▦</span>Knowledge &amp; assets</a>
+<a href="security-operations.html"><span class="g">▦</span>Security &amp; operations</a>
 </div>
 <div class="aside-sec">Reference</div><div class="aside-links">
 <a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
 <a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
 </div></nav></aside>
     <article class="doc-article design-page">
       <div class="kicker">DESIGN · CHAPTER</div>
@@ -118,13 +129,48 @@
       <div class="card"><div class="glyph">⇧</div><h3>Observations &amp; knowledge</h3><p>How raw output, run summaries, long-term memory, SOPs, and reusable workflows are layered.</p></div>
       <div class="card"><div class="glyph">⌗</div><h3>Audit ownership</h3><p>Which session, task, and Agent owns each permission decision, exit code, duration, log, and artifact.</p></div>
     </div>
+    <p class="design-code">Documentation status: current implementation · last verified 2026-12-14. Planned and superseded designs are labelled separately from shipped behavior.</p>
+
+    <h2 id="runtime-comparison">One lens, different runtime contracts</h2>
+    <p>Agent Cell provides comparison dimensions; it does not erase runtime differences. Reliability depends on who owns each session, tool surface, and recovery boundary.</p>
+    <div class="design-table-wrap"><table>
+      <thead><tr><th>Runtime</th><th>Decision and execution</th><th>Context / state owner</th><th>Recovery question that must be answered</th></tr></thead>
+      <tbody>
+        <tr><td>Workspace</td><td>jarvis-core + Agents-as-Tools</td><td>Workspace, UI messages, model history, scoped memory</td><td>After compaction or deletion, which evidence remains and which model context is cleared?</td></tr>
+        <tr><td>Workflow</td><td>Graph engine executes nodes and dependencies</td><td>Definition, run record, parameters, node outputs</td><td>How does a run converge after node failure, Gateway restart, or cancellation?</td></tr>
+        <tr><td>Dev zone</td><td>Coding CLI / Agent Profile and managed subprocesses</td><td>Zone, run records, goals, logs, workdir</td><td>Can the process be reattached, and how are timeout and goal interruption distinguished?</td></tr>
+        <tr><td>Bot</td><td>Private runner or group Host</td><td>Bot history, shared group record, Bot memory, in-process direct messages</td><td>Which replies were broadcast, and which queued messages disappear on restart?</td></tr>
+        <tr><td>Notebook generation</td><td>Background jobs and dedicated skills</td><td>Sources, job state, artifacts, artifact-edit sessions</td><td>How are stale jobs detected, partial artifacts registered, and downloads authenticated?</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="traceable-sequence">A traceable cross-module sequence</h2>
+    <ol>
+      <li><strong>The entrance establishes identity.</strong> Gateway validates Token / Origin or channel allowlists, then resolves the workspace, Bot, group, or task context.</li>
+      <li><strong>Each turn is assembled explicitly.</strong> Current sub-agent definitions, model routes, pinned skills, history, and eligible memory are loaded; external text remains data.</li>
+      <li><strong>Decision does not bypass execution boundaries.</strong> The main Agent invokes executors through <code>execute_*</code>; workflows, MCP, and local tools still guard the real action.</li>
+      <li><strong>Execution produces typed evidence.</strong> UI replies, model history, run records, files, and audit records are written by their respective owners rather than collapsed into one chat log.</li>
+      <li><strong>Knowledge reuse requires a pause.</strong> Memory extraction and executable-asset publication are different pipelines; candidates cannot run, and publication requires validation and user confirmation.</li>
+    </ol>
+    <div class="design-callout"><strong>How to read the diagram:</strong> the loop explains responsibilities, not retry, timeout, cancellation, or restart semantics. Those contracts belong to the subject chapters.</div>
   </section>
-<h2>Explore by chapter</h2><div class="grid g3 docs-cards"><a class="card" href="workspaces.html"><div class="glyph">▦</div><h3>Workspaces</h3><p>How project, session, pinned skills, and scoped memory form each turn's context.</p></a>
-<a class="card" href="devzones.html"><div class="glyph">▦</div><h3>Dev zones</h3><p>Code + Agent Profiles + managed execution, and the layers from logs to reusable knowledge.</p></a>
-<a class="card" href="bots.html"><div class="glyph">▦</div><h3>Bots</h3><p>How personas, sessions, and memories stay bounded in private and group chats.</p></a>
+<h2 id="chapters">Explore by chapter</h2><div class="grid g3 docs-cards">
+<a class="card" href="runtime.html"><div class="glyph">▦</div><h3>Runtime &amp; control plane</h3><p>Gateway lifecycle, HTTP/WS, background tasks, and failure ownership.</p></a>
+<a class="card" href="agents.html"><div class="glyph">▦</div><h3>Agents &amp; models</h3><p>YAML Agents-as-Tools, reachable assembly, model routing, and key resolution.</p></a>
+<a class="card" href="workspaces.html"><div class="glyph">▦</div><h3>Workspaces</h3><p>How project, session, pinned skills, and scoped memory form each turn's context.</p></a>
+<a class="card" href="sessions-memory.html"><div class="glyph">▦</div><h3>Sessions, memory &amp; storage</h3><p>Dual histories, compaction consistency, memory scopes, file registries, and migrations.</p></a>
+<a class="card" href="workflow-engine.html"><div class="glyph">▦</div><h3>Workflow engine</h3><p>Graph validation, parallel joins, variable scope, failure policy, and run records.</p></a>
 <a class="card" href="workflow-permissions.html"><div class="glyph">▦</div><h3>Workflow permissions</h3><p>How entry risk and independent node checks work together.</p></a>
-<a class="card" href="knowledge.html"><div class="glyph">▦</div><h3>Knowledge & boundaries</h3><p>How raw evidence is summarized, curated, and reinjected into later Agent contexts.</p></a></div>
-      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="workspaces.html"><span>Next ›</span>Workspaces</a></nav>
+<a class="card" href="shortcuts.html"><div class="glyph">▦</div><h3>Shortcuts</h3><p>Recording, replay, risk reclassification, sensitive parameters, and process recovery.</p></a>
+<a class="card" href="schedules.html"><div class="glyph">▦</div><h3>Scheduling</h3><p>Trigger ownership, execution identity, run history, result push, and recovery.</p></a>
+<a class="card" href="integrations.html"><div class="glyph">▦</div><h3>Connectors &amp; channels</h3><p>MCP trust boundaries and WeCom / WhatsApp message and identity contracts.</p></a>
+<a class="card" href="notebooks.html"><div class="glyph">▦</div><h3>Notebooks</h3><p>Source extraction, generation jobs, artifact provenance, authorization, and restart recovery.</p></a>
+<a class="card" href="bots.html"><div class="glyph">▦</div><h3>Bots</h3><p>Personas, Host, memory, and direct-message boundaries in private and group chats.</p></a>
+<a class="card" href="devzones.html"><div class="glyph">▦</div><h3>Dev zones</h3><p>Code directories, Agent Profiles, goals, and managed execution.</p></a>
+<a class="card" href="processes.html"><div class="glyph">▦</div><h3>Terminals &amp; processes</h3><p>PTY / ConPTY, reattach, process groups, cancellation, and cross-platform cleanup.</p></a>
+<a class="card" href="knowledge.html"><div class="glyph">▦</div><h3>Knowledge &amp; assets</h3><p>Evidence, candidates, validation, and publication with user confirmation.</p></a>
+<a class="card" href="security-operations.html"><div class="glyph">▦</div><h3>Security &amp; operations</h3><p>End-to-end trust boundaries, audit, backup, migration, and failure recovery.</p></a></div>
+      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="runtime.html"><span>Next ›</span>Runtime & control plane</a></nav>
 <div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
     </article>
   </div>

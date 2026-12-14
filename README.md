@@ -111,29 +111,32 @@ jarvis status
 ## Architecture
 
 ```
-CLI / Web console / WeCom  ──►  Gateway  (FastAPI · 127.0.0.1:8080 · token auth)
-                                 │  workspaces · message router · sessions
-                                 │  permission engine · confirm queue
-                                 │  scheduler · audit log
-                                 ▼
-                            jarvis-core (OpenAI Agents SDK)
-                              ├─ execute_skill    one well-defined task
-                              ├─ execute_shortcuts  run a shortcut
-                              ├─ execute_workflow  run a workflow
-                              └─ execute_plan     plan, execute, adapt
-                                 │
-              ┌──────────────────┼──────────────────┐
-              ▼                  ▼                  ▼
-         skills (SKILL.md)   workflows (graph)   schedules (cron)
-              │                  │                  │
-              └──────────► unified execution base ◄┘
-                        (ExecSpec → subprocess → audit)
+CLI / Web console / WeCom / WhatsApp
+                  │
+                  ▼
+         Gateway (FastAPI · token auth)
+         workspaces · sessions · permissions
+         confirmations · scheduler · audit
+                  │
+                  ▼
+         jarvis-core (OpenAI Agents SDK)
+                  │ Agents-as-Tools
+                  ├─ execute_skill      methodology / atomic task
+                  ├─ execute_shortcuts  replay a shortcut
+                  ├─ execute_workflow   execute a graph
+                  ├─ execute_task       general task execution
+                  └─ execute_deck       presentation pipeline
+                  │
+        guarded actions and audit per real operation
+                  │
+                  ▼
+   SQLite histories · file registries · system keychain
 ```
 
-Everything executable funnels through **one** execution primitive with **one**
-permission decision point and **one** audit record — that is what makes the
-system predictable and reviewable. The orchestrator keeps control: executors
-run as tools and hand their results back.
+Executable actions share permission and audit conventions, but a multi-node
+workflow produces a decision and audit trail **per real action**, not one global
+approval or one row for the whole run. The orchestrator keeps control: executors
+run as tools and return their results.
 
 ## Core concepts
 
@@ -151,6 +154,7 @@ Read [Concepts](https://tyr-zhang.github.io/my-jarvis/en/docs/concepts.html) for
 - [Getting started](https://tyr-zhang.github.io/my-jarvis/en/docs/getting-started.html) — install, first run, first workflow
 - [Install](https://tyr-zhang.github.io/my-jarvis/en/docs/install.html) — one-line install, from source, service, uninstall
 - [Architecture](https://tyr-zhang.github.io/my-jarvis/en/docs/architecture.html) — layers, data flow, trust boundaries
+- [Design chapters](https://tyr-zhang.github.io/my-jarvis/en/design/index.html) — runtime contracts, state, failure recovery, and design rationale
 - [Concepts](https://tyr-zhang.github.io/my-jarvis/en/docs/concepts.html) — workspaces, skills, workflows, schedules
 - [Workflows](https://tyr-zhang.github.io/my-jarvis/en/docs/workflows.html) — node reference, variables, conditions, examples
 - [Skills](https://tyr-zhang.github.io/my-jarvis/en/docs/skills.html) — SKILL.md format, bundles, git installs, marketplace
@@ -168,7 +172,7 @@ my-jarvis runs commands on your machine — treat it accordingly.
 - The gateway binds to `127.0.0.1` by default and requires a token for every request (the token file is `0600`, the data directory `0700`); browser WebSocket handshakes must be same-origin.
 - The permission engine defaults to `confirm`; `destructive` categories are **always** confirmed and cannot be overridden by a rule, a time window or a self-reported risk level. Compound commands (`ls; …`, pipes, `bash -c "…"`) are split and judged segment by segment, so a harmless-looking first command cannot smuggle a dangerous one through as *readonly*.
 - Every executable path — agent tools, workflow nodes, shortcuts, schedules and console actions — goes through the same permission decision and leaves an audit row.
-- Model API keys live in environment variables or the system keychain — never in `jarvis.yaml`, the database or logs, and never handed to the processes the agent starts. Plain `http://` endpoints are only allowed for loopback / private hosts.
+- Model API keys live in environment variables or the system keychain — never in `jarvis.yaml` or the database. Subprocess environment and output handling follow each runtime's contract; coding CLIs and terminals may use the user's own credentials, so their output and logs still require care. Plain `http://` endpoints are only allowed for loopback / private hosts.
 - Workflow dry-run executes only nodes that are *both* declared and verified `readonly`, so you can rehearse safely.
 
 See [SECURITY.md](SECURITY.md) for the threat model and how to report vulnerabilities.

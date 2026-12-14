@@ -33,15 +33,26 @@
   <div class="doc-layout">
     <aside class="doc-aside"><nav><div class="aside-sec">继续阅读</div><div class="aside-links">
 <a class="on" aria-current="page" href="index.html"><span class="g">▦</span>设计总览</a>
+<a href="runtime.html"><span class="g">▦</span>运行时与控制面</a>
+<a href="agents.html"><span class="g">▦</span>Agent 与模型</a>
 <a href="workspaces.html"><span class="g">▦</span>工作区</a>
-<a href="devzones.html"><span class="g">▦</span>开发区</a>
-<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="sessions-memory.html"><span class="g">▦</span>会话、记忆与存储</a>
+<a href="workflow-engine.html"><span class="g">▦</span>工作流执行引擎</a>
 <a href="workflow-permissions.html"><span class="g">▦</span>工作流权限</a>
-<a href="knowledge.html"><span class="g">▦</span>知识与实现边界</a>
+<a href="shortcuts.html"><span class="g">▦</span>快捷指令</a>
+<a href="schedules.html"><span class="g">▦</span>定时调度</a>
+<a href="integrations.html"><span class="g">▦</span>连接器与通道</a>
+<a href="notebooks.html"><span class="g">▦</span>笔记本</a>
+<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="devzones.html"><span class="g">▦</span>开发区</a>
+<a href="processes.html"><span class="g">▦</span>终端与进程</a>
+<a href="knowledge.html"><span class="g">▦</span>知识与资产</a>
+<a href="security-operations.html"><span class="g">▦</span>安全与运维</a>
 </div>
 <div class="aside-sec">Reference</div><div class="aside-links">
 <a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
 <a href="../docs/concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
 </div></nav></aside>
     <article class="doc-article design-page">
       <div class="kicker">设计 · 章节</div>
@@ -118,13 +129,48 @@
       <div class="card"><div class="glyph">⇧</div><h3>观察与知识产物</h3><p>原始输出、运行摘要、长期记忆、SOP 与可复用工作流如何分层。</p></div>
       <div class="card"><div class="glyph">⌗</div><h3>审计归属</h3><p>权限判定、退出码、耗时、日志和产物归属于哪个会话、任务与 Agent。</p></div>
     </div>
+    <p class="design-code">文档状态：当前实现 · 最后核对 2026-12-14。规划中或已取代的方案会单独标记，不与当前能力混写。</p>
+
+    <h2 id="runtime-comparison">同一模型，不同运行契约</h2>
+    <p>Agent Cell 只提供比较维度，不能抹平运行形态的差异。真正影响可靠性的是每个形态的会话所有者、工具面和恢复边界。</p>
+    <div class="design-table-wrap"><table>
+      <thead><tr><th>运行形态</th><th>决策与执行</th><th>上下文／状态所有者</th><th>必须回答的恢复问题</th></tr></thead>
+      <tbody>
+        <tr><td>工作区</td><td>jarvis-core + Agents-as-Tools</td><td>工作区、展示消息、模型历史、按域记忆</td><td>压缩或删除后，哪些证据保留，哪些模型上下文被清除？</td></tr>
+        <tr><td>工作流</td><td>图引擎按节点和依赖执行</td><td>定义版本、运行记录、参数与节点输出</td><td>节点失败、Gateway 重启或用户取消后，运行记录如何收敛？</td></tr>
+        <tr><td>开发区</td><td>编码 CLI／Agent Profile 与受管子进程</td><td>Zone、运行记录、目标、日志与工作目录</td><td>进程能否重接，超时和目标中断如何区分？</td></tr>
+        <tr><td>机器人</td><td>私聊 runner 或群聊 Host</td><td>Bot 私聊历史、群共享记录、Bot 记忆、进程内私信</td><td>哪些回复已广播，哪些未消费私信会在重启后丢失？</td></tr>
+        <tr><td>笔记本生成</td><td>后台生成任务与专用技能</td><td>来源、任务状态、产物及产物修改会话</td><td>过期任务如何识别，部分产物是否注册，下载如何鉴权？</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="traceable-sequence">一条可追踪的跨模块链路</h2>
+    <ol>
+      <li><strong>入口建立身份。</strong>Gateway 校验 Token／Origin 或通道白名单，定位工作区、Bot、群聊或任务上下文。</li>
+      <li><strong>装配本轮输入。</strong>读取当前子 Agent 定义、模型路由、固定技能、历史和可注入记忆；外部文本始终作为数据处理。</li>
+      <li><strong>决策不越过执行边界。</strong>主 Agent 通过 <code>execute_*</code> 调用执行 Agent；工作流、MCP 和本地工具仍各自面对真实动作的权限判定。</li>
+      <li><strong>执行留下分类型证据。</strong>展示回复、模型历史、运行记录、文件产物和审计分别写入其所有者，不用一张聊天记录替代全部状态。</li>
+      <li><strong>知识复用需要停顿。</strong>记忆提取与可执行资产发布是不同管线；候选资产不可执行，发布需要验证与用户确认。</li>
+    </ol>
+    <div class="design-callout"><strong>读图方式：</strong>概念闭环说明责任如何循环；具体重试、超时、取消和重启语义必须进入相应主题页，不能从这张总览图推导。</div>
   </section>
-<h2>按章节深入</h2><div class="grid g3 docs-cards"><a class="card" href="workspaces.html"><div class="glyph">▦</div><h3>工作区</h3><p>项目、会话、固定技能与按域记忆如何形成每轮上下文。</p></a>
-<a class="card" href="devzones.html"><div class="glyph">▦</div><h3>开发区</h3><p>代码目录 + Agent Profile + 受管执行，以及从日志到可复用知识的分层。</p></a>
-<a class="card" href="bots.html"><div class="glyph">▦</div><h3>机器人</h3><p>私聊与群聊中，人设、会话和记忆如何保持边界。</p></a>
+<h2 id="chapters">按章节深入</h2><div class="grid g3 docs-cards">
+<a class="card" href="runtime.html"><div class="glyph">▦</div><h3>运行时与控制面</h3><p>Gateway 生命周期、HTTP/WS、后台任务与故障所有权。</p></a>
+<a class="card" href="agents.html"><div class="glyph">▦</div><h3>Agent 与模型</h3><p>YAML Agents-as-Tools、可达装配、模型路由与密钥解析。</p></a>
+<a class="card" href="workspaces.html"><div class="glyph">▦</div><h3>工作区</h3><p>项目、会话、固定技能与按域记忆如何形成每轮上下文。</p></a>
+<a class="card" href="sessions-memory.html"><div class="glyph">▦</div><h3>会话、记忆与存储</h3><p>双历史、压缩一致性、记忆作用域、文件注册表与迁移。</p></a>
+<a class="card" href="workflow-engine.html"><div class="glyph">▦</div><h3>工作流执行引擎</h3><p>图校验、并行与汇合、变量域、失败策略和运行记录。</p></a>
 <a class="card" href="workflow-permissions.html"><div class="glyph">▦</div><h3>工作流权限</h3><p>入口风险与节点独立判定如何共同工作。</p></a>
-<a class="card" href="knowledge.html"><div class="glyph">▦</div><h3>知识与实现边界</h3><p>原始证据如何经过摘要与整理进入后续 Agent 上下文。</p></a></div>
-      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="workspaces.html"><span>下一篇 ›</span>工作区</a></nav>
+<a class="card" href="shortcuts.html"><div class="glyph">▦</div><h3>快捷指令</h3><p>录制、回放、风险重分类、敏感参数和进程恢复。</p></a>
+<a class="card" href="schedules.html"><div class="glyph">▦</div><h3>定时调度</h3><p>任务所有权、执行身份、运行历史、结果推送与恢复。</p></a>
+<a class="card" href="integrations.html"><div class="glyph">▦</div><h3>连接器与通道</h3><p>MCP 信任边界，以及企微／WhatsApp 的消息与身份契约。</p></a>
+<a class="card" href="notebooks.html"><div class="glyph">▦</div><h3>笔记本</h3><p>来源解析、生成任务、产物溯源、授权与重启恢复。</p></a>
+<a class="card" href="bots.html"><div class="glyph">▦</div><h3>机器人</h3><p>私聊与群聊中，人设、Host、记忆和互发消息的边界。</p></a>
+<a class="card" href="devzones.html"><div class="glyph">▦</div><h3>开发区</h3><p>代码目录、Agent Profile、Goal 与受管执行。</p></a>
+<a class="card" href="processes.html"><div class="glyph">▦</div><h3>终端与进程</h3><p>PTY／ConPTY、重连、进程组、取消和跨平台清理。</p></a>
+<a class="card" href="knowledge.html"><div class="glyph">▦</div><h3>知识与资产</h3><p>证据、候选、验证与用户确认后的发布路径。</p></a>
+<a class="card" href="security-operations.html"><div class="glyph">▦</div><h3>安全与运维</h3><p>端到端信任边界、审计、备份、迁移与故障恢复。</p></a></div>
+      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="runtime.html"><span>下一篇 ›</span>运行时与控制面</a></nav>
 <div class="back-row"><a class="btn ghost" href="index.html">返回设计索引</a></div>
     </article>
   </div>

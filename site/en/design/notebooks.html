@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Notebooks and artifact jobs — my jarvis 设计</title>
+<meta name="description" content="Source extraction, on-disk registries, persistent chats, background generation, and restart boundaries">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">Product</a>
+      <a href="../install.html">Install</a>
+      <a href="../features.html">Features</a>
+      <a class="on" href="index.html">Design</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../resources.html">Resources</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a href="../../design/notebooks.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>Design overview</a>
+<a href="runtime.html"><span class="g">▦</span>Runtime &amp; control plane</a>
+<a href="agents.html"><span class="g">▦</span>Agents &amp; models</a>
+<a href="workspaces.html"><span class="g">▦</span>Workspaces</a>
+<a href="sessions-memory.html"><span class="g">▦</span>Sessions, memory &amp; storage</a>
+<a href="workflow-engine.html"><span class="g">▦</span>Workflow engine</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
+<a href="shortcuts.html"><span class="g">▦</span>Shortcuts</a>
+<a href="schedules.html"><span class="g">▦</span>Scheduling</a>
+<a href="integrations.html"><span class="g">▦</span>Connectors &amp; channels</a>
+<a class="on" aria-current="page" href="notebooks.html"><span class="g">▦</span>Notebooks</a>
+<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a href="processes.html"><span class="g">▦</span>Terminals &amp; processes</a>
+<a href="knowledge.html"><span class="g">▦</span>Knowledge &amp; assets</a>
+<a href="security-operations.html"><span class="g">▦</span>Security &amp; operations</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">DESIGN · CHAPTER</div>
+<section class="sec" id="status">
+    <div class="kicker">NOTEBOOKS &amp; ARTIFACT JOBS</div>
+    <h1 class="doc-title">Notebooks and <em>artifact jobs</em></h1>
+    <p class="lead">A notebook is not a vector database. It is a set of readable text sources, an on-disk registry, persistent artifact conversations, and background jobs.</p>
+    <ol class="design-flow knowledge-flow" aria-label="Notebook implementation flow">
+      <li><span>Input</span><strong>Paste, upload, link</strong><small>Normalize to UTF-8 text</small></li>
+      <li><span>Register</span><strong>Manifest and source files</strong><small>Server IDs, reloaded from disk</small></li>
+      <li><span>Use</span><strong>Source and artifact chats</strong><small>Bounded context, JSON history</small></li>
+      <li><span>Generate</span><strong>PPT or HTML slides</strong><small>Background agent, status and audit polling</small></li>
+    </ol>
+    <div class="grid g2">
+      <div class="card design-status-current"><span class="design-status-label">Current implementation</span><h3>Text first, files as state</h3><p>Source management, web capture, grounded chat, skill-driven PPT/HTML generation, and in-place revision are implemented. Artifact registration, job state, title, and page count live in the manifest; UI history and agent sessions are persisted separately.</p></div>
+      <div class="card design-status-roadmap"><span class="design-status-label">Roadmap / non-goals</span><h3>Not shipped capabilities</h3><p>Mind-map generation is disabled. OCR, layout-faithful document reconstruction, structured citation locations, a distributed job queue, cross-restart job continuation, and per-user authorization are not current promises. Retained mind-map validators and renderers do not constitute an enabled entry point.</p></div>
+    </div>
+    <div class="design-callout"><strong>Core invariant:</strong> source documents do not go directly to the model. They become bounded text first, then are assembled with source titles. Successful registration, file existence, and model-job success are three separate facts and must be checked separately.</div>
+  </section>
+<section class="sec">
+  <h2 id="storage">The on-disk registry and object boundaries</h2>
+  <p>Each notebook lives at <code>notebooks/&lt;nb-id&gt;/</code>. <code>manifest.yaml</code> records its name, description, sources, and artifacts. Source bodies are stored in <code>sources/&lt;src-id&gt;.md</code>, artifacts in <code>artifacts/</code>, notebook chat in <code>chat.json</code>, and artifact UI history in <code>sessions/&lt;nbart-key&gt;.json</code>. The registry rereads disk for operations rather than maintaining an object cache.</p>
+  <div class="design-table-wrap"><table class="tbl">
+    <thead><tr><th>Object</th><th>Current contract</th><th>Boundary</th></tr></thead>
+    <tbody>
+      <tr><td>Notebook</td><td>Name required; name limited to 120 characters and description to 500</td><td>The server creates an ID from <code>nb-</code> plus a UUID fragment; invalid IDs never enter a path</td></tr>
+      <tr><td>Source</td><td>At most 50 per notebook; titles limited to 120 characters; bodies clipped to 200,000 characters before writing</td><td>Blank bodies are rejected; deletion removes both the registry entry and its Markdown file</td></tr>
+      <tr><td>Artifact</td><td>Records ID, kind, title, relative filename, and creation time; may include session, job, and pages</td><td>Generation uses a server-generated random filename; revision deliberately reuses the same path</td></tr>
+      <tr><td>Conversation</td><td>Each UI message is clipped to 100,000 characters; only the latest 200 messages remain</td><td>Missing or malformed JSON reads as empty history; this is not a transactional database log</td></tr>
+    </tbody>
+  </table></div>
+  <p>List responses contain briefs, while detail responses contain source metadata and complete artifact registrations. Every notebook HTTP route uses the same token authentication dependency. There is no per-user notebook ACL in the current implementation.</p>
+</section>
+<section class="sec">
+  <h2 id="sources">Source entry, extraction, and network safety</h2>
+  <p>Pasted text is registered directly. Uploads dispatch by extension. Plain text includes <code>.md/.markdown/.txt/.text/.log/.csv/.json/.yaml/.yml/.xml/.py/.sh/.sql</code>, decoded as UTF-8 with replacement for invalid bytes. HTML extraction removes script, style, and related content. PDF uses pypdf text-page extraction; DOCX reads <code>word/document.xml</code> directly from its ZIP container; PPTX uses python-pptx for text frames; XLSX uses openpyxl in read-only, data-only mode.</p>
+  <div class="design-table-wrap"><table class="tbl">
+    <thead><tr><th>Entry</th><th>Acceptance limit</th><th>Failure semantics</th></tr></thead>
+    <tbody>
+      <tr><td>Text upload</td><td>2,000,000 bytes</td><td>Blank text is rejected; oversized input returns 400</td></tr>
+      <tr><td>HTML/PDF/DOCX/PPTX/XLSX</td><td>10,000,000 bytes under the document limit</td><td>Damaged containers, missing dependencies, or no extractable text become readable errors</td></tr>
+      <tr><td>Link capture</td><td>2,000,000 response bytes; 20-second client timeout</td><td>Non-HTTP(S), resolution failure, HTTP errors, and blank bodies are rejected</td></tr>
+    </tbody>
+  </table></div>
+  <p>The implementation also accepts <code>.xlsm</code>, while the explicit spreadsheet test covers <code>.xlsx</code>. Legacy <code>.doc/.xls</code> files are rejected. Unknown extensions fall back to plain-text decoding unless the first 4096 bytes contain NUL. This is extension-driven extraction, not a MIME allowlist. Uploads are currently read in full before their length is checked, so these are acceptance limits rather than streaming receive quotas.</p>
+  <p>There is no OCR path for scanned PDFs or image-only PPTX files. XLSX extraction adds a truncation marker and stops traversing the current worksheet when cumulative output reaches 5000 lines; it is not a fidelity-preserving spreadsheet export. HTML body extraction likewise does not preserve link, image, or styling semantics.</p>
+  <p>Link capture has its own SSRF guard. Literal loopback and non-global IPs, localhost, and DNS results classified as private, loopback, link-local, unspecified, or reserved are rejected. httpx follows redirects automatically, but the current code does not rerun this check for every redirect hop, so it must not be described as complete redirect-chain isolation. <code>netpolicy.py</code> and its <code>plain_http_problem</code> serve model gateways and connectors instead: credentialed public plain HTTP is denied, while private HTTP is allowed. That policy has the opposite network direction from notebook capture's public-only rule and the two must not be conflated.</p>
+</section>
+<section class="sec">
+  <h2 id="context">Clipping, citations, and two persistent chat scopes</h2>
+  <p>A stored source may contain 200,000 characters, but model context is smaller. Assembly keeps only the first 12,000 characters of each source and prefixes it with its title. Source chat and new generation then clip the combined bundle to 60,000 characters. Source chat also carries the latest 12 history messages, each clipped to 6000 characters, while the current question is clipped to 8000. These are Python character slices, not token budgets.</p>
+  <p>Citations are prompt semantics, not a retrieval evidence structure. The system prompt requires answers to rely on the sources, allows source-title attribution, and requires uncertainty when material is absent. There are no passage coordinates, similarity retrieval, citation anchors, or answer-level fact verification. PDF page and PPTX slide markers enter extracted text, but clipping can remove them; precise citation is not guaranteed.</p>
+  <p>For notebook chat, the route appends the user question and assistant reply only after the model returns successfully. It does not backfill a failed question. Artifact generation creates an <code>nbart-</code> conversation key and records the user instruction immediately, then appends an assistant message on success or failure. In addition to JSON UI history, production routes pass the same key to SessionManager/SQLiteSession for agent context. If that agent session is unavailable after restart, a modification prompt is rebuilt from the skill, artifact path, and current sources.</p>
+</section>
+<section class="sec">
+  <h2 id="jobs">Background generation, modification, and completion</h2>
+  <p>The only enabled generation kinds are <code>ppt</code> and <code>html_ppt</code>, requiring installed and active <code>pptx-writer</code> and <code>html-pptx-writer</code> skills respectively. A request registers the artifact and a running job, then returns immediately. An asyncio task runs the agent through <code>execute_deck</code>. Its task text includes the full skill body, user instruction, bounded sources, a unique absolute artifact path, and a companion <code>.meta.json</code> contract.</p>
+  <h3 class="design-subtitle">Success sequence</h3>
+  <ol class="design-confirmations">
+    <li><code>POST /api/notebooks/{nid}/generate</code> authenticates and checks kind, skill, sources, and busy state.</li>
+    <li>The response immediately exposes an artifact with <code>session</code>, <code>job.status=running</code>, and <code>audit_base</code>.</li>
+    <li>The frontend polls <code>GET …/artifacts/{aid}/status</code>. While running, it receives at most 12 reverse-ordered audit rows recorded for this notebook after audit_base.</li>
+    <li>The agent writes a nonempty target file. Missing metadata is tolerated; valid title and pages values are written back.</li>
+    <li>The job becomes ok and an assistant summary enters artifact history. HTML text can be read through the content route; PPTX is retrieved through download.</li>
+  </ol>
+  <h3 class="design-subtitle">Failure and continuation sequence</h3>
+  <ol class="design-confirmations">
+    <li>Missing skills, absent sources, an existing job, or an invalid kind fails with 400 before a new job is registered.</li>
+    <li>Execution errors, the 30-minute per-round timeout, cancellation, or completion without a nonempty file marks the job failed and appends a visible reason to artifact history.</li>
+    <li>One continuation is attempted only when output contains the maximum-turn marker and the file is missing. It reuses the session, inspects on-disk progress, and cannot loop indefinitely.</li>
+  </ol>
+  <p>Self-contained HTML, escaped dynamic text, and an openable PPTX are instructions to the executing agent. The job layer's hard completion check is only that the target exists and is nonempty; it is not full format or visual acceptance. The code handles asyncio task cancellation, but there is no notebook-job cancellation route. Modification reuses the artifact conversation and updates the same path in place. Legacy artifacts without a valid conversation key reject follow-up chat.</p>
+</section>
+<section class="sec">
+  <h2 id="ownership">Ownership, restart, and deletion</h2>
+  <p><code>_busy_entry</code> rejects generation or modification when any artifact in the same notebook has a running job in its manifest. Unique filenames keep separate generations from overwriting one another. This is cooperative, single-process application logic: there is no cross-request lock or cross-process transaction between checking and writing, so it is not a strong concurrency-serialization guarantee.</p>
+  <p>A gateway restart does not resume asyncio jobs. When that artifact's status is read, a running job absent from the in-memory <code>_JOBS</code> table is changed to failed with a gateway-restart interruption error. There is no startup-wide sweep or automatic rerun. An uninspected stale registration can still be observed by the busy check.</p>
+  <p>Notebook deletion validates the registry root and recursively removes the entire directory, including sources, artifacts, and both JSON histories. The delete route neither checks for a running job nor cancels one, so deletion is not a cancellation API; a still-running task must not be mistaken for a recoverable ownership relationship. Artifact read and download require both a registration under that notebook and an existing file, plus token authentication. A missing file produces 404.</p>
+</section>
+<section class="sec">
+  <h2 id="observability">Observability and verified paths</h2>
+  <p>Status polling combines persistent manifest job state with SQLite audit increments. Completion is logged through <code>jarvis.notebooks</code>, while generation and follow-up launches also create notebook_generate and notebook_artifact_chat audit actions. Tool confirmation uses <code>session_id=notebook-&lt;nid&gt;</code>; permission rules determine whether an action is allowed or requires confirmation. Failure reasons enter both job.error and artifact UI history rather than leaving only a failed state.</p>
+  <ul>
+    <li><code>my_jarvis/notebooks/registry.py</code>: directories, IDs, clipping, registration, chats, and deletion.</li>
+    <li><code>my_jarvis/notebooks/extract.py</code>: text and five document-family extractors, size classes, and explicit failures.</li>
+    <li><code>my_jarvis/notebooks/generate.py</code>: URL guard, model context, background jobs, continuation, and status.</li>
+    <li><code>my_jarvis/gateway/app.py</code>: authenticated routes, upload, polling, preview, and download; <code>my_jarvis/netpolicy.py</code> defines the separate credentialed-egress policy.</li>
+    <li><code>tests/test_notebooks.py</code> uses temporary directories, fake models, and fake agents to verify CRUD, real document extraction, immediate job return, polling, failure, continuation, restart staleness, and modification history. <code>tests/test_hardening.py</code> covers the credentialed plain-HTTP policy. Fake agents do not access the network and do not establish the quality of real skill output.</li>
+  </ul>
+  <div class="design-callout"><strong>Read state; do not infer it:</strong> running means a registered job has not been finalized, while ok means the current completion checks passed. Content trust still requires returning to source files, artifact files, and audit evidence.</div>
+</section>
+      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="integrations.html"><span>‹ Previous</span>Connectors & channels</a>
+<a class="pn" href="bots.html"><span>Next ›</span>Bots</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="../docs/notebooks.html">Notebooks docs</a>
+      <a href="../../design/notebooks.html">中文</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

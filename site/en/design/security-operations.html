@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Security boundaries and operations — my jarvis design</title>
+<meta name="description" content="Current trust boundaries for browsers, channels, MCP, content, processes, and credentials, with backup and recovery runbooks">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">Product</a>
+      <a href="../install.html">Install</a>
+      <a href="../features.html">Features</a>
+      <a class="on" href="index.html">Design</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../resources.html">Resources</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd"><summary>English</summary><div class="menu"><a href="../../design/security-operations.html">中文</a></div></details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>Design overview</a>
+<a href="runtime.html"><span class="g">▦</span>Runtime &amp; control plane</a>
+<a href="agents.html"><span class="g">▦</span>Agents &amp; models</a>
+<a href="workspaces.html"><span class="g">▦</span>Workspaces</a>
+<a href="sessions-memory.html"><span class="g">▦</span>Sessions, memory &amp; storage</a>
+<a href="workflow-engine.html"><span class="g">▦</span>Workflow engine</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
+<a href="shortcuts.html"><span class="g">▦</span>Shortcuts</a>
+<a href="schedules.html"><span class="g">▦</span>Scheduling</a>
+<a href="integrations.html"><span class="g">▦</span>Connectors &amp; channels</a>
+<a href="notebooks.html"><span class="g">▦</span>Notebooks</a>
+<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a href="processes.html"><span class="g">▦</span>Terminals &amp; processes</a>
+<a href="knowledge.html"><span class="g">▦</span>Knowledge &amp; assets</a>
+<a class="on" aria-current="page" href="security-operations.html"><span class="g">▦</span>Security &amp; operations</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">DESIGN · CHAPTER</div>
+<section class="sec" id="status">
+  <div class="kicker">SECURITY BOUNDARIES &amp; OPERATIONS</div>
+  <h1 class="doc-title">Trust boundaries, fail-closed behavior, and <em>recovery</em></h1>
+  <p class="lead">The current security model consists of independent gates: the control-plane token, channel allowlists, permission decisions, content and path validation, the system keyring, and audit records. These layers reduce exposure but do not replace one another. In particular, “requires confirmation” must never be read as “operating-system sandbox.”</p>
+  <ol class="design-flow" aria-label="Trust boundaries">
+    <li><span>Principal</span><strong>Browser / channel user</strong><small>Admission to the control plane or workspace first</small></li>
+    <li><span>Content</span><strong>Messages / files / links / MCP</strong><small>External data does not automatically become a command</small></li>
+    <li><span>Side effect</span><strong>Permission and confirmation</strong><small>Denial, no approver, and timeout block execution</small></li>
+    <li><span>Evidence</span><strong>Audit, logs, and run records</strong><small>Impact assessment without automatic rollback</small></li>
+  </ol>
+  <div class="grid g2">
+    <div class="card design-status-current"><span class="design-status-label">Current implementation</span><h3>Policy gates around same-user processes</h3><p>Protected APIs use one token; empty channel allowlists deny access; tool decisions are audited before execution; MCP defaults to network=confirm; selected URL, upload, and path inputs have dedicated validation.</p></div>
+    <div class="card design-status-roadmap"><span class="design-status-label">Not current · explicitly not claimed</span><h3>No OS-level isolation promise</h3><p>The design does not claim containers, chroot, seccomp, a separate low-privilege account, filesystem virtualization, network namespaces, multi-tenant authorization, a universal egress firewall, tamper-evident audit, or automatic incident rollback.</p></div>
+  </div>
+</section>
+
+<section class="sec" id="browser-boundary">
+  <h2>Browser, HTTP, and WebSocket boundaries</h2>
+  <p>Protected HTTP APIs authenticate with <code>X-Jarvis-Token</code> using <code>compare_digest</code>. Chat and terminal WebSockets instead accept the token in the query string and validate it before accept. When Origin is present, it must match Host or X-Forwarded-Host; cross-origin handshakes close with 4403 and authentication failures with 4401. The Origin check supplements WebSocket authentication because WS handshakes are not governed by CORS; it is not a replacement for CORS.</p>
+  <p>The token represents the entire administration plane, not a user or role. A caller with a valid token can change configuration, permissions, and connectors, and can request a terminal. The default bind is <code>127.0.0.1</code>; listening on a non-local address only triggers a warning, and the application does not enable TLS there. LAN or public exposure therefore requires deployment-layer TLS, access control, and trusted proxy-header handling. A single token is not a multi-tenant boundary.</p>
+  <p>Unauthenticated <code>/api/status</code> exposes only online state and version, while a supplied invalid token still receives 401. Chat broadcasts have no server-side per-workspace subscription isolation: every authenticated console connection receives outbound messages. That behavior is part of the single-operator control-plane assumption.</p>
+</section>
+
+<section class="sec" id="channel-boundary">
+  <h2>Channels: admission is not per-user authorization</h2>
+  <p>WeCom requires an enabled binding, complete credentials, and a userid allowlist match. WhatsApp checks its binding and the sender or group participant number. For both, an empty allowlist admits nobody. Rejected and accepted inbound text is written to channel_msgs so operators can diagnose misconfiguration and unauthorized attempts; the text itself remains sensitive data.</p>
+  <p>Admitted messages enter the same MessageRouter and permission engine. WeCom has partial trust in the default policy, so ordinary writes still require confirmation; WhatsApp does not receive the full-trust relaxation granted to web and cli. The crucial limit is that messages without an explicit workspace share the entrance's default workspace, and inline confirmations select pending actions in that workspace. Allowlist entries must therefore be trusted people. The allowlist does not isolate users into separate security principals.</p>
+  <pre class="design-code">Evidence: channels/registry.py · entrances/wecom.py · entrances/whatsapp.py · gateway/router.py</pre>
+</section>
+
+<section class="sec" id="confirmation-invariants">
+  <h2>Confirmation state and fail-closed invariants</h2>
+  <p>Permission evaluation tries the first matching rule, then the risk category, then default_policy, before applying hard constraints. <code>deny</code> is final. destructive <code>always:true</code> and the night window can only upgrade a result to confirm; neither can turn deny into an approvable action. Compound commands must be read-only or covered by allow rules segment by segment. Input that cannot be split reliably becomes write rather than receiving an optimistic read-only classification.</p>
+  <ul>
+    <li><strong>Record the decision, then wait:</strong> the guard writes audit_log before creating an expiring pending_actions row. No Gateway context produces PermissionDenied. A missing confirmation send channel is also rejected before a pending row is created.</li>
+    <li><strong>One conditional decision:</strong> only an unexpired action with status=pending can be approved or rejected. A repeated decision returns applied=false; it neither wakes a waiter nor creates a session, run, or permanent grant.</li>
+    <li><strong>Rejection and timeout do not execute:</strong> a false result from confirmbus raises PermissionDenied. The scheduled sweep changes expired pending rows to rejected and wakes their waiters.</li>
+    <li><strong>Grants have boundaries:</strong> session and current-run grants live in memory, disappear on restart, and cannot bypass destructive confirmation. Permanent rules go to permissions.auto.yaml, and destructive commands cannot be learned as allow.</li>
+  </ul>
+  <p>The default template allows readonly and script, while write and network require confirmation. Full trust for web and cli relaxes only ordinary write decisions. It does not relax network calls, explicit confirm rules, the night window, or destructive actions. Path rules match only calls carrying a <code>path</code> field; they do not grant directory-level exemptions to shell commands.</p>
+  <pre class="design-code">Evidence: gateway/permission.py · tools/context.py · tools/confirmbus.py · gateway/store.py
+Regression coverage: tests/test_gateway.py · tests/test_hardening.py</pre>
+</section>
+
+<section class="sec" id="mcp-boundary">
+  <h2>MCP: third-party services and local subprocesses</h2>
+  <p>A connector's allow/block tool filter controls which tools are exposed; it is not a substitute for permission approval. Agent calls pass through SDK tool_input_guardrails. Workflow connector nodes bypass that SDK wrapper and therefore invoke the same <code>guard_mcp_call</code> explicitly. Both paths are classified as network and require confirmation by default. Missing Gateway context or a failure inside the guard rejects the call and returns diagnostic information.</p>
+  <p>A stdio connector launches the external program configured by the user. Its environment combines the MCP safe defaults, declared env values, and declared keyring credentials rather than inheriting the entire Gateway environment. The program nevertheless runs as the current OS user, with that user's authority. Remote connector credentials can be injected into request headers. Ordinary YAML <code>headers</code> and <code>stdio.env</code> are not secret stores: those fields are persisted and included in connector summaries. Secrets belong in credentials.</p>
+  <p>Connection and tool-listing failures are attached to individual connector status entries, isolating active entries from one another. Direct calls to an offline connector fail. A full reload closes every connection first, so in-flight calls can fail. Recovery must establish which remote side effects occurred before issuing a new call; there is no assumption of continuation from the interruption point.</p>
+  <pre class="design-code">Evidence: connectors/registry.py · connectors/manager.py · connectors/guardrail.py
+Regression coverage: tests/test_connectors.py</pre>
+</section>
+
+<section class="sec" id="content-network-boundary">
+  <h2>Uploads, links, and outbound URLs: different policies for different risks</h2>
+  <p>Notebook uploads extract text according to filename extension, with a 2 MB limit for plain text and 10 MB for supported document containers. The current implementation reads the upload before checking its length, so this is not a streaming hard cap. Skill ZIP extraction rejects absolute paths, parent traversal, and symbolic links, with at most 100 files and 20 MB of declared uncompressed content. Extracted web pages, files, skills, and tool outputs are marked as untrusted data in Agent prompts; a prompt instruction is not a substitute for the permission gate.</p>
+  <p>Notebook links allow only HTTP and HTTPS. The initial hostname is resolved, and loopback, private, link-local, and similar destinations are rejected. Responses over 2 MB, fetch failures, and empty extracted text produce errors. The current HTTP client follows redirects automatically, and the code does not repeat the same check for every redirect target or pin the resolved address to the subsequent connection. This is an SSRF guard around the initial URL, not complete DNS and redirect egress protection.</p>
+  <p><code>netpolicy.plain_http_problem</code> addresses a different risk. When model and remote-connector addresses are saved, HTTPS is allowed, while plaintext HTTP is limited to local or private-style hosts; other schemes are rejected. This prevents credentials from being sent in plaintext to a public host. It is not a global URL allowlist and does not automatically govern every httpx call, an MCP server's HTTPS destination, or a command that a user explicitly approves.</p>
+  <pre class="design-code">Evidence: notebooks/generate.py · notebooks/extract.py · skills/market.py · netpolicy.py
+Regression coverage: tests/test_notebooks.py · tests/test_hardening.py</pre>
+</section>
+
+<section class="sec" id="process-path-boundary">
+  <h2>Paths and processes: validate specific entrances, not a virtualized system</h2>
+  <p>Shortcut and skill registries constrain names and relative file paths, skill attachments compare resolved parent paths to prevent traversal, and avatar reads validate their resolved parent directory. These checks protect specific resource trees. By contrast, shells, Dev zones, and web terminals can launch commands in user-selected working directories, and path permission rules do not automatically constrain files opened inside those commands.</p>
+  <p>Ordinary <code>run_spec</code> subprocesses remove registered model-secret environment names and support timeouts and process-group termination. MCP stdio uses a separate minimal default environment. Interactive terminals instead pass the complete <code>os.environ</code> to the child, so the Gateway environment must not contain secrets that terminal users should not read. None of these paths demotes the process to a separate low-privilege user.</p>
+  <div class="design-callout"><strong>Security position:</strong> confirmation, command classification, and path checks are application-layer policies. An approved or mistakenly allowed process retains the authority of the OS user running Gateway. The current design does not claim to stop that process from deliberately accessing the user's files, other processes, or the network.</div>
+</section>
+
+<section class="sec" id="secrets-audit">
+  <h2>Tokens, keyrings, and the sensitivity of audit and logs</h2>
+  <p>The control-plane token lives in the data directory's token file, with mode 0600 attempted on POSIX. Model, connector, and channel secrets are written through Python keyring to the system keyring. APIs generally write without reading them back, and status reports only has_value. This delegates protection to the platform keyring backend; it is neither application-level encryption nor a centralized secrets manager. Model configuration can also read environment variables, which remain exposed to terminal use and operational mistakes.</p>
+  <p>Before a call, audit stores the tool name, non-underscore parameters, decision, matched rule, entrance, and workspace; execution results are backfilled later. Internal underscore fields, such as the real <code>_classify</code> payload, are excluded from audit and pending rows, and MCP arguments are truncated. Ordinary command arguments, chats, channel messages, and tool outputs can nevertheless contain secrets. The audit database is neither a general secret scrubber nor a tamper-evident ledger.</p>
+  <p>The <code>gateway.log</code> filter redacts common credential query parameters and Bearer headers, but it cannot recognize every secret format. With debug enabled, ai-debug and ai-react logs record model requests, responses, context, and tool traces, making them especially sensitive. Logs, SQLite databases, recordings, and Dev zone artifacts need the same data-protection classification. Review them before including them in a diagnostic bundle.</p>
+</section>
+
+<section class="sec" id="operations">
+  <h2>Backup, migration, readiness, and model outage operations</h2>
+  <div class="design-table-wrap"><table>
+    <thead><tr><th>Operation</th><th>Current contract</th><th>Operational boundary</th></tr></thead>
+    <tbody>
+      <tr><td>Backup</td><td>There is no built-in snapshot or backup API. JARVIS_HOME selects the data root.</td><td>Stop Gateway cleanly before an upgrade and copy the complete data root. Do not treat copying live SQLite files as a consistent snapshot. The backup contains tokens and conversations and is sensitive.</td></tr>
+      <tr><td>Credential restore</td><td>Declarations live in YAML; secrets live in the system keyring.</td><td>Copying the data root does not copy the keyring. After restoring under another account or host, check each has_value and re-enter secrets rather than adding them to YAML.</td></tr>
+      <tr><td>Migration</td><td>Store initialization creates tables, adds missing columns, migrates legacy schedules, and renames imported memory.json to .bak.</td><td>Migration is in place, so back up before starting the new version. In-memory buses, task handles, and connection state do not migrate with the database.</td></tr>
+      <tr><td>Readiness</td><td>Public /api/status reports process liveness; the authenticated view adds counts.</td><td>Check model test-model, connector online/error, channel state, and schedule run records separately. Online does not mean every dependency is available.</td></tr>
+      <tr><td>Model outage</td><td>test-model makes a minimal real call and returns ok/error; the router turns Agent exceptions into failed replies.</td><td>There is no current contract that automatically moves a failed run to another model. Saving corrected configuration clears the model client cache; inspect prior tool side effects before retrying.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="sec" id="incident-runbook">
+  <h2>Concrete failure and recovery runbook: the model disconnects after a tool call</h2>
+  <p><strong>Scenario:</strong> the Agent has already received approval and executed a write command, and the model gateway then times out. The router logs <code>agent run failed</code> and returns a task-failed reply, but the earlier command may already have changed files or a remote system. A model error does not transactionally roll back the call chain.</p>
+  <ol>
+    <li><strong>Stop blind retries.</strong> Record the workspace, time, and original request. Inspect that workspace's audit decisions, tool names, exit codes, and durations, then its chat and run records. Build a list of completed and uncertain side effects.</li>
+    <li><strong>Separate liveness from dependency health.</strong> Inspect /api/status, gateway.log, and connector/channel state. Call <code>/api/config/test-model</code> for the target model. Its route contains base_url, model, and key-source state, not the key itself.</li>
+    <li><strong>Fix the immediate cause.</strong> Correct base_url, model name, or key. Saving model configuration writes declared keys to keyring, removes plaintext keys from YAML, and clears the client cache. Public plaintext HTTP should be rejected at save time. Restart when changing settings that require it, such as the server port or heartbeat.</li>
+    <li><strong>Resolve outstanding actions.</strong> Inspect pending_actions and the confirmation list; expired actions become rejected during the sweep. A persistent pending row does not prove that its original coroutine is alive, and approving an orphaned call does not automatically resume it.</li>
+    <li><strong>Verify, then start anew.</strong> Check actual file or remote-system state, perform any business-specific manual restoration from backups, and only then issue a new explicit request. There is no generic side-effect rollback or idempotent replay guarantee.</li>
+  </ol>
+  <pre class="design-code">Operational evidence: gateway/router.py · agent/core.py · gateway/app.py · gateway/store.py · gateway/logsetup.py
+Security regression coverage: tests/test_hardening.py · tests/test_connectors.py · tests/test_notebooks.py</pre>
+</section>
+
+<nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="knowledge.html"><span>‹ Previous</span>Knowledge & assets</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../../design/security-operations.html">中文</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

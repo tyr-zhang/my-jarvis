@@ -33,15 +33,26 @@
   <div class="doc-layout">
     <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
 <a href="index.html"><span class="g">▦</span>Design overview</a>
+<a href="runtime.html"><span class="g">▦</span>Runtime &amp; control plane</a>
+<a href="agents.html"><span class="g">▦</span>Agents &amp; models</a>
 <a href="workspaces.html"><span class="g">▦</span>Workspaces</a>
-<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
-<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="sessions-memory.html"><span class="g">▦</span>Sessions, memory &amp; storage</a>
+<a href="workflow-engine.html"><span class="g">▦</span>Workflow engine</a>
 <a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
-<a class="on" aria-current="page" href="knowledge.html"><span class="g">▦</span>Knowledge & boundaries</a>
+<a href="shortcuts.html"><span class="g">▦</span>Shortcuts</a>
+<a href="schedules.html"><span class="g">▦</span>Scheduling</a>
+<a href="integrations.html"><span class="g">▦</span>Connectors &amp; channels</a>
+<a href="notebooks.html"><span class="g">▦</span>Notebooks</a>
+<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a href="processes.html"><span class="g">▦</span>Terminals &amp; processes</a>
+<a class="on" aria-current="page" href="knowledge.html"><span class="g">▦</span>Knowledge &amp; assets</a>
+<a href="security-operations.html"><span class="g">▦</span>Security &amp; operations</a>
 </div>
 <div class="aside-sec">Reference</div><div class="aside-links">
 <a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
 <a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
 </div></nav></aside>
     <article class="doc-article design-page">
       <div class="kicker">DESIGN · CHAPTER</div>
@@ -61,6 +72,53 @@
     </div>
     <div class="design-callout"><strong>Logs are not knowledge.</strong> Raw evidence needs summarization, filtering, and review. Automatic knowledge distillation and stronger execution isolation are roadmap items, not capabilities claimed on this page.</div>
   </section>
+  <section class="sec" id="knowledge-two-tracks">
+    <h2>Separate two chains: memory extraction is not executable asset publication</h2>
+    <div class="design-table-wrap"><table class="tbl">
+      <thead><tr><th>Path</th><th>Product and state</th><th>How it takes effect</th></tr></thead>
+      <tbody>
+        <tr><td>Long-term memory</td><td>Active global/workspace memories, or bot-scoped entries written by Bot tools; same-key upsert.</td><td>Later injected as reference data by scope and budget. When enabled, background memory extraction can save directly and does not pass through asset publication.</td></tr>
+        <tr><td>Unified asset candidates</td><td>Only <code>skill</code>, <code>shortcut</code>, and <code>workflow</code>, persisted in candidate_templates and owned by a real workspace.</td><td>Creation does not enter the corresponding active asset registry. Normal invocation becomes possible only after explicit review and publication.</td></tr>
+      </tbody>
+    </table></div>
+    <p>Manual “distill from session” uses the strong model, but the distiller has no tools and can only return JSON. It may choose none, select a type, or return a draft; a model saying “enabled” has no system effect. A durable preference may belong directly in memory, while a set of genuinely successful steps may justify a reusable asset. Using an LLM for both does not give them the same publication semantics.</p>
+    <div class="design-callout"><strong>The non-executable candidate invariant:</strong> skills remain candidate, shortcut drafts normalize to disabled, and workflows have <code>on</code> triggers removed while remaining candidate. A candidate cannot activate itself through a status field or carry a schedule that bypasses human publication.</div>
+  </section>
+  <section class="sec" id="asset-evidence">
+    <h2>Evidence bundles: addressable provenance and layered redaction</h2>
+    <p><code>build_evidence</code> reads chat only from the target workspace and audit rows whose session_id or workspace_id matches. It excludes <code>asset_candidate.*</code> events so review actions do not recursively become source material. Messages retain id, role, redacted text, and timestamp; audits retain id, tool, redacted parameters, decision, exit_code, duration, and msg_id. For session distillation, <code>source_json</code> separately records workspace/session ids, message and audit id lists, platform, generator, model, and content hash.</p>
+    <div class="grid g2">
+      <div class="card"><h3>Before the model</h3><p>Rules replace common key, Bearer, password/secret, and similar literals in chat and audit text. Sensitive parameter keys recursively become <code>&lt;redacted&gt;</code>, and text is length-limited. The model receives only the last 16 messages and 20 audit entries from the bundle, explicitly labeled as data rather than instructions.</p></div>
+      <div class="card"><h3>Before the candidate</h3><p>Structural validation scans the draft again for suspected plaintext credentials; parameter references and already redacted values may remain. Real shell commands are reclassified to raise understated risk. Workflows combine node risk, and connector nodes are at least network risk, so the model cannot label side effects away.</p></div>
+    </div>
+    <p>Redaction rules are guardrails, not perfect recognition of secrets in every possible format; reviewers still need to inspect evidence and drafts. Workspace isolation is a query boundary too. References to nonexistent skills or shortcuts fail validation instead of producing an apparently complete workflow that cannot resolve its nodes.</p>
+    <p class="design-code">Code: my_jarvis/assets/models.py · assets/distill.py<br>Regression coverage: tests/test_assets.py::TestEvidence (source ids, content hash, secret redaction, workspace isolation, and risk floors)</p>
+  </section>
+  <section class="sec" id="asset-lifecycle">
+    <h2>Validate → Edit → Dry-run → Publish</h2>
+    <ol class="design-flow" aria-label="Asset candidate review and publication lifecycle">
+      <li><span>Create</span><strong>Normalize and validate</strong><small>A valid workspace, type allowlist, and each asset domain's existing validator</small></li>
+      <li><span>Edit</span><strong>Modify candidates only</strong><small>Invalid ids are no longer repaired; a failed edit does not overwrite the old draft</small></li>
+      <li><span>Exercise</span><strong>Read-only semantics</strong><small>Skills do not execute, prompts render previews, non-shell steps skip; only shell declared and classified readonly can actually dry-run</small></li>
+      <li><span>Publish</span><strong>Explicit user confirmation</strong><small>Normalize, validate, and check duplicates again; write the active asset, then record published_ref</small></li>
+      <li><span>Activate</span><strong>Refresh runtime registries</strong><small>Reload script tools and synchronize workflow triggers, although the candidate itself never had a schedule</small></li>
+    </ol>
+    <p>“Non-executable” means the candidate is not yet a callable asset, not that dry-run can never perform a read. Read-only shell can genuinely execute. Workflow writes, LLM calls, and higher-risk non-shell nodes follow dry-run skip semantics. Results update validation rather than publishing the candidate. Published candidates can no longer be edited; later runs belong on the corresponding asset management page.</p>
+    <p>Repeated distillation with the same workspace, kind, and content_hash returns the original record with <code>created=false</code> while that record is still a candidate. A failed Agent-proposal push does not undo the persisted candidate. If a skill/workflow id already exists at publication, or shortcut creation conflicts, the API reports a conflict without overwriting the old asset. The draft remains a candidate so it can be renamed and edited.</p>
+  </section>
+  <section class="sec" id="asset-failure-audit">
+    <h2>One successful sequence, and where failures stop</h2>
+    <ol class="design-flow" aria-label="Asset publication success and duplicate failure sequence">
+      <li><span>Evidence</span><strong>A retrospective asks for “facts before improvements”</strong><small>Distill a review-method skill candidate; no SKILL.md has been written</small></li>
+      <li><span>Review</span><strong>Validation, any needed edits, and dry checks pass</strong><small>validation_json records checked_at, errors/warnings, and the dry-run summary</small></li>
+      <li><span>Confirm</span><strong>The user invokes promote</strong><small>Write the active skill and record published_ref=skill:review-method on the candidate</small></li>
+      <li><span>Duplicate</span><strong>Publish another candidate with the same name</strong><small>Return 409, preserve the original skill, and leave the second candidate editable</small></li>
+    </ol>
+    <p>Model failure, missing evidence, malformed JSON, a type mismatch, or invalid structure returns an error before creation. This is not a background job queue and has no promise to resume distillation after restart. Publication validates and checks duplicates before writing the asset, then flips candidate state and writes audit. That ordered sequence must not be overstated as a transaction spanning the filesystem and SQLite.</p>
+    <p>Audit events cover <code>asset_candidate.create/update/dry_run/publish/delete</code>, with the source workspace and asset id. A nonzero model confidence below 0.5 adds a warning asking for step-by-step human review. Candidate lists filter by workspace, while evidence provenance, content hashes, validation, and published_ref make it possible to trace which evidence produced a draft, what changed, and where it was published.</p>
+    <p class="design-code">Code: my_jarvis/assets/service.py · assets/distill.py · tools/sop.py · gateway/app.py (/api/candidates/*) · gateway/store.py<br>Regression coverage: tests/test_assets.py (explicit-only publication, schedule removal, read-only dry runs, non-shell skips, duplicate evidence, duplicate publication, invalid edits, candidate push, and API sequences)</p>
+    <div class="design-callout"><strong>Current implementation versus roadmap:</strong> session-to-three-type candidates, editing, validation, constrained dry runs, human publication, and audit exist. Automatic Dev zone log distillation, activation without human confirmation, candidate-owned schedules, approval-free replay of dangerous operations, and atomic publication across stores are not current capabilities.</div>
+  </section>
   <section class="sec">
     <div class="cta-band">
       <h2>Continue into implementation details</h2>
@@ -73,7 +131,8 @@
       </div>
     </div>
   </section>
-      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="workflow-permissions.html"><span>‹ Previous</span>Workflow permissions</a></nav>
+      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="processes.html"><span>‹ Previous</span>Terminals & processes</a>
+<a class="pn" href="security-operations.html"><span>Next ›</span>Security & operations</a></nav>
 <div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
     </article>
   </div>

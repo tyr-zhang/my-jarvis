@@ -33,15 +33,26 @@
   <div class="doc-layout">
     <aside class="doc-aside"><nav><div class="aside-sec">继续阅读</div><div class="aside-links">
 <a href="index.html"><span class="g">▦</span>设计总览</a>
+<a href="runtime.html"><span class="g">▦</span>运行时与控制面</a>
+<a href="agents.html"><span class="g">▦</span>Agent 与模型</a>
 <a href="workspaces.html"><span class="g">▦</span>工作区</a>
-<a href="devzones.html"><span class="g">▦</span>开发区</a>
-<a class="on" aria-current="page" href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="sessions-memory.html"><span class="g">▦</span>会话、记忆与存储</a>
+<a href="workflow-engine.html"><span class="g">▦</span>工作流执行引擎</a>
 <a href="workflow-permissions.html"><span class="g">▦</span>工作流权限</a>
-<a href="knowledge.html"><span class="g">▦</span>知识与实现边界</a>
+<a href="shortcuts.html"><span class="g">▦</span>快捷指令</a>
+<a href="schedules.html"><span class="g">▦</span>定时调度</a>
+<a href="integrations.html"><span class="g">▦</span>连接器与通道</a>
+<a href="notebooks.html"><span class="g">▦</span>笔记本</a>
+<a class="on" aria-current="page" href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="devzones.html"><span class="g">▦</span>开发区</a>
+<a href="processes.html"><span class="g">▦</span>终端与进程</a>
+<a href="knowledge.html"><span class="g">▦</span>知识与资产</a>
+<a href="security-operations.html"><span class="g">▦</span>安全与运维</a>
 </div>
 <div class="aside-sec">Reference</div><div class="aside-links">
 <a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
 <a href="../docs/concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
 </div></nav></aside>
     <article class="doc-article design-page">
       <div class="kicker">设计 · 章节</div>
@@ -68,8 +79,51 @@
     </div>
     <p class="design-code">实现映射：bots/ · channels/ · 机器人独立会话与 bot 范围记忆</p>
   </section>
-      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="devzones.html"><span>‹ 上一篇</span>开发区</a>
-<a class="pn" href="workflow-permissions.html"><span>下一篇 ›</span>工作流权限</a></nav>
+  <section class="sec" id="bot-assembly">
+    <h2>单 Bot 运行合同：人设、模型、历史与最小工具集</h2>
+    <p><code>run_bot</code> 直接装配一个 Agents SDK Agent，不经过 jarvis-core 编排。<code>model_id</code> 指向配置页的模型条目，创建/更新时会校验其存在；留空则跟随默认模型，运行时复用主链路的模型解析与回退。每个 Bot 有同 id 的 bot 类型工作区，用于私聊路由、会话和记录归属。</p>
+    <div class="grid g2">
+      <div class="card"><h3>工具白名单是代码结构</h3><p>私聊只挂 <code>save_memory</code> 与 <code>search_memory</code>；群聊仅由 Host 额外注入 <code>send_to_bot</code>。Bot 不会因为人设文字而获得 shell、文件、快捷指令、工作流或主 Agent 的其他工具。</p></div>
+      <div class="card"><h3>记忆范围不是提示词约定</h3><p>两个记忆工具强制写入 <code>scope='bot'</code>、<code>workspace_id=bot_id</code>；读取同样限定当前 Bot，不混入 global、其他 Bot 或普通工作区记忆。注入默认至多 40 条并受 4000 字符上限，置顶优先。</p></div>
+    </div>
+    <p>私聊同时使用两份不同历史：SQLiteSession 按 Bot id 给模型提供跨轮上下文，<code>chat_msgs</code> 保存用户与回复供界面回放。群聊则显式使用 <code>session=None</code>，每次把最近 24 条共享记录合成输入，每条展示文本截取 400 字符；它不为每个成员维护独立的群内模型会话。聊天回放表本身按工作区保留最近 500 条。</p>
+    <p>单次 Bot 运行的 <code>max_turns=6</code>。最终输出为空时系统补一轮正式工具调用提示；仍为空则返回明确的无回复说明，而不是把空字符串当作成功答复。</p>
+    <p class="design-code">代码：my_jarvis/bots/runner.py · bots/memory.py · bots/profile.py · gateway/store.py<br>回归：tests/test_bots.py（memory-only 工具集、模型运行参数、作用域隔离与私聊路由）</p>
+  </section>
+  <section class="sec" id="bot-group-protocol">
+    <h2>群聊协议：一次接力如何推进和停止</h2>
+    <ol class="design-flow" aria-label="机器人群聊调度成功序列">
+      <li><span>01</span><strong>记录真实用户消息</strong><small>先写群 transcript，再选择 active 且未禁言成员</small></li>
+      <li><span>02</span><strong>点名优先</strong><small>@提及按出现顺序去重，每批至多 3 个发言人</small></li>
+      <li><span>03</span><strong>Host 决策</strong><small>未点名且 auto_relay 开启时，由 light 模型输出受校验的 JSON</small></li>
+      <li><span>04</span><strong>逐个发言</strong><small>await 当前 Bot → 落库 bot:&lt;id&gt; → 带 sender 广播 → 再调度</small></li>
+      <li><span>05</span><strong>停止</strong><small>显式 stop、无人可选、关闭接力或达到总发言上限</small></li>
+    </ol>
+    <p>群成员创建时去重并限制为 2–6 个。<code>max_rounds</code> 实际限制的是本次 dispatch 的 Bot 回复总数，不是“用户消息数”或每个成员的轮数：缺省 6，硬上限 10；每批最多 3 人，循环内逐个 await。关闭 auto_relay 后只有明确 @点名能触发回复；没有 active 成员时会返回可见提示。</p>
+    <div class="design-callout"><strong>Host 是系统组件，不是一个拥有额外工具的 Bot。</strong>它只能从未禁言的群成员 id 中选择，模型返回的未知 id 被丢弃。成员名册、聊天记录与私信都标为参考数据，Bot 文本不能代替用户确认。</div>
+  </section>
+  <section class="sec" id="bot-direct-primary">
+    <h2>当前已有的私信与 Primary Bot，及其非目标</h2>
+    <div class="grid g2">
+      <div class="card"><h3>send_to_bot：群内异步便条</h3><p>目标必须存在、属于当前群且不是自己。投递是 fire-and-forget：不会立即唤醒对方，而是在对方下一次被调度时消费并注入。每个目标的进程内未消费队列最多 10 条，文本截取 2000 字符；重启不保留，消费后也不提供持久重试。</p></div>
+      <div class="card"><h3>Primary Bot：受限兜底</h3><p>创建/更新 API 设置 Primary 时会清掉其他 Bot 的标记。只有“无点名、auto_relay 开启、Host 未给出发言人且未明确 stop”时，才选择 active、未禁言且在群内的 Primary；Host 明确 stop 时保持静默。</p></div>
+    </div>
+    <p>因此，旧路线图中“Bot 互发”和“幕僚长兜底”已经不能以“一概未实现”描述。准确边界是：当前只有同群 Bot 到 Bot 的进程内异步投递，以及群调度失败/无法选择时的 Primary 兜底。跨群或跨工作区私信、持久离线 inbox、投递即唤醒、外部 IM 任意直发，以及 Primary 自动接管所有对话，都不是当前合同。</p>
+  </section>
+  <section class="sec" id="bot-failure-observability">
+    <h2>并发、重复、部分失败与观测边界</h2>
+    <p>单个 <code>dispatch_group</code> 内发言是串行的，但 Host 没有群级互斥锁或按消息 id 的幂等表；通道也可为每个入站帧创建路由任务。因此不能把同一群的并发提交描述为全局串行，也不能承诺重复回调只产生一次回复。msg_id 在权限“本次运行允许”中的用途，不等于群消息去重。</p>
+    <ol class="design-flow" aria-label="机器人群聊部分失败序列">
+      <li><span>已完成</span><strong>研究员回复</strong><small>回复已写入 transcript 并广播，身份为 bot:&lt;id&gt;</small></li>
+      <li><span>失败</span><strong>下一位 Bot 抛出异常</strong><small>Host 当前没有逐成员 try/except，接力中止</small></li>
+      <li><span>保留</span><strong>先前回复不回滚</strong><small>路由器记录并发送群聊失败提示，未执行成员不再补跑</small></li>
+    </ol>
+    <p>审计与排障要分面看：Bot/群配置变更写 audit_log；对话证据在 chat_msgs，Broadcast 带 Bot sender；通道入站另有 channel_msgs 和 accepted 标记；记忆检索会增加 hits。Host 决策失败有日志，普通 Bot 对话没有开发区的 agent_runs 进程记录，因为它不是独立子进程。</p>
+    <p>外部入站资格由通道绑定控制。例如企业微信要求绑定 enabled 且 userid 精确命中 allowed_userids，空白名单默认拒绝；拒绝消息可留下 accepted=false 证据。配置与平台细节见<a href="integrations.html">通道与集成章节</a>。</p>
+    <p class="design-code">代码：my_jarvis/bots/host.py · bots/runner.py · gateway/router.py · channels/registry.py · entrances/wecom.py<br>回归：tests/test_bots.py（@点名、回复总上限、禁言、sender 身份、私信消费、Primary 唯一性与 stop 兜底）· tests/test_channels.py / tests/test_history_channels.py（白名单与入站证据）</p>
+  </section>
+      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="notebooks.html"><span>‹ 上一篇</span>笔记本</a>
+<a class="pn" href="devzones.html"><span>下一篇 ›</span>开发区</a></nav>
 <div class="back-row"><a class="btn ghost" href="index.html">返回设计索引</a></div>
     </article>
   </div>

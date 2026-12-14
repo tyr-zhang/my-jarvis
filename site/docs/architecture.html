@@ -60,12 +60,12 @@
     <article class="doc-article">
       <div class="kicker">核心概念</div>
       <h1 class="doc-title">Architecture</h1>
-<p>我的贾维斯（my-jarvis）是单个 Python 进程：对外暴露本地 HTTP/WebSocket API，内部运行一个拥有真实系统权限的 LLM agent。本文说明分层、执行链路与信任边界。</p>
+<p>我的贾维斯（my-jarvis）的网关以单个 Python 主进程运行：对外暴露本地 HTTP/WebSocket API，内部运行一个拥有真实系统权限的 LLM agent，并按需拉起受管子进程。本文说明分层、执行链路与信任边界。</p>
 <h2 id="进程模型">进程模型</h2>
 <ul>
-<li>一个 <code>asyncio</code> 进程（FastAPI + APScheduler + Agents SDK），没有旁路服务，没有数据库服务器。</li>
-<li>持久化全部走 SQLite（<code>jarvis.db</code>、<code>agent_sessions.db</code>）。</li>
-<li>浏览器与桌面 UI 自动化在工具层以子进程运行；目前尚无独立的 worker 隔离（见<a href="#路线图">路线图</a>）。</li>
+<li>一个 <code>asyncio</code> 网关主进程（FastAPI + APScheduler + Agents SDK），没有独立数据库服务器。</li>
+<li>共享状态持久化到 SQLite（<code>jarvis.db</code>、<code>agent_sessions.db</code>）；技能、快捷指令、工作流、连接器与通道绑定等注册资产仍以文件保存。</li>
+<li>脚本与浏览器 CLI 经 <code>ExecSpec</code> 以受管子进程执行，桌面录制器和 WhatsApp 桥接也由网关管理子进程；部分工具（如 Windows UI 控件操作）在主进程的工作线程中执行。没有通用的 worker 沙箱，子进程本身也不是安全隔离边界（见<a href="#路线图">路线图</a>与<a href="../design/processes.html">进程设计</a>）。</li>
 </ul>
 <h2 id="分层">分层</h2>
 <pre><code> ┌──────────────────────────────────────────────────────────────┐
@@ -93,7 +93,7 @@
         ┌────────┴─────────┬───────────────┬─────────────────┐
         ▼                  ▼               ▼                 ▼
    技能 SKILL.md      工作流节点图      定时任务          知识存储
-   （方法论）         （流程引擎）       （cron）         （memory.json、DB）
+   （方法论）         （流程引擎）       （cron）         （memories 表 · agent_sessions.db · 文件注册资产）
    快捷指令 script    连接器（MCP 客户端 → 外部 server）
    （单步脚本）       （凭据在钥匙串）
 </code></pre>
@@ -273,6 +273,7 @@ server 在网关 lifespan 中经 SDK 的 <code>MCPServerManager</code> 连接（
 长期记忆存 <code>memories</code> 表：agent 经 <code>save_memory</code> 写入（同键 upsert）、
 <code>search_memory</code> 检索，提示词按预算注入（置顶优先 → 最近更新，默认 100 条），
 范围为全局 + 当前工作区。删除工作区级联删除其 scoped 记忆。</p>
+<p>旧版 <code>memory.json</code> 只用于一次性迁移：导入 <code>memories</code> 后改名为 <code>memory.json.bak</code>，不再是当前存储。详见<a href="../design/sessions-memory.html">会话与记忆设计</a>。</p>
 <h2 id="信任边界">信任边界</h2>
 <table>
 <thead>
@@ -306,7 +307,7 @@ server 在网关 lifespan 中经 SDK 的 <code>MCPServerManager</code> 连接（
 </table>
 <h2 id="路线图">路线图</h2>
 <ul>
-<li>浏览器/UI 自动化的 worker 进程隔离（当前为子进程）。</li>
+<li>更一致的浏览器/UI worker 进程隔离（当前受管子进程与工作线程并存；两者都不等于安全沙箱）。</li>
 <li>Windows UI Automation 适配。</li>
 <li>工作流循环节点与可恢复的人工任务（当前人工节点阻塞进程内运行）。</li>
 <li>企微交互卡片按钮。</li>

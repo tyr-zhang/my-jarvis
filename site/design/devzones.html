@@ -33,15 +33,26 @@
   <div class="doc-layout">
     <aside class="doc-aside"><nav><div class="aside-sec">继续阅读</div><div class="aside-links">
 <a href="index.html"><span class="g">▦</span>设计总览</a>
+<a href="runtime.html"><span class="g">▦</span>运行时与控制面</a>
+<a href="agents.html"><span class="g">▦</span>Agent 与模型</a>
 <a href="workspaces.html"><span class="g">▦</span>工作区</a>
-<a class="on" aria-current="page" href="devzones.html"><span class="g">▦</span>开发区</a>
-<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="sessions-memory.html"><span class="g">▦</span>会话、记忆与存储</a>
+<a href="workflow-engine.html"><span class="g">▦</span>工作流执行引擎</a>
 <a href="workflow-permissions.html"><span class="g">▦</span>工作流权限</a>
-<a href="knowledge.html"><span class="g">▦</span>知识与实现边界</a>
+<a href="shortcuts.html"><span class="g">▦</span>快捷指令</a>
+<a href="schedules.html"><span class="g">▦</span>定时调度</a>
+<a href="integrations.html"><span class="g">▦</span>连接器与通道</a>
+<a href="notebooks.html"><span class="g">▦</span>笔记本</a>
+<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a class="on" aria-current="page" href="devzones.html"><span class="g">▦</span>开发区</a>
+<a href="processes.html"><span class="g">▦</span>终端与进程</a>
+<a href="knowledge.html"><span class="g">▦</span>知识与资产</a>
+<a href="security-operations.html"><span class="g">▦</span>安全与运维</a>
 </div>
 <div class="aside-sec">Reference</div><div class="aside-links">
 <a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
 <a href="../docs/concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
 </div></nav></aside>
     <article class="doc-article design-page">
       <div class="kicker">设计 · 章节</div>
@@ -90,8 +101,59 @@
     <p class="lead"><strong>日志不等于知识。</strong>日志是原始证据；只有经过整理的信息才适合成为后续 Agent 的长期上下文。</p>
     <p class="design-code">实现映射：devzones/runner.py · 任务与目标运行记录 · 日志与摘要</p>
   </section>
-      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="workspaces.html"><span>‹ 上一篇</span>工作区</a>
-<a class="pn" href="bots.html"><span>下一篇 ›</span>机器人</a></nav>
+  <section class="sec" id="devzone-profiles">
+    <h2>可执行 Profile：内置模板与用户覆盖</h2>
+    <p>开发区 manifest 回答“代码在哪里”，Agent Profile 回答“如何启动编码 CLI”。加载器先读随包的 <code>config/agents/*.yaml</code>，再读 <code>~/.my-jarvis/agents/*.yaml</code>；同名用户档案覆盖内置档案，保存时只写用户目录，不改随包文件。开发区本身位于 <code>~/.my-jarvis/devzones/&lt;id&gt;/</code>，创建时会验证 workdir 已存在且是目录。</p>
+    <div class="design-table-wrap"><table class="tbl">
+      <thead><tr><th>Profile 字段</th><th>执行合同</th><th>校验/边界</th></tr></thead>
+      <tbody>
+        <tr><td><code>command</code></td><td>参数数组；仅替换数组元素中的 <code>{prompt}</code>，交给 <code>create_subprocess_exec</code>。</td><td>必须是非空字符串数组且包含占位符；不经过 shell 拼接。</td></tr>
+        <tr><td><code>interactive</code></td><td>终端交互形态的独立参数数组。</td><td>缺省会删除含 <code>{prompt}</code> 的元素，可能留下 <code>-p</code> 等标志，因此真实 TUI 应显式声明。</td></tr>
+        <tr><td><code>detect</code></td><td>决定 <code>installed()</code>，通过 PATH 查找可执行文件。</td><td>模板存在不等于已安装；未安装档案不能派发。</td></tr>
+        <tr><td><code>risk</code> / <code>timeout_min</code></td><td>启动 guard 的风险输入与默认超时。</td><td>风险限 readonly/write/destructive；超时须为正整数分钟。</td></tr>
+      </tbody>
+    </table></div>
+    <p class="design-code">代码：my_jarvis/devzones/registry.py · config/agents/*.yaml · gateway/paths.py<br>回归：tests/test_devzones.py::TestRegistry（内置清单、同名覆盖、参数与 workdir 校验）</p>
+  </section>
+  <section class="sec" id="devzone-launch-modes">
+    <h2>一次性 CLI 与交互 PTY 是两条入口</h2>
+    <div class="grid g2">
+      <div class="card"><h3>一次性任务</h3><p><code>run_code_agent</code> 或运行 API 选用 <code>profile.command</code>。guard 通过后才启动进程，立即返回 run_id；后台监控结束时更新 <code>agent_runs</code>，并向发起上下文推送状态和日志末 20 行。Goal 的每一轮也复用这条 one-shot 路径。</p></div>
+      <div class="card"><h3>交互终端</h3><p>终端 API 同时给出 zone 与 agent 时选用 <code>interactive_command</code>，在开发区 workdir 启动并记录 agent_runs 与日志。只给 zone 时是归属该区的 shell；通用终端则使用调用方 command。POSIX PTY、Windows 管道和 WebSocket 细节见<a href="processes.html">进程与终端章节</a>。</p></div>
+    </div>
+    <p>两条入口都经过权限路径，但运行记录与完成推送不能被混为一谈：一次性 Runner 持有监控任务和原发起上下文；交互会话由 TerminalManager 管理双向 I/O，并通过退出回调收尾。Profile 只负责选命令，不会把 workdir 变成容器边界。</p>
+    <div class="design-callout"><strong>环境变量的精确口径：</strong>当前 <code>AgentRunner</code> 没有构造过滤后的 env，编码 CLI 继承网关的完整环境，模块注释明确把它与 run_command 归为同一策略。上文安全表中的“子进程环境过滤”不能当作此 Runner 的现有保证；密钥隔离仍需另行实现，而不是从 workdir 或 Profile 推导。</div>
+  </section>
+  <section class="sec" id="devzone-goals">
+    <h2>Goal / DONE：一个可取消的多轮状态机</h2>
+    <ol class="design-flow" aria-label="开发区目标成功与失败序列">
+      <li><span>创建</span><strong>保存目标与轮数预算</strong><small>默认 5 轮，输入收敛到 1–50；结束标志固定为 DONE</small></li>
+      <li><span>第 1 轮</span><strong>派发目标</strong><small>guard → one-shot → 读取日志尾部</small></li>
+      <li><span>继续</span><strong>未见 DONE</strong><small>把至多 4000 字节的上轮输出尾部带入下一轮</small></li>
+      <li><span>完成</span><strong>第 2 轮输出“全部完成 DONE”</strong><small>goal=done，保留 run_ids、轮数和最后输出</small></li>
+      <li><span>耗尽</span><strong>预算用完仍无 DONE</strong><small>goal=exhausted，而不是把“进程退出 0”冒充目标达成</small></li>
+    </ol>
+    <p>DONE 是对日志尾部的子串判断，不是测试通过或代码质量的证明。普通 Profile 由内置 round-loop 驱动；claude 系 Profile 首次会派发 <code>/ralph-loop</code>，只有检测到插件状态文件才认定插件接管，否则回退到内置轮循环。每轮启动都重新经过 guard，前一轮获准不表示后续轮次必然越过权限策略。</p>
+    <p>取消会把 goal 标为 cancelled、停止当前 run 并阻止下一轮；运行中的 goal 不能直接删除。网关重启后，文件里仍为 running 但没有内存 Task 的 goal 在列表中标为 interrupted，当前实现不会自动续跑剩余轮次。</p>
+  </section>
+  <section class="sec" id="devzone-restart-audit">
+    <h2>失败、重挂与证据保留</h2>
+    <div class="design-table-wrap"><table class="tbl">
+      <thead><tr><th>事件</th><th>当前状态转换</th><th>可见证据</th></tr></thead>
+      <tbody>
+        <tr><td>进程返回 0 / 非 0</td><td>done / failed，并记录 exit_code 与耗时</td><td>agent_runs + 原始 stdout/stderr 日志 + 完成推送</td></tr>
+        <tr><td>超时或主动停止</td><td>timeout（exit -1）/ stopped（exit 为空）；按进程组终止</td><td>状态、日志与停止后的运行记录</td></tr>
+        <tr><td>网关重启，ps 检测到 pid 与命令匹配</td><td>按 pid 与命令首项重挂监控</td><td>日志文件继续存在；重挂结束时记 done、exit 为空，且没有原发起处推送</td></tr>
+        <tr><td>网关重启，pid 不存在</td><td>run 标为 interrupted</td><td>中断状态与既有日志保留</td></tr>
+      </tbody>
+    </table></div>
+    <p>stdout/stderr 直接写入 <code>devzones/&lt;zone&gt;/runs/&lt;run_id&gt;.log</code>，避免网关管道退出让子进程失去输出目标。日志接口支持按字节偏移增量读取，状态查询默认只返回尾部。这里的“恢复”是进程监控重挂，不是恢复精确退出码、原超时计时或完成推送；存活检测当前依赖 <code>ps</code>，不能据此承诺跨平台统一的 supervisor 行为。</p>
+    <p>运行记录持久化 prompt、展开后的 argv、workdir、pid、来源、状态和日志路径；guard 另写权限审计。当前 Runner 不自动提取结构化 diff、测试报告或通用 artifact，也没有按时间/大小轮转这些 runs 日志的合同。开发区存在运行中任务时禁止删除；显式删除开发区会递归删除其 manifest 与 runs 所在的元数据目录；代码不会对 workdir 字段另起一次递归删除，但也未禁止用户把 workdir 配到该区目录内部。</p>
+    <p class="design-code">代码：my_jarvis/devzones/runner.py · devzones/goals.py · gateway/app.py · terminal/manager.py<br>回归：tests/test_devzones.py（完成推送、进程组停止、权限拒绝、死活 pid 恢复、增量日志、DONE/耗尽/取消/中断）</p>
+    <div class="design-callout"><strong>当前边界：</strong>受管进程、日志、一次性/交互入口和 Goal 循环均为现有实现；自动恢复 Goal、可靠恢复原始退出码、自动日志蒸馏为 SOP/记忆、通用产物保留策略和更强 worker 隔离仍是后续工作。</div>
+  </section>
+      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="bots.html"><span>‹ 上一篇</span>机器人</a>
+<a class="pn" href="processes.html"><span>下一篇 ›</span>终端与进程</a></nav>
 <div class="back-row"><a class="btn ghost" href="index.html">返回设计索引</a></div>
     </article>
   </div>

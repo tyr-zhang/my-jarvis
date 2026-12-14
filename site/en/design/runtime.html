@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Runtime and control plane — my jarvis design</title>
+<meta name="description" content="The current FastAPI control plane, lifecycle, sessions, broadcasts, recovery, and error contracts">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">Product</a>
+      <a href="../install.html">Install</a>
+      <a href="../features.html">Features</a>
+      <a class="on" href="index.html">Design</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../resources.html">Resources</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd"><summary>English</summary><div class="menu"><a href="../../design/runtime.html">中文</a></div></details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>Design overview</a>
+<a class="on" aria-current="page" href="runtime.html"><span class="g">▦</span>Runtime &amp; control plane</a>
+<a href="agents.html"><span class="g">▦</span>Agents &amp; models</a>
+<a href="workspaces.html"><span class="g">▦</span>Workspaces</a>
+<a href="sessions-memory.html"><span class="g">▦</span>Sessions, memory &amp; storage</a>
+<a href="workflow-engine.html"><span class="g">▦</span>Workflow engine</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
+<a href="shortcuts.html"><span class="g">▦</span>Shortcuts</a>
+<a href="schedules.html"><span class="g">▦</span>Scheduling</a>
+<a href="integrations.html"><span class="g">▦</span>Connectors &amp; channels</a>
+<a href="notebooks.html"><span class="g">▦</span>Notebooks</a>
+<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a href="processes.html"><span class="g">▦</span>Terminals &amp; processes</a>
+<a href="knowledge.html"><span class="g">▦</span>Knowledge &amp; assets</a>
+<a href="security-operations.html"><span class="g">▦</span>Security &amp; operations</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">DESIGN · CHAPTER</div>
+<section class="sec" id="status">
+  <div class="kicker">RUNTIME &amp; CONTROL PLANE</div>
+  <h1 class="doc-title">Runtime ownership and <em>failure boundaries</em></h1>
+  <p class="lead">The current runtime is a FastAPI composition root. HTTP, WebSockets, channels, and timers feed one message router, while tool side effects pass through a permission context. The useful design questions are who creates each resource, who owns each task, and what can actually be reconstructed after a restart.</p>
+  <ol class="design-flow" aria-label="Request and side-effect path">
+    <li><span>Admission</span><strong>HTTP / WS / channels</strong><small>Authentication or allowlists at the edge</small></li>
+    <li><span>Normalize</span><strong>InboundMessage</strong><small>Entrance, workspace, and message identity</small></li>
+    <li><span>Execute</span><strong>Router + Agent</strong><small>A session and tool context for each run</small></li>
+    <li><span>Record</span><strong>Broadcast / SQLite / logs</strong><small>Persistent state and in-memory tasks differ</small></li>
+  </ol>
+  <div class="grid g2">
+    <div class="card design-status-current"><span class="design-status-label">Current implementation</span><h3>One process, best-effort startup, explicit recovery</h3><p>A single Gateway owns routing, scheduling, channels, MCP connections, and WebSocket clients; SQLite holds control state. Several adapters can fail to start without preventing the main control plane from serving requests.</p></div>
+    <div class="card design-status-roadmap"><span class="design-status-label">Not current · not promised</span><h3>Not a distributed runner</h3><p>There is no replica coordination, universal task draining, exactly-once execution, automatic model failover, or complete dependency readiness. Recovery is implemented per subsystem, not as transactional resumption.</p></div>
+  </div>
+</section>
+
+<section class="sec" id="architecture">
+  <h2>Composition root and dependency direction</h2>
+  <p>At module import, <code>gateway/app.py</code> prepares directories and configuration, creates or reads the token, and then constructs the <code>Store</code>, <code>PermissionEngine</code>, <code>MessageRouter</code>, and <code>JarvisScheduler</code>. Importing the module therefore has filesystem and database side effects. Tests must set <code>JARVIS_HOME</code> before importing or reloading it.</p>
+  <div class="design-table-wrap"><table>
+    <thead><tr><th>Layer</th><th>What it owns</th><th>Dependency direction and seam</th></tr></thead>
+    <tbody>
+      <tr><td>Protocol</td><td>Entrances, risks, inbound and outbound models</td><td><code>protocol.py</code> describes data and knows nothing about FastAPI.</td></tr>
+      <tr><td>Application</td><td>Router, ToolContext, Scheduler</td><td>The router depends on the store, permission engine, and an asynchronous <code>send</code> callback, not on a WebSocket object.</td></tr>
+      <tr><td>Adapters</td><td>HTTP, WS, WeCom, WhatsApp, MCP</td><td>Channels call <code>router.handle</code>. MCP uses a context variable to obtain the permission and audit context of the current run.</td></tr>
+      <tr><td>Composition root</td><td>Singletons, configuration, lifespan, static site</td><td>The app injects its broadcast function into the router and explicitly starts and stops adapters. Local deferred imports break assembly cycles.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="design-callout"><strong>Core invariant:</strong> domain execution does not own the request connection. Replies go through a callback and permission checks through <code>CURRENT_CTX</code>, allowing timers and external channels to reuse the same router. The corollary is that background execution may have no browser left listening.</div>
+  <pre class="design-code">Evidence: my_jarvis/gateway/app.py · router.py · protocol.py · tools/context.py</pre>
+</section>
+
+<section class="sec" id="lifecycle">
+  <h2>Startup and shutdown ownership</h2>
+  <p>The lifespan order is deliberate. It starts the scheduler and ensures a default workspace for each entrance, then registers the heartbeat. Next it recovers recordings and Dev zone runs, starts channels, connects MCP servers, and finally creates the curated-skill seed and memory-extraction tasks. Each step catches and logs its own exceptions so one optional adapter need not prevent the control plane from starting.</p>
+  <div class="design-table-wrap"><table>
+    <thead><tr><th>Resource</th><th>Startup owner</th><th>Shutdown or reload semantics</th></tr></thead>
+    <tbody>
+      <tr><td>Ordinary script subprocesses</td><td>The process registry in <code>tools.base.run_spec</code></td><td>The lifespan first calls <code>kill_all</code> to terminate and reap registered processes.</td></tr>
+      <tr><td>MCP</td><td>The ConnectorManager AsyncExitStack</td><td>The whole stack is then closed. A hot reload likewise stops everything before reconnecting; in-flight calls can fail.</td></tr>
+      <tr><td>External channels</td><td>The WECOM_BOT and WA_BRIDGE singletons</td><td>Each stops its long-lived connection, heartbeat, or bridge subprocess.</td></tr>
+      <tr><td>Scheduler</td><td><code>JarvisScheduler</code></td><td>Last, it calls <code>shutdown(wait=False)</code>. This is not a general drain that waits for every business task.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Skill seeding and memory extraction start as local <code>asyncio.Task</code> handles whose done callbacks retrieve exceptions. The current lifespan does not retain and individually cancel those handles. Tasks created for WebSocket messages and Dev zone monitors are likewise absent from a universal task registry. Process exit must therefore not be read as proof that every side effect ended in an orderly sequence.</p>
+</section>
+
+<section class="sec" id="http-auth">
+  <h2>HTTP and token contracts</h2>
+  <p>Protected API endpoints accept the single control-plane token in <code>X-Jarvis-Token</code> and compare it with <code>secrets.compare_digest</code>. Failure produces 401 <code>invalid token</code>. The token is initially created at <code>JARVIS_HOME/token</code>. On POSIX the application attempts mode 0600 for that file and 0700 for the data and log directories. The static console is mounted through StaticFiles, so being able to load the page does not prove API authentication.</p>
+  <p><code>/api/status</code> has a special contract. Without a token it returns only online state, version, and <code>authenticated=false</code>. Supplying an invalid token produces 401. A valid token adds counts, feature flags, and the UI fingerprint, never a token echo. The default bind address is <code>127.0.0.1</code>; selecting a non-local address emits a warning rather than enforcing a refusal or enabling TLS.</p>
+  <div class="design-callout">This is a single-token administration plane, not a per-user HTTP session and authorization system. <code>PrefixMiddleware</code> rewrites reverse-proxy path prefixes. TLS termination, forwarded host handling, and exposure controls remain deployment responsibilities.</div>
+</section>
+
+<section class="sec" id="websocket">
+  <h2>WebSockets: origin, in-flight bound, and broadcast</h2>
+  <p><code>/api/ws</code> checks Origin and then the query-string token before accepting the socket. When Origin is present, its netloc must match either Host or X-Forwarded-Host; failure closes with 4403. A missing or mismatched token closes with 4401. A non-browser client without Origin still needs the token. Terminal WebSockets reuse the same origin and authentication helpers.</p>
+  <ul>
+    <li><strong>Per-connection bound:</strong> each chat socket has its own pending set with at most eight in-flight <code>router.handle</code> tasks. A message above that bound receives a busy error; it is not queued, and this is not a global quota.</li>
+    <li><strong>Input isolation:</strong> invalid JSON or an invalid InboundMessage returns <code>type=error</code> only to that socket and never reaches the Agent.</li>
+    <li><strong>Broadcast, not subscriptions:</strong> every OutboundMessage is serialized to every connected console socket. The server has no per-workspace subscription filter, so clients must place messages by <code>session_id</code>. Connections that fail during send are removed.</li>
+    <li><strong>Disconnect does not cancel:</strong> the chat socket's finally block removes the connection but does not cancel pending tasks. They can still finish, write history, invoke tools, and broadcast to other clients.</li>
+  </ul>
+  <p>For WeCom or WhatsApp entrances, broadcast also attempts the corresponding channel's <code>deliver</code> method, provided the binding is active. Channel failures are logged; they do not roll back Agent work or database writes that already happened.</p>
+</section>
+
+<section class="sec" id="sessions">
+  <h2>Workspaces, sessions, and persistence are different things</h2>
+  <p>The router looks up a workspace by <code>workspace_id</code>, then by <code>session_id</code>. If neither resolves, it falls back to the default ephemeral workspace for that entrance rather than rejecting the request. Ordinary conversations use the workspace id as the key for an Agents SDK <code>SQLiteSession</code>, isolating model history by workspace. Multiple channel users on one entrance share its default workspace; this is not per-user session isolation.</p>
+  <div class="design-table-wrap"><table>
+    <thead><tr><th>Store</th><th>Contents</th><th>Lifecycle boundary</th></tr></thead>
+    <tbody>
+      <tr><td><code>jarvis.db</code></td><td>Workspaces, chat history, confirmations, audit, schedules, run records, and more</td><td>Store initialization creates tables and performs lightweight in-place migrations. Chat and channel histories each retain the latest 500 records per workspace or channel.</td></tr>
+      <tr><td><code>agent_sessions.db</code></td><td>Agents SDK model conversation state</td><td>SessionManager caches session objects in the process and keys them by sanitized workspace id. This is not the control-plane chat table.</td></tr>
+      <tr><td>Memory</td><td>WS clients, confirmbus Events, session/run grants, live process handles</td><td>All disappear on restart. A persistent pending row does not prove that the original coroutine can still be awakened.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The scheduled sweep removes expired ephemeral workspaces and their chats, never projects, and excludes default workspaces. That path does not claim to clean the Agents SDK session database. Backup and deletion designs must account for both SQLite databases as well as the file tree.</p>
+</section>
+
+<section class="sec" id="background">
+  <h2>Scheduling, channels, and background tasks</h2>
+  <p>The scheduler loads enabled jobs from SQLite and adds a sweep every 60 seconds for expired confirmations, ephemeral workspaces, and memories. Every trigger updates <code>last_run_at/last_status</code> and appends to schedule_runs, including exceptional failures; any summary is pushed through the router's send callback. A run record is audit history, not a work item that is automatically replayed.</p>
+  <p>Scheduled workflows, scripts, and shortcuts still pass through permissions, with a shorter one-minute confirmation context. Without an approval, they time out and fail. Workflow <code>on.schedule</code> declarations synchronize into protected <code>wf:</code> jobs that the ordinary schedule endpoint cannot casually delete. The current implementation does not promise catch-up execution while stopped or exactly-once semantics.</p>
+  <p>The WeCom long connection owns a reconnect loop and heartbeat; WhatsApp owns a Node bridge subprocess and state machine. Both submit admitted messages to the router asynchronously, and an empty user allowlist denies everyone by default. Binding or credential changes restart the channels. Such a reconnect is not resumption of an Agent invocation that was halfway through execution.</p>
+</section>
+
+<section class="sec" id="recovery">
+  <h2>Connector, recording, and Dev zone recovery</h2>
+  <p><strong>MCP connections are runtime state.</strong> Startup connects only active definitions, retaining errors on failed entries without sacrificing the others. Status combines YAML definitions, the online set, tool listings, and errors. Every CRUD or credential update reconnects the full manager, making it a control-plane operation rather than a non-disruptive per-connection patch.</p>
+  <p><strong>Recordings use their disk directory as the recovery anchor.</strong> Startup reads session metadata and output files. If the process is alive and its command line refers to that directory, the session is reattached as running; otherwise its persisted draft is collected. Unrecognized directories have cleanup logic. Recovery restores the recording session and artifacts, not a replay of the stop operation.</p>
+  <p><strong>Dev zones use running database rows, PIDs, and command checks.</strong> A surviving process can be reattached to polling supervision; a missing process becomes interrupted. The reattached path lacks the original push context and cannot recover the original wait coroutine or precise exit code. Log files and run records support investigation, not transactional continuation.</p>
+  <pre class="design-code">Evidence: connectors/manager.py · shortcuts/recording.py · devzones/runner.py
+Regression coverage: tests/test_connectors.py · test_shortcuts.py · test_devzones.py</pre>
+</section>
+
+<section class="sec" id="errors-observability">
+  <h2>Error, audit, and observability contracts</h2>
+  <p>The HTTP layer generally uses 400 for domain validation and 404 for missing resources, while Pydantic can produce 422. Business execution does not map uniformly to HTTP failure. For example, <code>/api/chat</code> waits for the entire turn and returns its reply; the router catches Agent exceptions and turns them into a “task failed” reply. Connector tests and several run APIs instead use 200 with <code>ok=false</code> or a failed run record. Clients must follow each endpoint's body contract rather than relying only on status codes.</p>
+  <p>The tool guard writes audit_log before a side effect and backfills exit code and duration afterward. For MCP, zero records that the permission gate allowed the call, not that the remote system's business operation succeeded. Audit reads have bounded pagination and filters. Confirmation decisions use conditional updates: only a pending, unexpired action can be decided. Repeated or expired approvals neither wake a caller again nor learn a persistent allow rule.</p>
+  <p>Observability has three layers. Authenticated <code>/api/status</code> summarizes the process and counts; <code>gateway.log</code> records lifecycle events and exceptions with daily rotation; audit_log and the run tables explain which calls were admitted and what resulted. Public status does not probe models, MCP, or channels. Thus online means that the ASGI process can respond, not that every dependency is ready. Diagnosis should correlate status, logs, and run records rather than trusting one health boolean.</p>
+  <pre class="design-code">Evidence: gateway/store.py · gateway/scheduler.py · gateway/logsetup.py
+Regression coverage: tests/test_gateway.py · tests/test_hardening.py</pre>
+</section>
+
+<nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="index.html"><span>‹ Previous</span>Design overview</a>
+<a class="pn" href="agents.html"><span>Next ›</span>Agents & models</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../../design/runtime.html">中文</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

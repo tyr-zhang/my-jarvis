@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>安全边界与运行处置 — my jarvis 设计</title>
+<meta name="description" content="浏览器、通道、MCP、内容、进程、凭据的当前信任边界，以及备份、故障与恢复处置">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">产品</a>
+      <a href="../install.html">安装</a>
+      <a href="../features.html">功能</a>
+      <a class="on" href="index.html">设计</a>
+      <a href="../docs/index.html">文档</a>
+      <a href="../resources.html">资源</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd"><summary>中文</summary><div class="menu"><a href="../en/design/security-operations.html">English</a></div></details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">继续阅读</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>设计总览</a>
+<a href="runtime.html"><span class="g">▦</span>运行时与控制面</a>
+<a href="agents.html"><span class="g">▦</span>Agent 与模型</a>
+<a href="workspaces.html"><span class="g">▦</span>工作区</a>
+<a href="sessions-memory.html"><span class="g">▦</span>会话、记忆与存储</a>
+<a href="workflow-engine.html"><span class="g">▦</span>工作流执行引擎</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>工作流权限</a>
+<a href="shortcuts.html"><span class="g">▦</span>快捷指令</a>
+<a href="schedules.html"><span class="g">▦</span>定时调度</a>
+<a href="integrations.html"><span class="g">▦</span>连接器与通道</a>
+<a href="notebooks.html"><span class="g">▦</span>笔记本</a>
+<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="devzones.html"><span class="g">▦</span>开发区</a>
+<a href="processes.html"><span class="g">▦</span>终端与进程</a>
+<a href="knowledge.html"><span class="g">▦</span>知识与资产</a>
+<a class="on" aria-current="page" href="security-operations.html"><span class="g">▦</span>安全与运维</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">设计 · 章节</div>
+<section class="sec" id="status">
+  <div class="kicker">SECURITY BOUNDARIES &amp; OPERATIONS</div>
+  <h1 class="doc-title">信任边界、失败关闭与<em>恢复处置</em></h1>
+  <p class="lead">当前安全模型由多层独立闸门组成：控制面 token、通道白名单、权限判定、内容与路径校验、钥匙串和审计。它们缩小暴露面，却不互相替代；尤其不能把“需要确认”误读为操作系统沙箱。</p>
+  <ol class="design-flow" aria-label="信任边界">
+    <li><span>主体</span><strong>浏览器 / 通道用户</strong><small>先证明能进入控制面或工作区</small></li>
+    <li><span>内容</span><strong>消息 / 文件 / 链接 / MCP</strong><small>外部数据不自动升级为命令</small></li>
+    <li><span>副作用</span><strong>权限判定与确认</strong><small>拒绝、无人批准、超时都不执行</small></li>
+    <li><span>取证</span><strong>审计、日志与运行记录</strong><small>用于判断影响，不提供自动回滚</small></li>
+  </ol>
+  <div class="grid g2">
+    <div class="card design-status-current"><span class="design-status-label">当前实现</span><h3>同用户进程前的策略闸门</h3><p>受保护 API 使用单 token；通道默认空白名单拒绝；副作用前先判定并写审计；MCP 默认 network=confirm；部分 URL、上传和路径有专门校验。</p></div>
+    <div class="card design-status-roadmap"><span class="design-status-label">非当前能力 · 明确不宣称</span><h3>没有 OS 级隔离承诺</h3><p>不宣称容器、chroot、seccomp、低权限独立账户、文件系统虚拟化、网络命名空间或多租户授权，也不宣称统一出口防火墙、不可篡改审计和自动事故回滚。</p></div>
+  </div>
+</section>
+
+<section class="sec" id="browser-boundary">
+  <h2>浏览器、HTTP 与 WebSocket</h2>
+  <p>受保护 HTTP API 通过 <code>X-Jarvis-Token</code> 认证，比较使用 <code>compare_digest</code>；chat 与终端 WS 则通过查询参数 token，并在 accept 前校验。带 Origin 的 WS 必须与 Host 或 X-Forwarded-Host 同源，跨站为 4403、认证失败为 4401。</p>
+  <p>token 对应整个管理面，而不是某个用户或角色；持有效 token 的调用方可修改配置、权限和连接器，也可请求启动终端。默认绑定 <code>127.0.0.1</code>，非本机监听仅告警，应用自身没有在此开启 TLS。暴露到局域网或公网时，需要部署层提供 TLS、访问控制与可信代理头；不能把单一 token 当成多租户边界。</p>
+  <p><code>/api/status</code> 无凭据只返回在线状态与版本，提供错误 token 仍会 401。聊天广播没有按工作区的服务端订阅隔离，所有已认证控制台连接都会收到出站消息。</p>
+</section>
+
+<section class="sec" id="channel-boundary">
+  <h2>通道：准入不是用户级授权</h2>
+  <p>企微要求绑定启用、凭据齐全，并检查 userid 白名单；WhatsApp 检查绑定、发送者或群参与者号码。两者的空白名单都不放行任何人。被拒绝与被接受的入站文本都会写入 channel_msgs，便于发现错误配置和未授权尝试，但这些文本本身应视为敏感数据。</p>
+  <p>获准消息进入同一个 MessageRouter 和权限引擎。企微在模板权限中是 partial trust，普通 write 仍需确认；WhatsApp 没有获得 web/cli 的 full-trust 放宽。关键限制是：同一入口未显式指定工作区的消息都落到默认工作区，聊天内确认也按该工作区找 pending。白名单因此只应包含可信人员，它不是把不同用户隔离成独立安全主体的机制。</p>
+  <pre class="design-code">证据：channels/registry.py · entrances/wecom.py · entrances/whatsapp.py · gateway/router.py</pre>
+</section>
+
+<section class="sec" id="confirmation-invariants">
+  <h2>确认状态机与失败关闭不变量</h2>
+  <p>权限求值顺序为首个命中规则、风险类别、default_policy，再施加硬约束。<code>deny</code> 是终态；destructive 的 <code>always:true</code> 和夜间窗口只能把结果升级为 confirm，不能把 deny 变成可批准。复合命令必须逐段满足只读或 allow 覆盖，无法可靠拆分时按 write，而不是乐观地视为只读。</p>
+  <ul>
+    <li><strong>先留判定，再等批准：</strong>guard 先写 audit_log，再创建带过期时间的 pending_actions；没有 Gateway 上下文直接 PermissionDenied，没有确认发送通道也在创建 pending 前拒绝。</li>
+    <li><strong>一次性条件更新：</strong>只有 status=pending 且未过期的动作可被批准或拒绝。重复决定返回 applied=false，不唤醒等待者，也不生成会话、运行或永久豁免。</li>
+    <li><strong>拒绝与超时不执行：</strong>confirmbus 等待返回 false 即抛 PermissionDenied。定时清理把过期 pending 转为 rejected 并唤醒等待者。</li>
+    <li><strong>豁免有边界：</strong>会话/本次运行豁免在内存中，重启失效，且不能越过 destructive 硬确认；永久规则写 permissions.auto.yaml，destructive 不允许学习为 allow。</li>
+  </ul>
+  <p>默认模板中 readonly/script 为 allow，write/network 为 confirm；web 与 cli 的 full trust 只放宽普通 write，不能放宽 network、显式 confirm 规则、夜间窗口或 destructive。路径规则只匹配带 <code>path</code> 字段的调用，不能给 shell 命令提供目录级豁免。</p>
+  <pre class="design-code">证据：gateway/permission.py · tools/context.py · tools/confirmbus.py · gateway/store.py
+回归：tests/test_gateway.py · tests/test_hardening.py</pre>
+</section>
+
+<section class="sec" id="mcp-boundary">
+  <h2>MCP：第三方服务与本地子进程</h2>
+  <p>连接器的 allow/block 工具过滤决定暴露哪些工具，不是权限批准的替代品。Agent 调用经过 SDK tool_input_guardrails；工作流 connector 节点绕过该包装层，所以显式调用同一个 <code>guard_mcp_call</code>。两者都归入 network，默认确认；无 Gateway 上下文或闸口自身异常时拒绝调用，并留下可诊断信息。</p>
+  <p>stdio 连接器会启动用户配置的外部程序。其环境由 MCP 默认安全集、声明的 env 和声明的 keyring 凭据组成，不整体继承 Gateway 环境；但程序仍以当前操作系统用户运行，能执行什么取决于该用户权限。远程连接器的声明凭据可注入请求头。不要把普通 YAML <code>headers</code> 或 <code>stdio.env</code> 当秘密存储：这些字段会落盘并出现在连接器概要中，秘密应走 credentials。</p>
+  <p>连接或列工具失败被记录在单个连接器状态里；离线直调会失败。全量 reload 会先关闭所有连接，进行中调用可能失败，恢复时不能假设断点续传。</p>
+  <pre class="design-code">证据：connectors/registry.py · connectors/manager.py · connectors/guardrail.py
+回归：tests/test_connectors.py</pre>
+</section>
+
+<section class="sec" id="content-network-boundary">
+  <h2>上传、链接与出站 URL：不同策略不能混用</h2>
+  <p>笔记本上传按扩展名抽取文本，纯文本上限 2MB、支持的文档容器上限 10MB；当前实现先读取上传内容再检查长度，所以这不是流式上传硬限额。技能 zip 在解压时拒绝绝对路径、父目录穿越与符号链接，文件数上限 100、声明解压总量上限 20MB。抽取后的网页、文件、技能和工具输出在 Agent 提示中被标为不可信数据，但提示词约束不是权限闸口的替代品。</p>
+  <p>笔记本链接只允许 http/https，并解析初始主机，拒绝环回、内网、链路本地等地址；响应超过 2MB、抓取失败或无正文都会报错。当前客户端启用自动重定向，代码没有对每个重定向目标重新执行同样的检查，也没有把解析结果固定到后续连接。因此它是针对初始 URL 的 SSRF 护栏，不应被描述成完整的 DNS/重定向出口防护。</p>
+  <p><code>netpolicy.plain_http_problem</code> 解决的是另一类问题：保存模型和远程连接器地址时，HTTPS 可放行，明文 HTTP 只允许本机或内网风格主机，其他协议拒绝，避免凭据经公网明文发送。它不是全局 URL 白名单，也不会自动约束每个 httpx 调用、MCP 的 HTTPS 目标或用户明确批准运行的命令。</p>
+  <pre class="design-code">证据：notebooks/generate.py · notebooks/extract.py · skills/market.py · netpolicy.py
+回归：tests/test_notebooks.py · tests/test_hardening.py</pre>
+</section>
+
+<section class="sec" id="process-path-boundary">
+  <h2>路径与进程：校验局部入口，不虚拟化系统</h2>
+  <p>快捷指令和技能注册器收紧名称与相对文件路径，技能附件按真实父路径防穿越；头像读取也验证解析后的父目录。它们保护的是特定资源目录。相反，shell、开发区和网页终端可以在用户选择的工作目录启动命令，path 权限规则不会自动限制命令内部访问的文件。</p>
+  <p>普通 <code>run_spec</code> 子进程移除已登记的模型密钥环境变量，支持超时和进程组终止；MCP stdio 使用另一套最小默认环境。交互终端则把 <code>os.environ</code> 整体传给子进程，因此不要让 Gateway 环境携带不应被终端读取的秘密。无论哪条路径，都没有把进程降为独立低权限用户。</p>
+  <div class="design-callout"><strong>安全定位：</strong>确认、命令分类和路径检查都是应用层策略。一个获批准或错误放行的进程仍拥有启动 Gateway 的 OS 用户权限；当前设计不声称能抵御该进程主动访问用户文件、其他进程或网络。</div>
+</section>
+
+<section class="sec" id="secrets-audit">
+  <h2>token、钥匙串、审计与日志敏感性</h2>
+  <p>控制面 token 保存在数据目录的 token 文件，POSIX 下尝试 0600。模型、连接器和通道秘密通过 Python keyring 写入系统钥匙串，API 通常只写不读，状态只报告 has_value；这依赖平台 keyring 后端，不等于应用层加密或集中秘密管理。模型配置可从环境变量读取，环境值仍可能通过终端或错误运维暴露。</p>
+  <p>审计在调用前保存工具名、非下划线参数、判定、命中规则、入口和工作区，执行后补结果。以下划线开头的内部字段（例如真实 <code>_classify</code> 执行体）不进入审计和确认队列；MCP 参数会截断。但普通命令参数、聊天、通道消息和工具输出仍可能含秘密，审计库不是秘密 scrubber，也不是防篡改账本。</p>
+  <p><code>gateway.log</code> 的过滤器脱敏常见凭据查询参数与 Bearer 头，不能识别所有秘密形式。开启 debug 后，ai-debug/ai-react 日志会记录模型请求、响应、上下文和工具轨迹，敏感性更高。日志、SQLite、录制和开发区产物应按同一数据等级保护，分享排障包前先审查。</p>
+</section>
+
+<section class="sec" id="operations">
+  <h2>备份、迁移、readiness 与模型中断</h2>
+  <div class="design-table-wrap"><table>
+    <thead><tr><th>操作</th><th>当前契约</th><th>处置边界</th></tr></thead>
+    <tbody>
+      <tr><td>备份</td><td>没有内建快照或备份 API。数据根由 JARVIS_HOME 决定。</td><td>升级前有序停止 Gateway，再复制完整数据根，避免把运行中的 SQLite 文件复制当作一致快照。token 与对话同属敏感备份。</td></tr>
+      <tr><td>凭据恢复</td><td>声明在 YAML，秘密在系统 keyring。</td><td>复制数据根不会复制钥匙串。恢复到另一账户或主机后，应逐项检查 has_value 并重新录入，不要把秘密补写进 YAML。</td></tr>
+      <tr><td>迁移</td><td>Store 初始化建表、按列补列，迁移旧 schedule；旧 memory.json 导入后改名 .bak。</td><td>这是原地迁移，先备份再启动新版本。内存总线、任务句柄和连接状态不随数据库迁移。</td></tr>
+      <tr><td>readiness</td><td>公开 /api/status 只表示进程在线；认证视图增加计数。</td><td>分别检查模型 test-model、连接器 online/error、通道状态和调度运行记录；online 不是全部依赖可用。</td></tr>
+      <tr><td>模型中断</td><td>test-model 发最小真实调用并返回 ok/error；Router 把运行异常变成失败回复。</td><td>当前没有失败运行自动切换到另一模型的契约。修配置会清模型 client 缓存，重试前必须核对已发生的工具副作用。</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="sec" id="incident-runbook">
+  <h2>具体故障与恢复 runbook：模型在工具调用后失联</h2>
+  <p><strong>情形：</strong>Agent 已获准执行一条写命令，随后模型网关超时。Router 记录 <code>agent run failed</code> 并返回“任务执行失败”，但先前命令可能已经改变了文件或外部系统。模型错误不代表整个调用链被事务回滚。</p>
+  <ol>
+    <li><strong>停止盲重试。</strong>记录工作区、时间和原始请求；先查 audit_log 中该工作区的判定、工具名、exit_code 与耗时，再查聊天和运行记录，列出已发生与未知的副作用。</li>
+    <li><strong>区分存活与依赖健康。</strong>查看 /api/status、gateway.log、连接器/通道状态。对目标模型调用 <code>/api/config/test-model</code>；返回的 route 只含 base_url、模型和 key 来源状态，不含 key 本体。</li>
+    <li><strong>修复直接原因。</strong>纠正 base_url、模型名或 key；保存模型配置会把声明的 key 写入 keyring、移除 YAML 明文，并清空 client 缓存。公网明文 HTTP 应在保存时被拒绝。服务端口或心跳变更则按提示重启。</li>
+    <li><strong>处理悬置动作。</strong>检查 pending_actions 与确认列表；过期动作由清理转为 rejected。不要把数据库中仍有 pending 当作原协程一定存活，也不要对失联调用补发批准来自动续跑。</li>
+    <li><strong>验证后新发起。</strong>先验证文件或外部系统的真实状态，必要时按业务备份人工恢复，再用一个新的、明确的请求继续。系统没有通用的副作用回滚或幂等重放保证。</li>
+  </ol>
+  <pre class="design-code">处置证据：gateway/router.py · agent/core.py · gateway/app.py · gateway/store.py · gateway/logsetup.py
+安全回归：tests/test_hardening.py · tests/test_connectors.py · tests/test_notebooks.py</pre>
+</section>
+
+<nav class="pn-row" aria-label="章节导航"><a class="pn" href="knowledge.html"><span>‹ 上一篇</span>知识与资产</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">返回设计索引</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="../docs/index.html">文档</a>
+      <a href="../en/design/security-operations.html">English</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

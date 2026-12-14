@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Schedules — my jarvis 设计</title>
+<meta name="description" content="Committed schedule kinds, cron, permission contexts, run history, and restart semantics">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">Product</a>
+      <a href="../install.html">Install</a>
+      <a href="../features.html">Features</a>
+      <a class="on" href="index.html">Design</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../resources.html">Resources</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu"><a href="../../design/schedules.html">中文</a></div>
+      </details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>Design overview</a>
+<a href="runtime.html"><span class="g">▦</span>Runtime &amp; control plane</a>
+<a href="agents.html"><span class="g">▦</span>Agents &amp; models</a>
+<a href="workspaces.html"><span class="g">▦</span>Workspaces</a>
+<a href="sessions-memory.html"><span class="g">▦</span>Sessions, memory &amp; storage</a>
+<a href="workflow-engine.html"><span class="g">▦</span>Workflow engine</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
+<a href="shortcuts.html"><span class="g">▦</span>Shortcuts</a>
+<a class="on" aria-current="page" href="schedules.html"><span class="g">▦</span>Scheduling</a>
+<a href="integrations.html"><span class="g">▦</span>Connectors &amp; channels</a>
+<a href="notebooks.html"><span class="g">▦</span>Notebooks</a>
+<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a href="processes.html"><span class="g">▦</span>Terminals &amp; processes</a>
+<a href="knowledge.html"><span class="g">▦</span>Knowledge &amp; assets</a>
+<a href="security-operations.html"><span class="g">▦</span>Security &amp; operations</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">DESIGN · CHAPTER</div>
+      <section class="sec" id="status">
+        <div class="kicker">SCHEDULES · CURRENT IMPLEMENTATION</div>
+        <h1 class="doc-title">Schedules: <em>a persistent trigger-to-result loop</em></h1>
+        <p class="lead">This chapter describes only origin/main. JarvisScheduler maps SQLite rows to AsyncIOScheduler jobs, rereads the database payload when fired, and dispatches by kind to produce a status, history, and optional push. A schedule is not a separate permission domain with implicit approval.</p>
+        <ol class="design-flow knowledge-flow" aria-label="Schedule lifecycle">
+          <li><span>Declare</span><strong>cron + kind + payload</strong><small>Name, push entrance, enabled state</small></li>
+          <li><span>Register</span><strong>SQLite and memory</strong><small>Startup loading and workflow-trigger sync</small></li>
+          <li><span>Execute</span><strong>Dispatch by kind</strong><small>Session naming, guards, result summaries</small></li>
+          <li><span>Observe</span><strong>Last state and history</strong><small>Nonempty pushes and exception logs</small></li>
+        </ol>
+        <div class="grid g2">
+          <div class="card design-status-current"><span class="design-status-label">Current implementation</span><h3>Persistent rows, in-memory runner</h3><p>The schedules table stores definitions and latest state, while schedule_runs stores per-fire summaries. Creation, toggling, editing, and manual execution share one scheduler object.</p></div>
+          <div class="card design-status-roadmap"><span class="design-status-label">Roadmap</span><h3>Unspecified scheduling guarantees</h3><p>Cross-instance exclusion, application-level catch-up, explicit overlap/misfire policy, per-job timezones, and automatic history cleanup are not current capabilities. Using APScheduler does not by itself deliver them.</p></div>
+        </div>
+      </section>
+
+      <section class="sec" id="model">
+        <h2 id="kinds-cron">Six payload kinds and cron</h2>
+        <div class="design-table-wrap"><table class="tbl">
+          <thead><tr><th>kind</th><th>Structured payload</th><th>Execution and result</th></tr></thead>
+          <tbody>
+            <tr><td><code>skill</code></td><td>skill and optional task</td><td>Preload an active skill's description and first 6,000 body characters, then use the Agent route</td></tr>
+            <tr><td><code>script</code></td><td>kind, text, risk, optional timeout</td><td>Guard and execute; 300-second default and at most 1,200 summary characters</td></tr>
+            <tr><td><code>shortcut</code></td><td>shortcut and optional params</td><td>Require an active target, reuse the full shortcut runner, cap its schedule summary at 1,200 characters</td></tr>
+            <tr><td><code>workflow</code></td><td>workflow and optional params</td><td>Require active and run full, additionally writing workflow_runs</td></tr>
+            <tr><td><code>llm</code></td><td>prompt</td><td>Call the Agent through router.handle; an empty prompt fails</td></tr>
+            <tr><td><code>bot_group</code></td><td>group_id and message</td><td>Inject a user message into a bot_group workspace for normal host scheduling</td></tr>
+          </tbody>
+        </table></div>
+        <p><code>cron_trigger()</code> sends five fields to <code>CronTrigger.from_crontab</code>, giving minute-level minimum granularity. Six fields use Quartz order—second, minute, hour, day, month, weekday—so <code>*/10 * * * * *</code> means every ten seconds. Creation validates the expression and kind before inserting into schedules and registering with <code>replace_existing=True</code>. Ordinary ids are <code>job-&lt;8 random hex characters&gt;</code>; the configured heartbeat uses heartbeat-main.</p>
+        <p>The creation API checks that skill, workflow, and shortcut targets exist, and that script/llm text is present. Existence is not active status; execution checks the latter again. Natural-language drafting uses the light model route and exposes only active skills, workflows, shortcuts, and existing groups. It validates kind, cron, targets, and required script/prompt text. It returns only a draft, without a database row or job; the caller must still explicitly POST /api/schedules.</p>
+      </section>
+
+      <section class="sec" id="ownership">
+        <h2 id="workflow-triggers">Workflow-owned wf: triggers</h2>
+        <p>Only an active workflow with <code>on.schedule</code> enters the desired set. Synchronization creates <code>wf:&lt;workflow_id&gt;</code> with kind=workflow and a payload containing only the workflow id. <code>on.entrance</code> becomes push_entrance, defaulting to web. Sync deletes wf: rows and in-memory jobs that no longer qualify, and rebuilds a trigger when its cron changes. Workflow status, update, delete, rename, and import APIs invoke this synchronization.</p>
+        <p>Generic edit, toggle, and delete endpoints refuse wf: tasks: the workflow manifest is their sole source of truth. run_now does not impose that restriction, so a manual fire remains possible. Both ordinary and workflow-owned jobs reread the current row at fire time rather than using a stale payload captured during registration. Synchronization has a precise edge: when cron is unchanged and the in-memory job exists, it skips the row, so changing only on.entrance does not refresh its stored push_entrance. Renaming removes the old wf: id and creates the new one, while existing workflow history remains attached to the old workflow id.</p>
+      </section>
+
+      <section class="sec" id="security">
+        <h2 id="identity-permissions">Identity, sessions, and kind-specific guards</h2>
+        <p>Every schedule API uses <code>Depends(auth)</code>. llm and skill enter the router with session <code>cron-&lt;schedule_id&gt;</code>. The ToolContext for script, shortcut, and an explicit workflow entry uses that same name. Workflow nodes subsequently use <code>workflow-&lt;workflow_id&gt;</code>, while run.trigger records <code>schedule:&lt;schedule_id&gt;</code>. bot_group locates its workspace by group_id rather than impersonating a bot's private chat. Aggregate result pushes use the separate session_id scheduler.</p>
+        <p>A script permission call includes schedule_id and trigger=schedule:script; declared risk cannot understate content classification, and actual exit_code and duration are backfilled after execution. Shortcuts reuse their own guard and audit path. Workflows apply their entry guard where applicable and then create their node contexts; the entry row receives 0 or 1 based on overall status. After skill/llm enter the router, Agent tools remain governed by the current session's permissions. The script, shortcut, and workflow contexts set both ordinary and destructive confirmation timeouts to one minute. With a send channel they use the normal confirmation queue; without one they fail immediately as unapproved.</p>
+        <h3 class="design-subtitle" id="night-window">Default night window</h3>
+        <p>Origin/main's permissions.yaml configures <code>contexts.schedules</code> for 23:00–07:00, upgrading non-deny decisions to confirm; deny is never relaxed. Ordinary scheduled scripts/shortcuts and the workflow entry do not set readonly_at_night, so a readonly declaration alone does not exempt them. Workflow-engine script/shortcut nodes explicitly enable that exemption, and only a final PermissionEngine risk of readonly is judged at rehearsal noon. For inline scripts this requires both declaration and content to be readonly; mislabeling raises the risk. Writes and other Agent tools retain the original window behavior. See <code>tests/test_agent_runtime.py::TestNightWindow</code>.</p>
+      </section>
+
+      <section class="sec" id="operation">
+        <h2 id="run-history">Run now, latest state, and result pushes</h2>
+        <p><code>POST /api/schedules/{sid}/run</code> checks only that the id exists, schedules _fire with create_task, and immediately returns queued. It neither waits for a result nor requires enabled=1, so a disabled task can still be run manually. Toggle adds or removes future cron jobs but does not stop an already-running coroutine. Deleting a task is not cancellation either.</p>
+        <p>_fire captures started_at before execution. After normal return or exception it updates last_run_at and last_status, inserts schedule_runs, and pushes only when summary is nonempty. last_run_at is therefore a completion-side timestamp, not queue time. The list view derives next_run_at from the in-memory job and returns null when no such job exists. The history endpoint returns 50 rows by default, with summary capped at 2,000 characters. Push failure is logged without rewriting the stored execution result.</p>
+        <p>schedule_runs has no exit_code column: it stores status, summary, and timestamps. A script's real exit code belongs to audit_log, and workflows have separate node history. The 60-second confirm-sweep expires confirmations and cleans temporary workspaces and memories; its max_instances is explicitly one. It does not clean schedules or schedule_runs. There is no automatic run-history retention period or metrics endpoint; operational evidence consists of row state, history APIs, pushes, and logs.</p>
+      </section>
+
+      <section class="sec" id="timing">
+        <h2 id="overlap-restart">Overlap, misfires, timezone, and restart</h2>
+        <p>This repository does not explicitly set max_instances, coalesce, or misfire_grace_time on ordinary cron jobs. Those behaviors inherit AsyncIOScheduler/CronTrigger defaults, and this chapter does not invent stronger guarantees. run_now bypasses the job and creates a coroutine directly, with no per-id mutex, so manual and cron fires—or multiple manual fires—can enter execution together. There is also no cross-process scheduler lock; multiple replicas must not be treated as an exactly-once trigger deployment.</p>
+        <p>cron_trigger passes no timezone, and the payload has no per-job timezone field. The scheduler's default environment therefore governs timezone rather than a user profile. Startup loads only enabled=1 rows, logs invalid cron without registering it, and then synchronizes wf: triggers. No application logic scans last_run_at to replay times missed during downtime. Detailed misfire and coalescing behavior remains subject to library defaults not pinned by this repository.</p>
+        <p>Scheduler shutdown uses wait=False, while the gateway separately attempts to terminate script subprocesses; it does not recover scheduler coroutines. If the process disappears mid-fire, last_run_at/last_status may remain stale and the schedule_runs row may never be inserted. Restart recreates future jobs rather than resuming the old _fire. These are current recovery boundaries, not an implemented reliability roadmap.</p>
+      </section>
+
+      <section class="sec" id="examples">
+        <h2 id="concrete-cases">One success and one failure</h2>
+        <div class="grid g2">
+          <div class="card design-status-current"><h3>Success: a daily LLM brief</h3><p>Create name=Daily review, cron=<code>0 8 * * *</code>, kind=llm, and payload.prompt=Summarize open items. After the job id is returned, _fire enters the router as cron-&lt;id&gt;. Normal text produces ok, a schedule_runs row, and a push prefixed with the task name to the selected entrance. Even if natural-language drafting produces the same JSON, it does not create this schedule itself.</p></div>
+          <div class="card design-status-roadmap"><h3>Failure: destructive content mislabeled readonly</h3><p>A scheduled script declares risk=readonly but contains <code>rm -rf</code>. Content review raises the risk. If permission is denied, execution returns failed without running the target command; _fire then records the latest state and failure summary and attempts a push. <code>tests/test_v3.py::TestScheduleExecution::test_script_kind_destructive_needs_approval</code> verifies the non-execution invariant.</p></div>
+        </div>
+      </section>
+
+      <section class="sec" id="references">
+        <h2 id="evidence">Code and test evidence</h2>
+        <p class="design-code">gateway/scheduler.py::cron_trigger / draft_from_nl / JarvisScheduler.start / _load / sync_workflow_triggers / run_now / _fire / _execute / _push / _sweep · gateway/app.py::schedules_add / schedules_update / schedules_toggle / schedules_run_now / schedule_runs · gateway/store.py::add_schedule_run / list_schedule_runs</p>
+        <p>API and cron regressions appear in <code>tests/test_gateway_v1.py::TestSchedulesAPI</code>, <code>tests/test_v3.py::TestScheduleExecution</code>, and <code>TestScheduleNL</code>. Workflow ownership is covered by <code>tests/test_flows.py::TestWorkflowAPI::test_trigger_schedule</code> and <code>tests/test_hardening.py::TestHTTP::test_workflow_cron_change_resyncs_job</code>. Shortcut and group dispatch are covered respectively by tests/test_shortcuts.py::TestSchedule and tests/test_bots.py::TestScheduleKind.</p>
+      </section>
+      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="shortcuts.html"><span>‹ Previous</span>Shortcuts</a>
+<a class="pn" href="integrations.html"><span>Next ›</span>Connectors & channels</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../../design/schedules.html">中文</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

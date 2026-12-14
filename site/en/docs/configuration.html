@@ -60,7 +60,7 @@
     <article class="doc-article">
       <div class="kicker">Reference</div>
       <h1 class="doc-title">Configuration</h1>
-<p>Everything configurable lives in two YAML files:</p>
+<p>Core service configuration lives in two YAML files; channel bindings are stored separately in <code>~/.my-jarvis/channels/&lt;type&gt;.yaml</code>:</p>
 <table>
 <thead>
 <tr>
@@ -71,7 +71,7 @@
 <tbody>
 <tr>
 <td><code>~/.my-jarvis/config/jarvis.yaml</code></td>
-<td>server, models, confirmations, heartbeat, WeCom, skill market, sessions, logging</td>
+<td>server, models, confirmations, heartbeat, skill market, sessions, logging</td>
 </tr>
 <tr>
 <td><code>~/.my-jarvis/config/permissions.yaml</code></td>
@@ -104,15 +104,6 @@ heartbeat:
   cron: &quot;0 8 * * *&quot;
   prompt: &quot;Daily brief: date, Desktop and Downloads state, log highlights&quot;
   entrance: web                # web | cli | wecom
-
-wecom:
-  enabled: false
-  corp_id_ref: &quot;my-jarvis/wecom/corp_id&quot;
-  secret_ref: &quot;my-jarvis/wecom/secret&quot;
-  token_ref: &quot;my-jarvis/wecom/callback_token&quot;
-  aes_key_ref: &quot;my-jarvis/wecom/aes_key&quot;
-  agent_id: &quot;&quot;
-  allowed_userids: []
 
 skill_market:
   # 9 curated git sources (anthropic-skills / agent-browser / diagram-design / design / drawio-skill / fireworks-tech-graph / mermaid-skill / plantuml-skill / excalidraw) are
@@ -293,9 +284,16 @@ latency or the error — use it before blaming the agent.</p>
 <code>kind: llm</code>, but declared in config so a fresh install has one exemplar. Results
 are pushed to <code>entrance</code>.</p>
 <h3 id="wecom"><code>wecom</code></h3>
-<p>References, not secrets: <code>*_ref</code> values are keyring service/account names. Leave
-<code>allowed_userids</code> empty to accept nobody, or list the user ids allowed to talk to
-the agent. The callback endpoint verifies the WeCom signature.</p>
+<p>The current binding is not configured in the <code>wecom</code> section of <code>jarvis.yaml</code>; it lives in <code>~/.my-jarvis/channels/wecom.yaml</code>:</p>
+<pre><code class="language-yaml">type: wecom
+enabled: false
+allowed_userids: []       # an empty list accepts nobody
+default_chatid: &quot;&quot;        # optional default chat for proactive messages
+notes: &quot;&quot;
+</code></pre>
+<p>For a WeCom bot in API mode, the gateway establishes an outbound WebSocket long connection; <strong>no public callback, tunnel, callback token or AES key is required</strong>. The credential fields are <code>bot_id</code> (BotID) and <code>secret</code> (Secret), written from the console's Channels page to the system keyring under service <code>my-jarvis</code> with account names <code>wecom/bot_id</code> and <code>wecom/bot_secret</code>. Credentials are never written to YAML; the API supports writing, deletion and <code>has_value</code> status, but never returns secret values. The legacy <code>wecom</code> section in <code>jarvis.yaml</code> is deprecated and retained only for compatibility. See <a href="channels.html">Channels</a> and <a href="../design/integrations.html">Integrations design</a>.</p>
+<h3 id="whatsapp"><code>whatsapp</code></h3>
+<p>WhatsApp bindings use the same <code>enabled</code>, <code>allowed_userids</code> (phone numbers with country code), <code>default_chatid</code> and <code>notes</code> fields in <code>~/.my-jarvis/channels/whatsapp.yaml</code>, with no keyring credential fields. The gateway manages a local Node/Baileys bridge subprocess and QR-code linking; no public callback is required.</p>
 <h3 id="skill_market"><code>skill_market</code></h3>
 <p>See <a href="skills.html#marketplace">Skills → Marketplace</a>. Source types: <code>builtin</code>,
 <code>git</code>, <code>local</code>.</p>

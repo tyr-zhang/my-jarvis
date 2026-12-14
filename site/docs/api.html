@@ -816,7 +816,7 @@ decider 无法决策时由 <code>is_primary</code> 的幕僚长兜底。Bot 收�
 <tr>
 <td>GET</td>
 <td><code>/api/channels</code></td>
-<td>通道类型清单（含绑定状态；wecom 附实时连接状态）</td>
+<td>通道类型与绑定状态；企微附长连接状态，WhatsApp 附桥接状态</td>
 </tr>
 <tr>
 <td>GET</td>
@@ -831,7 +831,7 @@ decider 无法决策时由 <code>is_primary</code> 的幕僚长兜底。Bot 收�
 <tr>
 <td>PUT</td>
 <td><code>/api/channels/{type}</code></td>
-<td><code>{enabled, agent_id?, allowed_userids?, notes?}</code></td>
+<td><code>{enabled?, allowed_userids?, default_chatid?, notes?}</code></td>
 </tr>
 <tr>
 <td>PUT</td>
@@ -846,7 +846,12 @@ decider 无法决策时由 <code>is_primary</code> 的幕僚长兜底。Bot 收�
 <tr>
 <td>POST</td>
 <td><code>/api/channels/wecom/test</code></td>
-<td>真实建 WebSocket 并订阅——校验 Bot ID + Secret <code>{ok, error?}</code></td>
+<td>未连接时真实建 WebSocket 并订阅，已连接时直接返回在线——校验 Bot ID + Secret <code>{ok, error?}</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/channels/whatsapp/reset</code></td>
+<td>删除本地 WhatsApp 会话并重启桥接，重新扫码</td>
 </tr>
 </tbody>
 </table>
@@ -1108,8 +1113,8 @@ decider 无法决策时由 <code>is_primary</code> 的幕僚长兜底。Bot 收�
  &quot;connectors_online&quot;: 1, &quot;ws_clients&quot;: 1}
 </code></pre>
 <p>不带 <code>X-Jarvis-Token</code> 时只返回 <code>status</code> / <code>version</code> / <code>authenticated: false</code>。带了请求头则 token 必须有效（否则 <code>401</code>，控制台登录框据此校验），并返回运行细节。接口不回显任何 token 片段。</p>
-<h2 id="企微回调">企微回调</h2>
-<p><code>GET /wecom/callback</code> 校验 URL 签名；<code>POST /wecom/callback</code> 接收加密消息。两者按设计公开，用企微签名而非 JSON token 鉴权。不用企微就关掉。</p>
+<h2 id="企微回调">企微回调（已由长连接取代）</h2>
+<p><strong>已取代；保留本锚点以兼容旧链接：</strong>当前网关没有 <code>GET /wecom/callback</code> 或 <code>POST /wecom/callback</code> 路由。企微智能机器人通过出站 WebSocket 长连接收发消息，使用 <code>bot_id</code> / <code>secret</code> 凭据，无需公网回调；WhatsApp 使用本地 Node/Baileys 桥接。连接管理走上方的<a href="#通道">通道 API</a>，包括 <code>POST /api/channels/wecom/test</code> 与 <code>POST /api/channels/whatsapp/reset</code>；配置说明见<a href="channels.html">通道</a>与<a href="../design/integrations.html">集成设计</a>。</p>
 <h2 id="限流与大小限制">限流与大小限制</h2>
 <p>没有限流——这是本地单用户服务。上传（zip 技能包与附件）有大小上限，审计分页每次最多 500 行；每个 WebSocket 连接最多同时跑 8 个 agent 任务。</p>
       <div class="pn-row"><a class="pn" href="configuration.html"><span>‹ 上一篇</span>配置</a><a class="pn" href="faq.html"><span>下一篇 ›</span>FAQ</a></div>

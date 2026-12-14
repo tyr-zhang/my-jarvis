@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>运行时与控制平面 — my jarvis 设计</title>
+<meta name="description" content="FastAPI 控制平面、生命周期、会话广播、恢复与错误契约的当前实现">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">产品</a>
+      <a href="../install.html">安装</a>
+      <a href="../features.html">功能</a>
+      <a class="on" href="index.html">设计</a>
+      <a href="../docs/index.html">文档</a>
+      <a href="../resources.html">资源</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd"><summary>中文</summary><div class="menu"><a href="../en/design/runtime.html">English</a></div></details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">继续阅读</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>设计总览</a>
+<a class="on" aria-current="page" href="runtime.html"><span class="g">▦</span>运行时与控制面</a>
+<a href="agents.html"><span class="g">▦</span>Agent 与模型</a>
+<a href="workspaces.html"><span class="g">▦</span>工作区</a>
+<a href="sessions-memory.html"><span class="g">▦</span>会话、记忆与存储</a>
+<a href="workflow-engine.html"><span class="g">▦</span>工作流执行引擎</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>工作流权限</a>
+<a href="shortcuts.html"><span class="g">▦</span>快捷指令</a>
+<a href="schedules.html"><span class="g">▦</span>定时调度</a>
+<a href="integrations.html"><span class="g">▦</span>连接器与通道</a>
+<a href="notebooks.html"><span class="g">▦</span>笔记本</a>
+<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="devzones.html"><span class="g">▦</span>开发区</a>
+<a href="processes.html"><span class="g">▦</span>终端与进程</a>
+<a href="knowledge.html"><span class="g">▦</span>知识与资产</a>
+<a href="security-operations.html"><span class="g">▦</span>安全与运维</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">设计 · 章节</div>
+<section class="sec" id="status">
+  <div class="kicker">RUNTIME &amp; CONTROL PLANE</div>
+  <h1 class="doc-title">运行时、所有权与<em>故障边界</em></h1>
+  <p class="lead">当前运行时是一个 FastAPI 组合根：HTTP、WebSocket、通道与定时器汇入同一个消息路由，工具副作用再经过权限上下文。理解它，关键是看谁创建资源、谁持有任务、谁能在重启后重建状态。</p>
+  <ol class="design-flow" aria-label="请求与副作用路径">
+    <li><span>接入</span><strong>HTTP / WS / 通道</strong><small>认证或白名单发生在边界</small></li>
+    <li><span>归一</span><strong>InboundMessage</strong><small>入口、工作区、消息标识</small></li>
+    <li><span>执行</span><strong>Router + Agent</strong><small>会话与工具上下文按次建立</small></li>
+    <li><span>留痕</span><strong>广播 / SQLite / 日志</strong><small>持久状态与内存任务并不等价</small></li>
+  </ol>
+  <div class="grid g2">
+    <div class="card design-status-current"><span class="design-status-label">当前实现</span><h3>单进程、尽力启动、显式恢复</h3><p>一个 Gateway 进程持有路由、调度器、通道、MCP 连接与 WebSocket 客户端；SQLite 保存控制状态。若干适配器启动失败只记录错误，主控制面仍可服务。</p></div>
+    <div class="card design-status-roadmap"><span class="design-status-label">非当前能力 · 未承诺</span><h3>不是分布式运行器</h3><p>没有多副本协调、统一任务 draining、恰好一次执行、模型自动容灾或完整的依赖 readiness。恢复是逐个子系统实现的，不等于事务性续跑。</p></div>
+  </div>
+</section>
+
+<section class="sec" id="architecture">
+  <h2>组合根与依赖方向</h2>
+  <p><code>gateway/app.py</code> 在模块加载时准备目录与配置、生成或读取 token，随后构造 <code>Store</code>、<code>PermissionEngine</code>、<code>MessageRouter</code> 和 <code>JarvisScheduler</code>。因此导入模块就有文件系统与数据库副作用；测试必须先设定 <code>JARVIS_HOME</code>，再导入或重载模块。</p>
+  <div class="design-table-wrap"><table>
+    <thead><tr><th>层</th><th>持有物</th><th>依赖方向与接缝</th></tr></thead>
+    <tbody>
+      <tr><td>协议</td><td>入口、风险、入站与出站模型</td><td><code>protocol.py</code> 只描述数据，不知道 FastAPI。</td></tr>
+      <tr><td>应用</td><td>Router、ToolContext、Scheduler</td><td>Router 依赖 Store、权限引擎和一个异步 <code>send</code> 回调，不依赖 WebSocket 对象。</td></tr>
+      <tr><td>适配器</td><td>HTTP、WS、企微、WhatsApp、MCP</td><td>通道调用 <code>router.handle</code>；MCP 通过 contextvar 取得同一次运行的权限与审计上下文。</td></tr>
+      <tr><td>组合根</td><td>单例、配置、lifespan、静态站点</td><td>app 将广播函数注入 Router，并显式启停各适配器；局部延迟导入用于打断装配环。</td></tr>
+    </tbody>
+  </table></div>
+  <div class="design-callout"><strong>核心不变量：</strong>领域执行不直接拥有请求连接。发送回复经过回调，权限判断经过 <code>CURRENT_CTX</code>，所以定时任务和外部通道可以复用同一路由；但这也意味着后台执行可能没有仍在收听的浏览器。</div>
+  <pre class="design-code">证据：my_jarvis/gateway/app.py · router.py · protocol.py · tools/context.py</pre>
+</section>
+
+<section class="sec" id="lifecycle">
+  <h2>启动与停机所有权</h2>
+  <p>lifespan 的顺序是有意的：先启动调度器并确保各入口默认工作区，再注册心跳；随后恢复录制与开发区运行，启动通道，连接 MCP，最后创建精选技能预装和记忆提取任务。每一步分别捕获异常并写日志，避免单个可选适配器阻止整个控制面启动。</p>
+  <div class="design-table-wrap"><table>
+    <thead><tr><th>资源</th><th>启动所有者</th><th>停机或重载语义</th></tr></thead>
+    <tbody>
+      <tr><td>普通脚本子进程</td><td><code>tools.base.run_spec</code> 的进程登记表</td><td>lifespan 先调用 <code>kill_all</code>，对已登记进程执行终止与回收。</td></tr>
+      <tr><td>MCP</td><td><code>ConnectorManager</code> 的 AsyncExitStack</td><td>随后关闭整个栈；热重载也是先停全部再连接全部，进行中调用可能失败。</td></tr>
+      <tr><td>外部通道</td><td>WECOM_BOT / WA_BRIDGE 单例</td><td>分别停止长连接、心跳或桥接子进程。</td></tr>
+      <tr><td>调度器</td><td><code>JarvisScheduler</code></td><td>最后 <code>shutdown(wait=False)</code>；不是等待所有业务任务完成的通用 draining。</td></tr>
+    </tbody>
+  </table></div>
+  <p>精选技能与记忆循环由局部 <code>asyncio.Task</code> 句柄启动，done callback 读取异常；当前 lifespan 没有保存并逐个取消这些句柄。WebSocket 为消息创建的任务、开发区监控任务也不由一个全局任务注册表统一清算。故“进程退出”与“所有副作用已经有序结束”不能画等号。</p>
+</section>
+
+<section class="sec" id="http-auth">
+  <h2>HTTP 与 token 契约</h2>
+  <p>受保护的 API 使用 <code>X-Jarvis-Token</code> 请求头，以 <code>secrets.compare_digest</code> 比较单一控制面 token；失败为 401 <code>invalid token</code>。token 首次生成在 <code>JARVIS_HOME/token</code>，POSIX 下尝试设为 0600，数据与日志目录尝试设为 0700。静态控制台本身由 StaticFiles 挂载，不能把“页面能打开”当作已通过 API 认证。</p>
+  <p><code>/api/status</code> 是唯一需要特别理解的状态契约：无 token 时只返回在线、版本和 <code>authenticated=false</code>；一旦提供错误 token 就返回 401；有效 token 才附加计数、功能开关与 UI 指纹，且不回显 token。默认监听地址是 <code>127.0.0.1</code>，改为非本机地址只产生警告，并不是强制阻止或自动加 TLS。</p>
+  <div class="design-callout">这是单 token 管理面，不是按用户授权的 HTTP 会话体系。反向代理的路径前缀由 <code>PrefixMiddleware</code> 重写；代理终止 TLS、转发主机头与限制暴露面属于部署责任。</div>
+</section>
+
+<section class="sec" id="websocket">
+  <h2>WebSocket：同源、在途上限与广播</h2>
+  <p><code>/api/ws</code> 先检查 Origin，再检查查询参数 token，均在 accept 之前完成。带 Origin 的握手要求其 netloc 与 Host 或 X-Forwarded-Host 之一相符，失败关闭码 4403；token 缺失或不匹配为 4401。无 Origin 的非浏览器客户端仍必须提供 token。终端 WS 复用同一认证与同源函数。</p>
+  <ul>
+    <li><strong>按连接限流：</strong>每个聊天 WS 有独立 pending 集合，最多 8 个在途 <code>router.handle</code> 任务；达到上限的新消息只收到“忙碌”错误，不会排队，也不是全局限额。</li>
+    <li><strong>输入隔离：</strong>JSON 或 InboundMessage 校验失败只给该连接返回 <code>type=error</code>，不会进入 Agent。</li>
+    <li><strong>广播而非订阅：</strong>每个 OutboundMessage 会序列化给所有已连接控制台 WS；没有按 workspace 的服务端订阅过滤，客户端必须用 <code>session_id</code> 归位。失效连接在发送异常后移除。</li>
+    <li><strong>断线不取消：</strong>chat WS 的 finally 只移除连接，没有取消 pending 任务。任务仍可完成并写入历史、触发工具或向其他连接广播。</li>
+  </ul>
+  <p>对企微或 WhatsApp 入口，广播还会尝试对应通道的 <code>deliver</code>，但只有绑定生效才发送；通道异常被记录，不回滚已经完成的 Agent 或数据库操作。</p>
+</section>
+
+<section class="sec" id="sessions">
+  <h2>工作区、会话与持久化不是同一件事</h2>
+  <p>Router 先按 <code>workspace_id</code>，再按 <code>session_id</code> 查工作区；找不到或都未提供时，回落到该入口的默认临时工作区，而不是拒绝请求。普通对话以工作区 id 取得 Agents SDK 的 <code>SQLiteSession</code>，所以模型跨轮记忆按工作区隔离；同一入口的多个通道用户默认共享工作区，不形成用户级会话隔离。</p>
+  <div class="design-table-wrap"><table>
+    <thead><tr><th>存储</th><th>内容</th><th>生命周期边界</th></tr></thead>
+    <tbody>
+      <tr><td><code>jarvis.db</code></td><td>工作区、聊天历史、确认、审计、调度、运行记录等</td><td>Store 初始化时建表并原地轻量迁移；历史聊天和通道消息分别按工作区或通道保留最近 500 条。</td></tr>
+      <tr><td><code>agent_sessions.db</code></td><td>Agents SDK 的模型对话状态</td><td>SessionManager 进程内缓存 session 对象，以清洗后的工作区 id 为键；它不是控制面聊天表。</td></tr>
+      <tr><td>内存</td><td>WS 客户端、confirmbus Event、会话/本次运行豁免、活进程句柄</td><td>重启即丢失；持久 pending 行不能证明原协程仍可被唤醒。</td></tr>
+    </tbody>
+  </table></div>
+  <p>定时清理只删除过期临时工作区及其聊天，不自动清理项目，也排除默认工作区；该路径没有声明清理 Agents SDK 会话库。备份与删除设计必须同时考虑两份 SQLite 状态和文件目录。</p>
+</section>
+
+<section class="sec" id="background">
+  <h2>调度、通道与后台任务</h2>
+  <p>调度器从 SQLite 装载启用任务，另设每 60 秒运行一次的清理任务，负责过期确认、临时工作区和记忆清理。每次触发无论成功或异常都会更新 <code>last_run_at/last_status</code> 并追加 schedule_runs；摘要再经 Router 的发送回调推送。运行记录是审计历史，不是可自动重放的工作队列。</p>
+  <p>定时工作流、脚本和快捷指令仍进入权限体系，确认上下文使用较短的一分钟窗口；无人批准会超时失败。工作流的 <code>on.schedule</code> 被同步为受保护的 <code>wf:</code> 任务，不能在普通定时任务接口里随意删除。当前代码没有承诺停机期间任务的补偿执行或恰好一次语义。</p>
+  <p>企微长连接拥有重连循环与心跳；WhatsApp 拥有 Node 桥接子进程和状态机。二者将获准消息异步交给 Router，且空白的用户白名单默认拒绝。绑定或凭据变化会重启通道；这类“重连”不同于恢复一条已经执行到一半的 Agent 调用。</p>
+</section>
+
+<section class="sec" id="recovery">
+  <h2>连接器、录制与开发区恢复</h2>
+  <p><strong>MCP 连接是运行时状态。</strong>启动仅连接 active 项，失败项保留错误而不拖垮其他项；状态接口组合 YAML 定义、在线集合、工具清单和错误。任何 CRUD 或凭据更新都会全量重连，因此它是控制面操作，不是无中断单连接热补丁。</p>
+  <p><strong>录制以磁盘目录为恢复锚点。</strong>启动时读取 session 元数据与输出文件：进程仍存活且命令行对应该目录则重挂为 running；否则采集已落盘草稿。无法识别的目录有清理逻辑。它恢复的是录制会话与产物，不是把停止动作重放一次。</p>
+  <p><strong>开发区以数据库 running 行、PID 和命令校验为锚点。</strong>存活进程可重挂轮询监控，消失进程标为 interrupted。重挂路径没有原来的推送上下文，也不能恢复原进程的等待协程与精确退出码。日志文件和运行记录用于取证，不构成事务性续跑。</p>
+  <pre class="design-code">证据：connectors/manager.py · shortcuts/recording.py · devzones/runner.py
+回归：tests/test_connectors.py · test_shortcuts.py · test_devzones.py</pre>
+</section>
+
+<section class="sec" id="errors-observability">
+  <h2>错误、审计与观测契约</h2>
+  <p>HTTP 层通常以 400 表示域校验失败、404 表示资源不存在，Pydantic 可产生 422；但业务执行并不统一映射为 HTTP 失败。例如 <code>/api/chat</code> 等待整轮结束后返回回复，Router 捕获 Agent 异常并把“任务执行失败”写入回复；连接器测试和若干运行接口则用 200 加 <code>ok=false</code> 或运行记录表达失败。调用方必须遵循具体端点的 body 契约，不能只看状态码。</p>
+  <p>工具 guard 在副作用前先写 audit_log，执行后回填 exit_code 与耗时；MCP 放行以 0 表示通过权限闸口，而不是外部系统业务成功。审计查询有分页上限和过滤条件。确认采用条件更新：只有 pending 且未过期才能决定，重复批准、过期批准不会再次唤醒或学习长期放行规则。</p>
+  <p>观测面分为三层：认证后的 <code>/api/status</code> 给进程与数量摘要；<code>gateway.log</code> 记录生命周期和异常，并按天滚动；audit_log 与各类 runs 表回答“哪次调用被允许、结果如何”。公开 status 不探测模型、MCP 或通道，所以 online 只是 ASGI 进程可响应，不是所有依赖就绪。排障应交叉查看状态、日志和运行记录，而不是依赖一个健康布尔值。</p>
+  <pre class="design-code">证据：gateway/store.py · gateway/scheduler.py · gateway/logsetup.py
+回归：tests/test_gateway.py · tests/test_hardening.py</pre>
+</section>
+
+<nav class="pn-row" aria-label="章节导航"><a class="pn" href="index.html"><span>‹ 上一篇</span>设计总览</a>
+<a class="pn" href="agents.html"><span>下一篇 ›</span>Agent 与模型</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">返回设计索引</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links">
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <a href="../docs/index.html">文档</a>
+      <a href="../en/design/runtime.html">English</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

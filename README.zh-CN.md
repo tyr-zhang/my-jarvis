@@ -99,24 +99,29 @@ jarvis status
 ## 架构
 
 ```
-CLI / Web 控制台 / 企微  ──►  Gateway（FastAPI · 127.0.0.1:8080 · token 鉴权）
-                              │  工作区 · 消息路由 · 会话
-                              │  权限引擎 · 确认队列
-                              │  调度器 · 审计日志
-                              ▼
-                         jarvis-core（OpenAI Agents SDK）
-                           ├─ execute_skill    一个明确任务
-                           ├─ execute_shortcuts  执行快捷指令
-                           ├─ execute_workflow  执行工作流
-                           └─ execute_plan     规划、执行、调整
-                              │
-             ┌────────────────┼────────────────┐
-             ▼                ▼                ▼
-        技能（SKILL.md）   工作流（节点图）   定时任务（cron）
-             └────────► 统一执行底座（ExecSpec → 子进程 → 审计）◄────────┘
+CLI / Web 控制台 / 企微 / WhatsApp
+                  │
+                  ▼
+         Gateway（FastAPI · token 鉴权）
+         工作区 · 会话 · 权限 · 确认
+         调度器 · 通道推送 · 审计日志
+                  │
+                  ▼
+         jarvis-core（OpenAI Agents SDK）
+                  │ Agents-as-Tools
+                  ├─ execute_skill      方法论／原子任务
+                  ├─ execute_shortcuts  回放快捷指令
+                  ├─ execute_workflow   执行工作流图
+                  ├─ execute_task       通用任务执行
+                  └─ execute_deck       演示产物流水线
+                  │
+        每个真实动作分别进行权限判定并留下审计
+                  │
+                  ▼
+   SQLite 历史 · 文件注册表 · 系统钥匙串
 ```
 
-所有可执行动作都收敛到**同一个**执行原语、**同一个**权限判定点、**同一条**审计记录——这是系统可预期、可复核的根基。调度中心始终掌控流程：执行 agent 作为工具运行并把结果交回。
+可执行动作共享权限与审计约定，但多节点工作流会对**每个真实动作**分别判定并留下审计，而不是整个流程只批准一次、只记一行。调度中心始终掌控流程：执行 Agent 作为工具运行并把结果交回。
 
 ## 核心概念
 
@@ -127,7 +132,7 @@ CLI / Web 控制台 / 企微  ──►  Gateway（FastAPI · 127.0.0.1:8080 · 
 | **工作流** | 跑什么、什么顺序、哪里要人确认？（流程） | `~/.my-jarvis/workflows/<id>/manifest.yaml` |
 | **定时任务** | 什么时候跑？ | `~/.my-jarvis/jarvis.db` |
 
-完整模型见 [文档索引](https://tyr-zhang.github.io/my-jarvis/docs/)。
+完整模型见 [文档索引](https://tyr-zhang.github.io/my-jarvis/docs/)，运行契约、状态、失败恢复与设计取舍见 [设计文档](https://tyr-zhang.github.io/my-jarvis/design/index.html)。
 
 ## 安全
 
@@ -136,7 +141,7 @@ CLI / Web 控制台 / 企微  ──►  Gateway（FastAPI · 127.0.0.1:8080 · 
 - 网关默认只监听 `127.0.0.1`，所有请求校验 token（token 文件权限 `0600`、数据目录 `0700`）；浏览器 WebSocket 握手要求同源。
 - 权限引擎默认 `confirm`；`destructive` 类别**永远**需要确认，任何规则、时间窗口或自报风险等级都无法降级。复合命令（`ls; …`、管道、`bash -c "…"`）会拆段逐条判定，无害的首个命令不能把后面的危险命令带成"只读"。
 - 所有可执行路径——agent 工具、工作流节点、快捷指令、定时任务、控制台动作——都走同一个权限判定点并各留一行审计。
-- 模型 API key 只来自环境变量或系统钥匙串，不落 `jarvis.yaml`、数据库或日志，也不会传给 agent 启动的子进程；明文 `http://` 只允许访问本机/内网地址。
+- 模型 API key 只来自环境变量或系统钥匙串，不落 `jarvis.yaml` 或数据库。子进程环境和输出按各运行器的契约处理；编码 CLI 与终端可能使用用户自己的凭据，因此仍需关注输出和日志。明文 `http://` 只允许访问本机/内网地址。
 - 工作流演练模式只执行"声明与内容都只读"的节点，可安全预演。
 
 威胁模型与漏洞上报见 [SECURITY.md](SECURITY.md)。

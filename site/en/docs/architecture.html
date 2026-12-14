@@ -60,16 +60,21 @@
     <article class="doc-article">
       <div class="kicker">Concepts</div>
       <h1 class="doc-title">Architecture</h1>
-<p>my-jarvis is a single Python process that exposes a local HTTP/WebSocket API and
-runs an LLM agent with real system access. This document describes the layers,
-the execution pipeline, and where trust boundaries sit.</p>
+<p>my-jarvis runs its gateway as a single main Python process that exposes a local
+HTTP/WebSocket API, runs an LLM agent with real system access, and launches managed
+subprocesses when needed. This document describes the layers, the execution pipeline,
+and where trust boundaries sit.</p>
 <h2 id="process-model">Process model</h2>
 <ul>
-<li>One <code>asyncio</code> process (FastAPI + APScheduler + the Agents SDK). No sidecar
-  services, no database server.</li>
-<li>SQLite for everything durable (<code>jarvis.db</code>, <code>agent_sessions.db</code>).</li>
-<li>Browser and desktop-UI automation run as subprocesses of the tool layer; there
-  is no dedicated worker isolation yet (see <a href="#roadmap">Roadmap</a>).</li>
+<li>One <code>asyncio</code> gateway main process (FastAPI + APScheduler + the Agents SDK),
+  with no separate database server.</li>
+<li>Shared state is persisted in SQLite (<code>jarvis.db</code>, <code>agent_sessions.db</code>);
+  file-backed registries remain for skills, shortcuts, workflows, connectors and channel bindings.</li>
+<li>Scripts and browser CLIs run as managed subprocesses through <code>ExecSpec</code>;
+  desktop recorders and the WhatsApp bridge are also gateway-managed subprocesses.
+  Some tools, such as Windows UI control operations, run on worker threads in the main
+  process. There is no general worker sandbox, and a subprocess is not itself a security
+  boundary (see <a href="#roadmap">Roadmap</a> and <a href="../design/processes.html">Process design</a>).</li>
 </ul>
 <h2 id="layers">Layers</h2>
 <pre><code> ┌──────────────────────────────────────────────────────────────┐
@@ -98,7 +103,7 @@ the execution pipeline, and where trust boundaries sit.</p>
         ┌────────┴─────────┬───────────────┬─────────────────┐
         ▼                  ▼               ▼                 ▼
    skills/SKILL.md    workflows/graph   schedules        knowledge stores
-   (methodology)      (process engine)  (cron)           (memory.json, db)
+   (methodology)      (process engine)  (cron)           (memories table · agent_sessions.db · file registries)
    shortcuts/script   connectors (MCP client → external servers)
    (one-step scripts) (credentials in keychain)
 </code></pre>
@@ -320,6 +325,9 @@ Long-term memory lives in <code>memories</code>: the agent writes via <code>save
 by key), reads via <code>search_memory</code>, and the prompt injects a budgeted selection
 (pinned first, then most recent; default 100 entries) scoped to global plus the
 active workspace. Workspace deletion cascades to its scoped memories.</p>
+<p>The legacy <code>memory.json</code> is used only for one-time migration: after import into
+<code>memories</code> it is renamed <code>memory.json.bak</code> and is no longer a current store.
+See <a href="../design/sessions-memory.html">Sessions and memory design</a>.</p>
 <h2 id="trust-boundaries">Trust boundaries</h2>
 <table>
 <thead>
@@ -353,7 +361,8 @@ active workspace. Workspace deletion cascades to its scoped memories.</p>
 </table>
 <h2 id="roadmap">Roadmap</h2>
 <ul>
-<li>Worker isolation for browser/UI automation (currently subprocess-based).</li>
+<li>More consistent worker-process isolation for browser/UI automation (managed
+  subprocesses and worker threads coexist today; neither constitutes a security sandbox).</li>
 <li>Windows UI Automation adapter.</li>
 <li>Workflow loop node and resumable human tasks (currently a human node holds the
   run in-process).</li>

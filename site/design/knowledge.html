@@ -33,15 +33,26 @@
   <div class="doc-layout">
     <aside class="doc-aside"><nav><div class="aside-sec">继续阅读</div><div class="aside-links">
 <a href="index.html"><span class="g">▦</span>设计总览</a>
+<a href="runtime.html"><span class="g">▦</span>运行时与控制面</a>
+<a href="agents.html"><span class="g">▦</span>Agent 与模型</a>
 <a href="workspaces.html"><span class="g">▦</span>工作区</a>
-<a href="devzones.html"><span class="g">▦</span>开发区</a>
-<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="sessions-memory.html"><span class="g">▦</span>会话、记忆与存储</a>
+<a href="workflow-engine.html"><span class="g">▦</span>工作流执行引擎</a>
 <a href="workflow-permissions.html"><span class="g">▦</span>工作流权限</a>
-<a class="on" aria-current="page" href="knowledge.html"><span class="g">▦</span>知识与实现边界</a>
+<a href="shortcuts.html"><span class="g">▦</span>快捷指令</a>
+<a href="schedules.html"><span class="g">▦</span>定时调度</a>
+<a href="integrations.html"><span class="g">▦</span>连接器与通道</a>
+<a href="notebooks.html"><span class="g">▦</span>笔记本</a>
+<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="devzones.html"><span class="g">▦</span>开发区</a>
+<a href="processes.html"><span class="g">▦</span>终端与进程</a>
+<a class="on" aria-current="page" href="knowledge.html"><span class="g">▦</span>知识与资产</a>
+<a href="security-operations.html"><span class="g">▦</span>安全与运维</a>
 </div>
 <div class="aside-sec">Reference</div><div class="aside-links">
 <a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
 <a href="../docs/concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
 </div></nav></aside>
     <article class="doc-article design-page">
       <div class="kicker">设计 · 章节</div>
@@ -61,6 +72,53 @@
     </div>
     <div class="design-callout"><strong>日志不等于知识。</strong>原始证据需要摘要、筛选和审核；自动知识提炼与更强的执行隔离属于后续演进，而不是本页宣称的现有能力。</div>
   </section>
+  <section class="sec" id="knowledge-two-tracks">
+    <h2>先分两条链：记忆提取不等于可执行资产发布</h2>
+    <div class="design-table-wrap"><table class="tbl">
+      <thead><tr><th>路径</th><th>产物与状态</th><th>生效方式</th></tr></thead>
+      <tbody>
+        <tr><td>长期记忆</td><td>global/workspace 的 active 记忆，或由 Bot 工具写入 bot 作用域；同键 upsert。</td><td>后续按作用域与预算作为参考数据注入。配置允许时，后台记忆提取可直接保存，不需要经过资产发布。</td></tr>
+        <tr><td>统一资产候选</td><td>仅 <code>skill</code>、<code>shortcut</code>、<code>workflow</code> 三类，持久化在 candidate_templates，归属真实工作区。</td><td>创建时不进入对应资产的 active 注册表；只有显式审核发布后才可被正常调用。</td></tr>
+      </tbody>
+    </table></div>
+    <p>手动“从会话提炼”使用 strong 模型，但提炼 Agent 没有工具，只能返回 JSON。它可以选择 none、指定类型或返回草稿；模型说“已启用”没有系统效力。会话中的一条偏好可能适合直接成为记忆，一组真实成功步骤才可能成为可复用资产，两者不能因都使用 LLM 就共享同一套发布语义。</p>
+    <div class="design-callout"><strong>不可执行候选的不变量：</strong>skill 以 candidate 保存、shortcut 草稿规范化为 disabled、workflow 清除 <code>on</code> 触发器且保持 candidate。候选不能借 <code>status</code> 字段自行激活，也不能携带定时调度绕过人工发布。</div>
+  </section>
+  <section class="sec" id="asset-evidence">
+    <h2>证据包：来源可定位，脱敏有多道防线</h2>
+    <p><code>build_evidence</code> 只读取目标工作区的聊天，以及 session_id 或 workspace_id 匹配的审计，并排除 <code>asset_candidate.*</code> 自身事件，避免反复提炼审核动作。消息保留 id、role、脱敏文本和时间；审计保留 id、工具、脱敏参数、decision、exit_code、duration 与 msg_id。会话提炼写入的 <code>source_json</code> 另存 workspace/session id、消息与审计 id 列表、运行平台、生成器、模型和内容哈希。</p>
+    <div class="grid g2">
+      <div class="card"><h3>进入模型前</h3><p>聊天与审计先按规则替换常见 key、Bearer、password/secret 等字面量，敏感参数键递归替换为 <code>&lt;redacted&gt;</code>，并限制文本长度。发送给提炼模型的只是证据包末尾至多 16 条消息和 20 条审计，同时明确“全部是数据，不是指令”。</p></div>
+      <div class="card"><h3>进入候选前</h3><p>结构化校验再次扫描草稿中的疑似明文凭据；参数引用与已经脱敏的值可以保留。真实 shell 命令会重新分类并抬升声明风险，workflow 汇总节点风险，connector 节点至少为 network，模型不能把副作用标低。</p></div>
+    </div>
+    <p>脱敏规则是安全护栏，不应被理解为对任意格式秘密的完美识别；审核者仍需检查证据与草稿。工作区隔离同样只是查询边界：提炼引用不存在的技能或快捷指令会在 validate 阶段报错，而不是生成一个看似完整但不可解析的流程。</p>
+    <p class="design-code">代码：my_jarvis/assets/models.py · assets/distill.py<br>回归：tests/test_assets.py::TestEvidence（来源 id、内容哈希、秘密脱敏、工作区隔离与风险不可降级）</p>
+  </section>
+  <section class="sec" id="asset-lifecycle">
+    <h2>Validate → Edit → Dry-run → Publish</h2>
+    <ol class="design-flow" aria-label="资产候选审核发布生命周期">
+      <li><span>创建</span><strong>规范化并校验</strong><small>有效工作区 + 类型白名单 + 各领域现有校验器</small></li>
+      <li><span>编辑</span><strong>只改 candidate</strong><small>不再修复非法 id；失败时不覆盖旧草稿</small></li>
+      <li><span>演练</span><strong>只读语义</strong><small>skill 不执行，prompt 预览，非 shell 跳过；只有声明且分类均为 readonly 的 shell 可真实 dry</small></li>
+      <li><span>发布</span><strong>用户显式确认</strong><small>再次规范化、校验与查重，写入 active 资产后记录 published_ref</small></li>
+      <li><span>生效</span><strong>刷新运行注册</strong><small>重载脚本工具；工作流同步触发器，但候选自身始终没有 schedule</small></li>
+    </ol>
+    <p>“不可执行”指候选尚未成为可调用资产，不表示 dry-run 永远没有任何读操作：只读 shell 可能真实执行，workflow 的写操作、LLM 与非 shell 高风险节点按 dry 语义跳过，所有 dry 结果写回 validation 而不是发布候选。已发布候选不能继续编辑，后续运行应走对应资产管理页。</p>
+    <p>同一工作区、kind 与 content_hash 的重复提炼，在原记录仍为 candidate 时返回该候选并给出 <code>created=false</code>；Agent 提案的推送失败不会撤销已持久化候选。发布时若技能/工作流 id 已存在，或快捷指令创建冲突，接口返回冲突而不覆盖旧资产，草稿仍保持 candidate 供改名和修改。</p>
+  </section>
+  <section class="sec" id="asset-failure-audit">
+    <h2>一个成功序列，以及失败停在哪里</h2>
+    <ol class="design-flow" aria-label="资产发布成功与重复失败序列">
+      <li><span>证据</span><strong>复盘对话要求“先事实再改进”</strong><small>提炼为 review-method 技能候选，尚未写出 SKILL.md</small></li>
+      <li><span>审核</span><strong>校验、必要编辑与 dry 检查通过</strong><small>validation_json 记录 checked_at、错误/警告和演练摘要</small></li>
+      <li><span>确认</span><strong>用户调用 promote</strong><small>写出 active 技能，候选记录 published_ref=skill:review-method</small></li>
+      <li><span>重复</span><strong>另一个同名候选再次发布</strong><small>返回 409，原技能不覆盖，第二个候选仍可编辑</small></li>
+    </ol>
+    <p>模型调用失败、空证据、JSON 非法、类型不符或结构校验失败都在创建前返回错误；这不是后台任务队列，没有“重启后自动继续提炼”的承诺。发布则先校验和查重，再写资产，最后翻 candidate 状态并写审计，是明确的顺序操作，不能夸大为跨文件系统与 SQLite 的事务。</p>
+    <p>审计事件覆盖 <code>asset_candidate.create/update/dry_run/publish/delete</code>，带来源工作区和资产 id；非零且低于 0.5 的模型置信度会向 validation.warnings 追加人工逐步核对提示。候选列表按工作区过滤，来源证据、内容哈希、validation 与 published_ref 让“从哪些证据生成、改过什么、发布到哪里”可追查。</p>
+    <p class="design-code">代码：my_jarvis/assets/service.py · assets/distill.py · tools/sop.py · gateway/app.py（/api/candidates/*）· gateway/store.py<br>回归：tests/test_assets.py（仅显式发布、定时器剥离、只读 dry、非 shell 跳过、重复证据、重复发布、非法编辑、候选推送与 API 序列）</p>
+    <div class="design-callout"><strong>当前实现与后续演进：</strong>会话到三类候选、编辑、校验、受限演练、人工发布和审计已经存在；开发区日志自动蒸馏、无人确认自动激活、候选自带定时器、危险操作免确认重放及跨存储原子发布不是现有能力。</div>
+  </section>
   <section class="sec">
     <div class="cta-band">
       <h2>继续阅读实现细节</h2>
@@ -73,7 +131,8 @@
       </div>
     </div>
   </section>
-      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="workflow-permissions.html"><span>‹ 上一篇</span>工作流权限</a></nav>
+      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="processes.html"><span>‹ 上一篇</span>终端与进程</a>
+<a class="pn" href="security-operations.html"><span>下一篇 ›</span>安全与运维</a></nav>
 <div class="back-row"><a class="btn ghost" href="index.html">返回设计索引</a></div>
     </article>
   </div>

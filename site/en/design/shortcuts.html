@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Shortcuts — my jarvis Design</title>
+<meta name="description" content="Executable shortcut contracts, guarded execution, recording recovery, secret scrubbing, and AI repair boundaries">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">Product</a>
+      <a href="../install.html">Install</a>
+      <a href="../features.html">Features</a>
+      <a class="on" href="index.html">Design</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../resources.html">Resources</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd"><summary>English</summary><div class="menu"><a href="../../design/shortcuts.html">中文</a></div></details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>Design overview</a>
+<a href="runtime.html"><span class="g">▦</span>Runtime &amp; control plane</a>
+<a href="agents.html"><span class="g">▦</span>Agents &amp; models</a>
+<a href="workspaces.html"><span class="g">▦</span>Workspaces</a>
+<a href="sessions-memory.html"><span class="g">▦</span>Sessions, memory &amp; storage</a>
+<a href="workflow-engine.html"><span class="g">▦</span>Workflow engine</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
+<a class="on" aria-current="page" href="shortcuts.html"><span class="g">▦</span>Shortcuts</a>
+<a href="schedules.html"><span class="g">▦</span>Scheduling</a>
+<a href="integrations.html"><span class="g">▦</span>Connectors &amp; channels</a>
+<a href="notebooks.html"><span class="g">▦</span>Notebooks</a>
+<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a href="processes.html"><span class="g">▦</span>Terminals &amp; processes</a>
+<a href="knowledge.html"><span class="g">▦</span>Knowledge &amp; assets</a>
+<a href="security-operations.html"><span class="g">▦</span>Security &amp; operations</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">DESIGN · CHAPTER</div>
+      <section class="sec" id="status">
+        <div class="kicker">SHORTCUTS · EXECUTABLE ASSETS</div>
+        <h1 class="doc-title">Shortcuts: reviewable <em>single-step executable assets</em></h1>
+        <p class="lead">A shortcut is neither a skill document nor a multi-node workflow. It packages one script or prompt with a parameter contract, a risk declaration, and execution history. Recording only produces a draft; saving that draft and running the resulting asset remain separate decisions.</p>
+        <ol class="design-flow knowledge-flow" aria-label="Shortcut lifecycle">
+          <li><span>Define</span><strong>Manifest + body</strong><small>User or bundled source directory</small></li>
+          <li><span>Prepare</span><strong>Parameters and rendering</strong><small>Type checks, defaults, temporary files</small></li>
+          <li><span>Authorize</span><strong>Permission decision</strong><small>Declared risk plus supported content checks</small></li>
+          <li><span>Observe</span><strong>Runs and conversation</strong><small>SQLite, logs, and failure scenes</small></li>
+        </ol>
+        <div class="grid g2">
+          <div class="card design-status-current"><span class="design-status-label">Current implementation</span><h3>Six kinds, one permission entry point</h3><p>Shell, AppleScript, JXA, Python, Playwright, and prompt are supported. The first five produce execution specs; prompt dispatches to the Agent. Console runs, Agent tool calls, and workflow nodes ultimately reuse the same shortcut runner.</p></div>
+          <div class="card design-status-roadmap"><span class="design-status-label">Boundaries and non-goals</span><h3>Not a script sandbox</h3><p>The permission engine decides whether execution may start; it does not confine code to a virtualized environment. Content classification has language boundaries, and AI validation really executes code. Neither is a proof of behavioral equivalence or an automatic safety endorsement.</p></div>
+        </div>
+      </section>
+
+      <section class="sec" aria-labelledby="asset-contract">
+        <h2 id="asset-contract">The asset and manifest contract</h2>
+        <p>Each shortcut is a directory containing <code>shortcuts/&lt;id&gt;/manifest.yaml</code> and a script body. Loading checks the user <code>SHORTCUTS_DIR</code> first and the bundled <code>shortcuts/</code> directory second; the first occurrence of an id wins. A bundled shortcut can be disabled but not deleted: disabling first copies it into the user directory, while deletion is restricted to user-owned assets. Exports use <code>format=jarvis-shortcuts</code> and <code>version=1</code>, with the manifest and <code>script_text</code> for every entry. Imports validate entries independently and support skip or overwrite, so one bad entry does not block the others.</p>
+        <div class="design-table-wrap"><table class="tbl">
+          <thead><tr><th>Field</th><th>Current constraint</th><th>Runtime meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>id</code></td><td>3–64 lowercase letters, digits, or hyphens; starts with a letter or digit</td><td>Stable key for the directory, permission rules, run records, and sessions</td></tr>
+            <tr><td><code>name</code> / <code>description</code></td><td>Both required</td><td>Display and Agent matching information, not execution authority</td></tr>
+            <tr><td><code>category</code> / <code>subcategory</code></td><td>Top level is one of 办公, 文件, 系统, 网页, 开发, 其他; free-form subcategory is capped at 32 characters</td><td>Groups the category tree and prompt inventory; does not choose paths or permissions</td></tr>
+            <tr><td><code>script</code></td><td><code>kind/file/risk/timeout</code>; risk is readonly, write, destructive, or network, and status is active or disabled</td><td>Selects execution, default filename, risk floor, and timeout</td></tr>
+            <tr><td><code>params</code></td><td>Object with type, default, required, description, and secret metadata</td><td>Defaults are merged before required-field checks and type coercion</td></tr>
+            <tr><td><code>recorded_from</code></td><td>manual, browser, or ui</td><td>Provenance metadata; it does not change the risk level</td></tr>
+          </tbody>
+        </table></div>
+        <p><code>script.file</code> must be one ordinary filename with no path separator. The writer falls back to an allowlisted filename, and the reader additionally pins the resolved path beneath the shortcut root. <code>../../x</code>, absolute paths, or the root itself therefore resolve to the kind's default script name rather than to a file outside the asset.</p>
+      </section>
+
+      <section class="sec" aria-labelledby="execution-kinds">
+        <h2 id="execution-kinds">Six execution models: inline, temporary file, and prompt</h2>
+        <div class="design-table-wrap"><table class="tbl">
+          <thead><tr><th>Kind</th><th>Body and parameters</th><th>Actual execution</th></tr></thead>
+          <tbody>
+            <tr><td><code>shell</code></td><td>Defaults to <code>script.sh</code>; replaces <code>{{params.x}}</code> in the body</td><td>The rendered body goes directly into a shell ExecSpec</td></tr>
+            <tr><td><code>applescript</code> / <code>jxa</code></td><td><code>.applescript</code> or <code>.js</code>, also rendered inline</td><td>Runs in the corresponding interpreter; content review extracts only embedded shell</td></tr>
+            <tr><td><code>python</code></td><td>Defaults to <code>script.py</code>; receives both <code>JARVIS_PARAMS</code> JSON and placeholders</td><td>Rendered text is written to a temporary file, run by the current Python interpreter, and removed in finally</td></tr>
+            <tr><td><code>playwright</code></td><td>Defaults to <code>script.sh</code>; uses the file-kind parameter mechanism</td><td>The temporary file runs through bash without rewriting the saved source</td></tr>
+            <tr><td><code>prompt</code></td><td>Defaults to <code>script.md</code>; only the prompt template is rendered</td><td>Guards this dispatch, then calls <code>run_agent</code>; subsequent Agent tools are judged individually</td></tr>
+          </tbody>
+        </table></div>
+        <p>Undeclared parameters are discarded. Integer, number, and boolean values are coerced; text is limited to 4,000 characters and rejects NUL and other disallowed control characters. Missing required values without defaults, or failed coercion, returns before any execution. File kinds also receive <code>JARVIS_RUN_ID</code>, <code>JARVIS_FAILURE_DIR</code>, <code>JARVIS_SC_DIR</code>, and <code>JARVIS_PYTHON</code> for failure capture, source-relative lookup, and interpreter reuse.</p>
+        <div class="design-callout"><strong>Prompt readonly describes the dispatch itself.</strong>ShortcutDef falls back to readonly for a hand-written prompt manifest with no risk, and to write for other kinds. However, write_shortcut persists write when a new asset omits risk, including prompt, so new assets should declare it explicitly. Prompt side effects are authorized again at each Agent tool call, not approved wholesale.</div>
+      </section>
+
+      <section class="sec" aria-labelledby="permission-flow">
+        <h2 id="permission-flow">Execution, risk recomputation, and failure paths</h2>
+        <p>A normal run follows this chain: coerce parameters → render → construct a <code>run_shortcut &lt;id&gt;</code> permission call → <code>exec_guarded</code> → backfill results and audit. The call carries the shortcut id and declared risk, but not the full script body. Shell is reclassified from the complete rendered text; AppleScript and JXA are classified from extracted embedded shell. <code>_exact</code> selects the higher of the declared level and the classifiable content level, so a readonly declaration cannot lower a recognized write or destructive command.</p>
+        <p>This guarantee must not be broadened. The Python and Playwright file-wrapper path does not pass a <code>_classify</code> body to the permission engine, and native AppleScript or JXA actions outside embedded shell are not covered by the shell classifier. Those kinds still pass through guard and audit, but their manifest declaration and human review are especially important.</p>
+        <div class="design-table-wrap"><table class="tbl">
+          <thead><tr><th>Scenario</th><th>Success path</th><th>Failure or skip</th></tr></thead>
+          <tbody>
+            <tr><td>Console run</td><td>After approval, returns ok, output, exit code, and duration</td><td>Denial or confirmation timeout prevents execution; the API reports a permission failure</td></tr>
+            <tr><td>Nonzero script exit</td><td>—</td><td>Returns <code>ok=false</code>, marks the run failed, and retains bounded output</td></tr>
+            <tr><td>Dry run</td><td>Prompt returns a rendered preview; a readonly script receives only permission evaluation</td><td>Non-readonly kinds are skipped; missing context or a non-allow verdict also skips without executing</td></tr>
+            <tr><td>Login reference</td><td>After business failure, output matching <code>login_when</code> triggers an active login shortcut and retry</td><td>No regex, no match, or a missing or disabled reference preserves the original failure; self and nested references are blocked</td></tr>
+          </tbody>
+        </table></div>
+        <p>Login retry applies only to the script branch and permits 0–5 retries. The referenced login shortcut itself follows the full permission path. Declared risk, permission rules, confirmation, and night windows are combined by the shared engine; saving an asset never means allowing it forever.</p>
+      </section>
+
+      <section class="sec" aria-labelledby="recording-lifecycle">
+        <h2 id="recording-lifecycle">Recording: subprocesses, drafts, and recovery</h2>
+        <p>Browser mode starts <code>playwright codegen</code>. Closing the browser can end it naturally, and the product is Python. A controlled browser profile may export storage state to preload its login session. UI mode starts a separate desktop event recorder: macOS events become JXA, while Windows events become uiautomation Python. Element selectors take priority over window-relative or screen coordinates, and coordinate replay emits fragility warnings. Desktop recording does not turn coordinate automation into stable DOM automation.</p>
+        <ol class="design-confirmations">
+          <li><span>01</span><strong>start → running</strong><small>Create recordings/&lt;rid&gt;/, launch a process group, and write the session.json descriptor</small></li>
+          <li><span>02</span><strong>poll / stop → collect</strong><small>Collect once after exit or stop; text means finished, while no text means failed</small></li>
+          <li><span>03</span><strong>Edit / AI refine</strong><small>These operate on a draft; finishing a recording does not create an executable shortcut</small></li>
+          <li><span>04</span><strong>save → create / update</strong><small>Persist only after full validation, then discard the recording directory</small></li>
+        </ol>
+        <p><code>session.json</code> stores rid, mode, url, started_at, pid, and grouped; the in-memory table is not treated as the only source of truth. The Gateway lifespan calls <code>recover()</code>. A live process is reattached as running; an exited one is collected from its raw artifacts. Legacy directories without descriptors are matched by artifact type and process command line to locate orphans. Stop sends TERM, waits five seconds, then sends KILL and waits again. Owned process groups are signaled as a group; reattached sessions fall back to the pid and direct children. Discard kills immediately and removes the directory. Finished drafts older than six hours may be swept, while live processes are left alone.</p>
+      </section>
+
+      <section class="sec" aria-labelledby="secrets-ai">
+        <h2 id="secrets-ai">Sensitive input and the AI repair trust boundary</h2>
+        <p>Codegen writes entered values into its script verbatim, so collection first calls <code>scrub_script</code>. It targets literal values passed to <code>fill</code> when the selector or label contains hints such as password, pwd, token, 密码, or 验证码. Those literals become <code>{{params.secretN}}</code> with secret metadata. Saving again enforces the original secret, required, type, and default constraints, converts placeholders into real <code>_vault_secret()</code> calls, and parses the Python AST. Missing calls, stringified calls, and invalid syntax are rejected.</p>
+        <p>A browser draft with secrets is saved as a shell wrapper plus a sibling <code>script.py</code>. The wrapper uses <code>agent-pwd fill / fill apply</code> to inject vault credentials. If the run form supplies every secret, the values are used once directly and are not written to the vault. AI refinement only returns a candidate; server-side <code>prepare_draft</code> repeats the structural checks, so a prompt cannot simply remove these protections.</p>
+        <div class="design-callout"><strong>Scrubbing is not general password recognition.</strong>It looks at control hints, not the shape of the value, and does not guarantee cleanup in arbitrary source locations, free text, or output. Desktop UI type events currently generate typed text directly without the browser scrub pipeline; review those drafts manually before saving.</div>
+        <p>A repair session sends script, errors, interactive-element summaries, and an available screenshot to the configured light model: this is an explicit data-egress boundary. Automatic validation really executes the proposal with <code>prepared_spec_from_text</code>, still passing through guard, confirmation, and audit. A failure scene can be fed back for another proposal. Successful validation only means that one run exited successfully. Applying the rewrite is a separate explicit step; Python failure-capture helpers are restored on write, but business correctness is not proven.</p>
+      </section>
+
+      <section class="sec" aria-labelledby="persistence-observability">
+        <h2 id="persistence-observability">Persistence, observability, and evidence</h2>
+        <p><code>shortcut_runs</code> stores each script or prompt run's id, kind, parameter snapshot, status, output, error, session, and timestamps. The normal runner replaces values marked <code>secret:true</code> with <code>****</code> before writing the snapshot. This is not end-to-end redaction: stdout/stderr, prompt conversations, and files written by user code must still be treated as sensitive. <code>shortcut_chats</code> stores run summaries and follow-ups. Prompt uses a persistent <code>shortcut-&lt;id&gt;</code> Agent session; script follow-ups include the latest output. Clearing chat also resets the Agent session, while clearing run history does not remove screenshots, failure.json, or repair sessions beneath <code>shortcut_failures/</code>.</p>
+        <div class="design-table-wrap"><table class="tbl">
+          <thead><tr><th>Evidence surface</th><th>Exact path</th><th>What to verify</th></tr></thead>
+          <tbody>
+            <tr><td>Assets and execution</td><td><code>my_jarvis/shortcuts/registry.py</code><br><code>my_jarvis/shortcuts/runner.py</code></td><td>Six kinds, path containment, parameters, risk, login references, runs, and chat</td></tr>
+            <tr><td>Recording and secrets</td><td><code>my_jarvis/shortcuts/recording.py</code><br><code>my_jarvis/shortcuts/record_browser.py</code><br><code>my_jarvis/shortcuts/secrets.py</code></td><td>Process recovery, draft saving, the vault contract, and plaintext credential scrubbing</td></tr>
+            <tr><td>AI and API</td><td><code>my_jarvis/shortcuts/refine.py</code><br><code>my_jarvis/gateway/app.py</code><br><code>my_jarvis/gateway/store.py</code></td><td>Repair sessions, record/run/chat/fix routes, and SQLite tables</td></tr>
+            <tr><td>Regression tests</td><td><code>tests/test_shortcuts.py</code><br><code>tests/test_record_win.py</code></td><td>Path escape, risk confirmation, temporary cleanup, recovery, secret masking, and AI structural regressions</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="sec" aria-labelledby="current-boundaries">
+        <h2 id="current-boundaries">Capabilities not claimed today</h2>
+        <p>There is no general script sandbox, complete cross-language static risk proof, universal desktop-input secret scrubber, or automatic trust in AI-repaired code. Reusing a browser profile does not mean credentials never reach disk: storage state, raw recordings, failure screenshots, and chat can all contain sensitive business data. Future work should preserve the current invariants: draft before save, independent authorization before execution, mandatory temporary-file cleanup, no AI downgrade of secret structure, and recovery without creating a second uncontrolled recorder.</p>
+      </section>
+      <nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="workflow-permissions.html"><span>‹ Previous</span>Workflow permissions</a>
+<a class="pn" href="schedules.html"><span>Next ›</span>Scheduling</a></nav>
+      <div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
+    </article>
+  </div>
+</main>
+<footer><div class="wrap"><p>my jarvis · Agent system design · MIT License</p><div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="../docs/index.html">Docs</a><a href="../../design/shortcuts.html">中文</a></div></div></footer>
+</body>
+</html>

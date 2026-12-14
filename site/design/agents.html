@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Agent 编排与 YAML 定义 — my jarvis 设计</title>
+<meta name="description" content="当前 Agents-as-Tools 架构、可达装配、类型化输入、模型路由与故障边界">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">产品</a>
+      <a href="../install.html">安装</a>
+      <a href="../features.html">功能</a>
+      <a class="on" href="index.html">设计</a>
+      <a href="../docs/index.html">文档</a>
+      <a href="../resources.html">资源</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd"><summary>中文</summary><div class="menu"><a href="../en/design/agents.html">English</a></div></details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">继续阅读</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>设计总览</a>
+<a href="runtime.html"><span class="g">▦</span>运行时与控制面</a>
+<a class="on" aria-current="page" href="agents.html"><span class="g">▦</span>Agent 与模型</a>
+<a href="workspaces.html"><span class="g">▦</span>工作区</a>
+<a href="sessions-memory.html"><span class="g">▦</span>会话、记忆与存储</a>
+<a href="workflow-engine.html"><span class="g">▦</span>工作流执行引擎</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>工作流权限</a>
+<a href="shortcuts.html"><span class="g">▦</span>快捷指令</a>
+<a href="schedules.html"><span class="g">▦</span>定时调度</a>
+<a href="integrations.html"><span class="g">▦</span>连接器与通道</a>
+<a href="notebooks.html"><span class="g">▦</span>笔记本</a>
+<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="devzones.html"><span class="g">▦</span>开发区</a>
+<a href="processes.html"><span class="g">▦</span>终端与进程</a>
+<a href="knowledge.html"><span class="g">▦</span>知识与资产</a>
+<a href="security-operations.html"><span class="g">▦</span>安全与运维</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">设计 · 章节</div>
+<section class="sec" id="status">
+  <div class="kicker">AGENTS-AS-TOOLS · YAML · RUNTIME ASSEMBLY</div>
+  <h1 class="doc-title">定义是图，运行是<em>按轮装配</em></h1>
+  <p class="lead">当前架构把执行器包装成普通工具，由编排器调用并整合结果；不是把会话控制权永久移交给另一个 Agent。YAML 决定能力图，运行时每轮重新构造可达部分。</p>
+  <ol class="design-flow" aria-label="Agent 装配流程">
+    <li><span>定义</span><strong>内置 + 用户 YAML</strong><small>深合并、语言回退、字段校验</small></li>
+    <li><span>裁剪</span><strong>从主编排器可达</strong><small>环、平台、状态与工具门控</small></li>
+    <li><span>执行</span><strong>Executor as Tool</strong><small>类型化输入、嵌套标签、受限输出</small></li>
+    <li><span>整合</span><strong>Orchestrator 回复</strong><small>持有会话与 MCP，统一面对用户</small></li>
+  </ol>
+  <div class="grid g2">
+    <div class="card design-status-current"><span class="design-status-label">当前实现</span><h3>两级 kind，多层执行图</h3><p>kind 仅支持 orchestrator 与 executor，缺省为 executor。执行器通过 Agent.as_tool 暴露，子执行器先装配为父级工具；顶层 jarvis-core 保留 SDK session 并负责最终答复。</p></div>
+    <div class="card design-status-roadmap"><span class="design-status-label">未支持 · 非既有承诺</span><h3>没有独立执行器会话</h3><p>对象/数组输入、执行器私有历史、逐执行器 MCP、原生多协议 provider、token 输出预算与可配置嵌套深度均未实现；也没有证据把它们列为确定 roadmap。</p></div>
+  </div>
+</section>
+<section class="sec">
+  <h2 id="definitions">定义加载、深合并与回退</h2>
+  <p>registry.load 同时读取包内 builtin 与 <code>JARVIS_HOME/subagents</code>。以下划线开头的文件不作为普通定义。普通同名用户文件是内置定义的 override：字典递归合并，列表和标量整体替换。因此 tools、subagents、runtime、inputs 不是追加列表，而按语言划分的 instructions 字典可以逐语言覆盖；纯字符串 instructions 会替换整个语言映射。</p>
+  <p>已知内置的手写局部 override 可由文件名补足 name；新定义必须提供 name，且文件名主干须与 name 相同。名称和保存路径有严格字符校验，管理 API 的保存路径还要求 YAML name 与 URL 名称一致。jarvis-core 在正常管理路径中锁定：不能改成 executor、停用或删除，也不能把另一个定义提升为 orchestrator。</p>
+  <h3>无效文件的成功回退序列</h3>
+  <ol>
+    <li>手工改坏一个内置 override 后，load 记录可读错误，再单独解析原始内置定义；本轮使用内置版本，而不是让全部对话崩溃。</li>
+    <li>无效的用户新定义会记录并跳过；意外解析异常也被隔离。管理 API 更严格：先合并和校验，非法内容返回 400 且不写文件。</li>
+    <li>若原始内置也无法解析，它同样会被跳过；最终没有任何 orchestrator 时，build 抛 RuntimeError，由 Router 的外层异常边界转成任务失败回复。</li>
+  </ol>
+</section>
+<section class="sec">
+  <h2 id="contracts">YAML 契约与当前内置拓扑</h2>
+  <table class="tbl">
+    <thead><tr><th>字段</th><th>当前实现契约</th></tr></thead>
+    <tbody>
+      <tr><td><code>kind</code></td><td>orchestrator 或 executor；加载后只保留一个编排器。执行器 tool_name 不得使用 transfer_to_ 前缀，也不能与已有工具重名。</td></tr>
+      <tr><td><code>inputs</code></td><td>仅 string、integer、number、boolean；缺省为一个必填字符串 task。名称唯一且避开 Python 关键字与 BaseModel 属性，可选输入在 schema 中可为 null。</td></tr>
+      <tr><td><code>runtime</code></td><td>仅 workspace、shortcuts、workflows、skills、devzones、memory；只对声明它的 executor 注入相应段。</td></tr>
+      <tr><td><code>max_turns</code></td><td>每个 Agent 独立配置，整数 1–60，缺省 25；它不是嵌套深度或全局调用预算。</td></tr>
+      <tr><td><code>model / model_id</code></td><td>model 仅 strong/light，缺省按 strong；model_id 选择模型条目，旧 gateway 字段仍作为别名接受。</td></tr>
+      <tr><td><code>status / platforms</code></td><td>active/disabled 与可选平台列表用于可达 executor 门控；当前主机名为 darwin、windows、linux。</td></tr>
+    </tbody>
+  </table>
+  <table class="tbl">
+    <thead><tr><th>内置定义</th><th>工具 / 角色</th><th>max_turns</th><th>关键关系</th></tr></thead>
+    <tbody>
+      <tr><td>jarvis-core</td><td>主编排器</td><td>25</td><td>直接引用五个执行器，并持有协调、记忆与候选工具。</td></tr>
+      <tr><td>skill_execute</td><td>execute_skill</td><td>40</td><td>技能、命令与浏览器/UI 能力；runtime=workspace。</td></tr>
+      <tr><td>task_execute</td><td>execute_task</td><td>30</td><td>通用任务；嵌套 shortcuts_execute 与 workflow_execute。</td></tr>
+      <tr><td>deck_execute</td><td>execute_deck</td><td>32</td><td>Deck 流水线；runtime=workspace、skills。</td></tr>
+      <tr><td>shortcuts_execute</td><td>execute_shortcuts</td><td>4</td><td>快捷指令；要求 shortcut_id。</td></tr>
+      <tr><td>workflow_execute</td><td>execute_workflow</td><td>4</td><td>动态 run_script；要求 workflow_id。</td></tr>
+    </tbody>
+  </table>
+  <p>这些数值来自当前内置 YAML，而不是旧文档中的默认值。所有内置均 active 且没有 platforms 限制。内置 jarvis-core 的精简工具面是配置事实，不是任意 YAML 的安全不变量：校验器明确禁止 orchestrator 使用动态 run_script，但并不普遍禁止所有静态原子工具。</p>
+</section>
+<section class="sec">
+  <h2 id="assembly">可达 DFS、嵌套与冲突门控</h2>
+  <p>build 从 jarvis-core.subagents 做后序 DFS：先构建孩子，再把孩子工具交给父级。仅仅存在于用户目录而未被可达图引用的 executor 会出现在管理列表中，却不会生成本轮工具。共享孩子由 seen 集合只装配一次，当前机制支持嵌套 DAG，没有独立深度参数。</p>
+  <ul>
+    <li>直接自引用在解析阶段拒绝；executor 之间的环由 DFS 标色识别，环节点标记 cyclic、记录错误并在可达时跳过。指回 orchestrator 不按环处理，而是作为非 executor 引用报告并忽略。</li>
+    <li>只保留首个 orchestrator；后续 executor 若 tool_name 与已保留者冲突，会记录并丢弃。未知或非 executor 引用不会阻断无关分支。</li>
+    <li>disabled 或平台不匹配的可达 executor 进入 skipped，父级省略对应工具。该门控不在 build 中应用于 orchestrator；主 Agent 依赖管理锁防止正常 API 停用。</li>
+    <li>动态 script_tools 按名并入并优先于同名静态工具。若声明了工具的 executor 最后既无可用工具也无孩子，会被跳过；部分工具缺失只降级。未声明工具的 prompt/child-only executor 仍可构建。</li>
+  </ul>
+  <p>没有传入动态 run_script 时，workflow_execute 会被省略，task_execute 仍保留其他能力但失去 execute_workflow 子工具，jarvis-core 继续工作。这体现了“父级收到成功装配的子集”，而不是整图全有或全无。</p>
+</section>
+<section class="sec">
+  <h2 id="execution">类型化输入、运行时段与 MCP 边界</h2>
+  <p>执行器收到的是新渲染的自包含任务文本，不是调用方的 SDK session。输入构建器写入 executor 标题，再逐项生成 name/value；None 与空字符串省略，0 和 False 保留。嵌套调用用 contextvars 形成 task_execute&gt;shortcuts_execute 等层级标签，输出或异常后恢复父标签，并行调用也各自保持上下文。</p>
+  <p>executor 的 runtime 是显式白名单：workspace 提供当前工作区元数据，shortcuts/workflows 提供活跃清单，skills 提供技能段，devzones 提供已启用开发区和编码 Agent 档，memory 则只取 global，不自动带项目记忆。非空结果包在 runtime-data 标记中。顶层编排器走另一条固定拼装路径，始终追加工作区、快捷指令、工作流、开发区、调度技能与当前工作区记忆，不受其 YAML runtime 列表控制。</p>
+  <p>只有顶层 orchestrator 在 run_agent 中 clone 并附加当前活跃 MCP servers；executor 没有 mcp_servers，也没有逐执行器 YAML MCP 字段。连接器失败时 _mcp_servers 记录并返回空列表。MCP 工具仍有过滤与权限 guardrail，本地执行器工具也继续经过 PermissionEngine；不可信内容提示只是提示词防线，不代替权限检查。</p>
+</section>
+<section class="sec">
+  <h2 id="turn">每轮重建、输出上界与历史过滤</h2>
+  <p>每次 run_agent 都重新 load/build，创建新的 Agent 与工具对象，因此 YAML、运行时清单和技能变化在下一条用户消息生效。空回复补问在同一轮复用已构建对象，不会再次加载 YAML。进程重启会丢失这些临时对象，但文件定义与顶层 SQLiteSession 各自持久化。</p>
+  <h3>一次成功委托序列</h3>
+  <ol>
+    <li>编排器选择 execute_task 并提交符合 schema 的 task；构建器产生新任务文本和层级标签，而非复制全部聊天历史。</li>
+    <li>task_execute 可再调用 execute_shortcuts；每个原子工具仍按当前 ToolContext 鉴权，拒绝结果作为执行器错误链的一部分返回。</li>
+    <li>执行器优先返回非空 final_output，否则向前找最后一条非空消息或字符串工具输出。结果保留前 6000 个 Python 字符，再追加注明省略字符数的标记；调用方收到结果后由 jarvis-core 整合最终回复。</li>
+  </ol>
+  <h3>一次可降级的失败序列</h3>
+  <ol>
+    <li>本轮未提供 run_script 时，workflow_execute 被跳过，task_execute 的可用子工具中也没有 execute_workflow；编排器仍保留其他执行路径。</li>
+    <li>若嵌套工具被权限拒绝、执行器超过 max_turns 或抛出异常，错误被映射为调用方可读文本，而不是直接把控制权交给执行器。</li>
+    <li>jarvis-core 可据此说明失败或选择其他工具；但若失败发生在顶层装配且没有 orchestrator，则没有可自我纠正的执行器，Router 返回任务失败。</li>
+  </ol>
+  <p>6000 是 executor→caller 的字符裁剪点，不是 token 限制；追加标记会使最终字符串超过 6000，也不约束编排器最终答复。嵌套 MaxTurnsExceeded 会转为含执行器名称和上限的消息，输入 JSON 错误转为字段提示，其他异常记录日志并返回异常类名及最多 300 字符文本，让编排器可说明失败。</p>
+  <p>旧 handoff 只剩兼容处理：strip_legacy_handoffs 在送给模型的输入中移除 transfer_to_* 调用及匹配 call_id 的输出，不改数据库，也不清理普通文本。模型若新生成旧工具名，tool_not_found_behavior 把错误返回模型以自我纠正，不发生控制权迁移。顶层空输出只补问一次，仍为空则返回明确的非空说明。</p>
+</section>
+<section class="sec">
+  <h2 id="routing">模型、provider、钥匙串与客户端缓存</h2>
+  <p>models.items 是首要路由来源；model_id 可显式选择非默认条目，未知 id 警告并回退默认，多个默认取第一个并警告。旧 models.gateways 与扁平 model 配置会合成为兼容条目。选中条目后，strong/light 通常不再选择两个不同 provider；只有条目缺 model 时，alias 才继续参与模型名回退。providers.py 提供 OpenAI 兼容端点的 UI 标签与默认 base_url，运行时统一构造 OpenAIChatCompletionsModel + AsyncOpenAI，并非原生多协议抽象。</p>
+  <p>key 查找依次覆盖配置的 api_key_env、model/&lt;id&gt; 钥匙串项、旧 gateway/&lt;id&gt;、OPENAI_API_KEY 和共享 openai_api_key 钥匙串项；钥匙串异常会继续向后回退。配置保存把密钥写入钥匙串并从 jarvis.yaml 剔除，路由摘要只暴露 has_key/key_source。声明的密钥环境变量还会加入 SECRET_ENV_NAMES，普通工具子进程环境会移除这些变量。</p>
+  <p>AsyncOpenAI 客户端按 base_url 与 key 的 SHA-256 前 16 位十六进制摘要共享，模型包装对象可新建而底层连接池复用。PUT /api/config 后 reset_model_cache 清空 _CLIENTS，下一轮重新解析并建客户端；它不显式关闭旧 HTTPX 客户端，进行中的调用继续持有旧对象，因此这是缓存失效而非连接清理。YAML 与模型配置变更通常无需重启，server.port 和 heartbeat 才有显式 restart_hint。</p>
+</section>
+<section class="sec">
+  <h2 id="observability">可观测性、验证与未覆盖边界</h2>
+  <p>GET /api/subagents 每次重载并公开定义、enabled/cyclic/overridden 与加载错误；错误集合变化会记 warning，恢复全 valid 也有日志。build warnings 使用 debug 日志，skipped 返回直接调用方但列表 API 不直接序列化该映射。权限审计把层级 subagent 标签写入参数，AI debug 请求/响应同时带调用 Agent 与会话 id；列表隐藏完整载荷，鉴权后的详情接口可取回。调试写入失败被抑制，不能当作不可丢失审计通道。</p>
+  <p class="design-code">实现：my_jarvis/subagents/definition.py · subagents/registry.py · subagents/catalog.py · subagents/builtin/*.yaml · agent/core.py · agent/providers.py · gateway/session.py · connectors/manager.py · connectors/guardrail.py</p>
+  <p class="design-code">核心测试：tests/test_subagents.py 的 TestLoad::test_override_that_breaks_a_builtin_falls_back、test_cycle_and_second_orchestrator；TestBuild::test_each_build_makes_fresh_objects、test_hot_reload_without_any_cache、test_disabled_platform_and_unreferenced、test_runtime_sections_are_injected_only_where_declared；TestExecutorInternals::test_input_builder_sets_label_and_renders_task、test_output_extractor_clips_and_resets、test_failure_function_maps_errors、test_strip_legacy_handoffs、test_guard_audit_records_subagent；TestEndToEnd 的嵌套、并行、拒绝与旧 handoff 自纠正用例。</p>
+  <p class="design-code">补充验证：tests/test_subagents_validation.py；tests/test_agent_runtime.py::TestBlankReply；tests/test_gateway.py 的 TestModelRouting/TestGatewayRouting/TestModelItems；tests/test_flows.py::TestConfigAPI；tests/test_connectors.py 的 TestBuildServer/TestGuardrail/TestManager。端到端执行器测试使用脚本化假模型与真实 SDK 装配，不依赖网络；MCP 构造和 guardrail 由连接器测试单独覆盖。reset_model_cache 有实现和调用点，但没有同名直接单测，不应宣称缓存关闭语义已被直接验证。</p>
+</section>
+<nav class="pn-row" aria-label="章节导航"><a class="pn" href="runtime.html"><span>‹ 上一篇</span>运行时与控制面</a>
+<a class="pn" href="workspaces.html"><span>下一篇 ›</span>工作区</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">返回设计索引</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="../docs/index.html">文档</a><a href="../en/design/agents.html">English</a></div>
+  </div>
+</footer>
+</body>
+</html>

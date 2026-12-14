@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>快捷指令 — my jarvis 设计</title>
+<meta name="description" content="快捷指令的可执行资产契约、权限执行、录制恢复、凭据清洗与 AI 修复边界">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">产品</a>
+      <a href="../install.html">安装</a>
+      <a href="../features.html">功能</a>
+      <a class="on" href="index.html">设计</a>
+      <a href="../docs/index.html">文档</a>
+      <a href="../resources.html">资源</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd"><summary>中文</summary><div class="menu"><a href="../en/design/shortcuts.html">English</a></div></details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">继续阅读</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>设计总览</a>
+<a href="runtime.html"><span class="g">▦</span>运行时与控制面</a>
+<a href="agents.html"><span class="g">▦</span>Agent 与模型</a>
+<a href="workspaces.html"><span class="g">▦</span>工作区</a>
+<a href="sessions-memory.html"><span class="g">▦</span>会话、记忆与存储</a>
+<a href="workflow-engine.html"><span class="g">▦</span>工作流执行引擎</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>工作流权限</a>
+<a class="on" aria-current="page" href="shortcuts.html"><span class="g">▦</span>快捷指令</a>
+<a href="schedules.html"><span class="g">▦</span>定时调度</a>
+<a href="integrations.html"><span class="g">▦</span>连接器与通道</a>
+<a href="notebooks.html"><span class="g">▦</span>笔记本</a>
+<a href="bots.html"><span class="g">▦</span>机器人</a>
+<a href="devzones.html"><span class="g">▦</span>开发区</a>
+<a href="processes.html"><span class="g">▦</span>终端与进程</a>
+<a href="knowledge.html"><span class="g">▦</span>知识与资产</a>
+<a href="security-operations.html"><span class="g">▦</span>安全与运维</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">设计 · 章节</div>
+      <section class="sec" id="status">
+        <div class="kicker">SHORTCUTS · EXECUTABLE ASSETS</div>
+        <h1 class="doc-title">快捷指令：可审核的<em>单步执行资产</em></h1>
+        <p class="lead">快捷指令不是技能文档，也不是多节点工作流。它把一份脚本或提示词、参数契约、风险声明和运行记录放在同一个可调用单元里；录制只是生成草稿，保存与每次执行仍是两个独立决定。</p>
+        <ol class="design-flow knowledge-flow" aria-label="快捷指令生命周期">
+          <li><span>定义</span><strong>manifest + 本体</strong><small>用户目录或随包目录</small></li>
+          <li><span>准备</span><strong>参数与内容渲染</strong><small>类型校验、默认值、临时文件</small></li>
+          <li><span>授权</span><strong>权限判定</strong><small>声明风险与可分类内容复核</small></li>
+          <li><span>留痕</span><strong>运行与对话</strong><small>SQLite、日志、失败现场</small></li>
+        </ol>
+        <div class="grid g2">
+          <div class="card design-status-current"><span class="design-status-label">当前实现</span><h3>六种类型，同一权限入口</h3><p>支持 shell、AppleScript、JXA、Python、Playwright 和 prompt。前五种形成执行规格，prompt 派发给 Agent；控制台、Agent 工具和工作流节点最终复用快捷指令运行器。</p></div>
+          <div class="card design-status-roadmap"><span class="design-status-label">边界与非目标</span><h3>不是脚本沙箱</h3><p>权限引擎决定能否执行，却不把脚本限制在虚拟化环境中。内容分类存在语言边界，AI 验证也会真实运行；二者都不能被理解为行为等价证明或自动安全背书。</p></div>
+        </div>
+      </section>
+
+      <section class="sec" aria-labelledby="asset-contract">
+        <h2 id="asset-contract">资产与 manifest 契约</h2>
+        <p>每条指令是一个目录：<code>shortcuts/&lt;id&gt;/manifest.yaml</code> 加脚本本体。加载顺序是先用户 <code>SHORTCUTS_DIR</code>、后随包 <code>shortcuts/</code>，同 id 只取先见项；内置项只能禁用，禁用时先复制为用户副本，删除只针对用户目录。导出载荷为 <code>format=jarvis-shortcuts</code>、<code>version=1</code>，包含 manifest 与 <code>script_text</code>；导入逐条校验，支持 skip 或 overwrite，单条失败不阻断其余。</p>
+        <div class="design-table-wrap"><table class="tbl">
+          <thead><tr><th>字段</th><th>当前约束</th><th>运行意义</th></tr></thead>
+          <tbody>
+            <tr><td><code>id</code></td><td>3–64 位小写字母、数字、连字符，首字符为字母或数字</td><td>文件目录、权限规则、运行记录和会话键的稳定标识</td></tr>
+            <tr><td><code>name</code> / <code>description</code></td><td>均必填</td><td>展示与 Agent 命中说明，不是执行授权</td></tr>
+            <tr><td><code>category</code> / <code>subcategory</code></td><td>一级限办公、文件、系统、网页、开发、其他；二级自由但不超过 32 字</td><td>分类树与提示词清单分组，不决定目录或权限</td></tr>
+            <tr><td><code>script</code></td><td><code>kind/file/risk/timeout</code>；risk 限 readonly/write/destructive/network，状态为 active 或 disabled</td><td>选择执行方式、默认文件名、风险下界和超时</td></tr>
+            <tr><td><code>params</code></td><td>对象；支持类型、默认值、required、description、secret</td><td>先合并默认值，再做必填检查和类型规范化</td></tr>
+            <tr><td><code>recorded_from</code></td><td>manual、browser 或 ui</td><td>记录来源，不改变权限等级</td></tr>
+          </tbody>
+        </table></div>
+        <p><code>script.file</code> 只能是单个普通文件名，不能含路径分隔符。写入端用白名单文件名回退，读取端还会把解析路径钉在指令 root 内；遇到 <code>../../x</code>、绝对路径或 root 自身时回退到该类型的默认脚本名，而不是读写目录外文件。</p>
+      </section>
+
+      <section class="sec" aria-labelledby="execution-kinds">
+        <h2 id="execution-kinds">六种执行语义：内联、临时文件与提示词</h2>
+        <div class="design-table-wrap"><table class="tbl">
+          <thead><tr><th>kind</th><th>本体与参数</th><th>实际执行</th></tr></thead>
+          <tbody>
+            <tr><td><code>shell</code></td><td>默认 <code>script.sh</code>，正文替换 <code>{{params.x}}</code></td><td>渲染后的正文直接进入 shell ExecSpec</td></tr>
+            <tr><td><code>applescript</code> / <code>jxa</code></td><td>分别为 <code>.applescript</code> / <code>.js</code>，同样内联渲染</td><td>交给对应解释器；内容风险复核只抽取内嵌 shell</td></tr>
+            <tr><td><code>python</code></td><td>默认 <code>script.py</code>；同时提供 <code>JARVIS_PARAMS</code> JSON 与占位符</td><td>渲染文本写入临时文件，经当前 Python 解释器运行，finally 删除临时文件</td></tr>
+            <tr><td><code>playwright</code></td><td>默认 <code>script.sh</code>；参数机制与文件类相同</td><td>临时文件经 bash 执行，不改写保存的原脚本</td></tr>
+            <tr><td><code>prompt</code></td><td>默认 <code>script.md</code>，只渲染提示词模板</td><td>先 guard 本次派发，再调用 <code>run_agent</code>；Agent 后续工具各自判定</td></tr>
+          </tbody>
+        </table></div>
+        <p>未声明参数会被丢弃。integer、number、boolean 会强制转换；文本最长 4,000 字符并拒绝 NUL 等控制字符。必填且无默认值的参数缺失，或类型转换失败，会在任何执行前返回失败。文件类还注入 <code>JARVIS_RUN_ID</code>、<code>JARVIS_FAILURE_DIR</code>、<code>JARVIS_SC_DIR</code> 和 <code>JARVIS_PYTHON</code>，便于失败采证、自定位与解释器复用。</p>
+        <div class="design-callout"><strong>prompt 的 readonly 只描述“派发”本身。</strong>ShortcutDef 对手写且未声明 risk 的 prompt 回退 readonly，其他类型回退 write；但 write_shortcut 会把新建时未给的 risk 持久化为 write，包括 prompt，因此新建资产应显式声明 risk。提示词引发的副作用由 Agent 的每个工具调用再次授权，而不是一次批准全部。</div>
+      </section>
+
+      <section class="sec" aria-labelledby="permission-flow">
+        <h2 id="permission-flow">执行、风险复核与失败路径</h2>
+        <p>普通执行链是：参数规范化 → 渲染 → 构造 <code>run_shortcut &lt;id&gt;</code> 权限调用 → <code>exec_guarded</code> → 结果与审计回填。权限调用携带 shortcut id 和声明 risk，但不携带完整脚本正文。shell 以渲染全文重新分类，AppleScript/JXA 以提取出的内嵌 shell 分类；<code>_exact</code> 使最终风险取声明等级与可分类内容等级的较高者。因此 readonly 声明不能压低已识别的写或破坏命令。</p>
+        <p>这个复核不能被扩大解释：Python/Playwright 的文件包装路径不向权限引擎提供 <code>_classify</code> 正文，AppleScript/JXA 的非 shell 原生动作也不由 shell 分类器覆盖。这些类型仍经过 guard 和审计，但 manifest 风险声明与人工审核尤其重要。</p>
+        <div class="design-table-wrap"><table class="tbl">
+          <thead><tr><th>场景</th><th>成功路径</th><th>失败或跳过</th></tr></thead>
+          <tbody>
+            <tr><td>控制台运行</td><td>允许后执行，返回 ok、输出、退出码、耗时</td><td>拒绝或确认超时不执行，API 返回权限失败</td></tr>
+            <tr><td>脚本退出非零</td><td>—</td><td>返回 <code>ok=false</code>，运行记录标 failed，保留有界输出</td></tr>
+            <tr><td>dry 演练</td><td>prompt 返回渲染预览；readonly 脚本只做权限求值</td><td>非 readonly 直接跳过；无权限上下文或判定非 allow 也跳过，均不执行</td></tr>
+            <tr><td>登录引用</td><td>业务失败且输出命中 <code>login_when</code> 正则时，运行 active 登录指令再重试</td><td>未配置正则、未命中、引用缺失或禁用时维持原失败；禁止自引用和嵌套引用</td></tr>
+          </tbody>
+        </table></div>
+        <p>登录重试只适用于 script 分支，次数限制为 0–5；登录指令自身仍走完整权限路径。风险声明、权限规则、确认与夜间窗口的组合由共享权限引擎决定，不能把“已保存”当成“永远允许”。</p>
+      </section>
+
+      <section class="sec" aria-labelledby="recording-lifecycle">
+        <h2 id="recording-lifecycle">录制：子进程、草稿与恢复</h2>
+        <p>browser 模式启动 <code>playwright codegen</code>，关闭浏览器窗口可自然结束，产物为 Python；也可从受控 browser profile 导出 storage state 预载登录态。ui 模式启动独立桌面事件录制进程，macOS 转为 JXA，Windows 转为 uiautomation Python。元素定位优先于窗口相对或屏幕坐标，坐标回放会带脆弱性告警；桌面录制不会把坐标方法包装成稳定 DOM 自动化。</p>
+        <ol class="design-confirmations">
+          <li><span>01</span><strong>start → running</strong><small>创建 recordings/&lt;rid&gt;/，启动进程组并写 session.json 描述符</small></li>
+          <li><span>02</span><strong>poll / stop → collect</strong><small>进程退出或停止后只采集一次；有正文为 finished，无正文为 failed</small></li>
+          <li><span>03</span><strong>编辑 / AI 整理</strong><small>操作的是草稿，不因录制结束自动出现可执行指令</small></li>
+          <li><span>04</span><strong>save → create / update</strong><small>完整校验通过后才落快捷指令，随后 discard 删除录制目录</small></li>
+        </ol>
+        <p><code>session.json</code> 保存 rid、mode、url、started_at、pid、grouped，而不是把内存会话表当唯一真相。Gateway lifespan 调用 <code>recover()</code>：进程仍活着则重挂 running，已退出则从原始产物采集；无描述符的旧目录会按文件类型和进程命令行寻找孤儿。停止先 TERM，5 秒未退再 KILL 并等待；自有进程组优先整组终止，重挂会话退化为 pid 与直系子进程清理。丢弃则直接终止并删目录。超过 6 小时的已结束草稿可清理，活进程不清。</p>
+      </section>
+
+      <section class="sec" aria-labelledby="secrets-ai">
+        <h2 id="secrets-ai">敏感输入与 AI 修复的信任边界</h2>
+        <p>浏览器 codegen 会把输入原样写进脚本，因此 collect 先调用 <code>scrub_script</code>：只针对选择器或标签含 password、pwd、token、密码、验证码等提示的 <code>fill</code> 字面量，替换为 <code>{{params.secretN}}</code> 并标记 secret。保存时再次强制保留原始 secret、required、类型和默认值约束，把占位转换为真实 <code>_vault_secret()</code> 调用，并做 Python AST 校验；缺调用、调用被字符串化或语法错误都会拒绝。</p>
+        <p>含密钥的浏览器草稿保存为 shell 包装加同级 <code>script.py</code>：包装通过 <code>agent-pwd fill / fill apply</code> 注入 vault 凭据；若运行表单已提供全部密钥，则作为一次性值直接运行而不写 vault。AI 整理只返回候选，服务端 <code>prepare_draft</code> 重新执行上述结构校验，不能靠提示词删掉保护。</p>
+        <div class="design-callout"><strong>清洗不是通用密码识别器。</strong>它按控件线索而非值猜测，其他源码位置、自由文本和输出不保证被清除。桌面 UI 的 type 事件当前直接生成键入文本，没有浏览器这条 scrub 管线，保存前必须人工检查草稿。</div>
+        <p>修复会话会把脚本、错误、可交互元素及可用截图交给配置的 light 模型，属于明确的数据外发边界。自动验证用 <code>prepared_spec_from_text</code> 真实执行提案，仍经过 guard、确认和审计；失败可回灌新现场继续提案。验证成功只表示该次运行退出成功，应用写回是另一显式步骤；写回会恢复 Python 失败捕获辅助，但不会证明业务结果正确。</p>
+      </section>
+
+      <section class="sec" aria-labelledby="persistence-observability">
+        <h2 id="persistence-observability">持久化、观测与证据</h2>
+        <p><code>shortcut_runs</code> 保存每次 script/prompt 运行的 id、类型、参数快照、状态、输出、错误、会话和时间；普通 runner 落库前把 <code>secret:true</code> 参数值写成 <code>****</code>。这不是全链路脱敏：stdout/stderr、prompt 对话和用户自行写入的文件仍需按敏感数据处理。<code>shortcut_chats</code> 保存运行摘要与追问；prompt 使用 <code>shortcut-&lt;id&gt;</code> 持久 Agent 会话，script 追问携带最近一次输出。清空对话同时重置 Agent 会话；清空运行记录不删除 <code>shortcut_failures/</code> 中的截图、failure.json 和修复会话。</p>
+        <div class="design-table-wrap"><table class="tbl">
+          <thead><tr><th>证据面</th><th>精确路径</th><th>可核对内容</th></tr></thead>
+          <tbody>
+            <tr><td>资产与执行</td><td><code>my_jarvis/shortcuts/registry.py</code><br><code>my_jarvis/shortcuts/runner.py</code></td><td>六类型、路径约束、参数、风险、登录引用、运行与聊天</td></tr>
+            <tr><td>录制与密钥</td><td><code>my_jarvis/shortcuts/recording.py</code><br><code>my_jarvis/shortcuts/record_browser.py</code><br><code>my_jarvis/shortcuts/secrets.py</code></td><td>进程恢复、草稿保存、vault 契约、明文凭据清洗</td></tr>
+            <tr><td>AI 与 API</td><td><code>my_jarvis/shortcuts/refine.py</code><br><code>my_jarvis/gateway/app.py</code><br><code>my_jarvis/gateway/store.py</code></td><td>修复会话、record/run/chat/fix 路由、SQLite 表</td></tr>
+            <tr><td>回归测试</td><td><code>tests/test_shortcuts.py</code><br><code>tests/test_record_win.py</code></td><td>路径逃逸、风险确认、临时文件清理、恢复、secret 脱敏与 AI 结构回归</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section class="sec" aria-labelledby="current-boundaries">
+        <h2 id="current-boundaries">当前不承诺的能力</h2>
+        <p>当前没有通用脚本沙箱、跨语言完整静态风险证明、桌面输入的通用密钥清洗，也没有把 AI 修复自动视为可信代码。浏览器 profile 复用登录态并不等于凭据永不落盘；storage state、录制原稿、失败截图和聊天都可能包含业务敏感信息。后续增强应保持现有不变量：先草稿后保存、执行前独立授权、临时文件必清理、secret 结构不可被 AI 降级、恢复不制造第二个失控录制进程。</p>
+      </section>
+      <nav class="pn-row" aria-label="章节导航"><a class="pn" href="workflow-permissions.html"><span>‹ 上一篇</span>工作流权限</a>
+<a class="pn" href="schedules.html"><span>下一篇 ›</span>定时调度</a></nav>
+      <div class="back-row"><a class="btn ghost" href="index.html">返回设计索引</a></div>
+    </article>
+  </div>
+</main>
+<footer><div class="wrap"><p>my jarvis · Agent system design · MIT License</p><div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="../docs/index.html">文档</a><a href="../en/design/shortcuts.html">English</a></div></div></footer>
+</body>
+</html>

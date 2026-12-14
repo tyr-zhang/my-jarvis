@@ -860,7 +860,7 @@ so nothing un-reviewed runs unattended.</p>
 <tr>
 <td>GET</td>
 <td><code>/api/channels</code></td>
-<td>channel types with binding status (wecom includes live connection state)</td>
+<td>channel types and binding status; WeCom includes long-connection state and WhatsApp includes bridge state</td>
 </tr>
 <tr>
 <td>GET</td>
@@ -875,7 +875,7 @@ so nothing un-reviewed runs unattended.</p>
 <tr>
 <td>PUT</td>
 <td><code>/api/channels/{type}</code></td>
-<td><code>{enabled, agent_id?, allowed_userids?, notes?}</code></td>
+<td><code>{enabled?, allowed_userids?, default_chatid?, notes?}</code></td>
 </tr>
 <tr>
 <td>PUT</td>
@@ -890,7 +890,12 @@ so nothing un-reviewed runs unattended.</p>
 <tr>
 <td>POST</td>
 <td><code>/api/channels/wecom/test</code></td>
-<td>opens the WebSocket and subscribes — validates Bot ID + Secret <code>{ok, error?}</code></td>
+<td>opens a WebSocket and subscribes when offline, or returns the existing online state — validates Bot ID + Secret <code>{ok, error?}</code></td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/api/channels/whatsapp/reset</code></td>
+<td>deletes the local WhatsApp session and restarts the bridge for a new QR login</td>
 </tr>
 </tbody>
 </table>
@@ -1168,10 +1173,15 @@ string deletes the keyring entry.</p>
 <code>authenticated: false</code> are returned. With a header the token must be valid
 (otherwise <code>401</code>) — the console login box relies on this — and the run details
 are included. No token fragment is ever echoed.</p>
-<h2 id="wecom-callback">WeCom callback</h2>
-<p><code>GET /wecom/callback</code> verifies the URL signature; <code>POST /wecom/callback</code>
-receives encrypted messages. Both are public by design and verify the WeCom
-signature instead of the JSON token. Disable WeCom if you do not use it.</p>
+<h2 id="wecom-callback">WeCom callback (superseded by the long connection)</h2>
+<p><strong>Superseded; this anchor is retained for old links:</strong> the current gateway has
+no <code>GET /wecom/callback</code> or <code>POST /wecom/callback</code> route. The WeCom bot
+uses an outbound WebSocket long connection with <code>bot_id</code> / <code>secret</code>
+credentials and needs no public callback; WhatsApp uses a local Node/Baileys bridge.
+Connection management uses the <a href="#channels">Channels API</a> above, including
+<code>POST /api/channels/wecom/test</code> and <code>POST /api/channels/whatsapp/reset</code>.
+See <a href="channels.html">Channels</a> and <a href="../design/integrations.html">Integrations design</a>
+for configuration.</p>
 <h2 id="rate-and-size-limits">Rate and size limits</h2>
 <p>There is no rate limiting — this is a local, single-user service. Uploads are
 capped (zip bundles and bundle files), and audit pages are capped at 500 rows per

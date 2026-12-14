@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Agent orchestration and YAML definitions — my jarvis design</title>
+<meta name="description" content="Current Agents-as-Tools architecture, reachable assembly, typed inputs, model routing, and failure boundaries">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">design</span>
+    <nav class="links">
+      <a href="../index.html">Product</a>
+      <a href="../install.html">Install</a>
+      <a href="../features.html">Features</a>
+      <a class="on" href="index.html">Design</a>
+      <a href="../docs/index.html">Docs</a>
+      <a href="../resources.html">Resources</a>
+      <a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd"><summary>English</summary><div class="menu"><a href="../../design/agents.html">中文</a></div></details>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav><div class="aside-sec">Continue reading</div><div class="aside-links">
+<a href="index.html"><span class="g">▦</span>Design overview</a>
+<a href="runtime.html"><span class="g">▦</span>Runtime &amp; control plane</a>
+<a class="on" aria-current="page" href="agents.html"><span class="g">▦</span>Agents &amp; models</a>
+<a href="workspaces.html"><span class="g">▦</span>Workspaces</a>
+<a href="sessions-memory.html"><span class="g">▦</span>Sessions, memory &amp; storage</a>
+<a href="workflow-engine.html"><span class="g">▦</span>Workflow engine</a>
+<a href="workflow-permissions.html"><span class="g">▦</span>Workflow permissions</a>
+<a href="shortcuts.html"><span class="g">▦</span>Shortcuts</a>
+<a href="schedules.html"><span class="g">▦</span>Scheduling</a>
+<a href="integrations.html"><span class="g">▦</span>Connectors &amp; channels</a>
+<a href="notebooks.html"><span class="g">▦</span>Notebooks</a>
+<a href="bots.html"><span class="g">▦</span>Bots</a>
+<a href="devzones.html"><span class="g">▦</span>Dev zones</a>
+<a href="processes.html"><span class="g">▦</span>Terminals &amp; processes</a>
+<a href="knowledge.html"><span class="g">▦</span>Knowledge &amp; assets</a>
+<a href="security-operations.html"><span class="g">▦</span>Security &amp; operations</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="../docs/architecture.html"><span class="g">▦</span>Architecture</a>
+<a href="../docs/concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="../docs/api.html"><span class="g">◉</span>HTTP API</a>
+</div></nav></aside>
+    <article class="doc-article design-page">
+      <div class="kicker">DESIGN · CHAPTER</div>
+<section class="sec" id="status">
+  <div class="kicker">AGENTS-AS-TOOLS · YAML · RUNTIME ASSEMBLY</div>
+  <h1 class="doc-title">Definitions form a graph; runtime <em>rebuilds it every turn</em></h1>
+  <p class="lead">The current architecture exposes executors as ordinary tools. An orchestrator calls them and composes their results instead of permanently handing conversation control to another Agent. YAML defines the capability graph, and each turn assembles its reachable portion.</p>
+  <ol class="design-flow" aria-label="Agent assembly flow">
+    <li><span>Define</span><strong>Built-in + user YAML</strong><small>Deep merge, language fallback, and validation</small></li>
+    <li><span>Prune</span><strong>Reachable from the main orchestrator</strong><small>Cycle, platform, status, and tool gates</small></li>
+    <li><span>Execute</span><strong>Executor as Tool</strong><small>Typed inputs, nested labels, and bounded output</small></li>
+    <li><span>Compose</span><strong>Orchestrator response</strong><small>Owns session and MCP, facing the user</small></li>
+  </ol>
+  <div class="grid g2">
+    <div class="card design-status-current"><span class="design-status-label">Current implementation</span><h3>Two kinds, a multi-level execution graph</h3><p>kind supports only orchestrator and executor, defaulting to executor. Executors are exposed through Agent.as_tool; child executors are assembled as parent tools. Top-level jarvis-core retains the SDK session and produces the final answer.</p></div>
+    <div class="card design-status-roadmap"><span class="design-status-label">Unsupported · not promised</span><h3>No private executor sessions</h3><p>Object/array inputs, executor-private history, per-executor MCP, native multi-protocol providers, token output budgets, and configurable nesting depth are not implemented. The inspected code also does not establish them as committed roadmap items.</p></div>
+  </div>
+</section>
+<section class="sec">
+  <h2 id="definitions">Definition loading, deep merge, and fallback</h2>
+  <p>registry.load reads packaged built-ins and <code>JARVIS_HOME/subagents</code>. Underscore-prefixed files are excluded from ordinary definitions. A same-named ordinary user file overrides a built-in through deep merge: dictionaries merge recursively, while lists and scalars replace wholesale. Thus tools, subagents, runtime, and inputs are replacement lists rather than appended lists. Language-keyed instruction dictionaries can merge one language at a time; a plain-string instructions value replaces the whole mapping.</p>
+  <p>A hand-written partial override of a known built-in may omit name and inherit it from the filename. New definitions must provide name, and the filename stem must match it. Strict name validation protects save paths, and the management API additionally requires the YAML name to equal the URL name. Through normal management operations, jarvis-core is locked: it cannot become an executor, be disabled or deleted, and another definition cannot be promoted to orchestrator.</p>
+  <h3>Successful fallback sequence for an invalid file</h3>
+  <ol>
+    <li>After a hand edit breaks a built-in override, load records a readable error and parses the original built-in separately. The turn uses that built-in instead of crashing the entire conversation.</li>
+    <li>An invalid new user definition is recorded and skipped; unexpected parse exceptions are contained too. The management API is stricter: it merges and validates first, returning HTTP 400 without writing invalid content.</li>
+    <li>If the original built-in is also unparseable, it is skipped as well. If no orchestrator remains, build raises RuntimeError, and the Router's outer exception boundary turns that into a task-failure reply.</li>
+  </ol>
+</section>
+<section class="sec">
+  <h2 id="contracts">YAML contracts and the current built-in topology</h2>
+  <table class="tbl">
+    <thead><tr><th>Field</th><th>Current implementation contract</th></tr></thead>
+    <tbody>
+      <tr><td><code>kind</code></td><td>orchestrator or executor; loading retains only one orchestrator. An executor tool_name cannot use the transfer_to_ prefix or collide with an existing tool.</td></tr>
+      <tr><td><code>inputs</code></td><td>Only string, integer, number, and boolean; the default is one required string task. Names are unique and exclude Python keywords and BaseModel attributes. Optional inputs become nullable in the schema.</td></tr>
+      <tr><td><code>runtime</code></td><td>Only workspace, shortcuts, workflows, skills, devzones, and memory. Each section is injected only into an executor that declares it.</td></tr>
+      <tr><td><code>max_turns</code></td><td>An independent per-Agent integer from 1 through 60, defaulting to 25. It is neither a nesting-depth limit nor a global call budget.</td></tr>
+      <tr><td><code>model / model_id</code></td><td>model accepts only strong/light and defaults to strong routing; model_id selects a model item, while legacy gateway remains an accepted alias.</td></tr>
+      <tr><td><code>status / platforms</code></td><td>active/disabled and an optional platform list gate reachable executors. Current host names are darwin, windows, and linux.</td></tr>
+    </tbody>
+  </table>
+  <table class="tbl">
+    <thead><tr><th>Built-in definition</th><th>Tool / role</th><th>max_turns</th><th>Key relationship</th></tr></thead>
+    <tbody>
+      <tr><td>jarvis-core</td><td>Main orchestrator</td><td>25</td><td>References all five executors and holds coordination, memory, and candidate tools.</td></tr>
+      <tr><td>skill_execute</td><td>execute_skill</td><td>40</td><td>Skill, command, and browser/UI capabilities; runtime=workspace.</td></tr>
+      <tr><td>task_execute</td><td>execute_task</td><td>30</td><td>General tasks; nests shortcuts_execute and workflow_execute.</td></tr>
+      <tr><td>deck_execute</td><td>execute_deck</td><td>32</td><td>Deck pipeline; runtime=workspace and skills.</td></tr>
+      <tr><td>shortcuts_execute</td><td>execute_shortcuts</td><td>4</td><td>Shortcuts; requires shortcut_id.</td></tr>
+      <tr><td>workflow_execute</td><td>execute_workflow</td><td>4</td><td>Dynamic run_script; requires workflow_id.</td></tr>
+    </tbody>
+  </table>
+  <p>These values come from current built-in YAML, not older defaults in stale documentation. Every built-in is active with no platforms restriction. The built-in jarvis-core tool minimalism is a configuration fact, not a security invariant for arbitrary YAML: validation specifically prevents an orchestrator from declaring dynamic run_script, but does not categorically prohibit every static atomic tool.</p>
+</section>
+<section class="sec">
+  <h2 id="assembly">Reachable DFS, nesting, and conflict gates</h2>
+  <p>build performs a post-order DFS from jarvis-core.subagents: children are built first and then supplied to their parent as tools. An executor that merely exists in the user directory appears in management listings but produces no callable tool until the reachable graph references it. A seen set assembles a shared child once. Nested DAGs work through this mechanism; there is no separate depth setting.</p>
+  <ul>
+    <li>Direct self-reference is rejected during parsing. DFS coloring detects cycles between executors, marks every member cyclic, records errors, and skips reachable cycle members. A reference back to the orchestrator is reported and ignored as a non-executor reference, not treated as a cycle.</li>
+    <li>Only the first orchestrator is retained. A later executor whose tool_name conflicts with an already-retained definition is reported and dropped. Unknown or non-executor references do not block unrelated branches.</li>
+    <li>A reachable executor that is disabled or on the wrong platform enters skipped, and its parent omits that tool. build does not apply this gate to the orchestrator; normal management locks protect the main Agent from disablement.</li>
+    <li>Dynamic script_tools merge by name and override same-named static tools. An executor that declared tools but ends with neither resolved tools nor assembled children is skipped. Partial tool loss only degrades it; a prompt/child-only executor with no declared tools can still be built.</li>
+  </ul>
+  <p>When no dynamic run_script is supplied, workflow_execute is omitted, while task_execute retains its other capabilities but loses the execute_workflow child tool and jarvis-core continues. Parents therefore receive the successfully assembled subset rather than an all-or-nothing graph.</p>
+</section>
+<section class="sec">
+  <h2 id="execution">Typed inputs, runtime sections, and the MCP boundary</h2>
+  <p>An executor receives a newly rendered, self-contained task string, not the caller's SDK session. Its input builder writes the executor title followed by name/value lines. None and empty strings are omitted, while zero and False remain. Nested calls use contextvars to form hierarchical labels such as task_execute&gt;shortcuts_execute; output and exception paths restore the parent label, and parallel calls preserve their own contexts.</p>
+  <p>An executor's runtime list is an explicit allowlist: workspace supplies current workspace metadata, shortcuts/workflows supply active listings, skills supplies the skill section, devzones supplies enabled zones and coding-Agent profiles, and memory selects only global memory rather than project memory. Nonempty results are wrapped in runtime-data markers. The top-level orchestrator follows a different fixed assembly path that always appends workspace, shortcuts, workflows, Dev zones, dispatch skills, and current-workspace memory, independently of its YAML runtime list.</p>
+  <p>Only the top-level orchestrator is cloned in run_agent with the currently active MCP servers. Executor Agents receive no mcp_servers, and there is no per-executor YAML MCP field. Connector failure is logged and produces an empty server list. MCP tools still have filtering and permission guardrails, while local executor tools continue through PermissionEngine. Untrusted-content notices are prompt defenses, not substitutes for those permission checks.</p>
+</section>
+<section class="sec">
+  <h2 id="turn">Per-turn rebuild, output bounds, and history filtering</h2>
+  <p>Every run_agent call loads and builds again, creating fresh Agent and tool objects. YAML, runtime listings, and skill changes therefore apply to the next user message. The blank-output nudge reuses the same built objects within that turn and does not reload YAML. A process restart loses these ephemeral objects, while file definitions and the top-level SQLiteSession persist independently.</p>
+  <h3>One successful delegation sequence</h3>
+  <ol>
+    <li>The orchestrator selects execute_task and submits a schema-valid task. The builder creates new task text and a hierarchical label instead of copying the complete chat history.</li>
+    <li>task_execute may call execute_shortcuts in turn. Every atomic tool still authorizes against the current ToolContext, and a denial returns through the executor error chain.</li>
+    <li>An executor prefers nonblank final_output, otherwise scanning backward for the last nonblank message or string tool output. It retains the first 6,000 Python characters and appends a marker stating the omitted character count. jarvis-core then composes the final user-facing answer from the returned result.</li>
+  </ol>
+  <h3>One degradable failure sequence</h3>
+  <ol>
+    <li>If run_script is unavailable for the turn, workflow_execute is skipped and execute_workflow is absent from task_execute's child tools; the orchestrator still retains other execution paths.</li>
+    <li>If a nested tool is denied, an executor exceeds max_turns, or an exception escapes, the error is mapped to caller-readable text instead of transferring control to the executor.</li>
+    <li>jarvis-core can explain the failure or choose another tool. If top-level assembly instead fails because no orchestrator exists, there is no executor self-correction path and the Router returns task failure.</li>
+  </ol>
+  <p>Six thousand is the executor-to-caller character clipping point, not a token limit. The appended marker makes the returned string longer than 6,000 characters, and no equivalent bound is applied to the orchestrator's final answer. Nested MaxTurnsExceeded becomes a message naming the executor and its limit. Invalid input JSON becomes a field hint. Other exceptions are logged and returned as the exception class plus at most 300 characters, allowing the orchestrator to explain the failure.</p>
+  <p>Legacy handoffs survive only as compatibility handling. strip_legacy_handoffs removes transfer_to_* calls and outputs with matching call_id from model input; it changes neither the database nor ordinary text. If a model newly emits an old tool name, tool_not_found_behavior returns the error to the model for self-correction rather than transferring control. A blank top-level result gets exactly one nudge, followed by an explicit nonempty notice if it remains blank.</p>
+</section>
+<section class="sec">
+  <h2 id="routing">Models, providers, keyring, and client caching</h2>
+  <p>models.items is the primary routing source. model_id can explicitly select a nondefault item; an unknown id warns and falls back to the default, while multiple defaults select the first with a warning. Legacy models.gateways and flat model configuration are synthesized as compatibility items. Once an item is selected, strong/light ordinarily no longer select two different providers; only when the item lacks model does the alias participate in model-name fallback. providers.py supplies UI labels and default base_url values for OpenAI-compatible endpoints. Runtime uniformly constructs OpenAIChatCompletionsModel with AsyncOpenAI, not native multi-protocol abstractions.</p>
+  <p>Key lookup covers the configured api_key_env, keyring entry model/&lt;id&gt;, legacy gateway/&lt;id&gt;, OPENAI_API_KEY, and shared keyring entry openai_api_key in that order. Keyring exceptions allow lookup to continue. Configuration saves write secrets to keyring and strip them from jarvis.yaml; route summaries expose only has_key/key_source. Declared secret environment names also enter SECRET_ENV_NAMES and are removed from ordinary tool child-process environments.</p>
+  <p>AsyncOpenAI clients are shared by base_url plus the first sixteen hexadecimal characters of the key's SHA-256 digest. New model wrappers can therefore reuse the underlying client and connection pool. After PUT /api/config, reset_model_cache clears _CLIENTS so the next turn resolves configuration and creates clients again. It does not explicitly close old HTTPX clients, and in-flight calls retain their existing objects: this is cache invalidation, not connection cleanup. YAML and model changes normally need no restart; the explicit restart_hint concerns server.port and heartbeat.</p>
+</section>
+<section class="sec">
+  <h2 id="observability">Observability, verification, and uncovered boundaries</h2>
+  <p>GET /api/subagents reloads on every request and exposes definitions, enabled/cyclic/overridden state, and load errors. Changes to the error set produce warning logs, including a return to fully valid definitions. Build warnings use debug logs; skipped is returned to direct callers but not serialized directly by the listing API. Permission audits add the hierarchical subagent label to parameters, and AI-debug request/response records carry the calling Agent and session id. Lists hide full payloads, while the authenticated detail endpoint can retrieve them. Debug-write failures are suppressed, so this is not a lossless audit channel.</p>
+  <p class="design-code">Implementation: my_jarvis/subagents/definition.py · subagents/registry.py · subagents/catalog.py · subagents/builtin/*.yaml · agent/core.py · agent/providers.py · gateway/session.py · connectors/manager.py · connectors/guardrail.py</p>
+  <p class="design-code">Core tests: tests/test_subagents.py TestLoad::test_override_that_breaks_a_builtin_falls_back and test_cycle_and_second_orchestrator; TestBuild::test_each_build_makes_fresh_objects, test_hot_reload_without_any_cache, test_disabled_platform_and_unreferenced, and test_runtime_sections_are_injected_only_where_declared; TestExecutorInternals::test_input_builder_sets_label_and_renders_task, test_output_extractor_clips_and_resets, test_failure_function_maps_errors, test_strip_legacy_handoffs, and test_guard_audit_records_subagent; TestEndToEnd nested, parallel, denial, and legacy-handoff self-correction cases.</p>
+  <p class="design-code">Additional verification: tests/test_subagents_validation.py; tests/test_agent_runtime.py::TestBlankReply; TestModelRouting, TestGatewayRouting, and TestModelItems in tests/test_gateway.py; tests/test_flows.py::TestConfigAPI; and TestBuildServer, TestGuardrail, and TestManager in tests/test_connectors.py. End-to-end executor tests use scripted fake models with real SDK assembly and no network. MCP construction and guardrails have separate connector tests. reset_model_cache has an implementation and call site but no directly named unit test, so its connection-closing semantics must not be described as directly verified.</p>
+</section>
+<nav class="pn-row" aria-label="Chapter navigation"><a class="pn" href="runtime.html"><span>‹ Previous</span>Runtime & control plane</a>
+<a class="pn" href="workspaces.html"><span>Next ›</span>Workspaces</a></nav>
+<div class="back-row"><a class="btn ghost" href="index.html">Back to Design index</a></div>
+    </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Agent system design · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="../docs/index.html">Docs</a><a href="../../design/agents.html">中文</a></div>
+  </div>
+</footer>
+</body>
+</html>
