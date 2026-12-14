@@ -1719,3 +1719,26 @@ def test_paths_ensure_subagents_dir(tmp_path, monkeypatch):
     importlib.reload(paths)
     paths.ensure_dirs()
     assert (tmp_path / "subagents").is_dir()
+
+
+def test_final_answer_and_executor_result_contracts_are_present():
+    from my_jarvis.subagents import load
+
+    agents = load("en")
+    core = agents.orchestrator().instructions_for("en")
+    for phrase in (
+        "Lead with the result or conclusion",
+        "Match the user's language",
+        "Do not paste raw tool output",
+        "result → changes → verification → next step",
+        "what failed → impact → attempted actions",
+    ):
+        assert phrase in core, phrase
+
+    task = agents.get("task_execute").instructions_for("en")
+    for phrase in (
+        "Result contract for the orchestrator",
+        "status (success|partial|failed)",
+        "The orchestrator composes the user-facing answer",
+    ):
+        assert phrase in task, phrase
