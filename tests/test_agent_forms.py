@@ -187,6 +187,14 @@ class TestAgentFormAPI:
         saved = c.get("/api/subagents/jarvis-core", headers=h).json()["yaml"]
         assert "inputs:" not in saved and _no_top_description(saved)
 
+    def test_tool_choices_include_static_and_dynamic(self, client):
+        c, app_mod = client
+        r = c.get("/api/subagents/tool-choices", headers=_auth(app_mod))
+        assert r.status_code == 200, r.text
+        tools = r.json()["tools"]
+        assert "use_skill" in tools and "run_command" in tools
+        assert "run_script" in tools and "request_distillation" in tools
+
     def test_invalid_yaml_parse_reports_error(self, client):
         c, app_mod = client
         r = c.post(
@@ -212,5 +220,11 @@ class TestAgentFormUI:
         assert "id=af-platforms" not in source
         assert "id=af-snippets" not in source
         assert "id=af-runtime" not in source
+        assert "id=af-tools" not in source and "id=af-subagents" not in source
+        assert 'multiSelect("tools"' in source and 'multiSelect("subagents"' in source
+        assert "data-field=" in source and "ag-multi-menu" in source
+        assert (
+            "type=text id=af-title" in source and "type=text id=af-tool_name" in source
+        )
         assert 'id=af-model"' not in source
         assert _no_top_description(source)

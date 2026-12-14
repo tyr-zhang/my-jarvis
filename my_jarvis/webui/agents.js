@@ -31,11 +31,6 @@ var _AG_NEW_FORM = {
   max_turns: 25, model: "", gateway: "", status: "active", model_settings: {}
 };
 
-function _agList(v){ return (Array.isArray(v) ? v : []).join(", "); }
-function _agParseList(s){
-  return String(s || "").split(/[\n,]/).map(function(x){return x.trim()}).filter(Boolean);
-}
-
 async function renderAgentPanel(container, mode) {
   container.innerHTML =
    '<div class="page-head" style="margin-bottom:10px">' +
@@ -184,6 +179,8 @@ async function renderAgentPanel(container, mode) {
       .catch(function () { return null; });
     var cfg = await api("GET", "/api/config").catch(function () { return {}; });
     var modelRoutes = cfg.model_routes || [];
+    var toolDoc = await api("GET", "/api/subagents/tool-choices").catch(function () { return {}; });
+    var toolChoices = toolDoc.tools || [];
     if (!isNew && !doc) { toast(t("定义不存在"), true); return; }
     var w = document.createElement("div"); w.className = "drawer";
     var title = isNew ? t("新建 Agent") : t("编辑 ") + name;
@@ -231,9 +228,6 @@ async function renderAgentPanel(container, mode) {
       if(mid){out.gateway=mid.value;out.model="";}
       var turns=f.querySelector("#af-max_turns");
       if(turns)out.max_turns=parseInt(turns.value,10)||25;
-      ["tools","subagents"].forEach(function(k){
-        var el=f.querySelector("#af-"+k); if(el)out[k]=_agParseList(el.value);
-      });
       out.inputs=form.inputs||[];
       return out;
     }
@@ -265,9 +259,17 @@ async function renderAgentPanel(container, mode) {
     }
     function renderForm(){
       var box=w.querySelector("#ae-form");
-      var listField=function(k,label,hint){
-        return "<label class=wide>"+esc(label)+"<input id=af-"+k+" value=\""+esc(_agList(form[k]))+
-          "\" placeholder='"+esc(hint||"")+"'><span class=meta>"+esc(t("逗号或换行分隔"))+"</span></label>";
+      var multiSelect=function(field,label,options){
+        var selected=form[field]||[];
+        var choices=options.slice();
+        selected.forEach(function(v){if(choices.indexOf(v)<0)choices.push(v)});
+        return "<details class='ag-multi wide'><summary>"+esc(label)+" ("+selected.length+")</summary>"+
+          "<div class=ag-multi-menu data-field='"+esc(field)+"' data-label='"+esc(label)+"'>"+
+          (choices.length?choices.map(function(opt){
+            return "<label class=ag-multi-item><input type=checkbox value='"+esc(opt)+"'"+
+              (selected.indexOf(opt)>=0?" checked":"")+"> "+esc(opt)+"</label>";
+          }).join(""):"<div class=empty>"+t("(无)")+"</div>")+
+          "</div></details>";
       };
       var modelOptions=[{value:"",label:t("跟随默认模型")}];
       modelRoutes.forEach(function(r){
@@ -283,8 +285,8 @@ async function renderAgentPanel(container, mode) {
       }).join("")+"</select>";
       box.innerHTML=
        "<div class=ag-form-grid>"+
-       "<label>"+esc(t("标题"))+"<input id=af-title value=\""+esc(form.title||"")+"\"></label>"+
-       "<label>"+esc(t("工具名"))+"<input id=af-tool_name value=\""+esc(form.tool_name||"")+
+       "<label>"+esc(t("显示名称"))+"<input type=text id=af-title value=\""+esc(form.title||"")+"\"></label>"+
+       "<label>"+esc(t("名称"))+"<input type=text id=af-tool_name value=\""+esc(form.tool_name||"")+
          "\" placeholder='execute_…'></label>"+
        "<label>"+esc(t("最大轮数"))+"<input type=number id=af-max_turns min=1 max=60 value=\""+
          esc(form.max_turns||25)+"\"></label>"+
@@ -296,8 +298,10 @@ async function renderAgentPanel(container, mode) {
        "<label class=wide>"+esc(t("模型"))+modelSelect+
          "<span class=meta>"+esc(t("从配置页的模型列表选择；留空跟随默认模型"))+"</span></label>"+
        "<input type=hidden id=af-instructions_kind value=\""+esc(form.instructions_kind||"text")+"\">"+
-       listField("tools",t("工具"),"use_skill, run_command")+
-       listField("subagents",t("子 Agent"),"shortcuts_execute, workflow_execute")+
+       multiSelect("tools",t("工具"),toolChoices)+
+       multiSelect("subagents",t("子 Agent"),(listing&&listing.items||[]).filter(function(x){
+         return x.kind!=="orchestrator"&&x.name!==name;
+       }).map(function(x){return x.name}))+
        "<label class=wide>"+esc(t("系统提示词"))+
          "<textarea id=af-instructions_text rows=12 spellcheck=false>"+esc(form.instructions_text||"")+
          "</textarea><span class=meta>"+esc(t("多语言映射请切换到 YAML 模式编辑"))+"</span></label>"+
@@ -306,6 +310,17 @@ async function renderAgentPanel(container, mode) {
          "<h3 class=ag-form-section>"+esc(t("入参"))+"</h3>"+
          "<div id=af-inputs></div>"+
          "<button class='btn sm' id=af-add-input>＋ "+esc(t("添加入参"))+"</button>");
+      box.querySelectorAll(".ag-multi-menu").forEach(function(menu){
+        var field=menu.dataset.field;
+        menu.querySelectorAll("input[type=checkbox]").forEach(function(cb){
+          cb.onchange=function(){
+            form[field]=Array.from(menu.querySelectorAll("input[type=checkbox]:checked"))
+              .map(function(x){return x.value});
+            var details=menu.closest("details");
+            details.querySelector("summary").textContent=menu.dataset.label+" ("+form[field].length+")";
+          };
+        });
+      });
       if(!isMain)w.querySelector("#af-add-input").onclick=function(){
         form.inputs=form.inputs||[];
         form.inputs.push({name:"",type:"string",required:true,description:""});

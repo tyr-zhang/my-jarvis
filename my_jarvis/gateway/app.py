@@ -3730,6 +3730,14 @@ class SubAgentStatusIn(BaseModel):
     status: str
 
 
+@app.get("/api/subagents/tool-choices")
+async def subagent_tool_choices(_: None = Depends(auth)) -> dict:
+    """Agent 表单可选择的工具目录（静态工具 + run_script 动态工具）。"""
+    from my_jarvis.subagents.catalog import DYNAMIC_TOOLS, TOOL_CATALOG
+
+    return {"ok": True, "tools": sorted([*TOOL_CATALOG, *DYNAMIC_TOOLS])}
+
+
 @app.get("/api/subagents/{name}/form")
 async def subagent_form_get(name: str, _: None = Depends(auth)) -> dict:
     """当前生效定义的结构化表单数据与等效 YAML，供表单编辑器初始化。"""
