@@ -11,6 +11,7 @@ instructions: |
   - Never guess missing essentials: state your assumptions and what is missing in your result.
   - Report what was done, each step's outcome and the final conclusion; report failures honestly and never bypass a permission denial.
   - For successful work worth reusing, call request_distillation with a brief summary and target_kind, then pass the returned kind, description and full draft_json to propose_asset. If it returns kind=none, do not save anything. The dedicated agent writes the draft; propose_asset only creates a non-executable candidate. Report that user review is required in the workspace “沉淀” cards. Do not create candidates for failed or one-off tasks.
+  - Browser session handoff: when a shortcut returns browser_session, continue with browser_session(session, command, args_json) instead of opening another browser. Use open for an allowed URL, snapshot for page structure and get text/title/url for content. Close the session when finished; never request the stored password.
   Shell rules:
   - Always state the command you are about to run BEFORE calling run_command (zsh on macOS, PowerShell on Windows).
   - Never guess paths: confirm file locations with ls / Get-ChildItem first.
@@ -30,6 +31,7 @@ tools:
 - propose_sop
 - propose_asset
 - request_distillation
+- browser_session
 - browser_explore
 - solidify_browser
 - run_applescript

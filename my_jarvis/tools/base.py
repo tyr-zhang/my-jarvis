@@ -31,8 +31,7 @@ def child_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
-def file_run_command(path: Path, params: dict,
-                     args: list[str] | None = None) -> str:
+def file_run_command(path: Path, params: dict, args: list[str] | None = None) -> str:
     """文件类脚本（python / playwright）的执行命令行：JARVIS_PARAMS 注入 + 解释器。
 
     - 解释器用 sys.executable（Windows 无 python3 别名，且保证用回 venv 解释器，
@@ -49,10 +48,13 @@ def file_run_command(path: Path, params: dict,
         exe, argv = "bash", p
 
     if ADAPTER.is_posix:
-        cmd = (f"JARVIS_PARAMS={shlex.quote(params_json)} "
-               f"{shlex.quote(exe)} {shlex.quote(argv)}")
+        cmd = (
+            f"JARVIS_PARAMS={shlex.quote(params_json)} "
+            f"{shlex.quote(exe)} {shlex.quote(argv)}"
+        )
         q = shlex.quote
     else:
+
         def psq(s: str) -> str:
             return "'" + s.replace("'", "''") + "'"
 
@@ -65,11 +67,12 @@ def file_run_command(path: Path, params: dict,
 
 @dataclass
 class ExecSpec:
-    kind: str  # shell | applescript | powershell | playwright
+    kind: str  # shell | applescript | powershell | playwright | argv
     script_text: str
     timeout: int = 60
     cwd: str | None = None
     env: dict[str, str] = field(default_factory=dict)
+    argv: list[str] | None = None  # kind=argv：直接执行参数列表，不经过 shell
 
 
 @dataclass
@@ -154,7 +157,11 @@ async def kill_all() -> None:
 
 
 async def run_spec(spec: ExecSpec) -> ExecResult:
-    if spec.kind == "shell":
+    if spec.kind == "argv":
+        if not spec.argv:
+            return ExecResult(False, "", "argv cannot be empty", -1, 0)
+        cmd = list(spec.argv)
+    elif spec.kind == "shell":
         cmd = ADAPTER.shell_args + [spec.script_text]
     elif spec.kind == "powershell":
         cmd = (
@@ -167,9 +174,7 @@ async def run_spec(spec: ExecSpec) -> ExecResult:
     elif spec.kind == "jxa":
         cmd = ADAPTER.jxa_args(spec.script_text)
     elif spec.kind == "playwright":
-        cmd = ADAPTER.shell_args + [
-            spec.script_text
-        ]
+        cmd = ADAPTER.shell_args + [spec.script_text]
     else:
         raise ValueError(f"unknown kind: {spec.kind}")
 
@@ -183,7 +188,7 @@ async def run_spec(spec: ExecSpec) -> ExecResult:
             stderr=asyncio.subprocess.PIPE,
             **GROUP_KW,
         )
-    except Exception as e:
+    except (OSError, ValueError) as e:
         return ExecResult(False, "", str(e), -1, int((time.monotonic() - t0) * 1000))
     _IN_FLIGHT.add(proc)
     try:

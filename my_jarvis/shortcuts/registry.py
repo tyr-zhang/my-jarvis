@@ -249,6 +249,16 @@ def validate_shortcut(data: dict) -> list[str]:
     params = data.get("params")
     if params is not None and not isinstance(params, dict):
         errs.append("params 须为对象")
+    browser = data.get("browser")
+    if browser is not None:
+        from my_jarvis.browser_sessions import (
+            BrowserSessionError,
+            normalize_browser_config,
+        )
+        try:
+            normalize_browser_config(browser)
+        except BrowserSessionError as e:
+            errs.append(str(e))
     # 登录引用组合：业务失败且输出命中 login_when → 自动执行 login 快捷指令后重试
     login = str(data.get("login") or "").strip()
     if login:
@@ -308,6 +318,9 @@ def write_shortcut(sc_id: str, data: dict) -> ShortcutDef:
         if data.get("login_when"):
             manifest["login_when"] = str(data["login_when"])
         manifest["login_retries"] = int(data.get("login_retries", 1))
+    if data.get("browser") is not None:
+        from my_jarvis.browser_sessions import normalize_browser_config
+        manifest["browser"] = normalize_browser_config(data["browser"])
     (root / "manifest.yaml").write_text(
         yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8"
     )
