@@ -252,8 +252,8 @@ async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
                     "output": (f"[演练跳过：权限判定 {verdict.decision.value}"
                                f"（{verdict.matched_rule}）] {sc.id}")}
 
-    from my_jarvis.tools.context import CURRENT_CTX, exec_guarded
     from my_jarvis.gateway.paths import DATA_DIR
+    from my_jarvis.tools.context import CURRENT_CTX, exec_guarded
 
     ctx = CURRENT_CTX.get()
     run_id = uuid.uuid4().hex[:12]
@@ -267,6 +267,29 @@ async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
                "JARVIS_SC_DIR": str(sc.root),
                "JARVIS_PYTHON": sys.executable}
 
+    # ── 命名浏览器会话：登录脚本与 agent-browser 共享同一 profile ──
+    browser_session_name = ""
+    browser_config = None
+    raw_browser = sc.manifest.get("browser")
+    if raw_browser:
+        from my_jarvis.browser_sessions import (
+            BrowserSessionError,
+            acquire_session,
+            load_session,
+        )
+        try:
+            browser_config = load_session(str(raw_browser.get("session") or ""))
+            acquire_session(browser_config, "shortcut")
+        except BrowserSessionError as e:
+            return {"ok": False, "output": str(e), "exit_code": -1, "duration_ms": 0}
+        browser_session_name = browser_config.name
+        run_env.update({
+            "JARVIS_BROWSER_SESSION": browser_config.name,
+            "JARVIS_BROWSER_PROFILE": str(browser_config.profile),
+            "JARVIS_BROWSER_ALLOW_DOMAINS": ",".join(browser_config.allow_domains),
+            "AGENT_BROWSER_IDLE_TIMEOUT_MS": str(browser_config.idle_timeout_sec * 1000),
+        })
+
     # ── 登录引用组合（script 分支）：失败且输出命中 login_when → 自动执行
     #    引用的登录快捷指令后重试；login_depth>0 = 自身作为登录引用被调起，
     #    不再嵌套（防递归）。prompt 分支不组合——agent 可经 run_shortcut 自行调用。
@@ -278,29 +301,34 @@ async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
     login_ran = 0
     login_hint = ""
     result = None
-    for attempt in range(max_attempts):
-        spec, tmp, classify_text = prepared_spec(sc, given, run_env=run_env)
-        try:
-            result = await exec_guarded(
-                tool_call_for(sc, given, classify_text),
-                f"执行快捷指令《{sc.name}》（{sc.description}）"
-                + ("（登录后重试）" if attempt else ""),
-                spec)
-        finally:
-            cleanup_prepared(tmp)
-        if result.ok or attempt == max_attempts - 1:
-            break
-        text = (result.stdout or "") + "\n" + (result.stderr or "")
-        if not login_when:
-            break  # 未配置触发特征 = 显式模式：不自动触发（资金类防误重试）
-        if not re.search(login_when, text, re.IGNORECASE):
-            break  # 特征不命中 → 不触发登录引用
-        login_out = await _run_login_ref(ctx, login_id, login_depth + 1)
-        if login_out is None:
-            login_hint = (f"\n[登录引用] 《{login_id}》不存在或已禁用，未执行"
-                          "（请在快捷指令编辑中修正引用）")
-            break  # 登录指令不可用（不存在/禁用），维持原失败
-        login_ran += 1
+    try:
+        for attempt in range(max_attempts):
+            spec, tmp, classify_text = prepared_spec(sc, given, run_env=run_env)
+            try:
+                result = await exec_guarded(
+                    tool_call_for(sc, given, classify_text),
+                    f"执行快捷指令《{sc.name}》（{sc.description}）"
+                    + ("（登录后重试）" if attempt else ""),
+                    spec)
+            finally:
+                cleanup_prepared(tmp)
+            if result.ok or attempt == max_attempts - 1:
+                break
+            text = (result.stdout or "") + "\n" + (result.stderr or "")
+            if not login_when:
+                break  # 未配置触发特征 = 显式模式：不自动触发（资金类防误重试）
+            if not re.search(login_when, text, re.IGNORECASE):
+                break  # 特征不命中 → 不触发登录引用
+            login_out = await _run_login_ref(ctx, login_id, login_depth + 1)
+            if login_out is None:
+                login_hint = (f"\n[登录引用] 《{login_id}》不存在或已禁用，未执行"
+                              "（请在快捷指令编辑中修正引用）")
+                break  # 登录指令不可用（不存在/禁用），维持原失败
+            login_ran += 1
+    finally:
+        if browser_session_name:
+            from my_jarvis.browser_sessions import release_session
+            release_session(browser_session_name, "shortcut")
 
     status = "ok" if result.ok else "failed"
     has_scene = (failure_dir / "failure.json").is_file()
@@ -313,8 +341,16 @@ async def run_shortcut_def(sc: ShortcutDef, params: dict | None = None,
                f"（共 {max_attempts - 1} 次机会）\n\n") + out
     elif login_hint:
         out = out + login_hint
-    return {"ok": result.ok, "output": out,
-            "exit_code": result.exit_code, "duration_ms": result.duration_ms}
+    result = {"ok": result.ok, "output": out,
+              "exit_code": result.exit_code, "duration_ms": result.duration_ms}
+    if browser_session_name:
+        result["browser_session"] = browser_session_name
+        result["browser"] = {
+            "session": browser_session_name,
+            "allow_domains": browser_config.allow_domains,
+            "next": "browser_session",
+        }
+    return result
 
 
 async def _run_login_ref(ctx, login_id: str, depth: int) -> str | None:

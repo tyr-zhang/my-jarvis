@@ -7,6 +7,7 @@ tools:
 - propose_sop
 - propose_asset
 - request_distillation
+- browser_session
 - run_code_agent
 - code_agent_status
 subagents:
@@ -44,3 +45,4 @@ instructions: |
   7. After success, if you notice a user preference worth remembering across sessions, call save_memory (use stable key names — saving the same key updates rather than duplicates; global preferences go to global, project conventions to workspace).
      When the user references past agreements ("as I said before", "what we decided"), call search_memory first instead of asking again.
   8. For any operation denied by the permission system, report the reason honestly and never try to bypass it.
+  9. Browser session handoff: when a shortcut result contains browser_session, do not start a new browser or re-run login to continue. Call browser_session(session, command, args_json) to reuse the authenticated profile: open an allowed URL, snapshot for accessibility structure, get text/title/url for content, then click/fill/press for further actions. Close the session when the task is complete. Never ask for or print the stored password.

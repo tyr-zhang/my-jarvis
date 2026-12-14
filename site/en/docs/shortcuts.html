@@ -124,6 +124,21 @@ runs without interruption while a <code>destructive</code> one always asks.</p>
 </code></pre>
 <p>Every run lands in the audit log under tool name <code>run_shortcut</code>, with the
 shortcut id, decision, matched rule, exit code and duration.</p>
+<h2 id="browser-sessions">Browser sessions and agent-browser handoff</h2>
+<p>Shortcuts that log in and need AI to continue browsing should declare a named browser session. The login script reads <code>JARVIS_BROWSER_PROFILE</code> and keeps the authenticated state in that persistent profile; the browser may close when the script finishes.</p>
+<pre><code class="language-yaml">browser:
+  session: ceb-portal
+  allow_domains:
+    - ceb.vb.woa.com
+  idle_timeout_sec: 300
+</code></pre>
+<p>A successful shortcut result carries <code>browser_session</code>. The agent should continue with <code>browser_session(session, command, args_json)</code>, which makes agent-browser reuse the same session/profile instead of opening a fresh unauthenticated browser:</p>
+<pre><code class="language-text">browser_session(session="ceb-portal", command="open",
+                args_json='["https://ceb.vb.woa.com/project/requirements"]')
+browser_session(session="ceb-portal", command="snapshot", args_json='["-i"]')
+browser_session(session="ceb-portal", command="get", args_json='["text", "main"]')
+</code></pre>
+<p><code>open</code> is restricted to <code>allow_domains</code>, and every command passes through the permission engine. <code>eval</code>, <code>auth</code>, <code>connect</code>, <code>set</code>, and <code>download</code> are not allowed through this tool. The profile is released on idle timeout or <code>close</code>; Playwright and agent-browser cannot hold the same profile at the same time.</p>
 <h2 id="natural-language-creation">Natural-language creation</h2>
 <p>On the Shortcuts page, choose <strong>Create from natural language</strong> and describe what
 it should do, which parameters it needs, and whether changes or network access are allowed.

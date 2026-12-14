@@ -56,6 +56,7 @@ ORCH_TOOLS = [
     "propose_sop",
     "propose_asset",
     "request_distillation",
+    "browser_session",
     "run_code_agent",
     "code_agent_status",
 ]
