@@ -163,6 +163,7 @@ into a <code>{{params.secretN}}</code> placeholder and tells you which ones it r
 Fill those in as parameters, or have a <a href="connectors.html">connector</a> supply them
 from the system keychain. Do not paste the password back into the script — the
 shortcuts directory is plain text on disk.</p>
+<p>When a password is detected, the save form preselects <strong>Also create an agent-pwd credential</strong>. The recorded account and password stay in memory and are written through a hidden-input PTY into <code>agent-pwd cred add web</code>; optional TOTP/URL prompts are skipped automatically. After successful creation, the shortcut wrapper injects the login from that credential’s <code>password</code> field. The raw codegen file is deleted immediately after scrubbing, and a shortcut is not saved if credential creation fails. This release supports one account and one password only.</p>
 <h3 id="llm-post-processing-after-recording">LLM post-processing after recording</h3>
 <p>Once a draft exists, an <strong>✨ Smart Clean</strong> button sends the recorded script to
 the LLM, which returns a step-by-step description, a cleaned script (redundant

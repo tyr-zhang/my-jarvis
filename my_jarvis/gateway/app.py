@@ -1725,6 +1725,13 @@ class ShortcutIn(BaseModel):
     login_when: str = ""             # 触发特征正则（不填 = 不触发）
     login_retries: int = 1
     vault_label: str = ""            # 密钥参数的 vault 凭据 label（缺省用站点域名）
+    vault_created: bool = False      # 凭据已通过安全输入会话创建成功
+
+
+class RecordVaultIn(BaseModel):
+    label: str
+    username: str = ""
+    overwrite: bool = False
 
 
 @app.get("/api/shortcuts/record")
@@ -1804,6 +1811,20 @@ async def record_stop(rid: str, _: None = Depends(auth)) -> dict:
     if rec is None:
         raise HTTPException(404, "recording not found")
     return rec.brief()
+
+
+@app.post("/api/shortcuts/record/{rid}/vault")
+async def record_vault(rid: str, body: RecordVaultIn,
+                       _: None = Depends(auth)) -> dict:
+    """用录制内存中的账号密码启动 agent-pwd cred add；不返回任何明文。"""
+    from my_jarvis.shortcuts import recording
+    try:
+        return {"ok": True, "session": await recording.start_vault_creation(
+            rid, body.label, body.username, body.overwrite)}
+    except KeyError:
+        raise HTTPException(404, "recording not found")
+    except (TypeError, ValueError) as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/shortcuts/record/{rid}/save")

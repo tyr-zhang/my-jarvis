@@ -204,3 +204,18 @@ Object.keys(NOTEBOOK_DELETE_I18N).forEach(function(k){
   I18N_DICT["zh-TW"][k] = NOTEBOOK_DELETE_I18N[k][0];
   I18N_DICT.en[k] = NOTEBOOK_DELETE_I18N[k][1];
 });
+var RECORD_VAULT_I18N = {
+  "同时创建 agent-pwd 凭据": ["同時建立 agent-pwd 憑據", "Also create an agent-pwd credential"],
+  "凭据标签（vault jarvis，缺省用站点域名）": ["憑據標籤（vault jarvis，缺省用站點網域）", "Credential label (vault jarvis; defaults to the site hostname)"],
+  "登录账号（创建凭据使用）": ["登入帳號（建立憑據使用）", "Login account (used to create the credential)"],
+  "请填写凭据标签和登录账号": ["請填寫憑據標籤和登入帳號", "Enter a credential label and login account"],
+  "凭据已存在，是否覆盖？": ["憑據已存在，是否覆蓋？", "Credential already exists. Overwrite it?"],
+  "创建 agent-pwd 凭据": ["建立 agent-pwd 憑據", "Create agent-pwd credential"],
+  "账号密码由录制内存直接写入隐藏输入，不会显示或落盘。": ["帳號密碼由錄製記憶體直接寫入隱藏輸入，不會顯示或落盤。", "The recorded account and password go directly into hidden input; they are not displayed or written to disk."],
+  "进程退出代码 ": ["行程退出代碼 ", "Process exit code "],
+  "安全输入连接失败": ["安全輸入連線失敗", "Secure input connection failed"]
+};
+Object.keys(RECORD_VAULT_I18N).forEach(function(k){
+  I18N_DICT["zh-TW"][k] = RECORD_VAULT_I18N[k][0];
+  I18N_DICT.en[k] = RECORD_VAULT_I18N[k][1];
+});
