@@ -866,6 +866,65 @@ class TestHTTP:
         auto = app_mod.CONFIG_DIR / "permissions.auto.yaml"
         assert not auto.exists() or "mv" not in auto.read_text(encoding="utf-8")
 
+    def test_approve_always_learns_shortcut_allow_rule(self, client):
+        """回归（12-13 巡检失败根因）：store.decide 返回 params_json 列。
+
+        学习必须拿到真实 tool_call——否则「总是允许」学不出任何规则，
+        控制台与聊天内联确认两个入口都会回复"已写入长期放行规则"但从未写入。
+        """
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        aid = app_mod.store.add_pending(
+            "s",
+            Entrance.web,
+            "run_shortcut",
+            {
+                "tool": "run_shortcut",
+                "kind": "shortcut",
+                "shortcut_id": "fterm-run",
+                "command": "run_shortcut fterm-run",
+                "risk": "write",
+            },
+            RiskLevel.destructive,
+            "执行快捷指令《fterm 远程执行脚本》",
+            10,
+        )
+        r = c.post(
+            "/api/confirm",
+            headers=h,
+            json={"action_id": aid, "decision": "approve_always"},
+        ).json()
+        assert r["ok"] is True
+        assert "always:failed" not in r["grant"] and "fterm-run" in r["grant"]
+        auto = app_mod.CONFIG_DIR / "permissions.auto.yaml"
+        assert "fterm-run" in auto.read_text(encoding="utf-8")
+        # 同类调用此后免确认直接放行
+        verdict = app_mod.engine.judge(
+            {"tool": "run_shortcut", "shortcut_id": "fterm-run"}, Entrance.web
+        )
+        assert verdict.decision is Decision.allow
+
+    def test_approve_session_uses_real_call_fingerprint(self, client):
+        """修复前指纹恒为 tool:unknown——「本会话允许」授予的豁免匹配不到任何同类调用。"""
+        c, app_mod = client
+        h = {"X-Jarvis-Token": app_mod.TOKEN}
+        aid = app_mod.store.add_pending(
+            "s",
+            Entrance.web,
+            "run_shortcut",
+            {"tool": "run_shortcut", "shortcut_id": "fterm-run",
+             "command": "run_shortcut fterm-run"},
+            RiskLevel.destructive,
+            "执行快捷指令《fterm 远程执行脚本》",
+            10,
+        )
+        r = c.post(
+            "/api/confirm",
+            headers=h,
+            json={"action_id": aid, "decision": "approve_session"},
+        ).json()
+        assert r["ok"] is True and r["grant"] == "session:shortcut:fterm-run"
+
     def test_config_rejects_public_plain_http(self, client):
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}

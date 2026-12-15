@@ -809,13 +809,14 @@ async def confirm(body: ConfirmIn, _: None = Depends(auth)) -> dict:
 def apply_extended_decision(decision: str, row: dict) -> str:
     """approve_session/run/always 的附加授予。返回授予描述（无附加授予→空串）。
 
-    row 是 store.decide 返回的 pending 行：params 为 tool_call 的 JSON 串。
+    row 是 store.decide 返回的 pending 行：tool_call 的 JSON 串在 params_json 列
+    （decide 返回 SELECT * 原始行；兼容个别调用方给的 params 键）。
     """
     if decision in ("approve", "reject"):
         return ""
     from my_jarvis.gateway import allowlist
     try:
-        tc = json.loads(row.get("params") or "{}")
+        tc = json.loads(row.get("params") or row.get("params_json") or "{}")
     except Exception:  # noqa: BLE001
         tc = {}
     if decision == "approve_session":
