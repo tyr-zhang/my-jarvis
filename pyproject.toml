@@ -1,6 +1,6 @@
 [project]
 name = "my-jarvis"
-version = "1.0.0"
+version = "1.1.0"
 description = "A local personal AI assistant that drives your computer — with permissions, skills and auditable workflows"
 readme = "README.md"
 license = "MIT"
