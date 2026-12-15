@@ -543,7 +543,7 @@ async def verify(label: str, cred_type: str) -> dict:
     if cred_type == "db":
         args = ["sql", "query", "--cred", label, "--", "SELECT 1"]
     elif cred_type == "redis":
-        args = ["redis", "cmd", "--cred", label, "--", "PING"]
+        args = ["redis", "cmd", "--cred", label, "--", "DBSIZE"]
     elif cred_type == "ssh":
         args = ["ssh", "exec", "--cred", label, "--", "true"]
     else:

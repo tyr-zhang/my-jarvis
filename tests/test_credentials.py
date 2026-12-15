@@ -99,6 +99,9 @@ class TestAgentPwdCLI:
         result = await agentpwd.verify("db1", "db")
         assert result["status"] == "valid"
         assert calls[-1] == ["sql", "query", "--cred", "db1", "--", "SELECT 1"]
+        result = await agentpwd.verify("r1", "redis")
+        assert result["status"] == "valid"
+        assert calls[-1] == ["redis", "cmd", "--cred", "r1", "--", "DBSIZE"]
 
     @pytest.mark.asyncio
     async def test_auto_unlock_is_invoked_when_locked(self, monkeypatch):
