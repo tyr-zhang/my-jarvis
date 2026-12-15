@@ -687,6 +687,7 @@ decider 无法决策时由 <code>is_primary</code> 的幕僚长兜底。Bot 收�
 <tr><td>WebSocket</td><td><code>/api/credentials/agent-pwd/pty/{sid}/ws</code></td><td>隐藏输入流；输出与退出码，不记录输入</td></tr>
 <tr><td>POST</td><td><code>/api/credentials/agent-pwd/{label}/verify</code></td><td><code>{type, confirmed: true}</code>——固定只读验证（兼容旧 CLI）</td></tr>
 <tr><td>POST</td><td><code>/api/credentials/agent-pwd/{label}/verify/pty</code></td><td><code>{type, fields, confirmed: true}</code>——按所选字段调用 <code>agent-pwd cred verify</code> 的隐藏输入会话</td></tr>
+<tr><td>POST</td><td><code>/api/credentials/agent-pwd/{label}/rename</code></td><td><code>{new_label}</code>——重命名凭据标签；ID、秘密与历史不变，重复标签返回 409</td></tr>
 </tbody></table>
 <p>查询、添加、修改和验证会自动使用网关 token 解锁；自动解锁失败返回 423，重复标签返回 409，凭据不存在返回 404。添加与修改均通过 <code>agent-pwd cred add</code>，修改时标签和类型锁定。<code>{label}</code> 为路径参数，可包含 <code>/</code>（如 <code>ceb/portal</code>），调用方应做 URL 编码。新 CLI 的 <code>web</code> 凭据仅含用户名和密码两个字段。</p>
 <h2 id="工作流">工作流</h2>

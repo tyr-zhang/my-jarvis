@@ -3028,6 +3028,20 @@ async def credentials_verify_pty(label: str, body: CredentialVerifyPtyIn,
         raise _credential_error(e)
 
 
+class CredentialRenameIn(BaseModel):
+    new_label: str
+
+
+@app.post("/api/credentials/agent-pwd/{label:path}/rename")
+async def credentials_rename(label: str, body: CredentialRenameIn,
+                             _: None = Depends(auth)) -> dict:
+    from my_jarvis.credentials.agentpwd import AgentPwdError, rename_credential
+    try:
+        return {"ok": True, "result": await rename_credential(label, body.new_label)}
+    except AgentPwdError as e:
+        raise _credential_error(e)
+
+
 @app.websocket("/api/credentials/agent-pwd/pty/{sid}/ws")
 async def credentials_pty_ws(ws: WebSocket, sid: str) -> None:
     import base64 as _b64

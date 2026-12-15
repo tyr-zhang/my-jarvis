@@ -324,6 +324,32 @@ async def prepare_update(cred_type: str, label: str, tags: list[str]) -> None:
     validate_update_credential(cred_type, label, tags, await list_credentials())
 
 
+async def rename_credential(label: str, new_label: str) -> dict:
+    """重命名凭据标签；ID、秘密与历史保持不变（cred rename）。"""
+    label = _validate_label(label)
+    new_label = _validate_label(new_label)
+    await ensure_unlocked()
+    existing = {x["label"] for x in await list_credentials()}
+    if label not in existing:
+        raise AgentPwdError("not_found", f"凭据 {label} 不存在")
+    if new_label != label and new_label in existing:
+        raise AgentPwdError("exists", f"凭据 {new_label} 已存在")
+    if new_label == label:
+        return {"status": "renamed", "label": label, "unchanged": True}
+    try:
+        data = await run_cli(["cred", "rename", label, new_label])
+    except AgentPwdError:
+        store_audit("agent_pwd.rename", new_label, 1)
+        raise
+    store_audit("agent_pwd.rename", new_label, 0)
+    if not isinstance(data, dict):
+        raise AgentPwdError("bad_output", "agent-pwd cred rename 返回格式异常")
+    cached = _VERIFY_RESULTS.pop(label, None)
+    if cached:
+        _VERIFY_RESULTS[new_label] = cached
+    return data
+
+
 def _tags_arg(tags: list[str]) -> str:
     return ",".join(str(t).strip() for t in tags if str(t).strip())
 

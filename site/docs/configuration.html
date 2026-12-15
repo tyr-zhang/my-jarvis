@@ -278,7 +278,7 @@ notes: &quot;&quot;
 <p>空闲超过 <code>idle_timeout_min</code> 的临时工作区标记为不活跃；超过 <code>retention_days</code> 的记录被清理。项目工作区永不自动删除。</p>
 <h2 id="密码管理">密码管理（agent-pwd）</h2>
 <p>控制台 → 配置 → 密码管理固定使用 <code>jarvis</code> 保险库，通过 <code>agent-pwd</code> CLI 管理凭据元数据。<code>agent-pwd</code> 是凭据代理：页面不显示、不保存密码明文，也不提供明文读取接口。支持凭据查询、添加和修改；查询、添加、修改和验证时会使用网关 token 自动解锁，添加与修改通过独立 PTY 隐藏输入完成，密码不写入日志或数据库。</p>
-<p>添加和修改按类型显示不同表单，字段按 agent-pwd 的交互提示顺序经隐藏输入发送；敏感值不进入 JSON 请求体、日志或数据库。验证表单只渲染可验证字段（<code>web</code>/<code>ssh</code>/<code>db</code> 为用户名和密码，<code>redis</code> 为密码，<code>envvar</code> 为单个变量）：填单个字段时按该字段调用 <code>agent-pwd cred verify &lt;label&gt; --field &lt;字段&gt;</code>，全部填写时省略 <code>--field</code> 走 daemon 的默认提示序校验整组凭据。验证在后台静默完成——不打开终端，字段值经隐藏 PTY 送出后直接提示「验证通过」或「验证失败」，弹层保持打开、在弹层内展示结论，便于改值重试；旧 CLI 回退到固定只读命令（<code>SELECT 1</code> / <code>PING</code> / <code>true</code>）。自动解锁失败时接口返回 423。</p>
+<p>添加和修改按类型显示不同表单，字段按 agent-pwd 的交互提示顺序经隐藏输入发送；敏感值不进入 JSON 请求体、日志或数据库。验证表单只渲染可验证字段（<code>web</code>/<code>ssh</code>/<code>db</code> 为用户名和密码，<code>redis</code> 为密码，<code>envvar</code> 为单个变量）：填单个字段时按该字段调用 <code>agent-pwd cred verify &lt;label&gt; --field &lt;字段&gt;</code>，全部填写时省略 <code>--field</code> 走 daemon 的默认提示序校验整组凭据。验证在后台静默完成——不打开终端，字段值经隐藏 PTY 送出后直接提示「验证通过」或「验证失败」，弹层保持打开、在弹层内展示结论，便于改值重试；旧 CLI 回退到固定只读命令（<code>SELECT 1</code> / <code>PING</code> / <code>true</code>）。凭据支持重命名（<code>cred rename</code>，ID、秘密与历史保持不变），引用旧标签的脚本需要同步更新。自动解锁失败时接口返回 423。</p>
 <h2 id="permissionsyaml"><code>permissions.yaml</code></h2>
 <pre><code class="language-yaml">version: 1
 default_policy: confirm          # allow | confirm | deny

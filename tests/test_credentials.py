@@ -493,6 +493,88 @@ class TestTypedCredentialForms:
         assert seen == [("ceb/portal", "web")]
 
 
+class TestCredentialRename:
+    @staticmethod
+    def _patch_cli(monkeypatch, labels):
+        from my_jarvis.credentials import agentpwd
+
+        calls = []
+
+        async def fake_run_cli(args, timeout=20.0):
+            calls.append(args)
+            return {
+                "credential": {"label": "bank/portal", "kind": "web"},
+                "status": "renamed",
+            }
+
+        async def fake_list():
+            return [{"label": x, "type": "web", "tags": []} for x in labels]
+
+        async def fake_unlock():
+            return None
+
+        monkeypatch.setattr(agentpwd, "run_cli", fake_run_cli)
+        monkeypatch.setattr(agentpwd, "list_credentials", fake_list)
+        monkeypatch.setattr(agentpwd, "ensure_unlocked", fake_unlock)
+        monkeypatch.setattr(agentpwd, "store_audit", lambda *a, **k: None)
+        return agentpwd, calls
+
+    @pytest.mark.asyncio
+    async def test_rename_builds_cli_args_and_migrates_verify_cache(self, monkeypatch):
+        agentpwd, calls = self._patch_cli(monkeypatch, ["ceb/portal", "other"])
+        agentpwd._VERIFY_RESULTS["ceb/portal"] = {"status": "valid", "checked_at": "t"}
+        result = await agentpwd.rename_credential("ceb/portal", "bank/portal")
+        assert calls == [["cred", "rename", "ceb/portal", "bank/portal"]]
+        assert result["status"] == "renamed"
+        assert agentpwd._VERIFY_RESULTS["bank/portal"] == {
+            "status": "valid",
+            "checked_at": "t",
+        }
+        assert "ceb/portal" not in agentpwd._VERIFY_RESULTS
+        agentpwd._VERIFY_RESULTS.pop("bank/portal", None)
+
+    @pytest.mark.asyncio
+    async def test_rename_rejects_duplicate_missing_and_unchanged(self, monkeypatch):
+        agentpwd, calls = self._patch_cli(monkeypatch, ["ceb/portal", "other"])
+        with pytest.raises(agentpwd.AgentPwdError, match="已存在"):
+            await agentpwd.rename_credential("ceb/portal", "other")
+        with pytest.raises(agentpwd.AgentPwdError, match="不存在"):
+            await agentpwd.rename_credential("missing", "x")
+        result = await agentpwd.rename_credential("ceb/portal", "ceb/portal")
+        assert result["unchanged"] is True
+        assert calls == []
+
+    def test_rename_endpoint_supports_slashed_label_and_maps_conflict(
+        self, client, monkeypatch
+    ):
+        c, app_mod = client
+        from my_jarvis.credentials import agentpwd
+
+        seen = []
+
+        async def fake_rename(label, new_label):
+            seen.append((label, new_label))
+            if new_label == "other":
+                raise agentpwd.AgentPwdError("exists", "凭据 other 已存在")
+            return {"status": "renamed", "credential": {"label": new_label}}
+
+        monkeypatch.setattr(agentpwd, "rename_credential", fake_rename)
+        r = c.post(
+            "/api/credentials/agent-pwd/ceb%2Fportal/rename",
+            headers=_headers(app_mod),
+            json={"new_label": "bank/portal"},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["result"]["status"] == "renamed"
+        assert seen == [("ceb/portal", "bank/portal")]
+        conflict = c.post(
+            "/api/credentials/agent-pwd/ceb%2Fportal/rename",
+            headers=_headers(app_mod),
+            json={"new_label": "other"},
+        )
+        assert conflict.status_code == 409
+
+
 def test_credential_form_is_typed_and_reuses_verify_layout():
     root = Path(__file__).resolve().parent.parent
     source = (root / "my_jarvis/webui/credentials.js").read_text(encoding="utf-8")
@@ -506,6 +588,9 @@ def test_credential_form_is_typed_and_reuses_verify_layout():
         "envvar:",
         "function openCredentialForm(",
         'mode==="verify"',
+        "function renameCredential(",
+        "data-act=rename",
+        "/rename",
         "function credentialFields(",
         "function crSendFields(",
         "function crVerifySelection(",
@@ -548,6 +633,7 @@ def test_credential_form_is_typed_and_reuses_verify_layout():
     assert "环境变量凭据一次只能验证一个变量" in segment
     assert '"验证中…"' in segment
     assert "验证完成" not in segment
+    assert '"已重命名"' in segment
 
 
 def test_config_credentials_tab_is_wired_to_renderer():

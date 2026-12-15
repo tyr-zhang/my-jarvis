@@ -122,6 +122,7 @@ function renderCredentialsTab(el){
         (c.tags||[]).map(function(tag){return "<span class='badge readonly'>"+esc(tag)+"</span>"}).join(" ")+
         "<span class=spacer></span>"+verificationBadge(v)+
         "<button class='btn sm' data-act=edit>"+t("修改")+"</button>"+
+        "<button class='btn sm' data-act=rename>"+t("重命名")+"</button>"+
         "<button class='btn sm' data-act=verify>"+t("验证")+"</button></div>"+
         (v.checked_at?"<div class=meta>"+t("上次验证 ")+esc(v.checked_at)+"</div>":"")+
         "</div>";
@@ -129,8 +130,22 @@ function renderCredentialsTab(el){
     el.querySelectorAll(".cr-row[data-label]").forEach(function(row){
       var c=credentials.find(function(x){return x.label===row.dataset.label});
       row.querySelector("[data-act=edit]").onclick=function(){openCredentialForm(c,"edit")};
+      row.querySelector("[data-act=rename]").onclick=function(){renameCredential(c)};
       row.querySelector("[data-act=verify]").onclick=function(){openCredentialForm(c,"verify")};
     });
+  }
+
+  function renameCredential(c){
+    var name=prompt(t("重命名凭据"),c.label);
+    if(name==null)return;
+    name=String(name).trim();
+    if(!name){toast(t("凭据标签必填"),true);return}
+    if(name===c.label){toast(t("标签未变化"),true);return}
+    if(!confirm(t("引用旧标签的脚本需要同步更新；确定重命名？")))return;
+    api("POST","/api/credentials/agent-pwd/"+encodeURIComponent(c.label)+"/rename",
+      {new_label:name})
+      .then(function(){toast(t("已重命名"));load()})
+      .catch(function(e){toast(e.message,true)});
   }
 
   function credentialFields(type, verify){
