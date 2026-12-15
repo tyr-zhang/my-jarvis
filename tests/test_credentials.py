@@ -603,7 +603,6 @@ def test_credential_form_is_typed_and_reuses_verify_layout():
         "finishVerify(ok,null)",
         "验证完成后保留弹层",
         "id=ce-meta",
-        "function crFieldDef(",
         "function bindEnvAdd(",
         "addEnvRow(d)",
         "id=ce-addenv",
@@ -615,6 +614,15 @@ def test_credential_form_is_typed_and_reuses_verify_layout():
         assert fragment in source, fragment
     # 验证不打开终端抽屉：静默送值后直接提示结论。
     assert "startCredentialPty({session:vr.session" not in source
+    # 验证与修改共用同一套类型表单：每种类型展示全部字段（与修改页一致），
+    # 参与验证的字段可填、其余禁用并标注，而不是只渲染两个字段的精简表单。
+    assert "if(verify)defs=" not in source
+    assert "(CR_VERIFY_FIELDS[type]||[]).indexOf(f.key)" in source
+    assert '"不参与验证"' in source
+    segment = i18n.split("var CREDENTIAL_I18N = {", 1)[1].split(
+        "Object.keys(CREDENTIAL_I18N)", 1
+    )[0]
+    assert '"不參與驗證"' in segment and "Not used for verification" in segment
     # daemon 契约：单次 cred verify 只接受一个 --field，字段集按类型固定。
     for verify_fields in (
         'web:["username","password"]',

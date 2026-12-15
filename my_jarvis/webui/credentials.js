@@ -36,10 +36,6 @@ var CR_VERIFY_FIELDS = {
   redis:["password"], envvar:[]
 };
 
-function crFieldDef(type, key){
-  return (CR_FIELDS[type]||[]).filter(function(f){return f.key===key})[0];
-}
-
 function crTypeLabel(type){
   return {web:"Web", ssh:"SSH", db:"Database", redis:"Redis", envvar:"Env"}[type] || type;
 }
@@ -153,17 +149,20 @@ function renderCredentialsTab(el){
       return '<div id=ce-envrows></div>'+
         '<button type=button class="btn sm" id=ce-addenv>＋ '+t("添加环境变量")+'</button>';
     }
-    var defs=(CR_FIELDS[type]||[]);
-    if(verify)defs=(CR_VERIFY_FIELDS[type]||[]).map(function(key){return crFieldDef(type,key)});
-    return defs.map(function(f){
+    // 验证与修改共用同一套类型表单：每种类型展示全部字段，与修改页保持一致。
+    // 参与验证的字段可填；不参与的禁用并标注，避免"填了但被忽略"的误导。
+    return (CR_FIELDS[type]||[]).map(function(f){
       var id="crf-"+f.key;
+      var editable=!verify||(CR_VERIFY_FIELDS[type]||[]).indexOf(f.key)>=0;
       var label='<label for="'+id+'">'+esc(t(f.label))+'</label>';
       if(f.options){
-        return label+'<select id="'+id+'" data-cr-field="'+esc(f.key)+'">'+
+        return label+'<select id="'+id+'" data-cr-field="'+esc(f.key)+'"'+(editable?"":" disabled")+'>'+
           f.options.map(function(x){return '<option>'+esc(x)+'</option>'}).join("")+'</select>';
       }
+      var placeholder=editable&&f.optional?t("可选"):editable?"":t("不参与验证");
       return label+'<input id="'+id+'" type="'+(f.secret?"password":"text")+
-        '" data-cr-field="'+esc(f.key)+'" autocomplete="off"'+(f.optional?" placeholder="+esc(t("可选")):"")+'>';
+        '" data-cr-field="'+esc(f.key)+'" autocomplete="off"'+(editable?"":" disabled")+
+        (placeholder?" placeholder="+esc(placeholder):"")+'>';
     }).join("");
   }
 

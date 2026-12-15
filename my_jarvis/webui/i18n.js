@@ -201,7 +201,8 @@ var CREDENTIAL_I18N = {
   "环境变量名": ["環境變數名", "Environment variable name"],
   "环境变量值": ["環境變數值", "Environment variable value"],
   "添加环境变量": ["新增環境變數", "Add environment variable"],
-  "可选": ["可選", "optional"]
+  "可选": ["可選", "optional"],
+  "不参与验证": ["不參與驗證", "Not used for verification"]
 };
 Object.keys(CREDENTIAL_I18N).forEach(function(k){
   I18N_DICT["zh-TW"][k] = CREDENTIAL_I18N[k][0];
