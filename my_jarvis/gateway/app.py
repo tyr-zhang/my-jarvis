@@ -2984,6 +2984,29 @@ async def credentials_verify(label: str, body: CredentialVerifyIn,
         raise _credential_error(e)
 
 
+class CredentialVerifyPtyIn(BaseModel):
+    type: str
+    fields: list[str] = []
+    confirmed: bool = False
+
+
+@app.post("/api/credentials/agent-pwd/{label}/verify/pty")
+async def credentials_verify_pty(label: str, body: CredentialVerifyPtyIn,
+                                 _: None = Depends(auth)) -> dict:
+    from my_jarvis.credentials import agentpwd
+    if not body.confirmed:
+        raise HTTPException(400, "请确认执行凭据验证")
+    try:
+        if not await agentpwd.cred_verify_supported():
+            result = await agentpwd.verify(label, body.type)
+            return {"ok": True, "result": result, "fallback": True}
+        fields = agentpwd.validate_verify_fields(body.type, body.fields)
+        session = await agentpwd.start_verify_pty(label, body.type, fields)
+        return {"ok": True, "session": session}
+    except agentpwd.AgentPwdError as e:
+        raise _credential_error(e)
+
+
 @app.websocket("/api/credentials/agent-pwd/pty/{sid}/ws")
 async def credentials_pty_ws(ws: WebSocket, sid: str) -> None:
     import base64 as _b64
