@@ -279,7 +279,7 @@ class TestTypedCredentialForms:
     def test_verify_args_use_cred_verify_and_selected_fields(self):
         from my_jarvis.credentials import agentpwd
 
-        # 单个字段 → 单个 --field；daemon 不接受重复 --field。
+        # 任意子集 → 逗号列表；恰为登录身份对 → 省略 --field（兼容旧 CLI）。
         assert agentpwd.build_verify_args("db1", "db", ["password"]) == [
             "cred",
             "verify",
@@ -287,14 +287,19 @@ class TestTypedCredentialForms:
             "--field",
             "password",
         ]
-        assert agentpwd.build_verify_args("k1", "envvar", ["API_TOKEN"]) == [
+        assert agentpwd.build_verify_args(
+            "db1", "db", ["password", "host", "port"]
+        ) == ["cred", "verify", "db1", "--field", "host,port,password"]
+        assert agentpwd.build_verify_args(
+            "s1", "ssh", ["passphrase", "host", "key_path"]
+        ) == ["cred", "verify", "s1", "--field", "host,key_path,passphrase"]
+        assert agentpwd.build_verify_args("k1", "envvar", ["SECRET", "API_TOKEN"]) == [
             "cred",
             "verify",
             "k1",
             "--field",
-            "API_TOKEN",
+            "API_TOKEN,SECRET",
         ]
-        # 选了全部字段 → 省略 --field，走 daemon 默认提示序。
         assert agentpwd.build_verify_args("w1", "web", ["password", "username"]) == [
             "cred",
             "verify",
@@ -310,18 +315,24 @@ class TestTypedCredentialForms:
         from my_jarvis.credentials import agentpwd
 
         assert agentpwd.validate_verify_fields("web", ["password"]) == ["password"]
-        # 未知字段拒绝；已知字段统一为 daemon 提示顺序。
+        # 单行字段全量可验证；未知字段拒绝；已知字段统一为 daemon 提示顺序。
+        assert agentpwd.validate_verify_fields(
+            "ssh", ["passphrase", "port", "host"]
+        ) == ["host", "port", "passphrase"]
         with pytest.raises(agentpwd.AgentPwdError, match="仅支持验证"):
             agentpwd.validate_verify_fields("ssh", ["private_key"])
-        assert agentpwd.validate_verify_fields("ssh", ["password", "server_user"]) == [
-            "server_user",
-            "password",
+        assert agentpwd.validate_verify_fields("db", ["database", "protocol"]) == [
+            "protocol",
+            "database",
         ]
-        assert agentpwd.validate_verify_fields("envvar", ["API_TOKEN", "bad-key"]) == [
-            "API_TOKEN"
+        assert agentpwd.validate_verify_fields("redis", ["port", "host"]) == [
+            "host",
+            "port",
         ]
-        with pytest.raises(agentpwd.AgentPwdError, match="一次只能验证"):
-            agentpwd.validate_verify_fields("envvar", ["API_TOKEN", "SECRET"])
+        # envvar 任意多个变量可验证，按变量名排序（与 daemon 计划顺序一致）。
+        assert agentpwd.validate_verify_fields(
+            "envvar", ["SECRET", "API_TOKEN", "bad-key"]
+        ) == ["API_TOKEN", "SECRET"]
         with pytest.raises(agentpwd.AgentPwdError, match="password"):
             agentpwd.validate_verify_fields("redis", ["database"])
         with pytest.raises(agentpwd.AgentPwdError, match="未选择"):
@@ -623,14 +634,17 @@ def test_credential_form_is_typed_and_reuses_verify_layout():
         "Object.keys(CREDENTIAL_I18N)", 1
     )[0]
     assert '"不參與驗證"' in segment and "Not used for verification" in segment
-    # daemon 契约：单次 cred verify 只接受一个 --field，字段集按类型固定。
+    # daemon v1.2 契约：存储的单行字段全量可验证，私钥等多行材料除外。
     for verify_fields in (
         'web:["username","password"]',
-        'ssh:["server_user","password"]',
-        'db:["server_user","password"]',
-        'redis:["password"]',
+        'ssh:["host","port","server_user","password","key_path","passphrase"]',
+        'db:["protocol","host","port","server_user","password","database"]',
+        'redis:["host","port","password"]',
     ):
         assert verify_fields in source, verify_fields
+    # 私钥不可验证；envvar 多变量一次验证，按变量名排序送值。
+    assert "private_key" not in source.split("CR_VERIFY_FIELDS")[1].split("}")[0]
+    assert "sort(function(a,b){return a.key.trim()" in source
     assert "未验证" not in source
     # 新版 agent-pwd 的 web 凭据只提示用户名和密码，不再有 TOTP 种子与网址。
     assert "totp_seed" not in source
@@ -641,7 +655,7 @@ def test_credential_form_is_typed_and_reuses_verify_layout():
     assert '"未验证"' not in segment
     assert "TOTP 种子" not in segment
     assert "网址（可选）" not in segment
-    assert "环境变量凭据一次只能验证一个变量" in segment
+    assert "环境变量凭据一次只能验证一个变量" not in segment
     assert '"验证中…"' in segment
     assert "验证完成" not in segment
     assert '"已重命名"' in segment

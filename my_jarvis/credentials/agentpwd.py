@@ -21,9 +21,17 @@ from typing import Any
 
 VAULT = "jarvis"
 CRED_TYPES = ("web", "ssh", "db", "redis", "envvar")
-# daemon 的 cred verify 契约：不传 --field 时按此顺序提示全部字段；
-# 传 --field 时只接受一个合法字段名，重复 --field 会被逗号拼接后拒绝。
+# daemon 的 cred verify 契约（agent-password v1.2）：--field 接受逗号列表（重复
+# --field 会被 CLI 按逗号拼接后传入），按各类型的固定顺序提示；不传 --field 时
+# 只比对登录身份对。字段集为该类型存储的全部单行字段，私钥等多行材料除外。
 VERIFY_FIELDS = {
+    "web": ("username", "password"),
+    "ssh": ("host", "port", "server_user", "password", "key_path", "passphrase"),
+    "db": ("protocol", "host", "port", "server_user", "password", "database"),
+    "redis": ("host", "port", "password"),
+}
+# 不传 --field 时 daemon 的默认比对集（登录身份对），保持对旧 CLI 的兼容。
+IDENTITY_FIELDS = {
     "web": ("username", "password"),
     "ssh": ("server_user", "password"),
     "db": ("server_user", "password"),
@@ -195,17 +203,16 @@ def _validate_type(value: str) -> str:
 def validate_verify_fields(cred_type: str, fields: list[str]) -> list[str]:
     """按类型校验要验证的字段，并统一为 daemon 的提示顺序。
 
-    envvar 一次只能验证一个变量；其余类型接受全部字段的任意非空子集。
+    daemon 接受 --field 逗号列表：非 envvar 类型按固定顺序提示，
+    envvar 按排序后的变量名序提示，因此两侧都按该顺序归一。
     """
     _validate_type(cred_type)
     if cred_type == "envvar":
         keys = [str(x or "").strip() for x in fields]
         valid = list(dict.fromkeys(k for k in keys if _ENV_KEY_RE.fullmatch(k)))
-        if len(valid) > 1:
-            raise AgentPwdError("too_many_fields", "envvar 凭据一次只能验证一个变量")
         if not valid:
             raise AgentPwdError("no_verify_fields", "未选择有效的环境变量名")
-        return valid
+        return sorted(valid)
     allowed = VERIFY_FIELDS[cred_type]
     chosen = list(dict.fromkeys(str(x or "").strip() for x in fields))
     unknown = [x for x in chosen if x not in allowed]
@@ -222,13 +229,11 @@ def validate_verify_fields(cred_type: str, fields: list[str]) -> list[str]:
 def build_verify_args(label: str, cred_type: str, fields: list[str]) -> list[str]:
     label = _validate_label(label)
     selected = validate_verify_fields(cred_type, fields)
-    args = ["cred", "verify", label]
-    if cred_type == "envvar" or len(selected) < len(VERIFY_FIELDS[cred_type]):
-        # 选了全部字段时省略 --field，走 daemon 的默认提示序；否则只能带一个 --field。
-        if len(selected) > 1:
-            raise AgentPwdError("too_many_fields", "一次只能验证一个字段或全部字段")
-        args.extend(["--field", selected[0]])
-    return args
+    if cred_type != "envvar" and tuple(selected) == IDENTITY_FIELDS[cred_type]:
+        # 恰为登录身份对时省略 --field，与 daemon 默认行为一致，兼容旧 CLI。
+        return ["cred", "verify", label]
+    # 其余子集走逗号列表；daemon 按类型固定顺序提示，与 selected 顺序一致。
+    return ["cred", "verify", label, "--field", ",".join(selected)]
 
 
 async def cred_verify_supported() -> bool:

@@ -32,8 +32,11 @@ var CR_FIELDS = {
   envvar: []
 };
 var CR_VERIFY_FIELDS = {
-  web:["username","password"], ssh:["server_user","password"], db:["server_user","password"],
-  redis:["password"], envvar:[]
+  web:["username","password"],
+  ssh:["host","port","server_user","password","key_path","passphrase"],
+  db:["protocol","host","port","server_user","password","database"],
+  redis:["host","port","password"],
+  envvar:[]
 };
 
 function crTypeLabel(type){
@@ -207,11 +210,11 @@ function renderCredentialsTab(el){
   }
 
   function crVerifySelection(type, values){
-    // daemon 一次只接受一个 --field；envvar 每次验证一个变量，
-    // 其余类型填单个字段按该字段验证，填全部字段时省略 --field 走默认提示序。
+    // daemon 接受 --field 逗号列表：填了什么就按该类型的固定顺序验证什么。
+    // envvar 按排序后的变量名序提示，值也要按这个顺序送入。
     if(type==="envvar"){
-      var pairs=(values.envvarPairs||[]).filter(function(p){return p.key.trim()&&p.value});
-      if(pairs.length>1)return {error:t("环境变量凭据一次只能验证一个变量")};
+      var pairs=(values.envvarPairs||[]).filter(function(p){return p.key.trim()&&p.value})
+        .sort(function(a,b){return a.key.trim()<b.key.trim()?-1:1});
       return {names:pairs.map(function(p){return p.key.trim()}),
               lines:pairs.map(function(p){return p.value})};
     }
