@@ -152,8 +152,8 @@ function renderCredentialsTab(el){
     }).join("");
   }
 
-  function addEnvRow(){
-    var box=document.querySelector("#ce-envrows");
+  function addEnvRow(root){
+    var box=(root||document).querySelector("#ce-envrows");
     if(!box)return;
     var row=document.createElement("div");
     row.className="form-row cr-envrow";
@@ -240,12 +240,19 @@ function renderCredentialsTab(el){
       "<p class=meta>"+(verify?t("填写对应字段后验证；值只用于本次验证，不写入凭据库。"):t("密码输入直接发送到 agent-pwd，不写入日志或数据库。"))+"</p></div>";
     document.body.appendChild(d);
     d.querySelector("#ce-close").onclick=function(){d.remove()};
+    // #ce-addenv 随 #ce-fields 的 innerHTML 一起重建，每次渲染后都要重新绑定。
+    function bindEnvAdd(){
+      var btn=d.querySelector("#ce-addenv");
+      if(btn)btn.onclick=function(){addEnvRow(d)};
+    }
     d.querySelector("#ce-type").onchange=function(){
       type=this.value;
       d.querySelector("#ce-fields").innerHTML=credentialFields(type, verify);
-      if(type==="envvar")addEnvRow();
+      if(type==="envvar")addEnvRow(d);
+      bindEnvAdd();
     };
-    if(type==="envvar")addEnvRow();
+    if(type==="envvar")addEnvRow(d);
+    bindEnvAdd();
 
     d.querySelector("#ce-next").onclick=async function(){
       var label=d.querySelector("#ce-label").value.trim();
