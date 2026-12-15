@@ -177,7 +177,7 @@ var CREDENTIAL_I18N = {
   "修改": ["修改", "Edit"],
   "验证": ["驗證", "Verify"],
   "验证凭据": ["驗證憑據", "Verify credential"],
-  "验证完成": ["驗證完成", "Verification finished"],
+  "验证中…": ["驗證中…", "Verifying…"],
   "未选择验证字段": ["未選擇驗證欄位", "No verification field selected"],
   "环境变量凭据一次只能验证一个变量": ["環境變數憑據一次只能驗證一個變數", "envvar credentials can verify one variable at a time"],
   "填写对应字段后验证；值只用于本次验证，不写入凭据库。": ["填寫對應欄位後驗證；值只用於本次驗證，不寫入憑據庫。", "Fill the fields, then verify. Values are used only for this check and are never stored."],

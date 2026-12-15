@@ -371,6 +371,72 @@ class TestTypedCredentialForms:
         assert r.status_code == 200 and r.json()["fallback"] is True
         assert r.json()["result"]["status"] == "valid"
 
+    def test_parse_verify_result_reads_match_and_errors(self):
+        from my_jarvis.credentials import agentpwd
+
+        valid = agentpwd._parse_verify_result(
+            'password (ceb/portal): \r\n{"match": true}'
+        )
+        assert valid["status"] == "valid"
+        assert valid["checked_at"]
+        invalid = agentpwd._parse_verify_result(
+            'username (x): u1\r\n{"match": false, "retry_after": 1}'
+        )
+        assert invalid["status"] == "invalid"
+        assert "不一致" in invalid["message"]
+        failed = agentpwd._parse_verify_result(
+            '{"error":{"code":1,"message":"vault is locked"}}'
+        )
+        assert failed["status"] == "failed"
+        assert failed["message"] == "vault is locked"
+        unfinished = agentpwd._parse_verify_result("password (x): ")
+        assert unfinished["status"] == "failed"
+        assert unfinished["message"] == "验证未完成"
+
+    @pytest.mark.asyncio
+    async def test_verify_capture_stores_result_and_chains_exit(self):
+        import base64
+
+        from my_jarvis.credentials import agentpwd
+
+        class StubSession:
+            def __init__(self):
+                self.clients = set()
+                self.on_exit = None
+                self.exited = False
+
+        calls = []
+
+        async def original_exit(s):
+            calls.append("original")
+
+        session = StubSession()
+        session.on_exit = original_exit
+        agentpwd._attach_verify_capture(session, "__cap__")
+        capture = next(iter(session.clients))
+        await capture.send_json(
+            {"t": "o", "d": base64.b64encode(b'{"match": true}').decode()}
+        )
+        await session.on_exit(session)
+        stored = agentpwd._VERIFY_RESULTS["__cap__"]
+        assert stored["status"] == "valid"
+        assert calls == ["original"]
+
+    @pytest.mark.asyncio
+    async def test_verify_capture_handles_already_exited_session(self):
+        from my_jarvis.credentials import agentpwd
+
+        class StubSession:
+            def __init__(self):
+                self.clients = set()
+                self.on_exit = None
+                self.exited = True
+
+        session = StubSession()
+        agentpwd._attach_verify_capture(session, "__cap_gone__")
+        assert agentpwd._VERIFY_RESULTS["__cap_gone__"]["status"] == "failed"
+        assert not session.clients
+
     def test_verify_pty_endpoint_supports_slashed_credential_label(
         self, client, monkeypatch
     ):
@@ -444,15 +510,19 @@ def test_credential_form_is_typed_and_reuses_verify_layout():
         "function crSendFields(",
         "function crVerifySelection(",
         "function crAddLines(",
+        "function crSilentVerify(",
         "function crFieldDef(",
         "function bindEnvAdd(",
         "addEnvRow(d)",
         "id=ce-addenv",
+        "验证中…",
         "data-cr-field",
         "/verify/pty",
         "function renderList()",
     ):
         assert fragment in source, fragment
+    # 验证不打开终端抽屉：静默送值后直接提示结论。
+    assert "startCredentialPty({session:vr.session" not in source
     # daemon 契约：单次 cred verify 只接受一个 --field，字段集按类型固定。
     for verify_fields in (
         'web:["username","password"]',
@@ -472,6 +542,8 @@ def test_credential_form_is_typed_and_reuses_verify_layout():
     assert "TOTP 种子" not in segment
     assert "网址（可选）" not in segment
     assert "环境变量凭据一次只能验证一个变量" in segment
+    assert '"验证中…"' in segment
+    assert "验证完成" not in segment
 
 
 def test_config_credentials_tab_is_wired_to_renderer():

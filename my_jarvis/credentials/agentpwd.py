@@ -7,6 +7,7 @@ agent-pwd 是 credential proxy：可以“使用”凭据，不能读取明文�
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -402,10 +403,17 @@ async def start_pty(
 
 
 async def start_verify_pty(label: str, cred_type: str, fields: list[str]) -> dict:
-    """用 cred verify 启动验证 PTY；字段选择先经白名单校验。"""
+    """用 cred verify 启动验证 PTY；字段选择先经白名单校验。
+
+    结果由服务端从 PTY 输出解析写入 _VERIFY_RESULTS，前端无需渲染终端。
+    """
     await ensure_unlocked()
     args = build_verify_args(label, cred_type, fields)
-    return await _spawn_pty(args, "verify", label)
+    started = await _spawn_pty(args, "verify", label)
+    session = get_pty(started["sid"])
+    if session is not None:
+        _attach_verify_capture(session, label)
+    return started
 
 
 async def _expire_session(sid: str) -> None:
@@ -441,6 +449,64 @@ def store_audit(action: str, label: str, exit_code: int | None) -> None:
         )
     except Exception:
         log.warning("credential management audit failed", exc_info=True)
+
+
+class _VerifyOutputCapture:
+    """收集验证 PTY 的输出供结果解析；不记录输入，也不持久化输出。"""
+
+    def __init__(self):
+        self.text = ""
+
+    async def send_json(self, message):
+        if message.get("t") == "o":
+            try:
+                self.text += base64.b64decode(message.get("d") or "").decode(
+                    "utf-8", errors="replace"
+                )
+            except Exception:  # noqa: BLE001, S110 — 解码失败的输出块直接丢弃，不影响会话
+                pass
+
+
+_VERIFY_MATCH_RE = re.compile(r'"match"\s*:\s*(true|false)')
+_VERIFY_MESSAGE_RE = re.compile(r'"message"\s*:\s*"([^"]{0,200})"')
+
+
+def _parse_verify_result(text: str) -> dict:
+    """从 cred verify 的 PTY 输出解析结论；只保留状态与时间，不保留输出文本。"""
+    checked_at = datetime.now().isoformat()
+    m = _VERIFY_MATCH_RE.search(text)
+    if m is not None:
+        if m.group(1) == "true":
+            return {"status": "valid", "checked_at": checked_at}
+        return {
+            "status": "invalid",
+            "checked_at": checked_at,
+            "message": "字段值与保险库不一致",
+        }
+    err = _VERIFY_MESSAGE_RE.search(text)
+    return {
+        "status": "failed",
+        "checked_at": checked_at,
+        "message": err.group(1) if err else "验证未完成",
+    }
+
+
+def _attach_verify_capture(session: Any, label: str) -> None:
+    """给验证 PTY 附加输出捕获，进程退出时把结果写入 _VERIFY_RESULTS。"""
+    capture = _VerifyOutputCapture()
+    session.clients.add(capture)
+    if session.exited:
+        _VERIFY_RESULTS[label] = _parse_verify_result(capture.text)
+        session.clients.discard(capture)
+        return
+    original_on_exit = session.on_exit
+
+    async def _on_exit(s: Any) -> None:
+        _VERIFY_RESULTS[label] = _parse_verify_result(capture.text)
+        if original_on_exit is not None:
+            await original_on_exit(s)
+
+    session.on_exit = _on_exit
 
 
 async def verify(label: str, cred_type: str) -> dict:

@@ -223,6 +223,30 @@ function renderCredentialsTab(el){
     return (CR_FIELDS[type]||[]).map(function(f){return values[f.key]||""});
   }
 
+  function crSilentVerify(session, lines, done){
+    // 无界面验证：不渲染终端，自动送入字段值后按退出码提示结论；
+    // 会话结束即断开，网关会随 WebSocket 关闭终止隐藏 PTY。
+    var ws=new WebSocket("ws://"+location.host+API_PREFIX+
+      "/api/credentials/agent-pwd/pty/"+encodeURIComponent(session.sid)+"/ws?token="+encodeURIComponent(TOKEN));
+    var finished=false;
+    function finish(ok){
+      if(finished)return;finished=true;
+      if(crActiveSocket===ws)crActiveSocket=null;
+      try{ws.close()}catch(e){}
+      done(ok);
+    }
+    crActiveSocket=ws;
+    ws.onopen=function(){crSendFields(lines)};
+    ws.onmessage=function(e){
+      try{
+        var m=JSON.parse(e.data);
+        if(m.t==="e")finish(m.code===0);
+      }catch(err){}
+    };
+    ws.onerror=function(){finish(false)};
+    ws.onclose=function(){finish(false)};
+  }
+
   function openCredentialForm(c, mode){
     var edit=mode==="edit", verify=mode==="verify";
     var type=c?c.type:CR_TYPES[0];
@@ -265,16 +289,21 @@ function renderCredentialsTab(el){
           var sel=crVerifySelection(type,values);
           if(sel.error){toast(sel.error,true);button.disabled=false;return}
           if(!sel.names.length){toast(t("未选择验证字段"),true);button.disabled=false;return}
+          button.textContent=t("验证中…");
           var vr=await api("POST","/api/credentials/agent-pwd/"+encodeURIComponent(label)+"/verify/pty",
             {type:type,fields:sel.names,confirmed:true});
-          d.remove();
           if(vr.result){
+            d.remove();
             toast(vr.result.status==="valid"?t("验证通过"):(vr.result.message||t("验证失败")),
               vr.result.status!=="valid");
             load();return;
           }
-          startCredentialPty({session:vr.session,lines:sel.lines,
-            success:t("验证完成")});
+          // 不打开终端：值仍只经已鉴权的隐藏 PTY WebSocket 发送，直接提示结论。
+          crSilentVerify(vr.session,sel.lines,function(ok){
+            d.remove();
+            toast(ok?t("验证通过"):t("验证失败"),!ok);
+            load();
+          });
           return;
         }
         if(edit&&!confirm(t("将覆盖标签为「")+label+t("」的凭据，继续？"))){button.disabled=false;return}
@@ -284,7 +313,8 @@ function renderCredentialsTab(el){
         d.remove();
         startCredentialPty({session:r.session,lines:crAddLines(type,values),
           success:t("凭据已保存")});
-      }catch(e){toast(e.message,true);button.disabled=false}
+      }catch(e){toast(e.message,true);button.disabled=false;
+        if(verify)button.textContent=t("验证")}
     };
   }
 
