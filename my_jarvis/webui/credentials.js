@@ -2,6 +2,43 @@
 "use strict";
 
 var CR_TYPES = ["web", "ssh", "db", "redis", "envvar"];
+var CR_FIELDS = {
+  web: [
+    {key:"username", label:"用户名"},
+    {key:"password", label:"密码", secret:true}
+  ],
+  ssh: [
+    {key:"host", label:"主机"},
+    {key:"port", label:"端口（可选）", optional:true},
+    {key:"server_user", label:"用户名"},
+    {key:"password", label:"密码（使用密钥时留空）", secret:true, optional:true},
+    {key:"private_key", label:"私钥（可选）", secret:true, optional:true},
+    {key:"key_path", label:"私钥路径（可选）", optional:true},
+    {key:"passphrase", label:"口令（可选）", secret:true, optional:true}
+  ],
+  db: [
+    {key:"protocol", label:"协议（mysql/postgres）", options:["mysql","postgres"]},
+    {key:"host", label:"主机"},
+    {key:"port", label:"端口（可选）", optional:true},
+    {key:"server_user", label:"用户名"},
+    {key:"password", label:"密码", secret:true},
+    {key:"database", label:"数据库（可选）", optional:true}
+  ],
+  redis: [
+    {key:"host", label:"主机"},
+    {key:"port", label:"端口（可选）", optional:true},
+    {key:"password", label:"密码（可选）", secret:true, optional:true}
+  ],
+  envvar: []
+};
+var CR_VERIFY_FIELDS = {
+  web:["username","password"], ssh:["server_user","password"], db:["server_user","password"],
+  redis:["password"], envvar:[]
+};
+
+function crFieldDef(type, key){
+  return (CR_FIELDS[type]||[]).filter(function(f){return f.key===key})[0];
+}
 
 function crTypeLabel(type){
   return {web:"Web", ssh:"SSH", db:"Database", redis:"Redis", envvar:"Env"}[type] || type;
@@ -34,7 +71,7 @@ function renderCredentialsTab(el){
   var credentials=[];
   el.querySelector("#cr-q").oninput=function(){renderList()};
   el.querySelector("#cr-refresh").onclick=function(){load()};
-  el.querySelector("#cr-add").onclick=function(){openCredentialEditor(null)};
+  el.querySelector("#cr-add").onclick=function(){openCredentialForm(null,"add")};
 
   async function load(){
     try{
@@ -65,6 +102,13 @@ function renderCredentialsTab(el){
     el.querySelector("#cr-add").disabled=false;
   }
 
+  function verificationBadge(v){
+    if(v.status==="valid")return "<span class='badge active'>"+t("验证通过")+"</span>";
+    if(v.status==="invalid"||v.status==="failed")return "<span class='badge destructive'>"+t("验证失败")+"</span>";
+    if(v.status==="unsupported")return "<span class='badge disabled'>"+t("不支持验证")+"</span>";
+    return "";
+  }
+
   function renderList(){
     var q=(el.querySelector("#cr-q").value||"").toLowerCase();
     var shown=credentials.filter(function(c){
@@ -72,15 +116,11 @@ function renderCredentialsTab(el){
     });
     el.querySelector("#cr-list").innerHTML=shown.length?shown.map(function(c){
       var v=c.verification||{};
-      var vtext=v.status==="valid"?t("验证通过"):v.status==="invalid"?t("验证失败"):
-        v.status==="unsupported"?t("不支持验证"):v.status==="failed"?t("验证失败"):t("未验证");
-      var vclass=v.status==="valid"?"active":v.status==="invalid"||v.status==="failed"?"destructive":"disabled";
       return "<div class='pick-card cr-row' data-label='"+esc(c.label)+"'>"+
         "<div class=pick-head><b>"+esc(c.label)+"</b>"+
         "<span class='badge info'>"+esc(crTypeLabel(c.type))+"</span>"+
         (c.tags||[]).map(function(tag){return "<span class='badge readonly'>"+esc(tag)+"</span>"}).join(" ")+
-        "<span class=spacer></span>"+
-        "<span class='badge "+vclass+"'>"+esc(vtext)+"</span>"+
+        "<span class=spacer></span>"+verificationBadge(v)+
         "<button class='btn sm' data-act=edit>"+t("修改")+"</button>"+
         "<button class='btn sm' data-act=verify>"+t("验证")+"</button></div>"+
         (v.checked_at?"<div class=meta>"+t("上次验证 ")+esc(v.checked_at)+"</div>":"")+
@@ -88,52 +128,160 @@ function renderCredentialsTab(el){
     }).join(""):"<div class=empty>"+t("(无凭据)")+"</div>";
     el.querySelectorAll(".cr-row[data-label]").forEach(function(row){
       var c=credentials.find(function(x){return x.label===row.dataset.label});
-      row.querySelector("[data-act=edit]").onclick=function(){openCredentialEditor(c)};
-      row.querySelector("[data-act=verify]").onclick=function(){verifyCredential(c)};
+      row.querySelector("[data-act=edit]").onclick=function(){openCredentialForm(c,"edit")};
+      row.querySelector("[data-act=verify]").onclick=function(){openCredentialForm(c,"verify")};
     });
   }
 
-  function openCredentialEditor(c){
-    var edit=!!c;
+  function credentialFields(type, verify){
+    if(type==="envvar"){
+      return '<div id=ce-envrows></div>'+
+        '<button type=button class="btn sm" id=ce-addenv>＋ '+t("添加环境变量")+'</button>';
+    }
+    var defs=(CR_FIELDS[type]||[]);
+    if(verify)defs=(CR_VERIFY_FIELDS[type]||[]).map(function(key){return crFieldDef(type,key)});
+    return defs.map(function(f){
+      var id="crf-"+f.key;
+      var label='<label for="'+id+'">'+esc(t(f.label))+'</label>';
+      if(f.options){
+        return label+'<select id="'+id+'" data-cr-field="'+esc(f.key)+'">'+
+          f.options.map(function(x){return '<option>'+esc(x)+'</option>'}).join("")+'</select>';
+      }
+      return label+'<input id="'+id+'" type="'+(f.secret?"password":"text")+
+        '" data-cr-field="'+esc(f.key)+'" autocomplete="off"'+(f.optional?" placeholder="+esc(t("可选")):"")+'>';
+    }).join("");
+  }
+
+  function addEnvRow(){
+    var box=document.querySelector("#ce-envrows");
+    if(!box)return;
+    var row=document.createElement("div");
+    row.className="form-row cr-envrow";
+    row.innerHTML='<input type=text data-cr-key placeholder="KEY">'+
+      '<input type=password data-cr-value placeholder="VALUE" autocomplete="off">';
+    box.appendChild(row);
+  }
+
+  function crSendFields(lines){
+    (lines||[]).forEach(function(line,index){
+      setTimeout(function(){
+        // 字段值只经已鉴权的隐藏 PTY WebSocket 发送，不进入 REST JSON/日志/数据库。
+        var msg={t:"i",d:crB64encode(String(line==null?"":line)+"\n")};
+        if(crActiveSocket&&crActiveSocket.readyState===1)crActiveSocket.send(JSON.stringify(msg));
+      },index*40);
+    });
+  }
+
+  var crActiveSocket=null;
+
+  function collectFields(d, type){
+    var values={};
+    if(type==="envvar"){
+      values.envvarPairs=[];
+      d.querySelectorAll(".cr-envrow").forEach(function(row){
+        var key=(row.querySelector("[data-cr-key]")||{}).value||"";
+        var value=(row.querySelector("[data-cr-value]")||{}).value||"";
+        if(key.trim())values.envvarPairs.push({key:key.trim(),value:value});
+      });
+      return values;
+    }
+    (CR_FIELDS[type]||[]).forEach(function(f){
+      var node=d.querySelector('[data-cr-field="'+f.key+'"]');
+      values[f.key]=node?node.value:"";
+    });
+    return values;
+  }
+
+  function crVerifySelection(type, values){
+    // daemon 一次只接受一个 --field；envvar 每次验证一个变量，
+    // 其余类型填单个字段按该字段验证，填全部字段时省略 --field 走默认提示序。
+    if(type==="envvar"){
+      var pairs=(values.envvarPairs||[]).filter(function(p){return p.key.trim()&&p.value});
+      if(pairs.length>1)return {error:t("环境变量凭据一次只能验证一个变量")};
+      return {names:pairs.map(function(p){return p.key.trim()}),
+              lines:pairs.map(function(p){return p.value})};
+    }
+    var names=[],lines=[];
+    (CR_VERIFY_FIELDS[type]||[]).forEach(function(key){
+      var value=values[key]||"";
+      if(value){names.push(key);lines.push(value)}
+    });
+    return {names:names,lines:lines};
+  }
+
+  function crAddLines(type, values){
+    // cred add 的提示顺序即表单字段顺序；envvar 以 KEY/VALUE 成对输入、空 key 结束。
+    // 值为空的 envvar 对会被 CLI 重新提示而使后续输入错位，直接跳过。
+    if(type==="envvar"){
+      var lines=[];
+      (values.envvarPairs||[]).forEach(function(p){
+        if(p.key.trim()&&p.value)lines.push(p.key.trim(),p.value);
+      });
+      lines.push("");
+      return lines;
+    }
+    return (CR_FIELDS[type]||[]).map(function(f){return values[f.key]||""});
+  }
+
+  function openCredentialForm(c, mode){
+    var edit=mode==="edit", verify=mode==="verify";
+    var type=c?c.type:CR_TYPES[0];
     var d=document.createElement("div");d.className="drawer";
     d.innerHTML="<div class=drawer-body style='max-width:560px'>"+
-      "<div class=drawer-head><h2>"+(edit?t("修改凭据"):t("添加凭据"))+"</h2>"+
+      "<div class=drawer-head><h2>"+(verify?t("验证凭据"):edit?t("修改凭据"):t("添加凭据"))+"</h2>"+
       "<button class='btn' id=ce-close>"+t("关闭")+"</button>"+
-      "<button class='btn primary' id=ce-next>"+t("保存并安全输入")+"</button></div>"+
-      "<label>"+t("凭据类型")+"</label><select id=ce-type "+(edit?"disabled":"")+">"+
-      CR_TYPES.map(function(x){return "<option value='"+x+"'"+(c&&c.type===x?" selected":"")+">"+esc(crTypeLabel(x))+"</option>"}).join("")+
+      "<button class='btn primary' id=ce-next>"+(verify?t("验证"):t("保存并安全输入"))+"</button></div>"+
+      "<label>"+t("凭据类型")+"</label><select id=ce-type "+(!verify&&!edit?"":"disabled")+">"+
+      CR_TYPES.map(function(x){return "<option value='"+x+"'"+(type===x?" selected":"")+">"+esc(crTypeLabel(x))+"</option>"}).join("")+
       "</select>"+
-      "<label>"+t("凭据标签")+"</label><input type=text id=ce-label "+(edit?"disabled":"")+" value=\""+esc(c?c.label:"")+"\" placeholder='example.com'>"+
-      "<label>"+t("标签（逗号分隔）")+"</label><input type=text id=ce-tags value=\""+esc(c?(c.tags||[]).join(", "):"")+"\">"+
-      "<p class=meta>"+t("密码输入直接发送到 agent-pwd，不写入日志或数据库。")+"</p></div>";
+      "<label>"+t("凭据标签")+"</label><input type=text id=ce-label "+(!verify&&!edit?"":"disabled")+" value=\""+esc(c?c.label:"")+"\" placeholder='example.com'>"+
+      (verify?"":"<label>"+t("标签（逗号分隔）")+"</label><input type=text id=ce-tags value=\""+esc(c?(c.tags||[]).join(", "):"")+"\">")+
+      "<div id=ce-fields>"+credentialFields(type, verify)+"</div>"+
+      "<p class=meta>"+(verify?t("填写对应字段后验证；值只用于本次验证，不写入凭据库。"):t("密码输入直接发送到 agent-pwd，不写入日志或数据库。"))+"</p></div>";
     document.body.appendChild(d);
     d.querySelector("#ce-close").onclick=function(){d.remove()};
+    d.querySelector("#ce-type").onchange=function(){
+      type=this.value;
+      d.querySelector("#ce-fields").innerHTML=credentialFields(type, verify);
+      if(type==="envvar")addEnvRow();
+    };
+    if(type==="envvar")addEnvRow();
+
     d.querySelector("#ce-next").onclick=async function(){
       var label=d.querySelector("#ce-label").value.trim();
-      var type=d.querySelector("#ce-type").value;
-      var tags=d.querySelector("#ce-tags").value.split(",").map(function(x){return x.trim()}).filter(Boolean);
+      var button=this;
       if(!label){toast(t("凭据标签必填"),true);return}
-      if(edit&&!confirm(t("将覆盖标签为「")+label+t("」的凭据，继续？")))return;
+      var values=collectFields(d,type);
+      button.disabled=true;
       try{
-        var r=await api("POST","/api/credentials/agent-pwd/pty",{action:edit?"update":"add",type:type,label:label,tags:tags});
-        d.remove();startPty({action:edit?"update":"add",session:r.session});
-      }catch(e){toast(e.message,true)}
+        if(verify){
+          var sel=crVerifySelection(type,values);
+          if(sel.error){toast(sel.error,true);button.disabled=false;return}
+          if(!sel.names.length){toast(t("未选择验证字段"),true);button.disabled=false;return}
+          var vr=await api("POST","/api/credentials/agent-pwd/"+encodeURIComponent(label)+"/verify/pty",
+            {type:type,fields:sel.names,confirmed:true});
+          d.remove();
+          if(vr.result){
+            toast(vr.result.status==="valid"?t("验证通过"):(vr.result.message||t("验证失败")),
+              vr.result.status!=="valid");
+            load();return;
+          }
+          startCredentialPty({session:vr.session,lines:sel.lines,
+            success:t("验证完成")});
+          return;
+        }
+        if(edit&&!confirm(t("将覆盖标签为「")+label+t("」的凭据，继续？"))){button.disabled=false;return}
+        var tags=d.querySelector("#ce-tags").value.split(",").map(function(x){return x.trim()}).filter(Boolean);
+        var r=await api("POST","/api/credentials/agent-pwd/pty",
+          {action:edit?"update":"add",type:type,label:label,tags:tags});
+        d.remove();
+        startCredentialPty({session:r.session,lines:crAddLines(type,values),
+          success:t("凭据已保存")});
+      }catch(e){toast(e.message,true);button.disabled=false}
     };
   }
 
-  function verifyCredential(c){
-    if(!confirm(t("验证将连接外部系统，继续？")))return;
-    api("POST","/api/credentials/agent-pwd/"+encodeURIComponent(c.label)+"/verify",
-      {type:c.type,confirmed:true})
-      .then(function(r){
-        if(r.result.status==="valid")toast(t("验证通过"));
-        else if(r.result.status==="unsupported")toast(r.result.message||t("不支持验证"),true);
-        else toast(r.result.message||t("验证失败"),true);
-        load();
-      }).catch(function(e){toast(e.message,true);load()});
-  }
-
-  function startPty(options){
+  function startCredentialPty(options){
     var d=document.createElement("div");d.className="drawer";
     d.innerHTML="<div class=drawer-body style='max-width:760px'>"+
       "<div class=drawer-head><h2>"+t("安全输入")+"</h2>"+
@@ -152,7 +300,11 @@ function renderCredentialsTab(el){
       term.reset();status.textContent=t("正在启动安全输入…");
       ws=new WebSocket("ws://"+location.host+API_PREFIX+
         "/api/credentials/agent-pwd/pty/"+encodeURIComponent(session.sid)+"/ws?token="+encodeURIComponent(TOKEN));
-      ws.onopen=function(){term.focus();status.textContent=""};
+      crActiveSocket=ws;
+      ws.onopen=function(){
+        term.focus();status.textContent="";
+        crSendFields(options.lines||[]);
+      };
       ws.onmessage=function(e){
         try{
           var m=JSON.parse(e.data);
@@ -160,14 +312,12 @@ function renderCredentialsTab(el){
           else if(m.t==="e"){
             status.textContent=t("进程退出代码 ")+m.code;
             term.write("\r\n["+t("进程退出代码 ")+m.code+"]\r\n");
-            if(m.code===0){
-              toast(t("凭据已保存"));
-              load();
-            }
+            if(m.code===0){toast(options.success||t("凭据已保存"));load()}
           }
         }catch(err){console.error(err)}
       };
       ws.onerror=function(){status.textContent=t("安全输入连接失败")};
+      ws.onclose=function(){if(crActiveSocket===ws)crActiveSocket=null};
       term.onData(function(data){
         if(ws&&ws.readyState===1)ws.send(JSON.stringify({t:"i",d:crB64encode(data)}));
       });
@@ -175,12 +325,10 @@ function renderCredentialsTab(el){
 
     d.querySelector("#cp-close").onclick=function(){
       if(ws)try{ws.close()}catch(e){}
-      d.remove();
+      crActiveSocket=null;d.remove();
     };
-    if(options.session)open(options.session);
-    else api("POST","/api/credentials/agent-pwd/pty",options)
-      .then(function(r){open(r.session)})
-      .catch(function(e){status.textContent=e.message;toast(e.message,true)});
+    if(!options.session){status.textContent=t("缺少安全输入会话");return}
+    open(options.session);
   }
 
   load();

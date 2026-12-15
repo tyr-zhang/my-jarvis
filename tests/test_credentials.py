@@ -272,6 +272,205 @@ class TestCredentialAPI:
         }
 
 
+class TestTypedCredentialForms:
+    def test_verify_args_use_cred_verify_and_selected_fields(self):
+        from my_jarvis.credentials import agentpwd
+
+        # 单个字段 → 单个 --field；daemon 不接受重复 --field。
+        assert agentpwd.build_verify_args("db1", "db", ["password"]) == [
+            "cred",
+            "verify",
+            "db1",
+            "--field",
+            "password",
+        ]
+        assert agentpwd.build_verify_args("k1", "envvar", ["API_TOKEN"]) == [
+            "cred",
+            "verify",
+            "k1",
+            "--field",
+            "API_TOKEN",
+        ]
+        # 选了全部字段 → 省略 --field，走 daemon 默认提示序。
+        assert agentpwd.build_verify_args("w1", "web", ["password", "username"]) == [
+            "cred",
+            "verify",
+            "w1",
+        ]
+        assert agentpwd.build_verify_args("db1", "db", ["server_user", "password"]) == [
+            "cred",
+            "verify",
+            "db1",
+        ]
+
+    def test_verify_fields_are_validated(self):
+        from my_jarvis.credentials import agentpwd
+
+        assert agentpwd.validate_verify_fields("web", ["password"]) == ["password"]
+        # 未知字段拒绝；已知字段统一为 daemon 提示顺序。
+        with pytest.raises(agentpwd.AgentPwdError, match="仅支持验证"):
+            agentpwd.validate_verify_fields("ssh", ["private_key"])
+        assert agentpwd.validate_verify_fields("ssh", ["password", "server_user"]) == [
+            "server_user",
+            "password",
+        ]
+        assert agentpwd.validate_verify_fields("envvar", ["API_TOKEN", "bad-key"]) == [
+            "API_TOKEN"
+        ]
+        with pytest.raises(agentpwd.AgentPwdError, match="一次只能验证"):
+            agentpwd.validate_verify_fields("envvar", ["API_TOKEN", "SECRET"])
+        with pytest.raises(agentpwd.AgentPwdError, match="password"):
+            agentpwd.validate_verify_fields("redis", ["database"])
+        with pytest.raises(agentpwd.AgentPwdError, match="未选择"):
+            agentpwd.validate_verify_fields("envvar", [])
+
+    def test_verify_pty_endpoint_uses_new_command_when_supported(
+        self, client, monkeypatch
+    ):
+        c, app_mod = client
+        from my_jarvis.credentials import agentpwd
+
+        captured = {}
+
+        async def fake_supported():
+            return True
+
+        async def fake_start(label, cred_type, fields):
+            captured.update(label=label, cred_type=cred_type, fields=fields)
+            return {"sid": "verify-1"}
+
+        monkeypatch.setattr(agentpwd, "cred_verify_supported", fake_supported)
+        monkeypatch.setattr(agentpwd, "start_verify_pty", fake_start)
+        r = c.post(
+            "/api/credentials/agent-pwd/db1/verify/pty",
+            headers=_headers(app_mod),
+            json={"type": "db", "fields": ["password"], "confirmed": True},
+        )
+        assert r.status_code == 200 and r.json()["session"]["sid"] == "verify-1"
+        assert captured == {"label": "db1", "cred_type": "db", "fields": ["password"]}
+
+    def test_verify_pty_endpoint_falls_back_when_cli_unsupported(
+        self, client, monkeypatch
+    ):
+        c, app_mod = client
+        from my_jarvis.credentials import agentpwd
+
+        async def fake_supported():
+            return False
+
+        async def fake_verify(label, cred_type):
+            return {"status": "valid", "fallback": True}
+
+        monkeypatch.setattr(agentpwd, "cred_verify_supported", fake_supported)
+        monkeypatch.setattr(agentpwd, "verify", fake_verify)
+        r = c.post(
+            "/api/credentials/agent-pwd/db1/verify/pty",
+            headers=_headers(app_mod),
+            json={"type": "db", "fields": ["password"], "confirmed": True},
+        )
+        assert r.status_code == 200 and r.json()["fallback"] is True
+        assert r.json()["result"]["status"] == "valid"
+
+    def test_verify_pty_endpoint_supports_slashed_credential_label(
+        self, client, monkeypatch
+    ):
+        """ceb/portal 这类分层标签经 URL 编码后仍应命中同一个验证路由。"""
+        c, app_mod = client
+        from my_jarvis.credentials import agentpwd
+
+        seen = []
+
+        async def fake_supported():
+            return True
+
+        async def fake_start(label, cred_type, fields):
+            seen.append((label, cred_type, fields))
+            return {"sid": "verify-1"}
+
+        monkeypatch.setattr(agentpwd, "cred_verify_supported", fake_supported)
+        monkeypatch.setattr(agentpwd, "start_verify_pty", fake_start)
+        for label in ("ceb%2Fportal", "ceb/portal"):
+            response = c.post(
+                f"/api/credentials/agent-pwd/{label}/verify/pty",
+                headers=_headers(app_mod),
+                json={"type": "web", "fields": ["password"], "confirmed": True},
+            )
+            assert response.status_code == 200, response.text
+        assert seen == [
+            ("ceb/portal", "web", ["password"]),
+            ("ceb/portal", "web", ["password"]),
+        ]
+
+    def test_legacy_verify_endpoint_supports_slashed_credential_label(
+        self, client, monkeypatch
+    ):
+        c, app_mod = client
+        from my_jarvis.credentials import agentpwd
+
+        seen = []
+
+        async def fake_supported():
+            return False
+
+        async def fake_verify(label, cred_type):
+            seen.append((label, cred_type))
+            return {"status": "valid"}
+
+        monkeypatch.setattr(agentpwd, "cred_verify_supported", fake_supported)
+        monkeypatch.setattr(agentpwd, "verify", fake_verify)
+        response = c.post(
+            "/api/credentials/agent-pwd/ceb%2Fportal/verify",
+            headers=_headers(app_mod),
+            json={"type": "web", "confirmed": True},
+        )
+        assert response.status_code == 200, response.text
+        assert seen == [("ceb/portal", "web")]
+
+
+def test_credential_form_is_typed_and_reuses_verify_layout():
+    root = Path(__file__).resolve().parent.parent
+    source = (root / "my_jarvis/webui/credentials.js").read_text(encoding="utf-8")
+    i18n = (root / "my_jarvis/webui/i18n.js").read_text(encoding="utf-8")
+    for fragment in (
+        "var CR_FIELDS",
+        "web:",
+        "ssh:",
+        "db:",
+        "redis:",
+        "envvar:",
+        "function openCredentialForm(",
+        'mode==="verify"',
+        "function credentialFields(",
+        "function crSendFields(",
+        "function crVerifySelection(",
+        "function crAddLines(",
+        "function crFieldDef(",
+        "data-cr-field",
+        "/verify/pty",
+        "function renderList()",
+    ):
+        assert fragment in source, fragment
+    # daemon 契约：单次 cred verify 只接受一个 --field，字段集按类型固定。
+    for verify_fields in (
+        'web:["username","password"]',
+        'ssh:["server_user","password"]',
+        'db:["server_user","password"]',
+        'redis:["password"]',
+    ):
+        assert verify_fields in source, verify_fields
+    assert "未验证" not in source
+    # 新版 agent-pwd 的 web 凭据只提示用户名和密码，不再有 TOTP 种子与网址。
+    assert "totp_seed" not in source
+    assert 'key:"url"' not in source
+    segment = i18n.split("var CREDENTIAL_I18N = {", 1)[1].split(
+        "Object.keys(CREDENTIAL_I18N)", 1
+    )[0]
+    assert '"未验证"' not in segment
+    assert "TOTP 种子" not in segment
+    assert "网址（可选）" not in segment
+    assert "环境变量凭据一次只能验证一个变量" in segment
+
+
 def test_config_credentials_tab_is_wired_to_renderer():
     root = Path(__file__).resolve().parent.parent
     config = (root / "my_jarvis/webui/config.js").read_text(encoding="utf-8")

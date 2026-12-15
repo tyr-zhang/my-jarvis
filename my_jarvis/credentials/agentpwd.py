@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 import uuid
@@ -19,6 +20,15 @@ from typing import Any
 
 VAULT = "jarvis"
 CRED_TYPES = ("web", "ssh", "db", "redis", "envvar")
+# daemon 的 cred verify 契约：不传 --field 时按此顺序提示全部字段；
+# 传 --field 时只接受一个合法字段名，重复 --field 会被逗号拼接后拒绝。
+VERIFY_FIELDS = {
+    "web": ("username", "password"),
+    "ssh": ("server_user", "password"),
+    "db": ("server_user", "password"),
+    "redis": ("password",),
+}
+_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 log = logging.getLogger("jarvis.credentials.agentpwd")
 _VERIFY_RESULTS: dict[str, dict] = {}
 _PTY_SESSIONS: dict[str, Any] = {}
@@ -181,6 +191,60 @@ def _validate_type(value: str) -> str:
     return value
 
 
+def validate_verify_fields(cred_type: str, fields: list[str]) -> list[str]:
+    """按类型校验要验证的字段，并统一为 daemon 的提示顺序。
+
+    envvar 一次只能验证一个变量；其余类型接受全部字段的任意非空子集。
+    """
+    _validate_type(cred_type)
+    if cred_type == "envvar":
+        keys = [str(x or "").strip() for x in fields]
+        valid = list(dict.fromkeys(k for k in keys if _ENV_KEY_RE.fullmatch(k)))
+        if len(valid) > 1:
+            raise AgentPwdError("too_many_fields", "envvar 凭据一次只能验证一个变量")
+        if not valid:
+            raise AgentPwdError("no_verify_fields", "未选择有效的环境变量名")
+        return valid
+    allowed = VERIFY_FIELDS[cred_type]
+    chosen = list(dict.fromkeys(str(x or "").strip() for x in fields))
+    unknown = [x for x in chosen if x not in allowed]
+    if unknown:
+        raise AgentPwdError(
+            "bad_verify_field",
+            f"{cred_type} 类型仅支持验证 {'/'.join(allowed)}",
+        )
+    if not chosen:
+        raise AgentPwdError("no_verify_fields", "未选择验证字段")
+    return [x for x in allowed if x in chosen]
+
+
+def build_verify_args(label: str, cred_type: str, fields: list[str]) -> list[str]:
+    label = _validate_label(label)
+    selected = validate_verify_fields(cred_type, fields)
+    args = ["cred", "verify", label]
+    if cred_type == "envvar" or len(selected) < len(VERIFY_FIELDS[cred_type]):
+        # 选了全部字段时省略 --field，走 daemon 的默认提示序；否则只能带一个 --field。
+        if len(selected) > 1:
+            raise AgentPwdError("too_many_fields", "一次只能验证一个字段或全部字段")
+        args.extend(["--field", selected[0]])
+    return args
+
+
+async def cred_verify_supported() -> bool:
+    """探测 CLI 是否已提供 cred verify；旧版本回退到固定只读命令。"""
+    try:
+        docs = await run_cli(["docs", "--format", "json"], timeout=5)
+    except AgentPwdError:
+        return False
+    commands = docs.get("commands") if isinstance(docs, dict) else None
+    if not isinstance(commands, list):
+        return False
+    return any(
+        isinstance(command, dict) and command.get("name") == "cred verify"
+        for command in commands
+    )
+
+
 def _validate_label(value: str) -> str:
     label = str(value or "").strip()
     if not label or len(label) > 128 or any(ord(c) < 32 for c in label):
@@ -263,24 +327,13 @@ def _tags_arg(tags: list[str]) -> str:
     return ",".join(str(t).strip() for t in tags if str(t).strip())
 
 
-async def start_pty(
-    action: str, cred_type: str = "", label: str = "", tags: list[str] | None = None
-) -> dict:
-    """启动无日志的隐藏输入 PTY：添加/修改走 cred add，解锁走 unlock。"""
+async def _spawn_pty(args: list[str], action: str, label: str = "") -> dict:
+    """启动无日志的隐藏输入 PTY；调用方负责构造已校验的 argv。"""
     from my_jarvis.terminal.manager import (
         TermSession,
         _winpty_process_cls,
         _WinPtyProcess,
     )
-
-    tags = tags or []
-    if action == "unlock":
-        args = ["unlock", "--duration", "30m"]
-    elif action in ("add", "update"):
-        validate_new_credential(cred_type, label, tags)
-        args = ["cred", "add", cred_type, label, "--tags", _tags_arg(tags)]
-    else:
-        raise AgentPwdError("bad_action", "未知凭据操作")
 
     sid = uuid.uuid4().hex[:12]
     argv = _argv(args)
@@ -331,6 +384,28 @@ async def start_pty(
     session.start()
     asyncio.create_task(_expire_session(sid))
     return {"sid": sid, "action": action, "vault": VAULT}
+
+
+async def start_pty(
+    action: str, cred_type: str = "", label: str = "", tags: list[str] | None = None
+) -> dict:
+    """启动无日志的隐藏输入 PTY：添加/修改走 cred add，解锁走 unlock。"""
+    tags = tags or []
+    if action == "unlock":
+        args = ["unlock", "--duration", "30m"]
+    elif action in ("add", "update"):
+        validate_new_credential(cred_type, label, tags)
+        args = ["cred", "add", cred_type, label, "--tags", _tags_arg(tags)]
+    else:
+        raise AgentPwdError("bad_action", "未知凭据操作")
+    return await _spawn_pty(args, action, label)
+
+
+async def start_verify_pty(label: str, cred_type: str, fields: list[str]) -> dict:
+    """用 cred verify 启动验证 PTY；字段选择先经白名单校验。"""
+    await ensure_unlocked()
+    args = build_verify_args(label, cred_type, fields)
+    return await _spawn_pty(args, "verify", label)
 
 
 async def _expire_session(sid: str) -> None:

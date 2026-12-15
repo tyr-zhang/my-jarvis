@@ -150,7 +150,6 @@ var CREDENTIAL_I18N = {
   "验证通过": ["驗證通過", "Valid"],
   "验证失败": ["驗證失敗", "Invalid"],
   "不支持验证": ["不支援驗證", "Verification unsupported"],
-  "未验证": ["未驗證", "Not verified"],
   "上次验证 ": ["上次驗證 ", "Last verified "],
   "(无凭据)": ["（無憑據）", "(No credentials)"],
   "修改凭据": ["修改憑據", "Edit credential"],
@@ -176,7 +175,27 @@ var CREDENTIAL_I18N = {
   "已解锁": ["已解鎖", "Unlocked"],
   "未解锁": ["未解鎖", "Locked"],
   "修改": ["修改", "Edit"],
-  "验证": ["驗證", "Verify"]
+  "验证": ["驗證", "Verify"],
+  "验证凭据": ["驗證憑據", "Verify credential"],
+  "验证完成": ["驗證完成", "Verification finished"],
+  "未选择验证字段": ["未選擇驗證欄位", "No verification field selected"],
+  "环境变量凭据一次只能验证一个变量": ["環境變數憑據一次只能驗證一個變數", "envvar credentials can verify one variable at a time"],
+  "填写对应字段后验证；值只用于本次验证，不写入凭据库。": ["填寫對應欄位後驗證；值只用於本次驗證，不寫入憑據庫。", "Fill the fields, then verify. Values are used only for this check and are never stored."],
+  "用户名": ["用戶名", "Username"],
+  "密码": ["密碼", "Password"],
+  "主机": ["主機", "Host"],
+  "端口（可选）": ["連接埠（可選）", "Port (optional)"],
+  "密码（使用密钥时留空）": ["密碼（使用金鑰時留空）", "Password (leave blank when using a key)"],
+  "私钥（可选）": ["私鑰（可選）", "Private key (optional)"],
+  "私钥路径（可选）": ["私鑰路徑（可選）", "Private key path (optional)"],
+  "口令（可选）": ["通行碼（可選）", "Passphrase (optional)"],
+  "协议（mysql/postgres）": ["通訊協定（mysql/postgres）", "Protocol (mysql/postgres)"],
+  "数据库（可选）": ["資料庫（可選）", "Database (optional)"],
+  "密码（可选）": ["密碼（可選）", "Password (optional)"],
+  "环境变量名": ["環境變數名", "Environment variable name"],
+  "环境变量值": ["環境變數值", "Environment variable value"],
+  "添加环境变量": ["新增環境變數", "Add environment variable"],
+  "可选": ["可選", "optional"]
 };
 Object.keys(CREDENTIAL_I18N).forEach(function(k){
   I18N_DICT["zh-TW"][k] = CREDENTIAL_I18N[k][0];
