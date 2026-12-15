@@ -261,7 +261,7 @@ function renderCredentialsTab(el){
       "<label>"+t("凭据标签")+"</label><input type=text id=ce-label "+(!verify&&!edit?"":"disabled")+" value=\""+esc(c?c.label:"")+"\" placeholder='example.com'>"+
       (verify?"":"<label>"+t("标签（逗号分隔）")+"</label><input type=text id=ce-tags value=\""+esc(c?(c.tags||[]).join(", "):"")+"\">")+
       "<div id=ce-fields>"+credentialFields(type, verify)+"</div>"+
-      "<p class=meta>"+(verify?t("填写对应字段后验证；值只用于本次验证，不写入凭据库。"):t("密码输入直接发送到 agent-pwd，不写入日志或数据库。"))+"</p></div>";
+      "<p class=meta id=ce-meta>"+(verify?t("填写对应字段后验证；值只用于本次验证，不写入凭据库。"):t("密码输入直接发送到 agent-pwd，不写入日志或数据库。"))+"</p></div>";
     document.body.appendChild(d);
     d.querySelector("#ce-close").onclick=function(){d.remove()};
     // #ce-addenv 随 #ce-fields 的 innerHTML 一起重建，每次渲染后都要重新绑定。
@@ -290,19 +290,25 @@ function renderCredentialsTab(el){
           if(sel.error){toast(sel.error,true);button.disabled=false;return}
           if(!sel.names.length){toast(t("未选择验证字段"),true);button.disabled=false;return}
           button.textContent=t("验证中…");
+          function finishVerify(ok,message){
+            // 验证完成后保留弹层：恢复按钮、在弹层内展示结论，便于改值重试。
+            button.disabled=false;button.textContent=t("验证");
+            var text=message||(ok?t("验证通过"):t("验证失败"));
+            var meta=d.querySelector("#ce-meta");
+            if(meta)meta.textContent=text;
+            toast(text,!ok);
+            load();
+          }
           var vr=await api("POST","/api/credentials/agent-pwd/"+encodeURIComponent(label)+"/verify/pty",
             {type:type,fields:sel.names,confirmed:true});
           if(vr.result){
-            d.remove();
-            toast(vr.result.status==="valid"?t("验证通过"):(vr.result.message||t("验证失败")),
-              vr.result.status!=="valid");
-            load();return;
+            finishVerify(vr.result.status==="valid",
+              vr.result.status==="valid"?null:(vr.result.message||t("验证失败")));
+            return;
           }
           // 不打开终端：值仍只经已鉴权的隐藏 PTY WebSocket 发送，直接提示结论。
           crSilentVerify(vr.session,sel.lines,function(ok){
-            d.remove();
-            toast(ok?t("验证通过"):t("验证失败"),!ok);
-            load();
+            finishVerify(ok,null);
           });
           return;
         }
