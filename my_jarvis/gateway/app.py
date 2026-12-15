@@ -1725,13 +1725,6 @@ class ShortcutIn(BaseModel):
     login_when: str = ""             # 触发特征正则（不填 = 不触发）
     login_retries: int = 1
     vault_label: str = ""            # 密钥参数的 vault 凭据 label（缺省用站点域名）
-    vault_created: bool = False      # 凭据已通过安全输入会话创建成功
-
-
-class RecordVaultIn(BaseModel):
-    label: str
-    username: str = ""
-    overwrite: bool = False
 
 
 @app.get("/api/shortcuts/record")
@@ -1811,20 +1804,6 @@ async def record_stop(rid: str, _: None = Depends(auth)) -> dict:
     if rec is None:
         raise HTTPException(404, "recording not found")
     return rec.brief()
-
-
-@app.post("/api/shortcuts/record/{rid}/vault")
-async def record_vault(rid: str, body: RecordVaultIn,
-                       _: None = Depends(auth)) -> dict:
-    """用录制内存中的账号密码启动 agent-pwd cred add；不返回任何明文。"""
-    from my_jarvis.shortcuts import recording
-    try:
-        return {"ok": True, "session": await recording.start_vault_creation(
-            rid, body.label, body.username, body.overwrite)}
-    except KeyError:
-        raise HTTPException(404, "recording not found")
-    except (TypeError, ValueError) as e:
-        raise HTTPException(400, str(e))
 
 
 @app.post("/api/shortcuts/record/{rid}/save")
@@ -3002,6 +2981,29 @@ async def credentials_verify(label: str, body: CredentialVerifyIn,
     try:
         return {"ok": True, "result": await verify(label, body.type)}
     except AgentPwdError as e:
+        raise _credential_error(e)
+
+
+class CredentialVerifyPtyIn(BaseModel):
+    type: str
+    fields: list[str] = []
+    confirmed: bool = False
+
+
+@app.post("/api/credentials/agent-pwd/{label}/verify/pty")
+async def credentials_verify_pty(label: str, body: CredentialVerifyPtyIn,
+                                 _: None = Depends(auth)) -> dict:
+    from my_jarvis.credentials import agentpwd
+    if not body.confirmed:
+        raise HTTPException(400, "请确认执行凭据验证")
+    try:
+        if not await agentpwd.cred_verify_supported():
+            result = await agentpwd.verify(label, body.type)
+            return {"ok": True, "result": result, "fallback": True}
+        fields = agentpwd.validate_verify_fields(body.type, body.fields)
+        session = await agentpwd.start_verify_pty(label, body.type, fields)
+        return {"ok": True, "session": session}
+    except agentpwd.AgentPwdError as e:
         raise _credential_error(e)
 
 

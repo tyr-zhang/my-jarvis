@@ -119,7 +119,6 @@
     <h2>一次性 CLI 与交互 PTY 是两条入口</h2>
     <div class="grid g2">
       <div class="card"><h3>一次性任务</h3><p><code>run_code_agent</code> 或运行 API 选用 <code>profile.command</code>。guard 通过后才启动进程，立即返回 run_id；后台监控结束时更新 <code>agent_runs</code>，并向发起上下文推送状态和日志末 20 行。Goal 的每一轮也复用这条 one-shot 路径。</p></div>
-      <div class="card"><h3>目标入口</h3><p>界面使用 <code>POST /api/devzones/{id}/goals</code>；自然语言指令使用专用 <code>create_goal</code> 工具。只有一次性任务才使用 <code>run_code_agent</code>，不能把用户要求设立的持续目标降级成简单任务。</p></div>
       <div class="card"><h3>交互终端</h3><p>终端 API 同时给出 zone 与 agent 时选用 <code>interactive_command</code>，在开发区 workdir 启动并记录 agent_runs 与日志。只给 zone 时是归属该区的 shell；通用终端则使用调用方 command。POSIX PTY、Windows 管道和 WebSocket 细节见<a href="processes.html">进程与终端章节</a>。</p></div>
     </div>
     <p>两条入口都经过权限路径，但运行记录与完成推送不能被混为一谈：一次性 Runner 持有监控任务和原发起上下文；交互会话由 TerminalManager 管理双向 I/O，并通过退出回调收尾。Profile 只负责选命令，不会把 workdir 变成容器边界。</p>

@@ -14,14 +14,12 @@ recover() 凭 session.json 重挂：进程还活着 → 继续 running；已退�
 状态机：running → finished（有草稿）/ failed（有告警无草稿）；草稿经用户确认
 后才 create_shortcut 落盘。
 """
-
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -47,7 +45,6 @@ else:
 def ui_script_kind() -> str:
     """桌面录制产物的脚本类型：macOS → JXA，Windows → python（uiautomation）。"""
     from my_jarvis.platform import ADAPTER
-
     return "jxa" if ADAPTER.is_mac else "python"
 
 
@@ -65,10 +62,6 @@ class Recording:
     script_text: str = ""
     params: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
-    # 仅内存保存，用于保存时创建 agent-pwd 凭据；绝不写入 brief/磁盘/日志。
-    secret_values: dict = field(default_factory=dict, repr=False)
-    vault_username: str = field(default="", repr=False)
-    vault_created_label: str = field(default="", repr=False)
     state: str = "running"          # running | finished | failed
     collected: bool = False
 
@@ -77,27 +70,17 @@ class Recording:
         return self.root / ("recorded.py" if self.mode == "browser" else "events.jsonl")
 
     def brief(self, include_text: bool = True) -> dict:
-        d = {
-            "rid": self.rid,
-            "mode": self.mode,
-            "state": self.state,
-            "url": self.url,
-            "started_at": self.started_at,
+        d = {"rid": self.rid, "mode": self.mode, "state": self.state,
+             "url": self.url, "started_at": self.started_at,
              "elapsed_s": int(time.time() - self.started_at),
-            "params": self.params,
-            "warnings": self.warnings,
-            "vault_username": self.vault_username,
-            "secret_values_available": bool(self.secret_values),
-            "script_kind": "python" if self.mode == "browser" else ui_script_kind(),
-        }
+             "params": self.params, "warnings": self.warnings,
+             "script_kind": "python" if self.mode == "browser" else ui_script_kind()}
         if include_text:
             d["script_text"] = self.script_text
         return d
 
 
-def prepare_draft(
-    rec: Recording, data: dict, field_map: dict[str, str] | None = None
-) -> tuple[str, dict]:
+def prepare_draft(rec: Recording, data: dict) -> tuple[str, dict]:
     """整理录制草稿，同时强制保留录制器发现的凭据契约。
 
     AI/客户端可以改进普通说明字段，但不能删除敏感参数、降级 secret 标记，
@@ -130,8 +113,7 @@ def prepare_draft(
         isinstance(spec, dict) and spec.get("secret") for spec in params.values()
     ):
         from my_jarvis.shortcuts.record_browser import ensure_vault_script
-
-        text = ensure_vault_script(text, params, field_map)
+        text = ensure_vault_script(text, params)
     return text, params
 
 
@@ -156,13 +138,9 @@ def _proc_cmdline(pid: int) -> str:
             return ""
         return raw.replace(b"\x00", b" ").decode("utf-8", "replace").strip()
     try:
-        r = subprocess.run(
-            ["ps", "-p", str(pid), "-o", "command="],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            env={**os.environ, "COLUMNS": "10000"},
-        )
+        r = subprocess.run(["ps", "-p", str(pid), "-o", "command="],
+                           capture_output=True, text=True, timeout=5,
+                           env={**os.environ, "COLUMNS": "10000"})
         return (r.stdout or "").strip()
     except Exception:
         return ""
@@ -194,9 +172,8 @@ def _signal_group(rec: Recording, sig: int) -> None:
     if shutil.which("pkill"):
         flag = "-KILL" if sig == signal.SIGKILL else "-TERM"
         try:
-            subprocess.run(
-                ["pkill", flag, "-P", str(pid)], capture_output=True, timeout=5
-            )
+            subprocess.run(["pkill", flag, "-P", str(pid)],
+                           capture_output=True, timeout=5)
         except Exception:  # noqa: BLE001
             pass
 
@@ -227,7 +204,6 @@ async def _terminate_and_wait(rec: Recording) -> None:
 
 def _root_for(rid: str) -> Path:
     from my_jarvis.gateway import paths
-
     p = paths.RECORDINGS_DIR / rid
     p.mkdir(parents=True, exist_ok=True)
     return p
@@ -235,20 +211,10 @@ def _root_for(rid: str) -> Path:
 
 def _save_meta(rec: Recording) -> None:
     try:
-        (rec.root / _SESSION_FILE).write_text(
-            json.dumps(
-                {
-                    "rid": rec.rid,
-                    "mode": rec.mode,
-                    "url": rec.url,
-                    "started_at": rec.started_at,
-                    "pid": rec.pid,
-                    "grouped": rec.grouped,
-                },
-                ensure_ascii=False,
-            ),
-            encoding="utf-8",
-        )
+        (rec.root / _SESSION_FILE).write_text(json.dumps(
+            {"rid": rec.rid, "mode": rec.mode, "url": rec.url,
+             "started_at": rec.started_at, "pid": rec.pid,
+             "grouped": rec.grouped}, ensure_ascii=False), encoding="utf-8")
     except Exception:
         log.warning("recording meta write failed: %s", rec.rid, exc_info=True)
 
@@ -269,47 +235,36 @@ async def start(mode: str, url: str = "", profile: str = "") -> Recording:
     sweep()
     if mode == "browser":
         from my_jarvis.shortcuts.record_browser import available
-
         ok, hint = available()
         if not ok:
             raise RuntimeError(hint)
     else:
         from my_jarvis.platform import ADAPTER
-
         if ADAPTER.is_mac:
             from my_jarvis.shortcuts.record_ui import recorder_available
-
             recorder_mod = "my_jarvis.shortcuts.ui_recorder"
         else:
             from my_jarvis.shortcuts.record_ui_win import recorder_available
-
             recorder_mod = "my_jarvis.shortcuts.win_recorder"
         ok, hint = recorder_available()
         if not ok:
             raise RuntimeError(hint)
 
     rid = uuid.uuid4().hex[:12]
-    rec = Recording(
-        rid=rid,
-        mode=mode,
-        root=_root_for(rid),
-        url=url,
-        profile=str(profile or "").strip(),
-    )
+    rec = Recording(rid=rid, mode=mode, root=_root_for(rid), url=url,
+                    profile=str(profile or "").strip())
     if mode == "browser":
         from my_jarvis.shortcuts.record_browser import (
             codegen_argv,
             export_storage_state,
         )
-
         load_storage = None
         if rec.profile:
             # 预载登录态：profile 导出 storage state → codegen 带会话启动
             ss = rec.root / "prelogin-storage.json"
             try:
                 load_storage = await asyncio.to_thread(
-                    export_storage_state, rec.profile, ss
-                )
+                    export_storage_state, rec.profile, ss)
             except Exception:  # noqa: BLE001
                 load_storage = None
             if load_storage is None:
@@ -319,11 +274,8 @@ async def start(mode: str, url: str = "", profile: str = "") -> Recording:
         argv = [sys.executable, "-m", recorder_mod, str(rec.out_file)]
     log.info("recording start: %s mode=%s", rid, mode)
     rec.proc = await asyncio.create_subprocess_exec(
-        *argv,
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.PIPE,
-        **_GROUP_KW,
-    )
+        *argv, stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE, **_GROUP_KW)
     rec.pid = rec.proc.pid
     rec.grouped = bool(_GROUP_KW)
     _save_meta(rec)
@@ -369,26 +321,14 @@ async def _collect(rec: Recording) -> None:
             stderr = b""
     if rec.mode == "browser":
         from my_jarvis.shortcuts.record_browser import collect
-
-        values: dict[str, str] = {}
-        username: dict[str, str] = {}
-        rec.script_text, rec.params, rec.warnings = collect(
-            rec.out_file, rec.profile, values_out=values, username_out=username
-        )
-        rec.secret_values = values
-        rec.vault_username = username.get("value", "")
-        # 原始 codegen 产物含明文密码，清洗结果进入内存后立即删除。
-        rec.out_file.unlink(missing_ok=True)
+        rec.script_text, rec.params, rec.warnings = collect(rec.out_file, rec.profile)
     else:
         from my_jarvis.platform import ADAPTER
-
         if ADAPTER.is_mac:
             from my_jarvis.shortcuts.record_ui import events_to_jxa, read_events
-
             rec.script_text, rec.warnings = events_to_jxa(read_events(rec.out_file))
         else:
             from my_jarvis.shortcuts.record_ui_win import events_to_py, read_events
-
             rec.script_text, rec.warnings = events_to_py(read_events(rec.out_file))
         rec.params = {}
     if not rec.script_text:
@@ -398,7 +338,8 @@ async def _collect(rec: Recording) -> None:
             rec.warnings.append(f"录制进程输出：{err}")
     else:
         rec.state = "finished"
-    log.info("recording %s → %s (%d warnings)", rec.rid, rec.state, len(rec.warnings))
+    log.info("recording %s → %s (%d warnings)", rec.rid, rec.state,
+             len(rec.warnings))
 
 
 def discard(rid: str) -> bool:
@@ -406,27 +347,19 @@ def discard(rid: str) -> bool:
     rec = _SESSIONS.pop(rid, None)
     if rec is None:
         return False
-    rec.secret_values.clear()
-    rec.vault_created_label = ""
     if _alive(rec):
         _signal_group(rec, signal.SIGKILL)
     shutil.rmtree(rec.root, ignore_errors=True)
     return True
 
 
-def _login_wrapper(
-    python_name: str,
-    sc_dir: str,
-    label: str,
-    fields: list[str],
-    py_exe: str,
-    vault_fields: list[str] | None = None,
-) -> str:
+def _login_wrapper(python_name: str, sc_dir: str, label: str,
+                   fields: list[str], py_exe: str) -> str:
     """生成 agent-pwd 包装脚本（script.sh）：fill 全部密钥字段 → fill apply
     → python 子进程经 env 读值。表单填了一次性值时直接运行（不入库）。"""
     upper = [f.upper() for f in fields]
-    fields_argv = " ".join(f"--field {f}" for f in (vault_fields or upper))
-    fields_json = json.dumps(upper if not vault_fields else ["__VAULT_ONLY__"])
+    fields_argv = " ".join(f"--field {f}" for f in upper)
+    fields_json = json.dumps(upper)
     return f"""#!/usr/bin/env bash
 # 凭据经 agent-pwd fill 注入（vault jarvis，label: {label}）。
 # 一次性运行：运行表单把全部密钥参数（{", ".join(fields)}）填了值 → 直接执行，不入库。
@@ -459,107 +392,6 @@ exec agent-pwd fill apply --vault jarvis --handle "$HANDLE" -- "$PY" "$DIR/{pyth
 """
 
 
-class _VaultPromptCapture:
-    """收集 PTY 输出供提示识别；不记录输入，也不持久化输出。"""
-
-    def __init__(self):
-        self.chunks: list[str] = []
-
-    async def send_json(self, message):
-        if message.get("t") == "o":
-            self.chunks.append(message.get("d") or "")
-
-
-async def _feed_vault_prompts(
-    session, capture: _VaultPromptCapture, username: str, password: str
-) -> None:
-    """识别 cred add 的账号/密码提示并写入值；未知提示留给用户完成。"""
-    import base64 as _b64
-
-    from my_jarvis.credentials.agentpwd import write_pty
-
-    fed: set[str] = set()
-    buffer = ""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + 30
-    try:
-        while not session.exited and loop.time() < deadline:
-            while capture.chunks:
-                buffer += _b64.b64decode(capture.chunks.pop(0)).decode(
-                    "utf-8", errors="replace"
-                )
-            low = buffer.lower()
-            if (
-                username
-                and "username" not in fed
-                and any(hint in low for hint in ("username", "email", "account"))
-            ):
-                write_pty(session.sid, (username + "\n").encode("utf-8"))
-                fed.add("username")
-            if password and "password" not in fed and "password" in low:
-                write_pty(session.sid, (password + "\n").encode("utf-8"))
-                fed.add("password")
-            for match in re.finditer(r"([a-z_][a-z0-9_ ]*) \(optional\):", low):
-                optional = match.group(1).strip()
-                if optional not in fed:
-                    write_pty(session.sid, b"\n")  # 跳过所有可选提示（含 TOTP）
-                    fed.add(optional)
-            await asyncio.sleep(0.1)
-    finally:
-        capture.chunks.clear()
-        session.clients.discard(capture)
-
-
-async def start_vault_creation(
-    rid: str, label: str, username: str = "", overwrite: bool = False
-) -> dict:
-    """用录制内存中的账号密码启动 agent-pwd cred add web。"""
-    from my_jarvis.credentials.agentpwd import (
-        AgentPwdError,
-        ensure_unlocked,
-        get_pty,
-        list_credentials,
-        start_pty,
-    )
-
-    rec = _SESSIONS.get(rid)
-    if rec is None:
-        raise KeyError(rid)
-    if len(rec.secret_values) != 1:
-        raise ValueError("录制中需恰好包含一个密码字段，才能直接创建 Web 凭据")
-    password = next(iter(rec.secret_values.values()))
-    username = str(username or rec.vault_username or "").strip()
-    if not username:
-        raise ValueError("创建凭据需要账号；请填写用户名后重试")
-    try:
-        await ensure_unlocked()
-        if not overwrite and any(
-            item["label"] == label for item in await list_credentials()
-        ):
-            raise ValueError(f"凭据 {label} 已存在；请确认覆盖后重试")
-        started = await start_pty("add", "web", label, [])
-    except AgentPwdError as e:
-        raise ValueError(str(e)) from e
-    session = get_pty(started["sid"])
-    if session is None:
-        raise ValueError("无法启动凭据安全输入会话")
-    capture = _VaultPromptCapture()
-    session.clients.add(capture)
-    rec.vault_created_label = ""
-    original_on_exit = session.on_exit
-
-    async def _finish(s):
-        await original_on_exit(s)
-        if s.exit_code == 0:
-            rec.vault_created_label = label
-
-    session.on_exit = _finish
-    session._vault_feed_task = asyncio.create_task(
-        _feed_vault_prompts(session, capture, username, password)
-    )
-    return started
-
-
 def save_as_shortcut(rid: str, data: dict):
     """草稿 → 快捷指令。data 为页面上编辑后的最终字段。
 
@@ -571,38 +403,22 @@ def save_as_shortcut(rid: str, data: dict):
     from urllib.parse import urlsplit
 
     from my_jarvis.shortcuts.registry import create_shortcut
-
     rec = _SESSIONS.get(rid)
     if rec is None:
         raise KeyError(rid)
     if not (data.get("script_text") or rec.script_text):
         raise ValueError("录制脚本为空，无法保存")
-    secret_fields = sorted(
-        k for k, v in rec.params.items() if isinstance(v, dict) and v.get("secret")
-    )
-    vault_label = str(data.get("vault_label") or "").strip()
-    vault_created = bool(data.get("vault_created"))
-    field_map = None
-    if vault_created:
-        if len(secret_fields) != 1:
-            raise ValueError("直接创建凭据仅支持单个密码字段的录制")
-        if not vault_label or rec.vault_created_label != vault_label:
-            raise ValueError("agent-pwd 凭据尚未创建成功，不能保存引用该凭据的快捷指令")
-        field_map = {secret_fields[0]: "password"}
-    python_text, merged_params = prepare_draft(rec, data, field_map)
+    python_text, merged_params = prepare_draft(rec, data)
     merged = {
         **data,
         "script_text": python_text,
-        "script": {
-            "kind": "python" if rec.mode == "browser" else ui_script_kind(),
+        "script": {"kind": "python" if rec.mode == "browser" else ui_script_kind(),
                    "risk": (data.get("script") or {}).get("risk") or "write",
-            "timeout": int((data.get("script") or {}).get("timeout") or 300),
-        },
+                   "timeout": int((data.get("script") or {}).get("timeout") or 300)},
         "params": merged_params,
         "recorded_from": rec.mode,
     }
     from my_jarvis.shortcuts.registry import get_shortcut, update_shortcut
-
     sid = str(data.get("id") or "")
     if sid and get_shortcut(sid) is not None:
         merged.pop("id", None)
@@ -611,29 +427,18 @@ def save_as_shortcut(rid: str, data: dict):
         sc = create_shortcut(merged)
     # 密钥参数 → agent-pwd 包装（python 本体落为兄弟文件，wrapper 引用之）
     secret_fields = sorted(
-        k
-        for k, v in (merged.get("params") or {}).items()
-        if isinstance(v, dict) and v.get("secret")
-    )
+        k for k, v in (merged.get("params") or {}).items()
+        if isinstance(v, dict) and v.get("secret"))
     if rec.mode == "browser" and secret_fields and python_text:
         from my_jarvis.gateway import paths
-
         host = urlsplit(rec.url or "").hostname or "cred"
-        label = vault_label or str(data.get("vault_label") or "").strip() or host
+        label = str(data.get("vault_label") or "").strip() or host
         sc_dir = str(paths.SHORTCUTS_DIR / sc.id)
         wrapper = _login_wrapper(
-            "script.py",
-            sc_dir,
-            label,
-            secret_fields,
-            _sys.executable,
-            vault_fields=["password"] if vault_created else None,
-        )
-        merged2 = {
-            **merged,
-            "script": {**merged["script"], "kind": "shell", "file": "script.sh"},
-            "script_text": wrapper,
-        }
+            "script.py", sc_dir, label, secret_fields, _sys.executable)
+        merged2 = {**merged, "script": {**merged["script"],
+                                        "kind": "shell", "file": "script.sh"},
+                   "script_text": wrapper}
         if sc.root.parent == paths.SHORTCUTS_DIR and get_shortcut(sc.id) is not None:
             sc = update_shortcut(sc.id, merged2)
         else:
@@ -646,7 +451,6 @@ def save_as_shortcut(rid: str, data: dict):
 async def recover() -> list[Recording]:
     """重挂磁盘上的录制会话：进程活着 → running；已退出 → 采集草稿。"""
     from my_jarvis.gateway import paths
-
     base = paths.RECORDINGS_DIR
     if not base.exists():
         return []
@@ -668,7 +472,8 @@ async def recover() -> list[Recording]:
             log.info("recording reattached: %s (%s)", rec.rid, rec.mode)
         else:
             await _collect(rec)
-            log.info("recording collected after restart: %s → %s", rec.rid, rec.state)
+            log.info("recording collected after restart: %s → %s",
+                     rec.rid, rec.state)
     return out
 
 
@@ -686,14 +491,11 @@ def _recover_dir(d: Path) -> Recording | None:
             shutil.rmtree(d, ignore_errors=True)
             return None
         return Recording(
-            rid=str(meta.get("rid") or d.name),
-            mode=mode,
-            root=d,
+            rid=str(meta.get("rid") or d.name), mode=mode, root=d,
             url=str(meta.get("url") or ""),
             started_at=float(meta.get("started_at") or time.time()),
             pid=(int(meta["pid"]) if meta.get("pid") else None),
-            grouped=bool(meta.get("grouped")),
-        )
+            grouped=bool(meta.get("grouped")))
     mode = _mode_from_files(d)
     pid = _find_orphan_pid(d)
     if mode is None and pid is None:
@@ -716,13 +518,9 @@ def _find_orphan_pid(d: Path) -> int | None:
     codegen 的 node 子进程命令行同样含该目录（-o 参数），杀顶端即可连带退出。
     """
     try:
-        r = subprocess.run(
-            ["ps", "-eo", "pid=,ppid=,command="],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            env={**os.environ, "COLUMNS": "10000"},
-        )
+        r = subprocess.run(["ps", "-eo", "pid=,ppid=,command="],
+                           capture_output=True, text=True, timeout=10,
+                           env={**os.environ, "COLUMNS": "10000"})
         lines = r.stdout.splitlines()
     except Exception:  # noqa: BLE001
         return None

@@ -58,7 +58,6 @@ ORCH_TOOLS = [
     "request_distillation",
     "browser_session",
     "run_code_agent",
-    "create_goal",
     "code_agent_status",
 ]
 VALID_TOOL_NAME = re.compile(r"^[A-Za-z0-9_]+$")

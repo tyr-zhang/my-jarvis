@@ -251,14 +251,12 @@ def _vault_secret(name: str) -> str:
 '''
 
 
-def ensure_vault_script(text: str, params: dict,
-                       field_map: dict[str, str] | None = None) -> str:
+def ensure_vault_script(text: str, params: dict) -> str:
     """把密钥占位符规范化成真实取密调用，并验证浏览器 Python 草稿。
 
     scrub_script 保留原密码字面量的引号，因此必须先替换整个带引号的
     占位符；只替换内部文本会把调用变成非法嵌套引号或普通字符串。
     AI 整理与最终保存也复用本函数，不能只依赖提示词维持安全结构。
-    field_map 可把录制参数名映射为 agent-pwd 标准字段名（如 password）。
     """
     fields = sorted(
         name for name, spec in params.items()
@@ -268,15 +266,12 @@ def ensure_vault_script(text: str, params: dict,
         return text
     if not isinstance(text, str):
         raise TypeError("凭据脚本必须为 Python 文本")
-    field_map = field_map or {}
-    expected = {field_map.get(name, name) for name in fields}
 
     for name in fields:
         placeholder = "{{params." + name + "}}"
-        reference = f"_vault_secret({field_map.get(name, name)!r})"
+        reference = f"_vault_secret({name!r})"
         for quote in ('"', "'"):
             text = text.replace(quote + placeholder + quote, reference)
-            text = text.replace(f"_vault_secret({quote}{name}{quote})", reference)
         text = text.replace(placeholder, reference)
 
     if "def _vault_secret(" not in text:
@@ -310,7 +305,7 @@ def ensure_vault_script(text: str, params: dict,
         for arg in args:
             if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                 referenced.add(arg.value)
-    missing = sorted(expected - referenced)
+    missing = sorted(set(fields) - referenced)
     if missing:
         raise ValueError(
             "密钥参数缺少有效的 _vault_secret 调用："
@@ -328,26 +323,20 @@ def ensure_vault_script(text: str, params: dict,
     return text
 
 
-def collect(out_file: Path, profile: str = "", values_out: dict | None = None,
-           username_out: dict | None = None) -> tuple[str, dict, list[str]]:
+def collect(out_file: Path, profile: str = "") -> tuple[str, dict, list[str]]:
     """读取 codegen 产物并清洗。返回 (脚本文本, 新增参数, 告警)。
 
     profile 非空时把 launch 样板改写为 persistent context（与录制预载的
     登录态同一 profile——运行时复用登录态）。检测到清洗密钥（{{params.secretN}}）
     时：脚本改为从 agent-pwd 注入的 env 读值（外层由保存时生成的 wrapper
-    fill/apply 包装），参数标记 secret:true——明文不再经运行参数/记录流转。
-    values_out/username_out 仅用于内存中的凭据创建，调用方不得持久化。"""
-    from my_jarvis.shortcuts.secrets import capture_username, scrub_script, scrub_warning
+    fill/apply 包装），参数标记 secret:true——明文不再经运行参数/记录流转。"""
+    from my_jarvis.shortcuts.secrets import scrub_script, scrub_warning
     if not out_file.exists():
         return "", {}, ["codegen 未生成脚本（录制窗口可能被直接关闭）"]
     raw = out_file.read_text(encoding="utf-8", errors="replace")
     if not raw.strip():
         return "", {}, ["录制脚本为空（没有捕获到任何操作）"]
-    if username_out is not None:
-        username_out["value"] = capture_username(raw)
     res = scrub_script(raw)
-    if values_out is not None:
-        values_out.update(res.values)
     warnings = []
     warn = scrub_warning(res)
     if warn:

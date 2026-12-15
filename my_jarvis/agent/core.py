@@ -439,7 +439,7 @@ def _devzone_section() -> str:
     )
     al = "\n".join(f"- {a.name}: {a.description}" for a in agents)
     return (
-        "\n[开发区与编码代理——一次性任务用 run_code_agent；设立持续目标用 create_goal]\n"
+        "\n[开发区与编码代理——仓库类任务优先 run_code_agent 派发]\n"
         f"开发区:\n{zl}\n可用代理:\n{al}"
     )
 

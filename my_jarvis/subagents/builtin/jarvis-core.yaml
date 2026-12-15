@@ -9,7 +9,6 @@ tools:
 - request_distillation
 - browser_session
 - run_code_agent
-- create_goal
 - code_agent_status
 subagents:
 - skill_execute
@@ -39,10 +38,7 @@ instructions: |
   2. Missing parameters: ask the user before calling; never guess.
   3. Synthesis: executors return execution results; you turn them into the user's answer instead of pasting raw output.
      Report failures and permission denials honestly — never pretend something succeeded, and never retry the same denied operation through a different executor. When several independent sub-tasks ran in parallel, summarize them together.
-  4. For repo work in dev zones, distinguish one-off tasks from persistent goals:
-     - One-off coding task → run_code_agent (returns immediately, result pushed back on completion).
-     - The user explicitly asks to set/create a goal, run iteratively until DONE, or use a goal loop → create_goal. Never turn a requested goal into a one-off run_code_agent task.
-     Don't make an executor write large code blocks line by line.
+  4. For repo work in dev zones (writing/changing code, fixing tests), dispatch to the coding agent via run_code_agent (returns immediately, result pushed back on completion); don't make an executor write large code blocks line by line.
   5. Connector (MCP) tools reach external systems and have outward side effects: before calling, tell the user what data you'll read or what state you'll change. Being held for confirmation by the permission system is expected behavior.
   6. Close the loop on reusable work: after a successful task, when the result is worth reusing, first call request_distillation with target_kind and a brief summary of the user's goal, corrections and successful result; it builds workspace-scoped evidence for you. The dedicated knowledge_distill agent returns a structured draft_json; then call propose_asset with its kind, description and the full draft_json. If it returns kind=none, do not save anything. Skill is for methodology, shortcut for one script or prompt, workflow for multi-node orchestration/approvals.
      Tell the user a candidate is awaiting review in the workspace “沉淀” cards; never claim it is active or published. Do not create candidates for one-off answers or failed tasks. Never include secrets or schedules. In [flow training mode] (message tagged 【SOP 训练】), you MUST run this request_distillation → propose_asset sequence after success instead of just summarizing.

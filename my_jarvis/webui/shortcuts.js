@@ -829,14 +829,8 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
         esc(JSON.stringify(r.params || {}, null, 2)) + "</textarea>" +
         (Object.values(r.params || {}).some(function (p0) {
           return p0 && p0.secret;
-        }) ? "<label class=inline><input type=checkbox id=rc-vault checked> " +
-          t("同时创建 agent-pwd 凭据") + "</label>" +
-        "<label>" + t("凭据标签（vault jarvis，缺省用站点域名）") + "</label>" +
-        "<input type=text id=rc-vlabel value='" + esc((function(){
-          try{return new URL(r.url).hostname || ""}catch(e){return ""}
-        })()) + "'>" +
-        "<label>" + t("登录账号（创建凭据使用）") + "</label>" +
-        "<input type=text id=rc-vuser value=\"" + esc(r.vault_username || "") + "\">" : "") +
+        }) ? "<label>" + t("密钥凭据 label（存入 vault jarvis；缺省用站点域名，可在脚本里改）") + "</label>" +
+        "<input type=text id=rc-vlabel placeholder='" + t("如 ceb.vb.woa.com") + "'>" : "") +
         "<div class=actions style='margin-top:12px'>" +
         "<button class='btn primary' id=rc-save>" + t("保存为快捷指令") + "</button>" +
         "<button class='btn danger' id=rc-drop>" + t("丢弃") + "</button></div>";
@@ -887,102 +881,29 @@ register("shortcuts", {title: t("快捷指令"), render: async function (el) {
           } catch (e) { out2.textContent = ""; toast(e.message, true); }
         };
       }
-      function openVaultPty(session, done) {
-        var d = document.createElement("div"); d.className = "drawer";
-        d.innerHTML = "<div class=drawer-body style='max-width:720px'>" +
-          "<div class=drawer-head><h2>" + t("创建 agent-pwd 凭据") + "</h2>" +
-          "<button class='btn' id=rv-close>" + t("关闭") + "</button></div>" +
-          "<p class=meta>" + t("账号密码由录制内存直接写入隐藏输入，不会显示或落盘。") + "</p>" +
-          "<div id=rv-term class=cr-term></div><div class=meta id=rv-status></div></div>";
-        document.body.appendChild(d);
-        var term = new Terminal({cursorBlink:true,fontSize:12,theme:{
-          background:"#03060b",foreground:"#d7e5f0",cursor:"#36c5f0"}});
-        term.open(d.querySelector("#rv-term"));
-        var status = d.querySelector("#rv-status");
-        var ws = new WebSocket("ws://" + location.host + API_PREFIX +
-          "/api/credentials/agent-pwd/pty/" + encodeURIComponent(session.sid) +
-          "/ws?token=" + encodeURIComponent(TOKEN));
-        var finished = false;
-        ws.onopen = function(){term.focus()};
-        ws.onmessage = function(e){
-          try{
-            var m = JSON.parse(e.data);
-            if(m.t === "o"){
-              var bin = atob(m.d), bytes = new Uint8Array(bin.length);
-              for(var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-              term.write(bytes);
-            } else if(m.t === "e"){
-              status.textContent = t("进程退出代码 ") + m.code;
-              if(m.code === 0 && !finished){
-                finished = true;
-                setTimeout(done, 300); // 等待服务端记录创建成功
-              }
-            }
-          }catch(err){console.error(err)}
-        };
-        ws.onerror = function(){status.textContent = t("安全输入连接失败")};
-        term.onData(function(data){
-          if(ws.readyState === 1){
-            var bytes = new TextEncoder().encode(data), bin = "";
-            bytes.forEach(function(b){bin += String.fromCharCode(b)});
-            ws.send(JSON.stringify({t:"i",d:btoa(bin)}));
-          }
-        });
-        d.querySelector("#rv-close").onclick = function(){
-          try{ws.close()}catch(e){}
-          d.remove();
-        };
-      }
-
       w.querySelector("#rc-save").onclick = async function () {
         var params = {};
         var pe = w.querySelector("#rc-params");
         if (pe) { try { params = JSON.parse(pe.value.trim() || "{}"); }
                   catch (e) { toast(t("参数 JSON 不合法"), true); return; } }
-        var vaultOn = !!(w.querySelector("#rc-vault") && w.querySelector("#rc-vault").checked);
-        var vlabel = (w.querySelector("#rc-vlabel") || {}).value || "";
-        var vuser = (w.querySelector("#rc-vuser") || {}).value || "";
-        var doSave = async function (vaultCreated) {
-          try {
-            var body = {
-              id: w.querySelector("#rc-id").value.trim(),
-              name: w.querySelector("#rc-name").value.trim() || "录制脚本",
-              description: w.querySelector("#rc-desc").value.trim() ||
-                w.querySelector("#rc-name").value.trim() || "录制脚本",
-              category: w.querySelector("#rc-cat").value,
-              subcategory: w.querySelector("#rc-sub").value.trim(),
-              script: {risk: w.querySelector("#rc-risk").value, timeout: 300},
-              script_text: w.querySelector("#rc-text").value,
-              params: params,
-              login: (rcLoginSel || {}).value || "",
-              login_when: (w.querySelector("#rc-login-when") || {}).value || "",
-              vault_label: vlabel,
-              vault_created: !!vaultCreated
-            };
-            await api("POST", "/api/shortcuts/record/" + rid + "/save", body);
-            toast(t("已保存为快捷指令"));
-            rid = null; w.remove(); loadMeta(); load();
-          } catch (e) { toast(e.message, true); }
-        };
-        if (vaultOn) {
-          if (!vlabel || !vuser) { toast(t("请填写凭据标签和登录账号"), true); return; }
-          try {
-            var startVault = function (overwrite) {
-              return api("POST", "/api/shortcuts/record/" + rid + "/vault", {
-                label: vlabel, username: vuser, overwrite: overwrite});
-            };
-            var r;
-            try { r = await startVault(false); }
-            catch (e) {
-              if (e.message.indexOf("已存在") >= 0 && confirm(t("凭据已存在，是否覆盖？")))
-                r = await startVault(true);
-              else throw e;
-            }
-            openVaultPty(r.session, function () { doSave(true); });
-            return;
-          } catch (e) { toast(e.message, true); }
-        }
-        await doSave(false);
+        try {
+          var body = {
+            id: w.querySelector("#rc-id").value.trim(),
+            name: w.querySelector("#rc-name").value.trim() || "录制脚本",
+            description: w.querySelector("#rc-desc").value.trim() ||
+              w.querySelector("#rc-name").value.trim() || "录制脚本",
+            category: w.querySelector("#rc-cat").value,
+            subcategory: w.querySelector("#rc-sub").value.trim(),
+            script: {risk: w.querySelector("#rc-risk").value, timeout: 300},
+            script_text: w.querySelector("#rc-text").value,
+            params: params,
+            login: (rcLoginSel || {}).value || "",
+            login_when: (w.querySelector("#rc-login-when") || {}).value || ""
+          };
+          await api("POST", "/api/shortcuts/record/" + rid + "/save", body);
+          toast(t("已保存为快捷指令"));
+          rid = null; w.remove(); loadMeta(); load();
+        } catch (e) { toast(e.message, true); }
       };
     }
   }

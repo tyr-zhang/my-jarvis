@@ -13,7 +13,7 @@ from typing import Any
 from my_jarvis.tools.assets import request_distillation
 from my_jarvis.tools.browser import browser_explore, solidify_browser
 from my_jarvis.tools.browser_session import browser_session
-from my_jarvis.tools.devagents import code_agent_status, create_goal, run_code_agent
+from my_jarvis.tools.devagents import code_agent_status, run_code_agent
 from my_jarvis.tools.images import read_image
 from my_jarvis.tools.memory import save_memory, search_memory
 from my_jarvis.tools.shell import make_candidate, run_command
@@ -46,7 +46,6 @@ _register(
     solidify_browser,
     *UI_TOOLS,
     run_code_agent,
-    create_goal,
     code_agent_status,
     save_memory,
     search_memory,

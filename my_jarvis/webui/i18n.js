@@ -150,7 +150,6 @@ var CREDENTIAL_I18N = {
   "验证通过": ["驗證通過", "Valid"],
   "验证失败": ["驗證失敗", "Invalid"],
   "不支持验证": ["不支援驗證", "Verification unsupported"],
-  "未验证": ["未驗證", "Not verified"],
   "上次验证 ": ["上次驗證 ", "Last verified "],
   "(无凭据)": ["（無憑據）", "(No credentials)"],
   "修改凭据": ["修改憑據", "Edit credential"],
@@ -176,7 +175,28 @@ var CREDENTIAL_I18N = {
   "已解锁": ["已解鎖", "Unlocked"],
   "未解锁": ["未解鎖", "Locked"],
   "修改": ["修改", "Edit"],
-  "验证": ["驗證", "Verify"]
+  "验证": ["驗證", "Verify"],
+  "验证凭据": ["驗證憑據", "Verify credential"],
+  "验证完成": ["驗證完成", "Verification finished"],
+  "未选择验证字段": ["未選擇驗證欄位", "No verification field selected"],
+  "填写对应字段后验证；值只用于本次验证，不写入凭据库。": ["填寫對應欄位後驗證；值只用於本次驗證，不寫入憑據庫。", "Fill the fields, then verify. Values are used only for this check and are never stored."],
+  "用户名": ["用戶名", "Username"],
+  "密码": ["密碼", "Password"],
+  "TOTP 种子（可选）": ["TOTP 種子（可選）", "TOTP seed (optional)"],
+  "网址（可选）": ["網址（可選）", "URL (optional)"],
+  "主机": ["主機", "Host"],
+  "端口（可选）": ["連接埠（可選）", "Port (optional)"],
+  "密码（使用密钥时留空）": ["密碼（使用金鑰時留空）", "Password (leave blank when using a key)"],
+  "私钥（可选）": ["私鑰（可選）", "Private key (optional)"],
+  "私钥路径（可选）": ["私鑰路徑（可選）", "Private key path (optional)"],
+  "口令（可选）": ["通行碼（可選）", "Passphrase (optional)"],
+  "协议（mysql/postgres）": ["通訊協定（mysql/postgres）", "Protocol (mysql/postgres)"],
+  "数据库（可选）": ["資料庫（可選）", "Database (optional)"],
+  "密码（可选）": ["密碼（可選）", "Password (optional)"],
+  "环境变量名": ["環境變數名", "Environment variable name"],
+  "环境变量值": ["環境變數值", "Environment variable value"],
+  "添加环境变量": ["新增環境變數", "Add environment variable"],
+  "可选": ["可選", "optional"]
 };
 Object.keys(CREDENTIAL_I18N).forEach(function(k){
   I18N_DICT["zh-TW"][k] = CREDENTIAL_I18N[k][0];
@@ -203,19 +223,4 @@ var NOTEBOOK_DELETE_I18N = {
 Object.keys(NOTEBOOK_DELETE_I18N).forEach(function(k){
   I18N_DICT["zh-TW"][k] = NOTEBOOK_DELETE_I18N[k][0];
   I18N_DICT.en[k] = NOTEBOOK_DELETE_I18N[k][1];
-});
-var RECORD_VAULT_I18N = {
-  "同时创建 agent-pwd 凭据": ["同時建立 agent-pwd 憑據", "Also create an agent-pwd credential"],
-  "凭据标签（vault jarvis，缺省用站点域名）": ["憑據標籤（vault jarvis，缺省用站點網域）", "Credential label (vault jarvis; defaults to the site hostname)"],
-  "登录账号（创建凭据使用）": ["登入帳號（建立憑據使用）", "Login account (used to create the credential)"],
-  "请填写凭据标签和登录账号": ["請填寫憑據標籤和登入帳號", "Enter a credential label and login account"],
-  "凭据已存在，是否覆盖？": ["憑據已存在，是否覆蓋？", "Credential already exists. Overwrite it?"],
-  "创建 agent-pwd 凭据": ["建立 agent-pwd 憑據", "Create agent-pwd credential"],
-  "账号密码由录制内存直接写入隐藏输入，不会显示或落盘。": ["帳號密碼由錄製記憶體直接寫入隱藏輸入，不會顯示或落盤。", "The recorded account and password go directly into hidden input; they are not displayed or written to disk."],
-  "进程退出代码 ": ["行程退出代碼 ", "Process exit code "],
-  "安全输入连接失败": ["安全輸入連線失敗", "Secure input connection failed"]
-};
-Object.keys(RECORD_VAULT_I18N).forEach(function(k){
-  I18N_DICT["zh-TW"][k] = RECORD_VAULT_I18N[k][0];
-  I18N_DICT.en[k] = RECORD_VAULT_I18N[k][1];
 });

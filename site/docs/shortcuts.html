@@ -150,7 +150,6 @@ playwright install chromium
 <code>密码</code> 等）的值改写成 <code>{{params.secretN}}</code> 占位符，并告诉你替换了哪几处。之后把它们
 当参数填，或者交给<a href="connectors.html">连接器</a>从系统钥匙串提供。<strong>不要把密码写回
 脚本</strong>——快捷指令目录是磁盘上的明文。</p>
-<p>检测到密码时，保存面板默认勾选<strong>同时创建 agent-pwd 凭据</strong>。账号和密码只在录制内存中保留，并通过隐藏输入 PTY 写入 <code>agent-pwd cred add web</code>；可选 TOTP/URL 提示自动跳过。创建成功后，快捷指令包装脚本改为从该凭据的 <code>password</code> 字段注入登录。原始 codegen 文件在清洗后立即删除；凭据创建失败时不会保存引用该凭据的快捷指令。本期只支持单个账号和单个密码。</p>
 <h3 id="录制后的-llm-智能整理">录制后的 LLM 智能整理</h3>
 <p>草稿出来后，点「<strong>✨ 智能整理</strong>」——把录制的脚本发给 LLM，返回 Step By Step
 操作说明、清理后的脚本（冗余等待与调试行已去掉）、提炼出的参数、建议的 id——
