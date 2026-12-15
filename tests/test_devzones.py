@@ -429,6 +429,22 @@ class TestApi:
 # ── 目标（goal）──
 
 
+def test_natural_language_goal_has_dedicated_tool():
+    """用户要求设立目标时，主 Agent 必须有别于一次性任务的明确工具。"""
+    import yaml
+
+    from my_jarvis.subagents.catalog import resolve_tools
+
+    tools, missing = resolve_tools(["create_goal"])
+    assert not missing, "设立目标目前只能落入 run_code_agent 简单任务"
+    assert tools[0].name == "create_goal"
+
+    definition = yaml.safe_load((Path(__file__).parent.parent /
+        "my_jarvis/subagents/builtin/jarvis-core.yaml").read_text(encoding="utf-8"))
+    assert "create_goal" in definition["tools"]
+    assert "create_goal" in definition["instructions"]
+
+
 class TestGoals:
     def _mk_env(self, code_dir, monkeypatch, round_outputs=None):
         """goal 单测环境：假档案 / 假 store / 假 RUNNER.launch（按脚本写日志）。
@@ -484,6 +500,42 @@ class TestGoals:
 
         monkeypatch.setattr(runner_mod.RUNNER, "launch", fake_launch)
         return goals, store, z, launched
+
+    @pytest.mark.asyncio
+    async def test_goal_tool_creates_loop_not_simple_task(self, zone_dir, monkeypatch):
+        """自然语言工具必须进入 goal 循环，不能退化为 run_code_agent 一次性任务。"""
+        from my_jarvis.devzones import registry
+        from my_jarvis.tools.context import CURRENT_CTX, ToolContext
+        from my_jarvis.tools.devagents import _create_goal_impl
+        from my_jarvis.gateway.protocol import Entrance
+
+        goals, store, z, launched = self._mk_env(zone_dir, monkeypatch)
+        monkeypatch.setattr(registry, "get_zone", lambda zone_id: z)
+        called = []
+
+        async def fake_run_goal(gid, zone, store, ctx_factory):
+            called.append((gid, ctx_factory().session_id))
+
+        monkeypatch.setattr(goals, "run_goal", fake_run_goal)
+
+        async def send(message):
+            return None
+
+        ctx = ToolContext(entrance=Entrance.web, session_id="chat-1",
+                          engine=None, store=store, send=send)
+        token = CURRENT_CTX.set(ctx)
+        try:
+            result = await _create_goal_impl(z.id, "持续修复直到完成", max_rounds=3)
+            await asyncio.sleep(0)
+        finally:
+            CURRENT_CTX.reset(token)
+
+        assert "设立目标" in result and "3 轮" in result
+        assert len(goals._GOALS) == 1
+        goal = next(iter(goals._GOALS.values()))
+        assert goal["prompt"] == "持续修复直到完成"
+        assert called == [(goal["gid"], f"goal-{goal['gid']}")]
+        assert launched == []  # 没有经过一次性 RUNNER.launch 任务路径
 
     def test_goal_flow_done_when_promise_appears(self, zone_dir, tmp_path, monkeypatch):
         import asyncio
