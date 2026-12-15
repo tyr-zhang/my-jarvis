@@ -192,3 +192,24 @@ def test_model_id_field_roundtrip_and_default():
 def test_invalid_model_id_rejected(bad):
     with pytest.raises(DefError, match="model_id"):
         parse_def({**VALID, "model_id": bad}, source="user")
+
+
+def test_skills_field_three_states_and_roundtrip():
+    # 缺省 → None（= 全部 active 技能）
+    d = parse_def(VALID, source="user")
+    assert d.skills is None and d.brief()["skills"] is None
+    # 显式空列表 = 无技能；非空 = 白名单（去重保序）；brief 序列化保留三态
+    d = parse_def({**VALID, "skills": []}, source="user")
+    assert d.skills == [] and d.brief()["skills"] == []
+    d = parse_def({**VALID, "skills": ["b", "a", "b"]}, source="user")
+    assert d.skills == ["b", "a"] and d.brief()["skills"] == ["b", "a"]
+    # 不校验是否已安装：技能可事后卸载，定义必须始终可加载
+    assert parse_def({**VALID, "skills": ["not-installed"]}, source="user").skills == [
+        "not-installed"
+    ]
+
+
+@pytest.mark.parametrize("bad", ["name", 123, [""], [None], [{"name": "s"}], [True]])
+def test_invalid_skills_rejected(bad):
+    with pytest.raises(DefError, match="skills"):
+        parse_def({**VALID, "skills": bad}, source="user")

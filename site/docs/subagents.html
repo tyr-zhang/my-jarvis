@@ -141,6 +141,8 @@ instructions: |             # 系统提示词——直接写一份纯字符串�
 #     …
 tools: [use_skill, run_command, …]               # 工具目录里的名字，或 run_script
 subagents: [shortcuts_execute, workflow_execute]   # 把别的执行 agent 作为工具（不能成环）
+skills: [pptx-writer, canvas-design]   # 可选；本 agent 可见技能白名单——缺省 = 全部
+                                       # active 技能，[] = 无技能；未安装/停用的名字剔除
 inputs:                     # 执行工具的入参
   - {name: task, type: string, required: true, description: …}
 tool_name: execute_task     # 缺省 execute_&lt;name&gt;；字母、数字、下划线；最多 64 字符——
@@ -161,6 +163,11 @@ model_settings: {parallel_tool_calls: true}   # 可选，缺省不设
   映射形式的 <code>instructions</code> 语言回退顺序：请求的语言 → zh-CN → en。调度中心的工具描述直接使用 <code>title</code>。</li>
 <li><code>subagents</code> 只能引用存在的执行 agent 定义。引用了不存在的名字（或调度中心）会在
   <code>GET /api/subagents</code> 的 <code>errors</code> 里报出并被忽略；成环同样报出，环上的定义不装配。</li>
+<li><code>skills</code> 配置本 agent 可自主选择的技能范围，三态：缺省 = 全部 active 技能（与历史行为一致），
+  <code>[]</code> = 无技能，列表 = 白名单（按配置顺序展示；未安装或已停用的名字在装配清单时剔除并告警）。
+  调度中心的 <code>skills</code> 决定派发给 <code>execute_skill</code> 的候选清单；持有 <code>use_skill</code>
+  的执行 agent 配置后会在提示词注入自己的技能清单（供 <code>skill_name</code> 省略时自选）。
+  这是发现面的范围控制：调用方显式点名的技能仍可加载。</li>
 <li>发给执行 agent 的任务文本是 <code>【&lt;title&gt;】</code> 加每个入参一行 <code>- name: value</code>。</li>
 <li><code>runtime</code> 注入与调度中心相同的清单。执行 agent 没有工作区，<code>memory</code> 只含全局记忆。</li>
 <li><code>run_script</code> 由网关在运行期生成且始终存在；调用时工作流 id 不存在会原样报回

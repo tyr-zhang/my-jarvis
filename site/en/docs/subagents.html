@@ -154,6 +154,8 @@ instructions: |             # system prompt — a plain string like this, or a p
 #     …
 tools: [use_skill, run_command, …]               # names from the tool catalog, or run_script
 subagents: [shortcuts_execute, workflow_execute]   # other executors as tools (no cycles)
+skills: [pptx-writer, canvas-design]   # optional; skills this agent may pick on its own —
+                                       # unset = every active skill, [] = none; unknown names dropped
 inputs:                     # the tool's parameters
   - {name: task, type: string, required: true, description: …}
 tool_name: execute_task     # default execute_&lt;name&gt;; letters, digits, underscore; max 64 chars —
@@ -179,6 +181,14 @@ model_settings: {parallel_tool_calls: true}   # optional, off by default
   name (or to the orchestrator) is reported under <code>errors</code> in
   <code>GET /api/subagents</code> and ignored; a cycle is reported the same way and its
   members are not built.</li>
+<li><code>skills</code> scopes which skills the agent may choose on its own, with three
+  states: unset = every active skill (the historical behavior), <code>[]</code> = none,
+  and a list = an allowlist (shown in the configured order; unknown or disabled names are
+  dropped at build time with a warning). The orchestrator's <code>skills</code> decides the
+  candidates it dispatches to <code>execute_skill</code>; an executor holding
+  <code>use_skill</code> gets its own skill listing in its prompt once configured (used
+  when <code>skill_name</code> is omitted). This scopes discovery only — a skill explicitly
+  named by the caller can still be loaded.</li>
 <li>The task text sent to an executor is <code>【&lt;title&gt;】</code> plus one <code>- name: value</code>
   line per input.</li>
 <li><code>runtime</code> injects the same listings the orchestrator sees. Executors have no

@@ -780,6 +780,42 @@ class TestBuild:
             lines = path.read_text(encoding="utf-8").splitlines()
             assert not any(line.startswith("runtime:") for line in lines), path.name
 
+    def test_skills_allowlist_scopes_executor_listing(
+        self, user_dir, tmp_path, monkeypatch
+    ):
+        """配置了 skills 且持有 use_skill 的执行 agent 注入自己的清单；未配置保持历史行为。"""
+        import my_jarvis.gateway.paths as paths
+
+        monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")
+        from my_jarvis.skills import write_skill_doc
+
+        write_skill_doc(
+            "s-alpha", {"name": "s-alpha", "description": "甲技能", "body": "x"}
+        )
+        write_skill_doc(
+            "s-beta", {"name": "s-beta", "description": "乙技能", "body": "x"}
+        )
+
+        _write(user_dir, "skill_execute", "skills: [s-beta, missing-skill]\n")
+        built = _build()
+        text = str(_agent_of(built.executor_tools["skill_execute"]).instructions)
+        assert "任务相关时先调用 use_skill" in text  # use 模式清单注入
+        assert "s-beta: 乙技能" in text
+        assert "s-alpha" not in text and "missing-skill" not in text
+        # 未配置的执行 agent（task_execute 同样持有 use_skill）：提示词与历史一致
+        plain = str(_agent_of(built.executor_tools["task_execute"]).instructions)
+        assert "任务相关时先调用 use_skill" not in plain
+        # 引用了未安装技能：进装配告警，不阻断
+        assert any("missing-skill" in w for w in built.warnings)
+        # 未配置的调度中心 → None（= 全部技能）
+        assert built.skills is None
+
+        _write(user_dir, "jarvis-core", "skills: [s-alpha, s-beta]\n")
+        rebuilt = _build()
+        assert rebuilt.skills == ["s-alpha", "s-beta"]
+        # 调度中心不注入 use 清单（避免与运行时 dispatch 清单重复）
+        assert "任务相关时先调用 use_skill" not in rebuilt.identity
+
     def test_shell_rules_are_inlined_without_shared_snippets(self, user_dir):
         built = _build()
         instructions = str(

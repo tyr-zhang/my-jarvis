@@ -127,6 +127,9 @@ class SubAgentDef:
     instructions: dict[str, str]
     tools: list[str] = field(default_factory=list)
     subagents: list[str] = field(default_factory=list)
+    skills: list[str] | None = (
+        None  # 未配置 = 全部 active 技能；[] = 无技能；列表 = 白名单
+    )
     inputs: list[dict[str, Any]] = field(default_factory=list)
     tool_name: str = ""
     max_turns: int = DEFAULT_MAX_TURNS
@@ -179,6 +182,7 @@ class SubAgentDef:
             "source": self.source,
             "tools": list(self.tools),
             "subagents": list(self.subagents),
+            "skills": list(self.skills) if self.skills is not None else None,
             "inputs": [x.get("name") for x in (self.inputs or DEFAULT_INPUT)],
             "max_turns": self.max_turns,
             "model": self.model,
@@ -238,6 +242,15 @@ def parse_def(data: Any, *, source: str, path: Path | None = None) -> SubAgentDe
     subagents = _str_list(data, "subagents")
     if kind == KIND_EXECUTOR and subagents and name in subagents:
         raise DefError("subagents 不能引用自己")
+
+    skills = data.get("skills")
+    if skills is not None:
+        # 不校验是否已安装：技能可事后卸载，定义必须始终可加载；缺失名在装配清单时剔除。
+        if not isinstance(skills, list) or not all(
+            isinstance(s, str) and s.strip() for s in skills
+        ):
+            raise DefError("skills 须为技能名数组（省略 = 全部技能，[] = 无技能）")
+        skills = list(dict.fromkeys(s.strip() for s in skills))
 
     raw_inputs = data.get("inputs")
     if raw_inputs is None:
@@ -352,6 +365,7 @@ def parse_def(data: Any, *, source: str, path: Path | None = None) -> SubAgentDe
         instructions=instructions,
         tools=tools,
         subagents=subagents,
+        skills=skills,
         inputs=inputs,
         tool_name=tool_name,
         max_turns=max_turns,

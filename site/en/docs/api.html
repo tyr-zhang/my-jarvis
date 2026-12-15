@@ -398,9 +398,10 @@ permanent grant after the fact.</p>
 </tr>
 </tbody>
 </table>
-<p>Returns <code>{items: [{name, kind, title, tool_name, status, enabled, cyclic, source, tools, subagents, inputs, max_turns, model, platforms, runtime}], errors: {key: message}}</code>.
+<p>Returns <code>{items: [{name, kind, title, tool_name, status, enabled, cyclic, source, tools, subagents, skills, inputs, max_turns, model, platforms, runtime}], errors: {key: message}}</code>.
 <code>enabled</code> is evaluated for the current platform (<code>status</code> and <code>platforms</code>); <code>cyclic</code>
-marks a definition whose <code>subagents</code> form a cycle; <code>source</code> is <code>builtin</code> or
+marks a definition whose <code>subagents</code> form a cycle; <code>skills</code> is the skill allowlist
+(<code>null</code> = unset = every active skill, <code>[]</code> = none); <code>source</code> is <code>builtin</code> or
 <code>user</code> (an overridden builtin reports <code>user</code>). <code>errors</code> keys identify the file
 (<code>builtin:&lt;file&gt;</code>, <code>user:&lt;file&gt;</code>) or the definition (<code>user:&lt;name&gt;</code>,
 <code>definition:&lt;name&gt;</code>). The list is reloaded from

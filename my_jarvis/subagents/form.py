@@ -32,6 +32,7 @@ FORM_FIELD_MAP = {
     "instructions": ("instructions_kind", "instructions_lang", "instructions_text"),
     "tools": ("tools",),
     "subagents": ("subagents",),
+    "skills": ("skills",),
     "platforms": ("platforms",),
     "inputs": ("inputs",),
     "max_turns": ("max_turns",),
@@ -114,6 +115,10 @@ def yaml_to_form(data: dict) -> dict:
         "instructions_text": text,
         "tools": list(data.get("tools") or []),
         "subagents": list(data.get("subagents") or []),
+        # skills 三态：缺省（全部技能）→ None；显式列表（可为空 = 无技能）原样保留。
+        "skills": (
+            list(data["skills"]) if isinstance(data.get("skills"), list) else None
+        ),
         "platforms": list(data.get("platforms") or []),
         "inputs": list(data.get("inputs") or []),
         "max_turns": int(data.get("max_turns") or 25),
@@ -186,6 +191,13 @@ def form_to_yaml(name: str, form: dict) -> str:
 
     for field in LIST_FIELDS:
         data[field] = _as_list(form.get(field))
+    # skills 三态不进 LIST_FIELDS：None（未配置）→ 不写键 = 全部技能；
+    # [] / 列表 → 原样写入（[] = 无技能）。表单未触碰时保持 None，防止"全部"塌缩成"无"。
+    skills = form.get("skills")
+    if isinstance(skills, list):
+        data["skills"] = _as_list(skills)
+    else:
+        data.pop("skills", None)
     if name == _builtin_orchestrator_name():
         data.pop("inputs", None)
     else:

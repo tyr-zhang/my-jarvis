@@ -239,6 +239,7 @@ class Built:
     identity: str
     skipped: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    skills: list[str] | None = None  # orchestrator 配置的技能白名单；None = 全部
 
 
 def instructions_for(
@@ -247,12 +248,25 @@ def instructions_for(
     lang: str | None,
     warnings: list[str] | None = None,
 ) -> str:
-    """instructions + 不可信内容声明。
+    """instructions + 不可信内容声明 + （配置了技能的执行 agent）技能清单。
 
     不可信内容声明每个 agent 都带（含用户自定义的）。
+    技能清单只给显式配置了 skills 且持有 use_skill 的执行 agent；orchestrator
+    的调度清单由 core 在运行时注入（skill_prompt_section(dispatch=True)），
+    避免双重罗列。
     """
     parts = [defn.instructions_for(lang)]
     parts.append(pick_lang(UNTRUSTED, lang))
+    if (
+        not defn.is_orchestrator
+        and defn.skills is not None
+        and "use_skill" in defn.tools
+    ):
+        from my_jarvis.skills.registry import skill_prompt_section
+
+        section = skill_prompt_section(dispatch=False, skills=defn.skills)
+        if section:
+            parts.append(section)
     return "\n".join(parts)
 
 
@@ -421,6 +435,24 @@ def build(
                     f"（{unavailable(ref)}），不暴露对应工具"
                 )
 
+    _installed_skills: list[set[str]] = []  # 惰性缓存：装配期只扫一次技能目录
+
+    def warn_missing_skills(defn: SubAgentDef) -> None:
+        """skills 配置引用了未安装/已停用的技能：进装配日志（清单注入时剔除）。"""
+        if defn.skills is None:
+            return
+        if not _installed_skills:
+            from my_jarvis.skills.registry import load_skills
+
+            _installed_skills.append(
+                {s.name for s in load_skills() if s.is_active()}
+            )
+        missing = [n for n in defn.skills if n not in _installed_skills[0]]
+        if missing:
+            warnings.append(
+                f"{defn.name}: 技能未安装或已停用 {', '.join(missing)}，已从清单剔除"
+            )
+
     for name in reachable:
         d = by_name[name]
         if name in agents.cyclic:
@@ -453,7 +485,9 @@ def build(
             failure_error_function=_failure_fn(d),
         )
         warn_unavailable(d)
+        warn_missing_skills(d)
     warn_unavailable(orch_def)
+    warn_missing_skills(orch_def)
 
     orch_tools, orch_missing = resolve_tools(orch_def.tools, script_tools)
     if orch_missing:
@@ -478,6 +512,7 @@ def build(
         identity=identity,
         skipped=skipped,
         warnings=warnings,
+        skills=orch_def.skills,
     )
 
 

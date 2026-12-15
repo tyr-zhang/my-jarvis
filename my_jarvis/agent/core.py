@@ -575,7 +575,9 @@ async def run_agent(
             + _script_section()
             + _devzone_section()
             + "\n"
-            + skill_prompt_section(dispatch=True)
+            + skill_prompt_section(
+                dispatch=True, skills=getattr(built, "skills", None)
+            )
             + "\n"
             + memory_prompt(workspace_id=(workspace or {}).get("id", ""))
         )

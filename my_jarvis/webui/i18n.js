@@ -127,7 +127,8 @@ var AGENT_FORM_I18N = {
   "必填": ["必填", "Required"],
   "说明": ["說明", "Description"],
   "添加入参": ["新增入參", "Add input"],
-  "(无参数)": ["（無參數）", "(No inputs)"]
+  "(无参数)": ["（無參數）", "(No inputs)"],
+  "未配置时可见全部技能；全部取消勾选则无技能。": ["未配置時可見全部技能；全部取消勾選則無技能。", "Unconfigured agents see every active skill; unchecking all disables skills for this agent."]
 };
 Object.keys(AGENT_FORM_I18N).forEach(function(k){
   I18N_DICT["zh-TW"][k] = AGENT_FORM_I18N[k][0];

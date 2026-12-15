@@ -372,8 +372,9 @@ decider 无法决策时由 <code>is_primary</code> 的幕僚长兜底。Bot 收�
 </tr>
 </tbody>
 </table>
-<p>返回 <code>{items: [{name, kind, title, tool_name, status, enabled, cyclic, source, tools, subagents, inputs, max_turns, model, platforms, runtime}], errors: {键: 错误信息}}</code>。
+<p>返回 <code>{items: [{name, kind, title, tool_name, status, enabled, cyclic, source, tools, subagents, skills, inputs, max_turns, model, platforms, runtime}], errors: {键: 错误信息}}</code>。
 <code>enabled</code> 按当前平台评估（<code>status</code> 与 <code>platforms</code>）；<code>cyclic</code> 标记 <code>subagents</code> 成环的定义；
+<code>skills</code> 为技能白名单（<code>null</code> = 未配置 = 全部 active 技能，<code>[]</code> = 无技能）；
 <code>source</code> 为 <code>builtin</code> 或 <code>user</code>（被覆盖的内置定义记为 <code>user</code>）。<code>errors</code> 的键指向文件
 （<code>builtin:&lt;文件&gt;</code>、<code>user:&lt;文件&gt;</code>）或定义（<code>user:&lt;name&gt;</code>、<code>definition:&lt;name&gt;</code>）。
 每次调用与每轮对话都会从 <code>~/.my-jarvis/subagents/</code> 重新加载，改完 <code>&lt;name&gt;.yaml</code> 对下一条消息即生效。

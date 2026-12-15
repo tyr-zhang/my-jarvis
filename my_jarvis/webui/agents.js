@@ -74,6 +74,7 @@ async function renderAgentPanel(container, mode) {
     var bits = [];
     bits.push(t("轮数上限") + ": " + d.max_turns);
     if (d.inputs && d.inputs.length) bits.push(t("入参") + ": " + d.inputs.join(", "));
+    if (d.skills && d.skills.length) bits.push(t("技能") + ": " + d.skills.join(", "));
     return bits.map(function (x) { return "<span class=meta>" + esc(x) + "</span>"; }).join(" · ");
   }
 
@@ -181,6 +182,10 @@ async function renderAgentPanel(container, mode) {
     var modelRoutes = cfg.model_routes || [];
     var toolDoc = await api("GET", "/api/subagents/tool-choices").catch(function () { return {}; });
     var toolChoices = toolDoc.tools || [];
+    var skillList = await api("GET", "/api/skills").catch(function () { return []; });
+    var skillChoices = (skillList || []).filter(function (s) {
+      return s && s.status === "active";
+    }).map(function (s) { return s.name; });
     if (!isNew && !doc) { toast(t("定义不存在"), true); return; }
     var w = document.createElement("div"); w.className = "drawer";
     var title = isNew ? t("新建 Agent") : t("编辑 ") + name;
@@ -302,6 +307,8 @@ async function renderAgentPanel(container, mode) {
        multiSelect("subagents",t("子 Agent"),(listing&&listing.items||[]).filter(function(x){
          return x.kind!=="orchestrator"&&x.name!==name;
        }).map(function(x){return x.name}))+
+       multiSelect("skills",t("技能"),skillChoices)+
+       "<span class='meta wide'>"+esc(t("未配置时可见全部技能；全部取消勾选则无技能。"))+"</span>"+
        "<label class=wide>"+esc(t("系统提示词"))+
          "<textarea id=af-instructions_text rows=12 spellcheck=false>"+esc(form.instructions_text||"")+
          "</textarea><span class=meta>"+esc(t("多语言映射请切换到 YAML 模式编辑"))+"</span></label>"+

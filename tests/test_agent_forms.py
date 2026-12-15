@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 from pathlib import Path
 
 import pytest
@@ -204,6 +205,95 @@ class TestAgentFormAPI:
         )
         assert r.status_code == 400
 
+    def test_skills_form_round_trip_keeps_three_states(self, client):
+        """缺省 → 不写键（= 全部技能）；[] → 写键（= 无技能）；列表 → 白名单。"""
+        c, app_mod = client
+        h = _auth(app_mod)
+
+        # 缺省：表单不含 skills → 不写键；表单读回也是 null
+        assert (
+            c.put(
+                "/api/subagents/form_agent", headers=h, json={"form": _form()}
+            ).status_code
+            == 200
+        )
+        doc = c.get("/api/subagents/form_agent", headers=h).json()
+        assert "skills:" not in doc["yaml"]
+        form = c.get("/api/subagents/form_agent/form", headers=h).json()["form"]
+        assert form["skills"] is None
+        items = {
+            x["name"]: x for x in c.get("/api/subagents", headers=h).json()["items"]
+        }
+        assert items["form_agent"]["skills"] is None
+
+        # 白名单
+        assert (
+            c.put(
+                "/api/subagents/form_agent",
+                headers=h,
+                json={"form": _form(skills=["x-skill", "y-skill"])},
+            ).status_code
+            == 200
+        )
+        form = c.get("/api/subagents/form_agent/form", headers=h).json()["form"]
+        assert form["skills"] == ["x-skill", "y-skill"]
+        items = {
+            x["name"]: x for x in c.get("/api/subagents", headers=h).json()["items"]
+        }
+        assert items["form_agent"]["skills"] == ["x-skill", "y-skill"]
+
+        # 显式空列表 = 无技能（键必须写出去，不能塌缩回缺省）
+        assert (
+            c.put(
+                "/api/subagents/form_agent",
+                headers=h,
+                json={"form": _form(skills=[])},
+            ).status_code
+            == 200
+        )
+        doc = c.get("/api/subagents/form_agent", headers=h).json()
+        assert "skills: []" in doc["yaml"]
+        items = {
+            x["name"]: x for x in c.get("/api/subagents", headers=h).json()["items"]
+        }
+        assert items["form_agent"]["skills"] == []
+
+        # 再存一份不含 skills 的表单 → 键被移除，回到"全部技能"
+        assert (
+            c.put(
+                "/api/subagents/form_agent",
+                headers=h,
+                json={
+                    "form": _form(
+                        instructions_text="Changed.\nReport honestly.",
+                        skills=None,
+                    )
+                },
+            ).status_code
+            == 200
+        )
+        assert (
+            "skills:"
+            not in c.get("/api/subagents/form_agent", headers=h).json()["yaml"]
+        )
+
+    def test_main_agent_skills_survive_form_save(self, client):
+        """主 agent 表单保存只 pop inputs；skills 三态原样保留。"""
+        c, app_mod = client
+        h = _auth(app_mod)
+        form = _form(name="jarvis-core", skills=["pptx-writer"])
+        assert (
+            c.put(
+                "/api/subagents/jarvis-core", headers=h, json={"form": form}
+            ).status_code
+            == 200
+        )
+        saved = c.get("/api/subagents/jarvis-core", headers=h).json()["yaml"]
+        assert "inputs:" not in saved
+        assert "pptx-writer" in saved
+        form = c.get("/api/subagents/jarvis-core/form", headers=h).json()["form"]
+        assert form["skills"] == ["pptx-writer"]
+
 
 class TestAgentFormUI:
     def test_editor_has_form_and_yaml_modes(self):
@@ -222,9 +312,25 @@ class TestAgentFormUI:
         assert "id=af-runtime" not in source
         assert "id=af-tools" not in source and "id=af-subagents" not in source
         assert 'multiSelect("tools"' in source and 'multiSelect("subagents"' in source
+        assert 'multiSelect("skills"' in source
+        assert '"/api/skills"' in source
         assert "data-field=" in source and "ag-multi-menu" in source
         assert (
             "type=text id=af-title" in source and "type=text id=af-tool_name" in source
         )
         assert 'id=af-model"' not in source
         assert _no_top_description(source)
+
+    def test_skills_editor_hint_is_translated(self):
+        source = (ROOT / "my_jarvis" / "webui" / "agents.js").read_text(
+            encoding="utf-8"
+        )
+        hint = "未配置时可见全部技能；全部取消勾选则无技能。"
+        assert source.count(hint) == 1  # 提示文案渲染处
+        catalog = (ROOT / "my_jarvis" / "webui" / "i18n.js").read_text(encoding="utf-8")
+        segment = catalog.split("var AGENT_FORM_I18N = {", 1)[1].split(
+            "Object.keys(AGENT_FORM_I18N)", 1
+        )[0]
+        assert json.dumps(hint, ensure_ascii=False) in segment  # zh-TW + en 双语都在
+        assert "全部取消勾選則無技能" in segment
+        assert "unchecking all disables skills" in segment

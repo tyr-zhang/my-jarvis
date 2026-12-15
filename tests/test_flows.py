@@ -143,6 +143,32 @@ class TestSkillRegistry:
         assert "t-skill" not in skill_prompt_section()  # 禁用即不再注入
         assert any(x.status == "disabled" for x in load_skills())
 
+    def test_skill_prompt_section_respects_skills_allowlist(self, tmp_path, monkeypatch):
+        """skills=None = 全部 active；列表 = 按配置顺序过滤；缺失/停用剔除；空结果不注入。"""
+        import my_jarvis.gateway.paths as paths
+        monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")
+        from my_jarvis.skills import (
+            set_skill_status,
+            skill_prompt_section,
+            write_skill_doc,
+        )
+        write_skill_doc("a-skill", {"name": "a-skill", "description": "甲", "body": "x"})
+        write_skill_doc("b-skill", {"name": "b-skill", "description": "乙", "body": "x"})
+        write_skill_doc("c-skill", {"name": "c-skill", "description": "丙", "body": "x"})
+        set_skill_status("c-skill", "disabled")
+
+        full = skill_prompt_section()
+        assert "a-skill" in full and "b-skill" in full and "c-skill" not in full
+        # None = 全部（与历史行为一致）
+        assert skill_prompt_section(skills=None) == full
+        # 白名单按配置顺序；缺失与停用名剔除
+        picked = skill_prompt_section(skills=["b-skill", "missing", "c-skill", "a-skill"])
+        assert picked.index("b-skill") < picked.index("a-skill")
+        assert "missing" not in picked and "c-skill" not in picked
+        # 空清单 = 无技能，不注入空节
+        assert skill_prompt_section(skills=[]) == ""
+        assert skill_prompt_section(skills=["missing"]) == ""
+
     def test_read_skill_file_guard(self, tmp_path, monkeypatch):
         import my_jarvis.gateway.paths as paths
         monkeypatch.setattr(paths, "SKILLS_DIR", tmp_path / "skills")

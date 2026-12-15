@@ -274,13 +274,20 @@ def delete_skill_doc(name: str) -> bool:
     return True
 
 
-def skill_prompt_section(dispatch: bool = False) -> str:
+def skill_prompt_section(
+    dispatch: bool = False, skills: list[str] | None = None
+) -> str:
     """系统提示词注入：可用技能清单。
 
     dispatch=True 给调度方（自己没有 use_skill，把技能名交给 execute_skill）看；
     缺省给持有 use_skill 的 agent 看：相关任务先取方法论再执行。
+    skills=None（未配置）列出全部 active 技能；给了列表则按配置顺序过滤，
+    缺失或非 active 的名字剔除（技能可事后卸载，定义引用允许悬空）。
     """
     active = [s for s in load_skills() if s.is_active()]
+    if skills is not None:
+        by_name = {s.name: s for s in active}
+        active = [by_name[n] for n in skills if n in by_name]
     if not active:
         return ""
     lines = "\n".join(f"- {s.name}: {s.description}" for s in active)
