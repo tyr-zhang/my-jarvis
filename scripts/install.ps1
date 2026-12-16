@@ -86,7 +86,8 @@ $agentPwd = $null
 $cmd = Get-Command agent-pwd -ErrorAction SilentlyContinue
 if ($cmd) { $agentPwd = $cmd.Source }
 if (-not $agentPwd) {
-  Invoke-RestMethod https://raw.githubusercontent.com/tyr-zhang/agent-password/main/install.ps1 | Invoke-Expression
+  # agent-pwd 的一键安装脚本已挪到其仓库 scripts/ 目录（旧路径 main/install.ps1 已 404）。
+  Invoke-RestMethod https://raw.githubusercontent.com/tyr-zhang/agent-password/main/scripts/install.ps1 | Invoke-Expression
   $cmd = Get-Command agent-pwd -ErrorAction SilentlyContinue
   if ($cmd) { $agentPwd = $cmd.Source }
 }

@@ -85,7 +85,8 @@ if [ -z "$AGENT_PWD_BIN" ] && [ -x "$HOME/.local/bin/agent-pwd" ]; then
   AGENT_PWD_BIN="$HOME/.local/bin/agent-pwd"
 fi
 if [ -z "$AGENT_PWD_BIN" ]; then
-  curl -fsSL https://raw.githubusercontent.com/tyr-zhang/agent-password/main/install.sh | bash \
+  # agent-pwd 的一键安装脚本已挪到其仓库 scripts/ 目录（旧路径 main/install.sh 已 404）。
+  curl -fsSL https://raw.githubusercontent.com/tyr-zhang/agent-password/main/scripts/install.sh | bash \
     || err "agent-pwd 安装失败；可稍后执行 agent-pwd 技能中的安装命令"
   AGENT_PWD_BIN="$(command -v agent-pwd 2>/dev/null || true)"
   [ -z "$AGENT_PWD_BIN" ] && [ -x "$HOME/.local/bin/agent-pwd" ] && AGENT_PWD_BIN="$HOME/.local/bin/agent-pwd"
