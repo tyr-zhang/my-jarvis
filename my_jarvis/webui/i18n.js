@@ -87,6 +87,8 @@ var ASSET_I18N = {
   "(还没有候选知识)": ["（還沒有候選知識）", "(No candidate knowledge yet)"],
   "可前往 配置 → 会话沉淀 生成，或等待 agent 在成功任务后提议。": ["可前往 配置 → 會話沉澱 生成，或等待 agent 在成功任務後提議。", "Generate under Config → Chat Distillation, or wait for the agent to propose after successful work."],
   "生成新候选请前往 配置 → 会话沉淀；此处只展示当前工作区已识别内容。": ["生成新候選請前往 配置 → 會話沉澱；此處只展示當前工作區已識別內容。", "Generate new candidates under Config → Chat Distillation. Only candidates for the current workspace appear here."],
+  "稳定偏好、常用路径与项目约定属于长期记忆，请到「记忆」页保存，不生成候选。": ["穩定偏好、常用路徑與專案約定屬於長期記憶，請到「記憶」頁儲存，不產生候選。", "Preferences, common paths, and project conventions belong in long-term memory — save them on the Memory page; no candidate is created."],
+  "这里只生成技能、快捷指令或工作流候选；偏好与约定请到「记忆」页。": ["這裡只產生技能、快捷指令或工作流候選；偏好與約定請到「記憶」頁。", "This generates only skill, shortcut, or workflow candidates. Preferences and conventions belong on the Memory page."],
   "从指定工作区的聊天与执行审计生成候选知识；生成后到该工作区的「沉淀」侧栏审核。": ["從指定工作區的聊天與執行審計生成候選知識；生成後到該工作區的「沉澱」側欄審核。", "Generate candidate knowledge from a workspace's chat and execution audits, then review it in that workspace's Distill sidebar."],
   "到工作区查看": ["到工作區查看", "Open workspace"],
   "生成候选知识": ["生成候選知識", "Generate candidate"],

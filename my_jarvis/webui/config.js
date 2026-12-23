@@ -251,7 +251,8 @@ register("config",{title:t("配置"),render:async function(el){
     else if(tab==="distill"){
       el.querySelector("#cf-body").innerHTML=
        '<div class="panel"><h3>'+t("会话沉淀")+'</h3>'+
-       '<p class=meta>'+t("从指定工作区的聊天与执行审计生成候选知识；生成后到该工作区的「沉淀」侧栏审核。")+'</p>'+
+       '<p class=meta>'+t("从指定工作区的聊天与执行审计生成候选知识；生成后到该工作区的「沉淀」侧栏审核。")+'<br>'+
+       t("这里只生成技能、快捷指令或工作流候选；偏好与约定请到「记忆」页。")+'</p>'+
        '<div class=pick-grid>'+
        '<label class=wide>'+t("工作区")+'<select id=cf-distill-ws><option value="">'+t("加载中…")+'</option></select></label>'+
        '<label>'+t("资产类型")+'<select id=cf-distill-kind>'+

@@ -320,6 +320,7 @@ CLI——CodeBuddy、Claude Code、Codex、opencode、Cursor Agent。一次运�
 <p>每条记录保存 <code>last_run_at</code> / <code>last_status</code>，支持「立即执行」，结果推送到 <code>web</code>（控制台）、<code>cli</code> 或 <code>wecom</code>。</p>
 <p>声明了 <code>on.schedule</code> 的工作流会以受保护的 <code>wf:&lt;id&gt;</code> 条目出现——在定时任务页不能删除或启停，请改工作流本身。</p>
 <h2 id="候选">候选</h2>
+<p>先分两条链：偏好、常用路径、项目约定这类要长期记住的内容直接写入「记忆」（同键覆盖，按范围与预算注入，不经过候选，可在记忆页纠正）；方法论、独立脚本或多节点流程才进入下面的候选发布链。四种产物怎么选、每个入口写到哪里，见 <a href="../design/knowledge.html#four-kinds">设计 · 知识与资产</a>。</p>
 <p>把临时工作沉淀为可复用资产的飞轮：</p>
 <pre><code>成功会话 ──► 统一资产候选 ──审核 + 校验/演练──► 技能 / 快捷指令 / 工作流
 </code></pre>

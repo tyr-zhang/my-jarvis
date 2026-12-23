@@ -507,6 +507,47 @@ def test_design_pages_explain_agent_execution_and_module_boundaries():
             assert f'href="{topic}.html"' in text, (rel, topic)
 
 
+def test_knowledge_page_explains_four_deposition_products_and_entry_points():
+    """沉淀逻辑必须讲清四种产物、两条链和入口,中英页面不能只留一种说法。"""
+    expectations = {
+        "design/knowledge.html": (
+            'id="knowledge-two-tracks"',
+            'id="four-kinds"',
+            'id="entry-points"',
+            "记忆",
+            "技能",
+            "快捷指令",
+            "工作流",
+            "request_distillation",
+            "propose_sop",
+        ),
+        "en/design/knowledge.html": (
+            'id="knowledge-two-tracks"',
+            'id="four-kinds"',
+            'id="entry-points"',
+            "Memory",
+            "Skill",
+            "Shortcut",
+            "Workflow",
+            "request_distillation",
+            "propose_sop",
+        ),
+    }
+    for rel, terms in expectations.items():
+        text = (SITE / rel).read_text(encoding="utf-8")
+        for term in terms:
+            assert term in text, (rel, term)
+    zh = (SITE / "design/knowledge.html").read_text(encoding="utf-8")
+    en = (SITE / "en/design/knowledge.html").read_text(encoding="utf-8")
+    # 后台记忆提炼已实现,不能再笼统写成自动知识提炼属于后续演进
+    assert "自动知识提炼" not in zh
+    assert "Automatic knowledge distillation" not in en
+    for rel in ("docs/concepts.html", "en/docs/concepts.html"):
+        assert "../design/knowledge.html#four-kinds" in (SITE / rel).read_text(
+            encoding="utf-8"
+        )
+
+
 def test_design_index_and_permission_diagrams_are_accessible():
     for rel in (
         "design/index.html",

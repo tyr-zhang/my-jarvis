@@ -1,6 +1,6 @@
 # my-jarvis 设计文档索引
 
-> 最后核对：2026-12-14。本文负责文档归属、能力状态和更新规则；具体行为以各主题的当前设计页及其实现证据为准。
+> 最后核对：2026-12-19。本文负责文档归属、能力状态和更新规则；具体行为以各主题的当前设计页及其实现证据为准。
 
 ## 1. 文档分层与唯一归属
 
@@ -41,7 +41,7 @@
 | 机器人 | [Bot 产品专项](bots.md) / [公开设计](../../site/design/bots.html) | 私聊、群聊、互发、Primary、导入导出和定时发言已交付 | `my_jarvis/bots/`、`tests/test_bots.py` |
 | 开发区 | [上下文与受管执行](../../site/design/devzones.html) | 概念已交付；Profile／Goal／恢复细节持续深化 | `my_jarvis/devzones/` |
 | 终端与跨平台进程 | [终端与进程生命周期](../../site/design/processes.html) | 按平台实现；受管进程不等于 OS 沙箱 | `my_jarvis/terminal/`、`my_jarvis/devzones/runner.py` |
-| 知识与资产 | [证据、候选与发布](../../site/design/knowledge.html) | 候选不可执行；发布必须经过验证与用户确认 | `my_jarvis/assets/`、`tests/test_assets.py` |
+| 知识与资产 | [证据、候选与发布](../../site/design/knowledge.html) | 记忆与候选两条链、四类沉淀产物、入口清单；候选不可执行；发布必须经过验证与用户确认 | `my_jarvis/assets/`、`my_jarvis/tools/memory.py`、`tests/test_assets.py`、`tests/test_memory.py` |
 | 安全与运维 | [信任边界与运行恢复](../../site/design/security-operations.html) | 当前安全边界及运行手册；未承诺的能力明确列出 | `my_jarvis/netpolicy.py`、`my_jarvis/tools/`、`tests/test_hardening.py` |
 
 ## 4. 每篇主题设计的最低内容

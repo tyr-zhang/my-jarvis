@@ -810,6 +810,19 @@ class TestDistillLayout:
         assert "/api/candidates/from-session" in config
         assert "/api/candidates/from-session" not in workspaces
 
+    def test_distill_ui_explains_memory_separately(self):
+        """配置页与沉淀侧栏都要说明偏好进记忆、只有三类资产进候选。"""
+        root = Path(__file__).parent.parent / "my_jarvis" / "webui"
+        config = (root / "config.js").read_text(encoding="utf-8")
+        workspaces = (root / "workspaces.js").read_text(encoding="utf-8")
+        catalog = (root / "i18n.js").read_text(encoding="utf-8")
+        memory_hint = "稳定偏好、常用路径与项目约定属于长期记忆"
+        kind_hint = "这里只生成技能、快捷指令或工作流候选"
+        assert memory_hint in workspaces and memory_hint in catalog
+        assert kind_hint in config and kind_hint in catalog
+        assert "no candidate is created" in catalog
+        assert "skill, shortcut, or workflow candidates" in catalog
+
     def test_candidate_state_is_bound_to_workspace(self):
         source = (
             Path(__file__).parent.parent / "my_jarvis" / "webui" / "workspaces.js"

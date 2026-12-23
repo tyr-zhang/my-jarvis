@@ -230,7 +230,8 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
         "<button class='btn sm danger' data-action='delete'>"+t("忽略")+"</button>"+
         "</div></div>";
     }).join(""):"<div class=empty>"+t("(还没有候选知识)")+"<br><span class=meta>"+
-      t("可前往 配置 → 会话沉淀 生成，或等待 agent 在成功任务后提议。")+"</span></div>";
+      t("可前往 配置 → 会话沉淀 生成，或等待 agent 在成功任务后提议。")+"<br>"+
+      t("稳定偏好、常用路径与项目约定属于长期记忆，请到「记忆」页保存，不生成候选。")+"</span></div>";
     box.querySelectorAll("[data-action]").forEach(function(btn){
       btn.onclick=function(){
         var card=btn.closest(".asset-card"),cid=card.dataset.cid;
@@ -256,7 +257,8 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
       "<span class=meta id=ak-count></span>"+
       "<button class='btn' id=ak-refresh>"+t("刷新")+"</button>"+
       "<button class='btn' id=ak-close>"+t("关闭")+"</button></div>"+
-      "<p class=meta>"+t("生成新候选请前往 配置 → 会话沉淀；此处只展示当前工作区已识别内容。")+"</p>"+
+      "<p class=meta>"+t("生成新候选请前往 配置 → 会话沉淀；此处只展示当前工作区已识别内容。")+"<br>"+
+      t("稳定偏好、常用路径与项目约定属于长期记忆，请到「记忆」页保存，不生成候选。")+"</p>"+
       "<div id=asset-candidates class=asset-candidates></div></div>";
     document.body.appendChild(d);
     d.querySelector("#ak-close").onclick=function(){
