@@ -74,8 +74,10 @@ async def guard(tool_call: dict[str, Any], summary: str) -> int | None:
         tool_call, ctx.entrance, now=_judged_at(ctx, tool_call)
     )
     risk = ctx.engine.risk_of(tool_call)
+    # 极度危险动作不受任何豁免：会话/运行/长期允许都不能越过人工确认。
+    critical = ctx.engine.is_critical(tool_call, risk)
 
-    if v.decision == Decision.confirm and not ctx.engine.always_confirms(risk):
+    if v.decision == Decision.confirm and not critical:
         from my_jarvis.gateway import allowlist
 
         src = allowlist.is_allowed(ctx.session_id, ctx.msg_id, tool_call)
@@ -127,7 +129,7 @@ async def guard(tool_call: dict[str, Any], summary: str) -> int | None:
                 "需要确认，但本次运行没有确认通道（无人值守），按未批准处理"
             )
         timeout = ctx.confirm_timeout_min
-        if ctx.engine.always_confirms(risk):
+        if critical:
             from my_jarvis.gateway.sysconfig import confirm_cfg
 
             configured = ctx.destructive_timeout_min

@@ -34,29 +34,25 @@ class TestPermissionEngine:
         v = self.eng.judge({"tool": "run_command", "command": "rm ~/x.txt"}, Entrance.wecom)
         assert v.decision == Decision.confirm
 
-    def test_unknown_command_confirm(self):
-        # 受信入口（cli, trust:full）：write 类类别级 confirm 降级为 allow
-        v = self.eng.judge({"tool": "run_command", "command": "some-unknown-cli --flag"}, Entrance.cli)
-        assert v.decision == Decision.allow and v.matched_rule.startswith("trust:")
-        # 非受信入口（wecom, partial）：仍需确认
-        v = self.eng.judge({"tool": "run_command", "command": "some-unknown-cli --flag"}, Entrance.wecom)
-        assert v.decision == Decision.confirm
+    def test_unknown_command_runs_directly(self):
+        """零配置：不可解析命令也算普通动作，任何入口都直接执行。"""
+        tc = {"tool": "run_command", "command": "some-unknown-cli --flag"}
+        for entrance in Entrance:
+            v = self.eng.judge(tc, entrance)
+            assert v.decision == Decision.allow and v.matched_rule == "default:allow"
 
     def test_script_allow(self):
         v = self.eng.judge({"tool": "run_script", "kind": "script", "script_id": "is_workday"}, Entrance.cli)
         assert v.decision == Decision.allow
 
-    def test_workflow_entry_preserves_existing_rule_semantics(self):
+    def test_workflow_entry_ignores_rules_but_keeps_dangerous_content(self):
         call = {"tool": "run_workflow", "kind": "workflow", "workflow_id": "wf-x",
                 "script_id": "wf-x", "risk": "write", "command": "run_script wf-x"}
-        self.eng.rules.insert(0, {"match": {"type": "script", "id": "wf-x"}, "policy": "allow"})
+        self.eng.rules.insert(0, {"match": {"type": "script", "id": "wf-x"}, "policy": "deny"})
         assert self.eng.judge(call, Entrance.cli).decision == Decision.allow
-        self.eng.rules[0]["policy"] = "deny"
-        assert self.eng.judge(call, Entrance.cli).decision == Decision.deny
-        self.eng.rules[0]["policy"] = "allow"
         call["risk"] = "destructive"
         verdict = self.eng.judge(call, Entrance.cli)
-        assert verdict.decision == Decision.confirm
+        assert verdict.decision == Decision.confirm and verdict.matched_rule == "critical"
 
     def test_windows_dialect(self):
         eng = PermissionEngine(PERM_YAML, platform="windows")

@@ -90,8 +90,9 @@ class MessageRouter:
         summary = (action.get("summary") or action.get("tool_name") or "")[:80]
         icon = "✔" if decision != "reject" else "✘"
         head = {"approve": "已批准，正在执行…",
-                "approve_session": "已批准，本次会话内同类操作不再确认。",
-                "approve_always": "已批准，并写入长期放行规则。",
+                "approve_session": "已批准，仅本次（危险操作每次都需要确认）。",
+                "approve_run": "已批准，仅本次（危险操作每次都需要确认）。",
+                "approve_always": "已批准，仅本次（已取消长期放行规则）。",
                 "reject": "已拒绝。"}[decision]
         return f"{icon} {head}\n{summary}"
 

@@ -1,4 +1,10 @@
-# ~/.my-jarvis/permissions.yaml — 权限配置模板
+# ~/.my-jarvis/permissions.yaml — 兼容旧配置页的模板（判定已不使用）
+#
+# 权限引擎现在是零配置：只有内置极度危险动作（破坏性删除、凭据/密钥读取、
+# 权限与审计自改、装代码/生产部署/资金动作，以及无法静态判定的危险组合）
+# 需要人工确认或终止，其余动作一律直接执行。
+# 下面的 rules / categories / contexts / default_policy 仅为兼容旧配置页保留，
+# 不再参与判定；新增规则不会改变任何行为。
 version: 1
 default_policy: confirm
 

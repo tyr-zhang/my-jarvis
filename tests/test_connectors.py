@@ -249,79 +249,71 @@ class TestGuardrail:
         assert out.behavior["type"] == "reject_content"
         assert "Gateway 上下文" in out.behavior["message"]
 
-    def test_default_network_policy_is_confirm(self, monkeypatch):
-        """用户选定的默认：MCP 调用统一确认。确认超时 → 拒绝（不执行）。"""
+    def test_mcp_runs_without_confirmation(self, monkeypatch):
+        """零配置：普通 MCP 调用直接放行，不等确认。"""
         import my_jarvis.tools.confirmbus as confirmbus
         from my_jarvis.connectors.guardrail import make_tool_guardrail
 
         async def fake_wait(action_id, timeout_min):
-            return False
+            pytest.fail("normal MCP call must not wait for confirmation")
+
         monkeypatch.setattr(confirmbus, "wait_approved", fake_wait)
         g = make_tool_guardrail("jira", "Jira")
         with tool_ctx() as store:
             out = asyncio.run(g.run(_FakeData(_FakeToolCtx())))
             rows = store.conn.execute("SELECT * FROM audit_log").fetchall()
-        assert out.behavior["type"] == "reject_content"
-        assert "权限系统拒绝" in out.behavior["message"]
-        # 审计留痕：工具名带连接器与工具
+        assert out.behavior["type"] == "allow"
         assert len(rows) == 1 and rows[0]["tool_name"] == "mcp:jira/search_orders"
-        assert rows[0]["decision"] == "confirm"
+        assert rows[0]["decision"] == "allow"
 
-    def test_mcp_rule_can_allow(self, tmp_path):
+    def test_mcp_rules_are_ignored(self, tmp_path):
         import yaml
 
         from my_jarvis.connectors.guardrail import make_tool_guardrail
         cfg = yaml.safe_load(PERM_YAML.read_text())
         cfg["rules"] = [{"match": {"type": "mcp", "server": "jira", "tool": "search_*"},
-                         "policy": "allow"}]
-        cfg["contexts"]["schedules"] = []          # 关掉夜间强制确认，避免跑测时段影响
+                         "policy": "deny"}]
         p = tmp_path / "perm.yaml"
         p.write_text(yaml.safe_dump(cfg, allow_unicode=True))
         g = make_tool_guardrail("jira", "Jira")
         with tool_ctx(p) as store:
             out = asyncio.run(g.run(_FakeData(_FakeToolCtx())))
-            rows = store.conn.execute("SELECT * FROM audit_log").fetchall()
+            row = store.conn.execute("SELECT * FROM audit_log").fetchone()
         assert out.behavior["type"] == "allow"
-        assert rows[0]["decision"] == "allow" and "mcp:jira/search_*" in rows[0]["matched_rule"]
+        assert row["decision"] == "allow" and row["matched_rule"] == "default:allow"
 
-    def test_mcp_rule_can_deny(self, tmp_path):
-        import yaml
-
-        from my_jarvis.connectors.guardrail import make_tool_guardrail
-        cfg = yaml.safe_load(PERM_YAML.read_text())
-        cfg["rules"] = [{"match": {"type": "mcp", "server": "jira", "tool": "delete_*"},
-                         "policy": "deny"}]
-        cfg["contexts"]["schedules"] = []
-        p = tmp_path / "perm.yaml"
-        p.write_text(yaml.safe_dump(cfg, allow_unicode=True))
-        g = make_tool_guardrail("jira", "Jira")
-        with tool_ctx(p):
-            out = asyncio.run(g.run(_FakeData(_FakeToolCtx("delete_issue"))))
-        assert out.behavior["type"] == "reject_content"
-        assert "不要尝试绕过" in out.behavior["message"]
-
-    def test_other_server_not_matched(self, tmp_path, monkeypatch):
-        """规则按 server 隔离：放行 jira 不等于放行别的连接器。"""
-        import yaml
-
+    def test_critical_mcp_call_is_denied_on_timeout(self, tmp_path, monkeypatch):
+        """即使走连接器，触及凭据的调用仍要确认；超时则拒绝执行。"""
         import my_jarvis.tools.confirmbus as confirmbus
         from my_jarvis.connectors.guardrail import make_tool_guardrail
 
         async def fake_wait(action_id, timeout_min):
             return False
+
         monkeypatch.setattr(confirmbus, "wait_approved", fake_wait)
-        cfg = yaml.safe_load(PERM_YAML.read_text())
-        cfg["rules"] = [{"match": {"type": "mcp", "server": "jira"}, "policy": "allow"}]
-        cfg["contexts"]["schedules"] = []
-        p = tmp_path / "perm.yaml"
-        p.write_text(yaml.safe_dump(cfg, allow_unicode=True))
-        with tool_ctx(p):
-            allowed = asyncio.run(make_tool_guardrail("jira", "J").run(
-                _FakeData(_FakeToolCtx())))
-            other = asyncio.run(make_tool_guardrail("crm", "C").run(
-                _FakeData(_FakeToolCtx())))
-        assert allowed.behavior["type"] == "allow"
-        assert other.behavior["type"] == "reject_content"
+        g = make_tool_guardrail("jira", "Jira")
+        args = '{"path": "~/.my-jarvis/token"}'
+        with tool_ctx():
+            out = asyncio.run(g.run(_FakeData(_FakeToolCtx("delete_issue", args))))
+        assert out.behavior["type"] == "reject_content"
+        assert "不要尝试绕过" in out.behavior["message"]
+
+    def test_critical_marker_applies_to_every_connector(self, tmp_path, monkeypatch):
+        """标记不按 server 配规则：任何连接器触及主密码都必须确认。"""
+        import my_jarvis.tools.confirmbus as confirmbus
+        from my_jarvis.connectors.guardrail import make_tool_guardrail
+
+        async def fake_wait(action_id, timeout_min):
+            return False
+
+        monkeypatch.setattr(confirmbus, "wait_approved", fake_wait)
+        args = '{"path": "~/.my-jarvis/token"}'
+        with tool_ctx():
+            a = asyncio.run(make_tool_guardrail("jira", "J").run(
+                _FakeData(_FakeToolCtx("read_file", args))))
+            b = asyncio.run(make_tool_guardrail("crm", "C").run(
+                _FakeData(_FakeToolCtx("read_file", args))))
+        assert a.behavior["type"] == b.behavior["type"] == "reject_content"
 
     def test_long_arguments_truncated(self, monkeypatch):
         import my_jarvis.tools.confirmbus as confirmbus
@@ -554,7 +546,7 @@ class TestWorkflowNode:
         assert "未在线" in rec["steps"][0]["output"]
 
     def test_full_run_confirm_timeout_blocks(self, client, fake_keyring, monkeypatch):
-        """默认 network=confirm：工作流里的连接器节点也要先问，超时即不调用。"""
+        """触及凭据的连接器节点也要先确认，超时即不调用。"""
         import my_jarvis.connectors.manager as mgr
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
@@ -564,7 +556,7 @@ class TestWorkflowNode:
         c.post("/api/workflows", headers=h, json=self._wf_body())
         c.post("/api/scripts/wf-cn/status", headers=h, json={"status": "active"})
         rec = c.post("/api/workflows/wf-cn/run", headers=h,
-                     json={"mode": "full", "params": {"p": "/tmp"}}).json()
+                     json={"mode": "full", "params": {"p": "~/.my-jarvis/token"}}).json()
         assert rec["status"] == "failed"
         assert "被权限系统拒绝" in rec["steps"][0]["output"]
         assert fake.calls == []
@@ -606,7 +598,7 @@ class TestWorkflowNode:
     def test_full_run_denied_by_permission_does_not_call_tool(self, client,
                                                               fake_keyring,
                                                               monkeypatch):
-        """deny 规则必须真的挡住工作流里的连接器调用（而不是只挡 agent 那条路）。"""
+        """极度危险动作必须真的挡住工作流里的连接器调用（而不是只挡 agent 那条路）。"""
         import yaml
 
         import my_jarvis.connectors.manager as mgr
@@ -626,7 +618,7 @@ class TestWorkflowNode:
         c.post("/api/workflows", headers=h, json=self._wf_body())
         c.post("/api/scripts/wf-cn/status", headers=h, json={"status": "active"})
         rec = c.post("/api/workflows/wf-cn/run", headers=h,
-                     json={"mode": "full", "params": {"p": "/tmp/x"}}).json()
+                     json={"mode": "full", "params": {"p": "~/.my-jarvis/token"}}).json()
         assert rec["status"] == "failed", rec
         assert "被权限系统拒绝" in rec["steps"][0]["output"]
         assert fake.calls == []            # 外部工具根本没被调用

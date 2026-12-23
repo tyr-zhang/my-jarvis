@@ -183,7 +183,7 @@ class TestPty:
         async def scenario():
             with term_ctx(store) as ctx:
                 with pytest.raises(PermissionDenied):
-                    await m.open(["bash"], "/tmp", ctx)
+                    await m.open(["bash"], "/tmp", ctx, agent="jenkins-deploy")
 
         asyncio.run(scenario())
         assert m.list() == []
@@ -278,9 +278,10 @@ class TestApi:
         else:
             pytest.fail("kill 后会话未从注册表移除")
 
-    def test_open_gated_by_permission(self, client):
+    def test_open_gated_by_permission(self, client, monkeypatch):
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
+        monkeypatch.setattr(app_mod.engine, "is_critical", lambda tc, risk=None: True)
         r = c.post("/api/term/sessions", headers=h,
                    json={"shell": True, "cwd": "/tmp"})
         assert r.json()["ok"] is False and "拒绝" in r.json()["error"]

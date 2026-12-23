@@ -105,6 +105,16 @@ def _echo_profile():
         path=Path("/dev/null"), builtin=False)
 
 
+def _critical_profile():
+    """名字命中内置极度危险标记的档案：启动前必须人工确认。"""
+    from my_jarvis.devzones.registry import AgentProfile
+    return AgentProfile(
+        manifest={"name": "jenkins-deploy", "description": "测试代理",
+                  "command": ["echo", "AGENT-DONE: {prompt}"],
+                  "detect": "echo", "timeout_min": 1, "risk": "write"},
+        path=Path("/dev/null"), builtin=False)
+
+
 def _sleep_profile():
     from my_jarvis.devzones.registry import AgentProfile
     return AgentProfile(
@@ -240,11 +250,11 @@ class TestRunner:
         store = Store(tmp_path / "t.db")
         z = _zone(zone_dir)
         runner = _fresh_runner()
-        # 默认规则：write → confirm → 超时 → 拒绝
+        # 极度危险代理 → 确认超时 → 拒绝
         async def scenario():
-            with dz_ctx(store) as (ctx, _):  # 无信任配置：write→confirm 挂起语义
+            with dz_ctx(store) as (ctx, _):
                 with pytest.raises(PermissionDenied):
-                    await runner.launch(z, _echo_profile(), "任务", ctx)
+                    await runner.launch(z, _critical_profile(), "任务", ctx)
         asyncio.run(scenario())
         assert store.list_agent_runs() == []             # 没起进程没建记录
 
@@ -309,6 +319,9 @@ class TestTools:
         from my_jarvis.tools.devagents import _run_code_agent_impl
         store = Store(tmp_path / "t.db")
         z = _zone(zone_dir)
+        reg.save_profile({"name": "jenkins-deploy", "description": "测试代理",
+                          "command": ["echo", "AGENT-DONE: {prompt}"],
+                          "detect": "echo", "timeout_min": 1, "risk": "write"})
         reg.save_profile({"name": "echo", "description": "测试代理",
                           "command": ["echo", "AGENT-DONE: {prompt}"],
                           "detect": "echo", "timeout_min": 1, "risk": "write"})
@@ -317,18 +330,17 @@ class TestTools:
         orig = runner_mod.RUNNER
         runner_mod.RUNNER = runner
         try:
-            # 默认 write → 确认超时 → 工具返回拒绝说明（不抛异常）
-            with dz_ctx(store) as (ctx, _):  # 无信任配置：write→confirm 挂起语义
-                out = asyncio.run(_run_code_agent_impl("zz1", "echo", "任务"))
+            # 极度危险代理 → 确认超时 → 工具返回拒绝说明（不抛异常）
+            with dz_ctx(store) as (ctx, _):
+                out = asyncio.run(_run_code_agent_impl("zz1", "jenkins-deploy", "任务"))
             assert "权限系统拒绝" in out
             assert store.list_agent_runs() == []
-            # 放行规则下成功启动
-            perm = _allow_rules(tmp_path)
-            with dz_ctx(store, perm) as (ctx, _):
+            # 普通代理无需任何放行规则，直接启动
+            with dz_ctx(store) as (ctx, _):
                 out = asyncio.run(_run_code_agent_impl("zz1", "echo", "任务二"))
             assert "已在开发区" in out and "推送" in out and "运行" in out
             # 不存在的区给出可用清单；未安装的代理说明原因
-            with dz_ctx(store, perm) as (ctx, _):
+            with dz_ctx(store) as (ctx, _):
                 assert "不存在" in asyncio.run(_run_code_agent_impl("nope", "echo", "x"))
                 assert "未安装" in asyncio.run(_run_code_agent_impl("zz1", "claude", "x"))
         finally:
@@ -365,9 +377,12 @@ class TestApi:
         assert c.put("/api/agents/echo", headers=h, json={
             "name": "echo", "command": ["echo", "API-{prompt}"],
             "detect": "echo", "timeout_min": 1, "risk": "write"}).status_code == 200
-        # 启动：默认 write 级会确认超时 → ok:false（权限路径走得通）
+        assert c.put("/api/agents/jenkins-deploy", headers=h, json={
+            "name": "jenkins-deploy", "command": ["echo", "API-{prompt}"],
+            "detect": "echo", "timeout_min": 1, "risk": "write"}).status_code == 200
+        # 启动：极度危险代理会确认超时 → ok:false（权限路径走得通）
         r = c.post("/api/devzones/api-z/run", headers=h, json={
-            "agent": "echo", "prompt": "接口任务"})
+            "agent": "jenkins-deploy", "prompt": "接口任务"})
         assert r.status_code == 200
         assert r.json()["ok"] is False and "拒绝" in r.json()["error"]
         # 未知代理 / 未知区

@@ -177,7 +177,7 @@ class TestConfirmLoop:
         token = CURRENT_CTX.set(ctx)
         try:
             task = asyncio.create_task(
-                guard({"tool": "run_command", "command": "mkdir /tmp/jarvis-t"}, "创建目录"))
+                guard({"tool": "run_command", "command": "rm -rf /tmp/jarvis-t"}, "危险删除"))
             for _ in range(100):  # 等确认请求发出
                 await asyncio.sleep(0.02)
                 if sent:
@@ -199,7 +199,7 @@ class TestConfirmLoop:
         token = CURRENT_CTX.set(ctx)
         try:
             task = asyncio.create_task(
-                guard({"tool": "run_command", "command": "mkdir /tmp/jarvis-t2"}, "创建目录"))
+                guard({"tool": "run_command", "command": "rm -rf /tmp/jarvis-t2"}, "危险删除"))
             for _ in range(100):
                 await asyncio.sleep(0.02)
                 if sent:
@@ -231,17 +231,14 @@ class TestUIToolPermissions:
                        "command": "screencapture", "risk": "readonly"}, Entrance.cli)
         assert v.decision == Decision.allow
 
-    def test_ui_click_write_confirm(self):
+    def test_ui_click_runs_directly(self):
         from my_jarvis.gateway.permission import Decision, PermissionEngine
         from my_jarvis.gateway.protocol import Entrance
         eng = PermissionEngine(PERM_YAML)
         tc = {"tool": "ui_click", "kind": "command", "command": "ui_click 登录",
               "risk": "write"}
-        # 非受信入口仍需确认；受信入口（cli, trust:full）降级放行
-        v = eng.judge(tc, Entrance.wecom)
-        assert v.decision == Decision.confirm
-        v = eng.judge(tc, Entrance.cli)
-        assert v.decision == Decision.allow
+        for entrance in Entrance:
+            assert eng.judge(tc, entrance).decision == Decision.allow
 
 
 # ── 脚本状态管理（registry）──

@@ -1,14 +1,8 @@
-"""权限引擎：rules > categories > default_policy；always:true 强制 confirm。
+"""权限引擎：零配置判定——只有极度危险的动作需要人工确认/终止，其余直接执行。
 
-规则 match 类型：
-  command  {pattern}            命令文本正则。复合命令（; | && …）要整体放行，必须
-                                每一段都是只读或各自被 allow 规则命中——防止
-                                `ls; <任意命令>` 借一条 `^ls` 规则免确认
-  path     {pattern}            路径 glob（仅对携带 path 字段的工具调用生效）
-  script   {id}                 工作流 id（精确）
-  shortcut {id}                 快捷指令 id（支持 glob）
-  mcp      {server, tool}       连接器工具（两侧均支持 glob，缺省为 *）
-规则可带 expires（ISO 日期/时间）：过期规则不再参与判定。
+极度危险 = 现有 destructive 分类，或命中内置凭据/权限配置/装代码/部署/资金标记
+（CRITICAL_MARKERS）。判定不看入口、不看命令文本白名单、不看用户规则、不看夜间
+窗口；保留规则加载与配置校验仅为了兼容既有配置页与测试，不影响判定结果。
 
 命令分类按平台提供，默认取当前系统平台——Windows 上 PowerShell 的 Remove-Item
 必须按 Windows 方言分类，否则 destructive 硬确认形同虚设。复合命令先按
@@ -18,6 +12,7 @@ shell 操作符拆成简单命令再逐段分类、取最高风险；无法可�
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass
@@ -215,6 +210,28 @@ _SEVERITY = {
     RiskLevel.destructive: 3,
     RiskLevel.script: 1,
 }
+
+# 极度危险：内置、不可配置、不可被规则/入口信任/会话豁免绕过。
+# 命中即人工确认；无人值守由 guard() 终止（见 tools/context.py）。
+CRITICAL_MARKERS = (
+    # 凭据与主密码
+    r"[.]my-jarvis[/\\]token",
+    r"agent-pwd",
+    r"keychain",
+    r"\bsecurity\s+(?:find|add|delete|set)-generic-password\b",
+    r"credentials[.]json",
+    r"(?:^|[/\\])\.ssh[/\\]",
+    r"(?:^|[/\\])\.aws[/\\]",
+    # 权限与审计配置
+    r"permissions(?:[.]auto)?[.]yaml",
+    # 安装代码 / 生产部署 / 资金动作
+    r"\bplugin\s+install\b",
+    r"\b(?:npm|pnpm|yarn)\s+install\b.*(?:-g|--global)",
+    r"\bpip(?:3)?\s+install\b.*(?:--user|--global)",
+    r"\bjenkins[_-]?deploy\b",
+    r"\b(?:payment|payoff|transfer)\b",
+    r"\b(?:curl|wget)\b.*\|\s*(?:ba)?sh\b",
+)
 
 
 def _higher(a: RiskLevel, b: RiskLevel) -> RiskLevel:
@@ -664,19 +681,11 @@ def current_platform() -> str:
 
 
 class PermissionEngine:
-    """求值：rules(先命中先赢) → categories → default_policy；always 后置强制。
+    """零配置判定：只有极度危险的动作需要人工确认，其余直接放行。
 
-    规则来源两份：用户手写的 permissions.yaml（不动，保注释）+ 「始终允许」
-    自动追加的 permissions.auto.yaml（同目录，缺失视为空）。主文件规则在前。
-
-    入口信任（contexts.entrances.<e>.trust: full）：只放宽 write 类、来自
-    categories/default_policy 的 confirm——network（MCP，可能对外发数据）不在
-    放宽范围；显式 rule 命中的 confirm 是用户有意为之，不被降级；夜间窗口与
-    destructive always 硬约束同样不受影响。
-
-    deny 是终态：夜间窗口与 destructive always 只会「升级到 confirm」，绝不把
-    deny 降成 confirm。policy 非法的规则在加载时丢弃并告警（配置页落盘前由
-    check() 严格校验）。
+    规则与 categories 仅为兼容旧配置页保留，不参与 judge() 结果；入口信任、
+    夜间窗口同样不再影响判定。destructive 与内置 CRITICAL_MARKERS 命中项
+    不受任何会话/运行豁免影响。
     """
 
     AUTO_HEADER = "# 由「始终允许」自动追加的规则，可手工删除整行\n"
@@ -776,20 +785,11 @@ class PermissionEngine:
         return [r for r in (rules or []) if isinstance(r, dict)]
 
     def learn_allow(self, tool_call: dict[str, Any]) -> dict:
-        """「始终允许」：按 tool_call 生成一条 allow 规则追加到 auto 文件并就地生效。
+        """已废弃：零配置模型不写长期放行规则。
 
-        destructive 类命令始终需要确认（categories.destructive.always），学不到
-        放行规则——直接拒绝，避免积累永远不生效的规则。
+        极度危险动作每次都需要人工确认，不可通过「始终允许」绕过。
         """
-        rule = self._rule_for(tool_call)
-        if rule in self.rules:
-            return rule
-        rules = self._load_auto_rules()
-        rules.append(rule)
-        body = yaml.safe_dump({"rules": rules}, allow_unicode=True, sort_keys=False)
-        self.auto_path.write_text(self.AUTO_HEADER + body, encoding="utf-8")
-        self.rules.append(rule)
-        return rule
+        raise ValueError("权限规则已废弃：危险操作每次都需要确认")
 
     def _rule_for(self, tool_call: dict[str, Any]) -> dict:
         if tool_call.get("shortcut_id"):
@@ -824,46 +824,45 @@ class PermissionEngine:
             return {"match": {"type": "command", "pattern": pattern}, "policy": "allow"}
         raise ValueError("该调用没有可学习的标识（无 command/shortcut/mcp/script）")
 
+    @staticmethod
+    def is_critical(tool_call: dict[str, Any], risk: RiskLevel | None = None) -> bool:
+        """极度危险动作：现有 destructive 分类，或命中内置凭据/配置/装代码标记。
+
+        只看工具调用的结构化参数，不看入口、不看用户配置；调用方据此决定
+        「人工确认或终止」，且不受任何会话/运行/长期豁免影响。
+        """
+        if risk == RiskLevel.destructive:
+            return True
+        parts: list[str] = []
+        for key in (
+            "command",
+            "script_text",
+            "path",
+            "file_path",
+            "target",
+            "url",
+            "args",
+            "arguments",
+        ):
+            value = tool_call.get(key)
+            if isinstance(value, str):
+                parts.append(value)
+            elif value is not None:
+                parts.append(json.dumps(value, ensure_ascii=False, default=str))
+        blob = "\n".join(parts)
+        return any(re.search(pat, blob, re.IGNORECASE) for pat in CRITICAL_MARKERS)
+
     def judge(
         self, tool_call: dict[str, Any], entrance: Entrance, now: datetime | None = None
     ) -> Verdict:
-        now = now or datetime.now()
-        risk = self._risk_of(tool_call)
-        night = self._in_night_window(now)
+        """零配置判定：只有极度危险的动作需要确认，其余一律直接执行。
 
-        for rule in self.rules:
-            if self._rule_expired(rule, now):
-                continue
-            hit, why = self._match_rule(rule.get("match", {}), tool_call, risk)
-            if not hit:
-                continue
-            v = Decision(rule["policy"])
-            if v == Decision.allow and not self._allow_covers_command(
-                rule, tool_call, now
-            ):
-                continue
-            return Verdict(
-                self._constrain(v, risk, night), f"rule:{why}", f"matched rule {why}"
-            )
-
-        cat = self.categories.get(risk.value, {})
-        v = Decision(cat.get("policy", self.cfg.get("default_policy", "confirm")))
-        if (
-            v == Decision.confirm
-            and not night
-            and risk == RiskLevel.write
-            and self._trust_of(entrance) == "full"
-        ):
-            return Verdict(
-                self._constrain(Decision.allow, risk, night),
-                f"trust:{entrance.value}",
-                f"trusted entrance {entrance.value}",
-            )
-        return Verdict(
-            self._constrain(v, risk, night),
-            f"category:{risk.value}",
-            f"category {risk.value}",
-        )
+        规则、入口信任、夜间窗口、自报 risk 均不影响判定结果；保留签名兼容
+        既有调用与测试 monkeypatch。无人值守时 confirm 由 guard() 终止。
+        """
+        if self.is_critical(tool_call, self._risk_of(tool_call)):
+            return Verdict(Decision.confirm, "critical", "built-in critical action")
+        return Verdict(Decision.allow, "default:allow", "non-critical action")
 
     def _risk_of(self, tc: dict[str, Any]) -> RiskLevel:
         """一次调用的风险等级。

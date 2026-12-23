@@ -8,10 +8,9 @@
 2. **工作流 connector 节点**：引擎直接调 MANAGER.call_tool，**绕过** SDK 的工具
    包装层，所以那条路径必须自己调 guard_mcp_call，否则对外调用既不判定也不留审计。
 
-判定不在本模块硬编码：照常调 tools.context.guard()，风险归入 network 类别。
-默认 permissions.yaml 中 network 为 confirm，效果即"MCP 调用统一确认"；需要为
-某个高频只读工具放行时，在 permissions.yaml 里加一条 `type: mcp` 规则即可，
-不必改代码。
+判定照常走 tools.context.guard()：普通 MCP 调用直接放行，只有命中内置极度危险
+标记（凭据/配置路径、装代码、部署、资金动作）的调用才需要确认。不再依赖
+permissions.yaml 的 network 类别或 mcp 规则。
 """
 from __future__ import annotations
 

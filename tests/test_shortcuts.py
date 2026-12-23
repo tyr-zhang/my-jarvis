@@ -361,8 +361,8 @@ class TestRunner:
         assert res["ok"] and "演练跳过" in res["output"]
         assert "should-not-run" not in res["output"]
 
-    def test_confirm_required_risk_is_denied_on_timeout(self, sc_dir, monkeypatch):
-        """write 级默认 confirm；确认超时 → PermissionDenied（不执行）。"""
+    def test_critical_shortcut_is_denied_on_timeout(self, sc_dir, monkeypatch):
+        """危险内容 → 确认超时 → PermissionDenied（不执行）。"""
         import my_jarvis.tools.confirmbus as confirmbus
         from my_jarvis.shortcuts import create_shortcut, run_shortcut_def
         from my_jarvis.tools.context import PermissionDenied
@@ -372,14 +372,15 @@ class TestRunner:
 
         monkeypatch.setattr(confirmbus, "wait_approved", fake_wait)
         sc = create_shortcut(
-            _data(script={"kind": "shell", "risk": "write"}, script_text="echo nope")
+            _data(script={"kind": "shell", "risk": "write"},
+                  script_text="echo nope && rm -rf /tmp/jarvis-nonexistent")
         )
         with tool_ctx():
             with pytest.raises(PermissionDenied):
                 asyncio.run(run_shortcut_def(sc, {}))
 
-    def test_rule_can_allow_by_shortcut_id(self, sc_dir, tmp_path):
-        """permissions.yaml 的 type: shortcut 规则（含通配）可为单条指令放行。"""
+    def test_shortcut_rules_are_ignored(self, sc_dir, tmp_path):
+        """零配置：rules 不再改变判定。"""
         import yaml
 
         from my_jarvis.gateway.permission import PermissionEngine
@@ -387,10 +388,8 @@ class TestRunner:
 
         cfg = yaml.safe_load(PERM_YAML.read_text())
         cfg["rules"] = [
-            {"match": {"type": "shortcut", "id": "disk-*"}, "policy": "allow"}
+            {"match": {"type": "shortcut", "id": "disk-*"}, "policy": "deny"}
         ]
-        # 本例测规则命中/未命中，剥掉入口信任避免 write 被 trust 降级干扰
-        cfg.get("contexts", {}).pop("entrances", None)
         p = tmp_path / "perm.yaml"
         p.write_text(yaml.safe_dump(cfg, allow_unicode=True))
         engine = PermissionEngine(p)
@@ -401,12 +400,9 @@ class TestRunner:
             "command": "run_shortcut disk-usage",
             "risk": "write",
         }
-        v = engine.judge(tc, Entrance.web, now=_noon())
-        assert v.decision.value == "allow" and "shortcut:disk-*" in v.matched_rule
+        assert engine.judge(tc, Entrance.web, now=_noon()).matched_rule == "default:allow"
         other = {**tc, "shortcut_id": "mail-send"}
-        assert (
-            engine.judge(other, Entrance.web, now=_noon()).decision.value == "confirm"
-        )
+        assert engine.judge(other, Entrance.web, now=_noon()).decision.value == "allow"
 
     def test_audit_row_written(self, sc_dir):
         from my_jarvis.shortcuts import create_shortcut, run_shortcut_def
@@ -799,8 +795,8 @@ class TestApi:
         r = c.post("/api/shortcuts", headers=h, json=_data(id="A", description=""))
         assert r.status_code == 400 and "id" in r.text
 
-    def test_run_requires_confirm_for_write(self, client):
-        """write 级经确认队列；测试里确认立即超时 → ok=False，且不执行脚本。"""
+    def test_run_runs_without_confirm(self, client):
+        """普通快捷指令无需确认，直接执行。"""
         c, app_mod = client
         h = {"X-Jarvis-Token": app_mod.TOKEN}
         c.post(
@@ -811,7 +807,7 @@ class TestApi:
             ),
         )
         r = c.post("/api/shortcuts/disk-usage/run", headers=h, json={}).json()
-        assert not r["ok"] and "拒绝" in r["output"] and "nope" not in r["output"]
+        assert r["ok"] and "nope" in r["output"]
 
     def test_run_confirm_surfaces_in_queue_and_unblocks(self, client, monkeypatch):
         """试跑命中确认时的完整链路（运行抽屉的可见性契约）：
@@ -846,7 +842,7 @@ class TestApi:
                     headers=h,
                     json=_data(
                     script={"kind": "shell", "risk": "write"},
-                        script_text="echo after-approve",
+                        script_text="echo after-approve && rm -rf /tmp/jarvis-nonexistent",
                     ),
                 )
                 task = asyncio.ensure_future(
@@ -1443,6 +1439,8 @@ class TestPromptShortcut:
         perm_file = tmp_path / "perm.yaml"
         perm_file.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
         engine = PermissionEngine(str(perm_file), cfg)
+        # prompt 型对象没有可执行正文可分类：显式标为极度危险以覆盖闸口路径
+        monkeypatch.setattr(engine, "is_critical", lambda tc, risk=None: True)
         from my_jarvis.gateway.store import Store
 
         ctx = ToolContext(
@@ -1467,7 +1465,7 @@ class TestPromptShortcut:
         from my_jarvis.shortcuts.runner import run_shortcut_def
         from my_jarvis.tools.context import PermissionDenied as _PD
 
-        with pytest.raises(_PD, match="denied"):
+        with pytest.raises(_PD):
             asyncio.run(run_shortcut_def(sc, {"env": "dev", "key": "k1"}))
         CURRENT_CTX.reset(token)
         assert "yes" not in ran  # 被拒绝：不派发

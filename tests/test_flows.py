@@ -446,7 +446,7 @@ class TestWorkflowEntryRisk:
         engine = PermissionEngine(PERM_YAML, platform="darwin")
         assert engine.risk_of(call) == RiskLevel.network
         assert engine.risk_of(legacy_call) == RiskLevel.script
-        assert engine.judge(call, Entrance.wecom).decision.value == "confirm"
+        assert engine.judge(call, Entrance.wecom).decision.value == "allow"
 
 
 class TestWorkflowRiskUI:
@@ -913,7 +913,7 @@ class TestWorkflowAPI:
             "SELECT tool_name, decision, matched_rule FROM audit_log"
             " WHERE tool_name='run_workflow' ORDER BY id DESC LIMIT 1").fetchone()
         assert row["tool_name"] == "run_workflow" and row["decision"] == "allow"
-        assert row["matched_rule"].startswith("trust:")
+        assert row["matched_rule"] == "default:allow"
 
         destructive = {
             "id": "wf-destructive-entry", "description": "破坏性入口",
