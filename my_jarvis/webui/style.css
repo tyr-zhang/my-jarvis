@@ -485,3 +485,94 @@ label.inline{display:inline-flex;align-items:center;gap:7px;margin:0;width:auto;
 .bot-empty .bot-empty-title{color:var(--text);font-size:15px;font-weight:600}
 .bot-empty .bot-empty-sub{font-size:12.5px}
 .bot-empty .actions{margin-top:8px;display:flex;gap:8px}
+
+/* ── 会话调试：上下文窗口时间线（参照 Claude Code「探索上下文窗口」）── */
+.ct-root{border:1px solid var(--line2);border-radius:var(--radius);background:var(--panel);
+  overflow:hidden;color:var(--text)}
+.ct-root.ct-full{position:fixed;inset:0;z-index:120;border-radius:0;display:flex;flex-direction:column;
+  background:var(--bg2)}
+.ct-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;padding:14px 18px 10px}
+.ct-title{font-size:16px;font-weight:600;color:var(--bright);line-height:1.3}
+.ct-sub{font-size:12px;color:var(--dim);margin-top:3px}
+.ct-total{text-align:right;flex:none}
+.ct-total-num{font:600 20px/1.1 var(--mono);letter-spacing:-.4px}
+.ct-total-sub{font:12px/1.4 var(--mono);color:var(--dim);margin-top:2px}
+.ct-progress{height:4px;border-radius:2px;background:var(--panel2);overflow:hidden;margin:0 18px 7px}
+.ct-progress-fill{height:100%;transition:width .35s ease,background .25s}
+.ct-stack{display:flex;height:26px;border-radius:5px;background:var(--panel2);
+  border:1px solid var(--line);overflow:hidden;margin:0 18px}
+.ct-seg{height:100%;cursor:pointer;transition:opacity .15s;min-width:2px}
+.ct-seg+.ct-seg{border-left:2px solid var(--bg2)}
+.ct-legend{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  flex-wrap:wrap;padding:7px 18px 10px}
+.ct-legend-list{display:flex;gap:10px;flex-wrap:wrap}
+.ct-legend-item{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--dim);
+  cursor:pointer;padding:2px 5px;border-radius:4px}
+.ct-legend-item:hover,.ct-legend-item.on{background:var(--panel2);color:var(--bright)}
+.ct-swatch{width:7px;height:7px;border-radius:2px;flex:none}
+.ct-eye-key{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--dim)}
+.ct-body{display:flex;gap:14px;padding:10px 18px 0;height:440px}
+.ct-root.ct-full .ct-body{flex:1;height:auto;min-height:0}
+.ct-stream{flex:1;min-width:0;overflow-y:auto;padding-right:6px}
+.ct-scroll::-webkit-scrollbar{width:6px}
+.ct-scroll::-webkit-scrollbar-thumb{background:var(--line2);border-radius:3px}
+.ct-phase{font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;
+  color:var(--dim);margin:12px 0 6px;padding-left:26px}
+.ct-phase:first-child{margin-top:2px}
+.ct-banner{padding:9px 12px;border-radius:5px;margin:0 0 10px;border:1px solid var(--line2);
+  background:var(--panel2);font-size:12.5px;color:var(--text)}
+.ct-banner b{color:var(--bright)}
+.ct-banner.sub{border-left:3px solid #9B7BC4}
+.ct-banner.compact{border-left:3px solid #D97757}
+.ct-row{display:flex;align-items:flex-start;border-radius:6px;cursor:pointer;
+  transition:background .12s,opacity .12s}
+.ct-row:hover,.ct-row.on{background:var(--panel2)}
+.ct-row.on{outline:1px solid color-mix(in srgb, var(--accent) 45%, transparent)}
+.ct-row.dim{opacity:.25}
+.ct-row.sub{margin-left:24px;padding-left:9px;border-left:2px solid color-mix(in srgb, #9B7BC4 45%, transparent)}
+.ct-rail{width:26px;display:flex;flex-direction:column;align-items:center;padding-top:8px;flex:none}
+.ct-dot{width:8px;height:8px;border-radius:50%;flex:none}
+.ct-row.you .ct-dot{width:10px;height:10px}
+.ct-line{width:1.5px;flex:1;background:var(--line2);margin-top:3px;min-height:6px}
+.ct-row-main{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:5px 8px 5px 2px}
+.ct-badge{font:10px var(--mono);padding:1px 5px;border-radius:3px;flex:none;
+  background:var(--panel2);color:var(--dim);border:1px solid var(--line)}
+.ct-badge.you{color:#5B9445;border-color:color-mix(in srgb, #5B9445 40%, transparent)}
+.ct-badge.claude{color:#D97757;border-color:color-mix(in srgb, #D97757 40%, transparent)}
+.ct-badge.compact{color:#D97757;border-color:color-mix(in srgb, #D97757 40%, transparent)}
+.ct-badge.sub{color:#9B7BC4;border-color:color-mix(in srgb, #9B7BC4 40%, transparent)}
+.ct-label{flex:1;min-width:0;font:13px var(--mono);color:var(--text);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ct-row.you .ct-label{color:#5B9445;font-weight:600}
+.ct-tok{font:11.5px var(--mono);color:var(--dim);flex:none}
+.ct-mini{width:44px;height:5px;border-radius:2px;background:var(--panel2);flex:none;overflow:hidden}
+.ct-mini-fill{height:100%;opacity:.75}
+.ct-eye{width:14px;flex:none;text-align:center;font-size:11px;color:var(--dim)}
+.ct-eye.full{color:#5B9445}
+.ct-detail{width:300px;flex:none;overflow-y:auto;padding:12px 14px;border:1px solid var(--line);
+  border-radius:var(--radius);background:var(--panel2);font-size:12.5px}
+.ct-root.ct-full .ct-detail{width:340px}
+.ct-detail-title{display:flex;align-items:center;gap:7px;font-weight:600;color:var(--bright);font-size:14px}
+.ct-detail-dot{width:10px;height:10px;border-radius:3px;flex:none}
+.ct-detail-meta{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.ct-detail-desc{color:var(--text);line-height:1.6;margin:6px 0}
+.ct-detail-preview{margin-top:8px;max-height:220px}
+.ct-detail-box{margin-top:10px;padding:8px 10px;border-radius:5px;border:1px solid var(--line);
+  background:var(--panel);color:var(--dim);font-size:12px;line-height:1.55}
+.ct-detail-box b{display:block;color:var(--text);font-size:11px;margin-bottom:3px;letter-spacing:.3px}
+.ct-footer{display:flex;align-items:center;gap:10px;padding:10px 18px 13px;border-top:1px solid var(--line)}
+.ct-play{width:28px;height:28px;border-radius:5px;border:1px solid var(--line2);
+  background:var(--panel2);color:var(--accent);cursor:pointer;font-size:13px;flex:none}
+.ct-range{flex:1;accent-color:var(--accent);cursor:pointer;min-width:60px}
+.ct-round-label{font:11.5px var(--mono);color:var(--dim);flex:none;max-width:46%;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ct-empty{padding:36px 20px;text-align:center;color:var(--dim)}
+.ct-empty h3{color:var(--bright);font-size:15px;margin-bottom:6px}
+.ct-empty p{font-size:12.5px;line-height:1.7;max-width:520px;margin:0 auto 12px}
+.ct-note{font-size:11px;color:var(--dim);padding:0 18px 6px}
+@media(max-width:860px){
+  .ct-body{flex-direction:column;height:auto}
+  .ct-detail{width:auto;max-height:260px}
+  .ct-root.ct-full .ct-body{overflow-y:auto}
+  .ct-root.ct-full .ct-detail{width:auto}
+}

@@ -56,11 +56,30 @@ def _ensure_handlers() -> None:
             _react_handler = h
 
 
+def _clip_payload_strings(obj, limit: int = 1200):
+    """递归截断 payload 中的长字符串，保持 JSON 结构合法（不破坏 JSONL）。"""
+    if isinstance(obj, str):
+        return obj if len(obj) <= limit else obj[:limit] + "…[截断]"
+    if isinstance(obj, list):
+        return [_clip_payload_strings(x, limit) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _clip_payload_strings(v, limit) for k, v in obj.items()}
+    return obj
+
+
 def _dump(record: dict) -> None:
+    """写一条 JSONL；超长时先在 JSON 内部截断，绝不让半截 JSON 污染日志。"""
     try:
         line = json.dumps(record, ensure_ascii=False, default=str)
         if len(line) > _MAX_CHARS:
-            line = line[:_MAX_CHARS] + "…[截断]"
+            shrunk = dict(record)
+            shrunk["truncated"] = True
+            if "payload" in shrunk:
+                shrunk["payload"] = _clip_payload_strings(shrunk["payload"])
+                line = json.dumps(shrunk, ensure_ascii=False, default=str)
+            if len(line) > _MAX_CHARS:
+                shrunk.pop("payload", None)
+                line = json.dumps(shrunk, ensure_ascii=False, default=str)
         log.info(line)
     except Exception:
         pass
@@ -182,6 +201,11 @@ async def _on_request(request) -> None:
         return
     try:
         _ensure_handlers()
+        import uuid
+
+        rid = uuid.uuid4().hex[:12]
+        if isinstance(getattr(request, "extensions", None), dict):
+            request.extensions["jarvis_debug_rid"] = rid
         body = request.content or b""
         payload = _parse(body)
         meta: dict = {}
@@ -194,6 +218,7 @@ async def _on_request(request) -> None:
                 "messages": len(msgs) if isinstance(msgs, list) else None,
                 "tools": len(payload.get("tools") or []),
                 "stream": bool(payload.get("stream")),
+                "rid": rid,
             }
             agent = CURRENT_SUBAGENT.get()
             if agent:
@@ -207,6 +232,7 @@ async def _on_request(request) -> None:
             {
                 "ts": ts,
                 "kind": "openai-req",
+                "rid": rid,
                 "endpoint": str(request.url)[:200],
                 "req_bytes": len(body),
                 **meta,
@@ -252,6 +278,10 @@ async def _on_response(response) -> None:
 
         agent = CURRENT_SUBAGENT.get()
         attribution = {"subagent": agent} if agent else {}
+        req = getattr(response, "request", None)
+        rid = (getattr(req, "extensions", None) or {}).get("jarvis_debug_rid")
+        if rid:
+            attribution["rid"] = rid
         ctx = CURRENT_CTX.get()
         session_id = getattr(ctx, "session_id", None) if ctx is not None else None
         if session_id:
@@ -260,9 +290,7 @@ async def _on_response(response) -> None:
             {
                 "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
                 "kind": "openai-res",
-                "endpoint": str(
-                    getattr(response, "request", None) and response.request.url or ""
-                )[:200],
+                "endpoint": str(getattr(req, "url", "") if req else "")[:200],
                 "status": response.status_code,
                 "elapsed_ms": elapsed,
                 "res_bytes": len(body),
@@ -304,7 +332,7 @@ _REACT_KINDS = ("react-req", "react-res")
 _TAIL_BYTES = 2 * 1024 * 1024
 
 
-def _tail_records(path, kinds: set[str], with_payload: bool = False) -> list[dict]:
+def tail_records(path, kinds: set[str], with_payload: bool = False) -> list[dict]:
     """读 JSONL 尾部窗口（2MB）内全部指定 kind 记录（时间正序；坏行跳过）。
 
     每条记录带 `id`（原始行的 SHA1 前 12 位——同一行重读必然同值，详情接口
@@ -338,13 +366,16 @@ def _tail_records(path, kinds: set[str], with_payload: bool = False) -> list[dic
     return out
 
 
+_tail_records = tail_records  # 兼容旧内部调用
+
+
 def recent_calls(limit: int = 150, session: str | None = None) -> list[dict]:
     """模型调用记录（请求/响应各一条；payload 剥掉，详情走 call_detail 按 id 取）。
 
     session 给定则只取该会话（web 工作区对话 = workspace id）的记录，
     过滤在 limit 截取之前做，避免截掉后滤空。
     """
-    out = _tail_records("ai-debug.log", set(_CALL_KINDS))
+    out = tail_records("ai-debug.log", set(_CALL_KINDS))
     if session:
         out = [rec for rec in out if rec.get("session") == session]
     return out[-limit:] if limit > 0 else out
@@ -352,7 +383,7 @@ def recent_calls(limit: int = 150, session: str | None = None) -> list[dict]:
 
 def recent_react(limit: int = 60, session: str | None = None) -> list[dict]:
     """ReAct 轨迹记录：每轮请求的步骤展开 + 响应摘要（「推理过程」视图）。"""
-    out = _tail_records("ai-debug.log", set(_REACT_KINDS))
+    out = tail_records("ai-debug.log", set(_REACT_KINDS))
     if session:
         out = [rec for rec in out if rec.get("session") == session]
     return out[-limit:] if limit > 0 else out
@@ -363,7 +394,7 @@ def call_detail(record_id: str) -> dict | None:
 
     记录必须仍在尾部窗口内（日志轮转后旧记录取不到 → None）。
     """
-    for rec in _tail_records(
+    for rec in tail_records(
         "ai-debug.log", set(_CALL_KINDS) | set(_REACT_KINDS), with_payload=True
     ):
         if rec.get("id") == record_id:

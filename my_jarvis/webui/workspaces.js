@@ -347,17 +347,19 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
 
   function openSessionDebug(w){
     var drw=document.createElement("div");drw.className="drawer";
-    drw.innerHTML="<div class=drawer-body style='max-width:960px'>"+
+    drw.innerHTML="<div class=drawer-body style='max-width:1200px'>"+
      "<div class=drawer-head><h2>"+t("会话调试")+" · "+esc(w.name)+"</h2>"+
      "<button class='btn' id=sd-close>"+t("关闭")+"</button>"+
      "<button class='btn' id=sd-refresh>"+t("刷新")+"</button></div>"+
      '<div class="tabs" id="sd-tabs">'+
-     '<button data-t="calls" class="on">'+t("模型调用记录")+'</button>'+
+     '<button data-t="timeline" class="on">'+t("上下文时间线")+'</button>'+
+     '<button data-t="calls">'+t("原始报文")+'</button>'+
      '<button data-t="react">'+t("推理过程")+'</button></div>'+
-     '<div class=meta>'+t("仅显示本会话（工作区）开启调试之后的记录；旧记录随日志轮转消失。")+'</div>'+
+     '<div class=meta style="color:var(--dim)">'+
+       t("仅显示本会话（工作区）开启调试之后的记录；旧记录随日志轮转消失。")+'</div>'+
      '<div id="sd-body">'+t("加载中…")+'</div></div>';
     document.body.appendChild(drw);
-    var tab="calls";
+    var tab="timeline";
     drw.querySelectorAll("#sd-tabs button").forEach(function(b){
       b.onclick=function(){tab=b.dataset.t;
         drw.querySelectorAll("#sd-tabs button").forEach(function(x){x.classList.toggle("on",x===b)});
@@ -365,7 +367,9 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
     });
     function render(){
       var body=drw.querySelector("#sd-body");
-      if(tab==="calls")debugRenderCalls(body,WS_STATE.current);
+      body.onmouseover=null;body.onmouseout=null;body.onclick=null;body.oninput=null;
+      if(tab==="timeline")debugRenderTimeline(body,WS_STATE.current);
+      else if(tab==="calls")debugRenderCalls(body,WS_STATE.current);
       else debugRenderReact(body,WS_STATE.current);
     }
     drw.querySelector("#sd-close").onclick=function(){drw.remove()};

@@ -4059,6 +4059,18 @@ async def debug_react(limit: int = 60, session: str = "",
     return recent_react(min(max(limit, 1), 200), session=session or None)
 
 
+@app.get("/api/debug/context")
+async def debug_context(session: str = "", _: None = Depends(auth)) -> dict:
+    """上下文窗口时间线：从真实 ai-debug.log 还原每轮进入模型上下文的内容与用量。
+    仅调试模式可用。"""
+    from my_jarvis.gateway.sysconfig import debug_enabled
+
+    if not debug_enabled():
+        raise HTTPException(404, "调试模式未开启（配置 → 系统）")
+    from my_jarvis.agent.debug_timeline import context_timeline
+    return context_timeline(session=session or None)
+
+
 @app.get("/api/debug/detail")
 async def debug_detail(id: str = "", _: None = Depends(auth)) -> dict:
     """单条调用记录的完整报文（含真实 messages/tools 的 payload）。
