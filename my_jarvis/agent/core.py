@@ -546,6 +546,28 @@ def _blank(output) -> bool:
     return output is None or not str(output).strip()
 
 
+def _runtime_instructions(built: object, workspace: dict | None, lang_code: str) -> str:
+    """组装 Orchestrator 的运行时上下文段（普通轮次与单步闭环共用）。"""
+    runtime = (
+        _workspace_section(workspace)
+        + _shortcut_section()
+        + _script_section()
+        + _devzone_section()
+        + "\n"
+        + skill_prompt_section(
+            dispatch=True, skills=getattr(built, "skills", None)
+        )
+        + "\n"
+        + memory_prompt(workspace_id=(workspace or {}).get("id", ""))
+    )
+    return (
+        built.identity
+        + RUNTIME_NOTE.get(lang_code, RUNTIME_NOTE["en"])
+        + runtime
+        + RUNTIME_NOTE_END
+    )
+
+
 async def run_agent(
     text: str,
     script_tools: list | None = None,
@@ -569,24 +591,7 @@ async def run_agent(
     token = CURRENT_SUBAGENT.set(None)
     try:
         built = build_orchestrator(script_tools, workspace)
-        runtime = (
-            _workspace_section(workspace)
-            + _shortcut_section()
-            + _script_section()
-            + _devzone_section()
-            + "\n"
-            + skill_prompt_section(
-                dispatch=True, skills=getattr(built, "skills", None)
-            )
-            + "\n"
-            + memory_prompt(workspace_id=(workspace or {}).get("id", ""))
-        )
-        instructions = (
-            built.identity
-            + RUNTIME_NOTE.get(lang_code, RUNTIME_NOTE["en"])
-            + runtime
-            + RUNTIME_NOTE_END
-        )
+        instructions = _runtime_instructions(built, workspace, lang_code)
         orchestrator = built.orchestrator.clone(
             instructions=instructions, mcp_servers=_mcp_servers()
         )
@@ -622,6 +627,51 @@ async def run_agent(
             log.warning("agent run still blank after nudge (text=%r)", text[:80])
             return _EMPTY_REPLY_NOTICE.get(lang_code, _EMPTY_REPLY_NOTICE["en"])
         return output
+    finally:
+        CURRENT_SUBAGENT.reset(token)
+
+
+async def run_structured_step(
+    text: str,
+    output_type: type,
+    script_tools: list | None = None,
+    workspace: dict | None = None,
+):
+    """复用完整 jarvis-core 工具面执行单步，并由 SDK output_type 强约束最终输出。"""
+    from agents import RunConfig
+
+    from my_jarvis.gateway.sysconfig import lang
+
+    lang_code = lang()
+    token = CURRENT_SUBAGENT.set(None)
+    try:
+        built = build_orchestrator(script_tools, workspace)
+        instructions = _runtime_instructions(built, workspace, lang_code)
+        instructions += (
+            "\n\n[Goal loop mode] Execute ONLY the requested step using existing "
+            "executors/tools. Do not claim success without concrete verification "
+            "evidence (files, exit codes, observed diff). Never bypass a permission "
+            "denial; report failure_kind=permission and stop. Your final response "
+            "must satisfy the structured output schema."
+        )
+        orchestrator = built.orchestrator.clone(
+            instructions=instructions,
+            mcp_servers=_mcp_servers(),
+            output_type=output_type,
+        )
+        run_config = RunConfig(
+            call_model_input_filter=strip_legacy_handoffs,
+            tool_not_found_behavior="return_error_to_model",
+        )
+        return (
+            await Runner.run(
+                orchestrator,
+                text,
+                session=None,
+                max_turns=built.max_turns,
+                run_config=run_config,
+            )
+        ).final_output
     finally:
         CURRENT_SUBAGENT.reset(token)
 

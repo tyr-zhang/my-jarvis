@@ -802,6 +802,8 @@ async def confirm(body: ConfirmIn, _: None = Depends(auth)) -> dict:
         return {"ok": False, "status": row["status"], "error": "该确认已处理或已过期"}
     notify(body.action_id, approved)
     extra = apply_extended_decision(body.decision, row)
+    if approved:
+        router.resume_core_task_async(row.get("session_id") or "")
     log.info("confirm %s → %s %s", body.action_id[:8], body.decision, extra or "")
     return {"ok": True, "status": row["status"], **({"grant": extra} if extra else {})}
 

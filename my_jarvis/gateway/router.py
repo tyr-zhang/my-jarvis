@@ -12,6 +12,8 @@ import re
 from typing import Awaitable, Callable, ClassVar
 
 from my_jarvis.agent.core import run_agent
+from my_jarvis.agent.core_loop import CoreLoop
+from my_jarvis.agent.cognitive import should_enter_loop
 from my_jarvis.gateway.permission import PermissionEngine
 from my_jarvis.gateway.protocol import InboundMessage, OutboundMessage
 from my_jarvis.gateway.session import SessionManager
@@ -35,6 +37,7 @@ class MessageRouter:
         self.confirm_timeout_min = confirm_timeout_min
         self.sessions = sessions or SessionManager()
         self._script_tools = build_script_tools(load_scripts(), load_workflows())
+        self.core_loop = CoreLoop(store)
 
     def reload_scripts(self) -> None:
         """转正/禁用后热加载：重建 run_script 工具（agent 每轮重新装配，无需清缓存）。"""
@@ -87,6 +90,8 @@ class MessageRouter:
         notify(action["action_id"], decision != "reject")
         from my_jarvis.gateway.app import apply_extended_decision
         apply_extended_decision(decision, row)
+        if decision != "reject":
+            self.resume_core_task_async(workspace_id)
         summary = (action.get("summary") or action.get("tool_name") or "")[:80]
         icon = "✔" if decision != "reject" else "✘"
         head = {"approve": "已批准，正在执行…",
@@ -149,6 +154,71 @@ class MessageRouter:
         return out or OutboundMessage(session_id=workspace_id, text="",
                                        entrance=msg.entrance)
 
+    def resume_core_task_async(self, workspace_id: str) -> None:
+        """人工批准后，从原 task_id 检查点续跑挂起的目标闭环。"""
+        import asyncio
+
+        if not workspace_id:
+            return
+        open_task = self.store.core_task_open(workspace_id)
+        if not open_task or open_task["status"] != "WAITING_APPROVAL":
+            return
+        asyncio.create_task(self._resume_core_task(workspace_id))
+
+    async def _resume_core_task(self, workspace_id: str) -> None:
+        from my_jarvis.gateway import allowlist
+        from my_jarvis.gateway.protocol import Entrance, OutboundMessage
+
+        ws = self.store.workspace(workspace_id) or {"id": workspace_id}
+        ctx = ToolContext(
+            entrance=Entrance.web, session_id=workspace_id, engine=self.engine,
+            store=self.store, send=self.send,
+            confirm_timeout_min=self.confirm_timeout_min,
+            workspace_id=workspace_id,
+        )
+        token = CURRENT_CTX.set(ctx)
+        try:
+            reply = await self.core_loop.run(
+                "", session=self.sessions.get(workspace_id), workspace=ws,
+                script_tools=self._script_tools, resume=True,
+            )
+            if reply:
+                await self.send(
+                    OutboundMessage(session_id=workspace_id, text=reply, entrance=Entrance.web)
+                )
+        except Exception:
+            log.exception("core task resume failed")
+        finally:
+            CURRENT_CTX.reset(token)
+            allowlist.finish_run(workspace_id, "")
+
+    async def _run_with_goal_loop(
+        self, text: str, ws: dict, session: object, workspace_id: str
+    ) -> str:
+        """复杂/多步任务进入目标闭环；规划不可用时无缝回退原 run_agent。"""
+        from my_jarvis.shortcuts.registry import load_shortcuts
+
+        stripped = text.strip()
+        resume = bool(re.fullmatch(r"(?:继续(?:执行|任务|上次)?|接着做|resume)", stripped, re.IGNORECASE))
+        use_loop = resume or should_enter_loop(
+            stripped,
+            shortcut_ids=[s.id for s in load_shortcuts()],
+            workflow_ids=[getattr(w, "id", "") for w in load_workflows()],
+        )
+        if not use_loop:
+            return await run_agent(
+                text, script_tools=self._script_tools, session=session, workspace=ws
+            )
+        reply = await self.core_loop.run(
+            text, session=session, workspace=ws,
+            script_tools=self._script_tools, resume=resume,
+        )
+        if reply is None:
+            return await run_agent(
+                text, script_tools=self._script_tools, session=session, workspace=ws
+            )
+        return reply
+
     async def handle(self, msg: InboundMessage) -> OutboundMessage:
         """处理一条入站消息；返回最终出站消息（供 /api/chat 同步返回）。"""
         ws = self.resolve_workspace(msg)
@@ -196,8 +266,9 @@ class MessageRouter:
             if is_bot:
                 reply = await self._run_bot_reply(agent_text, ws, session)
             else:
-                reply = await run_agent(agent_text, script_tools=self._script_tools,
-                                        session=session, workspace=ws)
+                reply = await self._run_with_goal_loop(
+                    agent_text, ws, session, workspace_id
+                )
         except Exception as e:  # noqa: BLE001
             log.exception("agent run failed")
             reply = f"任务执行失败：{e}。已中止，未完成的确认可在管理台处理。"

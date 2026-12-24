@@ -94,6 +94,26 @@ CREATE TABLE IF NOT EXISTS channel_msgs (
 CREATE INDEX IF NOT EXISTS idx_chan_msgs ON channel_msgs(channel, id);
 """
 
+# jarvis-core 目标闭环状态（Task / Step / Checkpoint / Event），与 chat_msgs 分离
+_CORE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS core_tasks (
+  id TEXT PRIMARY KEY, workspace_id TEXT, goal TEXT, status TEXT,
+  goal_json TEXT, plan_json TEXT, attempts INTEGER DEFAULT 0,
+  max_attempts INTEGER DEFAULT 3, last_error TEXT,
+  created_at TEXT, updated_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_core_tasks_ws ON core_tasks(workspace_id, updated_at DESC);
+CREATE TABLE IF NOT EXISTS core_steps (
+  id TEXT PRIMARY KEY, task_id TEXT, seq INTEGER, title TEXT, capability TEXT,
+  status TEXT, step_json TEXT, observation_json TEXT, error TEXT, updated_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_core_steps_task ON core_steps(task_id, seq);
+CREATE TABLE IF NOT EXISTS core_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT, event_type TEXT,
+  payload_json TEXT, created_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_core_events_task ON core_events(task_id, id);
+CREATE TABLE IF NOT EXISTS core_checkpoints (
+  task_id TEXT PRIMARY KEY, state_json TEXT, created_at TEXT);
+"""
+
 
 class Store:
     def __init__(self, db_path: Path):
@@ -102,6 +122,7 @@ class Store:
         self.conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(_SCHEMA)
+        self.conn.executescript(_CORE_SCHEMA)
         # 旧库迁移：agent_runs 补 kind 列（幂等；列已存在则跳过）
         try:
             self.conn.execute(
@@ -971,6 +992,83 @@ class Store:
             "SELECT * FROM schedule_runs WHERE schedule_id=?"
             " ORDER BY started_at DESC LIMIT ?", (schedule_id, limit)).fetchall()
         return [dict(r) for r in rows]
+
+
+    def core_task_create(self, task_id: str, workspace_id: str, goal: str,
+                         goal_json: str, plan_json: str = "{}",
+                         max_attempts: int = 3) -> None:
+        now = datetime.now().isoformat()
+        self.conn.execute(
+            "INSERT INTO core_tasks (id, workspace_id, goal, status, goal_json,"
+            " plan_json, attempts, max_attempts, last_error, created_at, updated_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (task_id, workspace_id, goal, "PLANNING", goal_json, plan_json,
+             0, max_attempts, "", now, now))
+        self.conn.commit()
+
+    def core_task_get(self, task_id: str) -> dict | None:
+        row = self.conn.execute("SELECT * FROM core_tasks WHERE id=?", (task_id,)).fetchone()
+        return dict(row) if row else None
+
+    def core_task_open(self, workspace_id: str) -> dict | None:
+        row = self.conn.execute(
+            "SELECT * FROM core_tasks WHERE workspace_id=? AND status NOT IN"
+            " ('COMPLETED','FAILED','CANCELLED') ORDER BY updated_at DESC LIMIT 1",
+            (workspace_id,)).fetchone()
+        return dict(row) if row else None
+
+    def core_task_update(self, task_id: str, **fields) -> None:
+        allowed = {"status", "goal_json", "plan_json", "attempts",
+                   "max_attempts", "last_error", "goal"}
+        cols = [k for k in fields if k in allowed]
+        if not cols:
+            return
+        sets = ", ".join(f"{k}=?" for k in cols) + ", updated_at=?"
+        self.conn.execute(
+            f"UPDATE core_tasks SET {sets} WHERE id=?",
+            (*[fields[k] for k in cols], datetime.now().isoformat(), task_id))
+        self.conn.commit()
+
+    def core_step_save(self, task_id: str, seq: int, step: dict) -> None:
+        now = datetime.now().isoformat()
+        self.conn.execute(
+            "INSERT OR REPLACE INTO core_steps (id, task_id, seq, title, capability,"
+            " status, step_json, observation_json, error, updated_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (step.get("id") or f"{task_id}:{seq}", task_id, seq,
+             step.get("title", ""), step.get("capability", ""),
+             step.get("status", "pending"), _json(step),
+             _json(step.get("observation", {})), step.get("error", ""), now))
+        self.conn.commit()
+
+    def core_steps(self, task_id: str) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM core_steps WHERE task_id=? ORDER BY seq", (task_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def core_event(self, task_id: str, event_type: str, payload: dict) -> None:
+        self.conn.execute(
+            "INSERT INTO core_events (task_id, event_type, payload_json, created_at)"
+            " VALUES (?,?,?,?)",
+            (task_id, event_type, _json(payload), datetime.now().isoformat()))
+        self.conn.commit()
+
+    def core_events(self, task_id: str) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM core_events WHERE task_id=? ORDER BY id", (task_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def core_checkpoint_save(self, task_id: str, state: dict) -> None:
+        self.conn.execute(
+            "INSERT OR REPLACE INTO core_checkpoints (task_id, state_json, created_at)"
+            " VALUES (?,?,?)", (task_id, _json(state), datetime.now().isoformat()))
+        self.conn.commit()
+
+    def core_checkpoint_get(self, task_id: str) -> dict | None:
+        import json
+        row = self.conn.execute(
+            "SELECT * FROM core_checkpoints WHERE task_id=?", (task_id,)).fetchone()
+        return json.loads(row["state_json"]) if row else None
 
 
 def _json(o: Any) -> str:
