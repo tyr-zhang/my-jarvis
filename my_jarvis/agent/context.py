@@ -254,12 +254,16 @@ def _carry_item(carry: str, saved: list[dict]) -> dict:
     return {"role": "user", "content": [{"type": "input_text", "text": text}]}
 
 
-async def compact_session(session, *, store=None, workspace_id: str = "") -> dict:
-    """压缩（双目的地分流）：LLM 按规则把历史拆成——
+async def compact_session(
+    session, *, store=None, workspace_id: str = "", keep_recent: int = 0
+) -> dict:
+    """压缩（双目的地分流 + 可选滑动窗口保留最近条目）：LLM 按规则把历史拆成——
 
     - memory：稳定事实 → store.upsert_memory（upsert 幂等，写库失败逐条跳过
       不阻断）；workspace 作用域随工作区注入，global 全局生效；
-    - carry：连续状态 → clear 后以**单条**摘要消息替换全部历史（有损）。
+    - carry：连续状态 → clear 后以摘要消息替换被压缩的历史（有损）；
+    - keep_recent > 0 且总条目 > keep_recent + 2 时，保留最近 keep_recent 条原始
+      交互不压缩，避免自动压缩后立刻遗忘刚操作的文件和上下文。
 
     顺序保证：先拿 LLM 结果、先写记忆，最后才清空会话——任何一步失败抛
     RuntimeError，会话内容不受影响。空/极短会话直接短路（skipped）。
@@ -269,7 +273,13 @@ async def compact_session(session, *, store=None, workspace_id: str = "") -> dic
     if len(items) <= 1:
         return {"ok": True, "before": before, "after": before,
                 "summary": "", "memory_saved": [], "skipped": True}
-    transcript = "\n".join(x for x in (_item_line(i) for i in items) if x)
+    if keep_recent > 0 and len(items) > keep_recent + 2:
+        to_summarize = items[:-keep_recent]
+        tail_items = items[-keep_recent:]
+    else:
+        to_summarize = items
+        tail_items = []
+    transcript = "\n".join(x for x in (_item_line(i) for i in to_summarize) if x)
     result = _summarize_llm(_SPLIT_PROMPT + transcript[:120_000])
     if inspect.iscoroutine(result):
         result = await result
@@ -291,10 +301,10 @@ async def compact_session(session, *, store=None, workspace_id: str = "") -> dic
             except Exception as e:  # noqa: BLE001
                 log.warning("compact: memory upsert %s failed: %s", m["key"], e)
     await _maybe_await(session.clear_session())
-    await _maybe_await(session.add_items([_carry_item(carry, saved)]))
+    await _maybe_await(session.add_items([_carry_item(carry, saved), *tail_items]))
     after = await session_stats(session)
     return {"ok": True, "before": before, "after": after,
-            "summary": carry, "memory_saved": saved}
+            "summary": carry, "memory_saved": saved, "kept_recent": len(tail_items)}
 
 
 # ── 自动压缩 ──
@@ -351,7 +361,8 @@ async def maybe_auto_compact(ws: dict | None, session,
     try:
         return await compact_session(
             session, store=store,
-            workspace_id=str((ws or {}).get("id") or ""))
+            workspace_id=str((ws or {}).get("id") or ""),
+            keep_recent=6)
     except Exception:
         log.warning("auto-compact failed（未压缩继续）", exc_info=True)
         return None

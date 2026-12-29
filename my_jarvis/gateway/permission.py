@@ -213,25 +213,180 @@ _SEVERITY = {
 
 # 极度危险：内置、不可配置、不可被规则/入口信任/会话豁免绕过。
 # 命中即人工确认；无人值守由 guard() 终止（见 tools/context.py）。
-CRITICAL_MARKERS = (
+# 按字段语义分组，避免普通代码/文档里出现 "payment"/"transfer" 等词导致误报。
+_CREDENTIAL_AND_CONFIG_MARKERS = (
     # 凭据与主密码
     r"[.]my-jarvis[/\\]token",
-    r"agent-pwd",
-    r"keychain",
+    r"\bagent-pwd\b",
+    r"\bkeychain\b",
     r"\bsecurity\s+(?:find|add|delete|set)-generic-password\b",
     r"credentials[.]json",
     r"(?:^|[/\\])\.ssh[/\\]",
     r"(?:^|[/\\])\.aws[/\\]",
     # 权限与审计配置
     r"permissions(?:[.]auto)?[.]yaml",
-    # 安装代码 / 生产部署 / 资金动作
+)
+
+_INSTALL_AND_DEPLOY_MARKERS = (
+    # 安装代码 / 生产部署
     r"\bplugin\s+install\b",
     r"\b(?:npm|pnpm|yarn)\s+install\b.*(?:-g|--global)",
     r"\bpip(?:3)?\s+install\b.*(?:--user|--global)",
     r"\bjenkins[_-]?deploy\b",
-    r"\b(?:payment|payoff|transfer)\b",
     r"\b(?:curl|wget)\b.*\|\s*(?:ba)?sh\b",
 )
+
+# 资金/转账类敏感动作：仅对工具名、MCP 工具名、目标 URL/target 匹配，
+# 不对普通 shell 命令文本或源码内容匹配（避免 git diff payment.py 误报）。
+# 使用字母数字边界而非 \b，以兼容 snake_case（如 create_payment / bank_transfer）。
+_OUTWARD_ACTION_MARKERS = (
+    r"(?<![a-zA-Z0-9])(?:payment|payoff|transfer)(?![a-zA-Z0-9])",
+)
+
+CRITICAL_MARKERS = (
+    *_CREDENTIAL_AND_CONFIG_MARKERS,
+    *_INSTALL_AND_DEPLOY_MARKERS,
+    *_OUTWARD_ACTION_MARKERS,
+)
+
+# 硬底线系统破坏命令（即使在工作区内也永不自动放行或合并）
+_HARDLINE_DESTRUCTIVE = (
+    r"^sudo\b",
+    r"^doas\b",
+    r"^su\b",
+    r"^diskutil\b",
+    r"^mkfs",
+    r"\bdd\b",
+    r"^chmod\s+777",
+    r"^(?:reboot|shutdown|halt|poweroff)\b",
+    r"^Format-Volume\b",
+    r"^(?:Stop|Restart)-Computer\b",
+    r"^diskpart\b",
+    r"^reg\s+delete\b",
+    r"^vssadmin\s+delete\b",
+)
+
+_SIMPLE_DELETE_CMDS_POSIX = frozenset({"rm", "rmdir"})
+_SIMPLE_DELETE_CMDS_WIN = frozenset(
+    {"remove-item", "del", "erase", "rd", "rmdir", "ri", "rm"}
+)
+_SHELL_VAR_RE = re.compile(r"[\$`%]")
+
+
+def _extract_delete_targets(
+    seg: str, posix: bool
+) -> tuple[str, list[str]] | None:
+    """若该段是简单文件/目录删除命令（rm/rmdir/Remove-Item/del 等），返回 (cmd, targets)；
+    否则返回 None。含变量展开或无法解析时返回 None（按不安全处理）。"""
+    if _SHELL_VAR_RE.search(seg):
+        return None
+    toks = _tokens(seg, posix)
+    if not toks:
+        return None
+    head = toks[0] if posix else toks[0].lower().removesuffix(".exe")
+    allowed = _SIMPLE_DELETE_CMDS_POSIX if posix else _SIMPLE_DELETE_CMDS_WIN
+    if head not in allowed:
+        return None
+    targets: list[str] = []
+    skip_next = False
+    for tok in toks[1:]:
+        if skip_next:
+            skip_next = False
+            continue
+        if tok == "--":
+            continue
+        if tok.startswith("-"):
+            if not posix and tok.lower() in ("-path", "-literalpath"):
+                continue
+            if not posix and tok.lower() in ("-include", "-exclude", "-filter"):
+                skip_next = True
+            continue
+        targets.append(tok)
+    return (head, targets) if targets else None
+
+
+def _is_strict_subpath(target: Path, base: Path) -> bool:
+    """target 是否严格位于 base 目录之下（不含 base 自身）。"""
+    try:
+        rel = target.relative_to(base)
+    except ValueError:
+        return False
+    return bool(rel.parts) and rel.parts != (".",)
+
+
+def _is_safe_workspace_root(root: Path) -> bool:
+    """防止把 / 或用户家目录本身当作可自动删除的工作区。"""
+    resolved = root.resolve()
+    if resolved == resolved.parent:  # 根目录 / 或 C:\
+        return False
+    try:
+        if resolved == Path.home().resolve():
+            return False
+    except OSError:
+        log.debug("home path resolution failed", exc_info=True)
+    return True
+
+
+def _is_scoped_safe_delete(
+    cmd: str, workspace_workdir: str, platform: str
+) -> bool:
+    """判断一条命令中的破坏性动作是否全部落在当前工作区目录内的安全删除。
+
+    规则：
+    1. 必须提供有效的 workspace_workdir（非根、非家目录）；
+    2. 复合命令的每一段要么不是 destructive，要么是简单删除命令且所有目标路径
+       （不含通配符逃逸/变量展开）严格解析在 workspace_workdir 内部；
+    3. 任何段命中硬底线命令或无法解析 → 返回 False。
+    """
+    ws_text = (workspace_workdir or "").strip()
+    if not ws_text:
+        return False
+    base = Path(ws_text).expanduser()
+    if not _is_safe_workspace_root(base):
+        return False
+    base_resolved = base.resolve()
+    posix = platform != "windows"
+    try:
+        segs = split_command(cmd, platform)
+    except ValueError:
+        return False
+    if not segs:
+        return False
+
+    saw_delete = False
+    for seg, redirected in segs:
+        seg_clean = _ENV_PREFIX.sub("", seg, count=1) if posix else seg
+        if any(
+            re.search(pat, seg_clean, re.IGNORECASE) for pat in _HARDLINE_DESTRUCTIVE
+        ):
+            return False
+        seg_risk = _classify_segment(seg, redirected, platform)
+        extracted = _extract_delete_targets(seg_clean, posix)
+        if extracted is not None:
+            saw_delete = True
+            _head, targets = extracted
+            for raw_target in targets:
+                if "*" in raw_target or "?" in raw_target:
+                    # 允许工作区子路径通配（如 ./dist/*），禁止根/父级通配
+                    clean_prefix = raw_target.split("*", 1)[0].split("?", 1)[0]
+                    if not clean_prefix or clean_prefix in ("/", "\\", ".", "./", ".\\"):
+                        return False
+                    candidate = (
+                        Path(clean_prefix).expanduser()
+                        if Path(clean_prefix).is_absolute()
+                        or clean_prefix.startswith("~")
+                        else base_resolved / clean_prefix
+                    ).resolve()
+                    if not _is_strict_subpath(candidate, base_resolved):
+                        return False
+                    continue
+                p = Path(raw_target).expanduser()
+                resolved = p.resolve() if p.is_absolute() else (base_resolved / p).resolve()
+                if not _is_strict_subpath(resolved, base_resolved):
+                    return False
+        elif seg_risk == RiskLevel.destructive:
+            return False
+    return saw_delete
 
 
 def _higher(a: RiskLevel, b: RiskLevel) -> RiskLevel:
@@ -723,7 +878,9 @@ class PermissionEngine:
         self.auto_path = self.config_path.with_name("permissions.auto.yaml")
         raw = yaml.safe_load(self.config_path.read_text(encoding="utf-8")) or {}
         self.cfg = raw if isinstance(raw, dict) else {}
-        self.platform = platform or current_platform()
+        self.platform = (
+            platform if isinstance(platform, str) and platform else current_platform()
+        )
         cats = self.cfg.get("categories")
         self.categories: dict[str, dict] = cats if isinstance(cats, dict) else {}
         ctxs = self.cfg.get("contexts")
@@ -825,32 +982,144 @@ class PermissionEngine:
         raise ValueError("该调用没有可学习的标识（无 command/shortcut/mcp/script）")
 
     @staticmethod
-    def is_critical(tool_call: dict[str, Any], risk: RiskLevel | None = None) -> bool:
-        """极度危险动作：现有 destructive 分类，或命中内置凭据/配置/装代码标记。
-
-        只看工具调用的结构化参数，不看入口、不看用户配置；调用方据此决定
-        「人工确认或终止」，且不受任何会话/运行/长期豁免影响。
-        """
-        if risk == RiskLevel.destructive:
-            return True
+    def _join_fields(tool_call: dict[str, Any], keys: tuple[str, ...]) -> str:
         parts: list[str] = []
-        for key in (
-            "command",
-            "script_text",
-            "path",
-            "file_path",
-            "target",
-            "url",
-            "args",
-            "arguments",
-        ):
+        for key in keys:
             value = tool_call.get(key)
             if isinstance(value, str):
                 parts.append(value)
             elif value is not None:
                 parts.append(json.dumps(value, ensure_ascii=False, default=str))
-        blob = "\n".join(parts)
-        return any(re.search(pat, blob, re.IGNORECASE) for pat in CRITICAL_MARKERS)
+        return "\n".join(parts)
+
+    @classmethod
+    def _hits_markers(cls, tool_call: dict[str, Any]) -> bool:
+        """按字段语义匹配内置敏感标记，避免全字段拼串误伤普通代码/文档。"""
+        # 1. 凭据与权限配置：检查路径/命令/脚本/参数
+        cred_blob = cls._join_fields(
+            tool_call,
+            ("command", "script_text", "path", "file_path", "target", "url", "args", "arguments"),
+        )
+        if any(
+            re.search(pat, cred_blob, re.IGNORECASE)
+            for pat in _CREDENTIAL_AND_CONFIG_MARKERS
+        ):
+            return True
+        # 2. 安装代码与生产部署：检查命令/脚本/参数
+        if any(
+            re.search(pat, cred_blob, re.IGNORECASE)
+            for pat in _INSTALL_AND_DEPLOY_MARKERS
+        ):
+            return True
+        # 3. 资金/转账类对外动作：只查工具名、MCP 工具名、目标 URL / target
+        outward_blob = cls._join_fields(
+            tool_call, ("tool", "mcp_tool", "url", "target")
+        )
+        return any(
+            re.search(pat, outward_blob, re.IGNORECASE)
+            for pat in _OUTWARD_ACTION_MARKERS
+        )
+
+    @classmethod
+    def is_hardline(
+        cls,
+        tool_call: dict[str, Any],
+        risk: RiskLevel | None = None,
+    ) -> bool:
+        """不可豁免、不可同运行合并的硬底线动作（凭据/权限配置/系统破坏/装代码/部署/资金）。"""
+        if cls._hits_markers(tool_call):
+            return True
+        cmd = str(
+            tool_call.get("_classify")
+            or tool_call.get("command")
+            or tool_call.get("script_text")
+            or ""
+        ).strip()
+        if cmd:
+            raw_plat = tool_call.get("_platform")
+            plat = raw_plat if isinstance(raw_plat, str) and raw_plat else current_platform()
+            posix = plat != "windows"
+            try:
+                segs = split_command(cmd, plat)
+            except ValueError:
+                segs = [(cmd, False)]
+            for seg, _ in segs:
+                seg_clean = _ENV_PREFIX.sub("", seg, count=1) if posix else seg
+                if any(
+                    re.search(pat, seg_clean, re.IGNORECASE)
+                    for pat in _HARDLINE_DESTRUCTIVE
+                ):
+                    return True
+        return False
+
+    @classmethod
+    def is_critical(
+        cls,
+        tool_call: dict[str, Any],
+        risk: RiskLevel | None = None,
+    ) -> bool:
+        """极度危险动作：作用域外 destructive 分类，或命中内置凭据/配置/装代码/资金标记。
+
+        工作区目录内的安全文件删除（workspace_workdir 下且无变量逃逸）自动放行，
+        减少日常开发中的高频误报确认。保持 (tool_call, risk=None) 双参签名以兼容既有 monkeypatch。
+        """
+        if cls._hits_markers(tool_call):
+            return True
+        if risk == RiskLevel.destructive:
+            ws_dir = str(
+                tool_call.get("_workspace_workdir") or tool_call.get("workdir") or ""
+            ).strip()
+            cmd = str(
+                tool_call.get("_classify")
+                or tool_call.get("command")
+                or tool_call.get("script_text")
+                or ""
+            ).strip()
+            raw_plat = tool_call.get("_platform")
+            plat = raw_plat if isinstance(raw_plat, str) and raw_plat else current_platform()
+            return not (ws_dir and cmd and _is_scoped_safe_delete(cmd, ws_dir, plat))
+        return False
+
+    def action_scope_key(self, tool_call: dict[str, Any]) -> str:
+        """归一化「动作 + 作用域」键，用于同一次运行内的确认合并（permissions-v2 §7）。"""
+        if tool_call.get("mcp_server"):
+            return f"mcp:{tool_call['mcp_server']}/{tool_call.get('mcp_tool') or '*'}"
+        if tool_call.get("shortcut_id"):
+            return f"shortcut:{tool_call['shortcut_id']}"
+        if tool_call.get("script_id"):
+            return f"script:{tool_call['script_id']}"
+        cmd = str(
+            tool_call.get("_classify")
+            or tool_call.get("command")
+            or tool_call.get("script_text")
+            or ""
+        ).strip()
+        if cmd:
+            posix = self.platform != "windows"
+            try:
+                segs = split_command(cmd, self.platform)
+            except ValueError:
+                segs = [(cmd, False)]
+            if len(segs) == 1:
+                seg_clean = _ENV_PREFIX.sub("", segs[0][0], count=1) if posix else segs[0][0]
+                extracted = _extract_delete_targets(seg_clean, posix)
+                if extracted is not None:
+                    _head, targets = extracted
+                    parents = sorted(
+                        {
+                            str(Path(t).expanduser().parent)
+                            for t in targets
+                            if t
+                        }
+                    )
+                    return f"delete:{'|'.join(parents[:3])}"
+                toks = _tokens(seg_clean, posix)
+                if toks:
+                    head = toks[0] if posix else toks[0].lower().removesuffix(".exe")
+                    if head in self.SUBCOMMAND_TOOLS and len(toks) > 1:
+                        return f"cmd:{head} {toks[1]}"
+                    return f"cmd:{head}"
+        return f"tool:{tool_call.get('tool', 'unknown')}"
 
     def judge(
         self, tool_call: dict[str, Any], entrance: Entrance, now: datetime | None = None
@@ -860,7 +1129,13 @@ class PermissionEngine:
         规则、入口信任、夜间窗口、自报 risk 均不影响判定结果；保留签名兼容
         既有调用与测试 monkeypatch。无人值守时 confirm 由 guard() 终止。
         """
-        if self.is_critical(tool_call, self._risk_of(tool_call)):
+        risk = self._risk_of(tool_call)
+        tc_check = (
+            {**tool_call, "_platform": self.platform}
+            if self.platform and "_platform" not in tool_call
+            else tool_call
+        )
+        if self.is_critical(tc_check, risk):
             return Verdict(Decision.confirm, "critical", "built-in critical action")
         return Verdict(Decision.allow, "default:allow", "non-critical action")
 

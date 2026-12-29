@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextvars
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Awaitable, Callable
 
@@ -22,9 +22,12 @@ class ToolContext:
     confirm_timeout_min: int = 10
     msg_id: str = ""
     workspace_id: str = ""
+    workspace_workdir: str = ""
     dry_run: bool = False
     readonly_at_night: bool = False
     destructive_timeout_min: int | None = None
+    tainted: bool = False
+    approved_scopes: set[str] = field(default_factory=set)
 
 
 CURRENT_CTX: contextvars.ContextVar[ToolContext | None] = contextvars.ContextVar(
@@ -34,6 +37,13 @@ CURRENT_CTX: contextvars.ContextVar[ToolContext | None] = contextvars.ContextVar
 CURRENT_SUBAGENT: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "jarvis_subagent", default=None
 )
+
+
+def mark_tainted(source: str = "") -> None:
+    """L2 输入污染：本轮读入外部不可信内容后标记，后续写/出站动作需人工确认。"""
+    ctx = CURRENT_CTX.get()
+    if ctx is not None:
+        ctx.tainted = True
 
 
 class PermissionDenied(Exception):
@@ -70,17 +80,48 @@ async def guard(tool_call: dict[str, Any], summary: str) -> int | None:
     if ctx is None:
         raise PermissionDenied("no gateway context")
 
+    tc_eval = tool_call
+    extra_meta: dict[str, Any] = {}
+    if ctx.workspace_workdir and "_workspace_workdir" not in tool_call:
+        extra_meta["_workspace_workdir"] = ctx.workspace_workdir
+    if ctx.engine.platform and "_platform" not in tool_call:
+        extra_meta["_platform"] = ctx.engine.platform
+    if extra_meta:
+        tc_eval = {**tool_call, **extra_meta}
+
     v: Verdict = ctx.engine.judge(
-        tool_call, ctx.entrance, now=_judged_at(ctx, tool_call)
+        tc_eval, ctx.entrance, now=_judged_at(ctx, tc_eval)
     )
-    risk = ctx.engine.risk_of(tool_call)
-    # 极度危险动作不受任何豁免：会话/运行/长期允许都不能越过人工确认。
-    critical = ctx.engine.is_critical(tool_call, risk)
+    risk = ctx.engine.risk_of(tc_eval)
+    critical = ctx.engine.is_critical(tc_eval, risk)
+    hardline = ctx.engine.is_hardline(tc_eval, risk)
+
+    # L2 输入污染：本轮读过外部内容后，写/网络/破坏性动作降级为需确认
+    if (
+        ctx.tainted
+        and v.decision == Decision.allow
+        and risk in (RiskLevel.write, RiskLevel.network, RiskLevel.destructive)
+    ):
+        v = Verdict(
+            Decision.confirm,
+            "tainted",
+            "external content taint requires confirmation for mutating/outward action",
+        )
+
+    scope_key = ""
+    if v.decision == Decision.confirm and not hardline:
+        scope_key = ctx.engine.action_scope_key(tc_eval)
+        if scope_key and scope_key in ctx.approved_scopes:
+            v = Verdict(
+                Decision.allow,
+                "run-merged",
+                f"merged with prior approval in same run: {scope_key}",
+            )
 
     if v.decision == Decision.confirm and not critical:
         from my_jarvis.gateway import allowlist
 
-        src = allowlist.is_allowed(ctx.session_id, ctx.msg_id, tool_call)
+        src = allowlist.is_allowed(ctx.session_id, ctx.msg_id, tc_eval)
         if src:
             v = Verdict(Decision.allow, f"{src}-allow", f"{src} allowlist hit")
 
@@ -178,6 +219,8 @@ async def guard(tool_call: dict[str, Any], summary: str) -> int | None:
         ctx.store.finish(action_id, approved)
         if not approved:
             raise PermissionDenied("用户拒绝或确认超时")
+        if not hardline and scope_key:
+            ctx.approved_scopes.add(scope_key)
     return row_id
 
 

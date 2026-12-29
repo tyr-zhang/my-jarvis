@@ -262,46 +262,123 @@ class TestPrompt:
 
 class TestMemoryExtraction:
     def test_sweep_extracts_saves_and_tracks_state(self, client, monkeypatch):
-        import my_jarvis.agent.core as core_mod
+        import my_jarvis.tools.memory as memory_mod
         from my_jarvis.gateway import paths as _paths
-        from my_jarvis.tools.memory import _save_memory_impl, extract_memory_sweep
+        from my_jarvis.tools.memory import extract_memory_sweep
 
         c, app_mod = client
         store = app_mod.store
         ws = "tmp-default-web"
+        old_id, _ = store.upsert_memory(
+            "pref/old-theme", "亮色主题", scope="workspace", workspace_id=ws
+        )
         for i in range(5):  # 新增消息数 ≥ min_new
             store.log_chat(
-                ws, "user" if i % 2 == 0 else "jarvis", f"msg{i} 我喜欢简洁的输出"
+                ws, "user" if i % 2 == 0 else "jarvis", f"msg{i} 我喜欢简洁的输出，不要亮色主题"
             )
 
         captured: dict = {}
 
-        async def fake_agent(text, script_tools=None, session=None, workspace=None):
-            captured["prompt"] = text
-            await _save_memory_impl("pref/output-style", "简洁输出", scope="workspace")
-            return "已保存 1 条"
+        async def fake_llm(prompt: str) -> str:
+            captured["prompt"] = prompt
+            return json.dumps(
+                {
+                    "actions": [
+                        {
+                            "op": "ADD",
+                            "scope": "workspace",
+                            "mem_type": "profile",
+                            "key": "pref/output-style",
+                            "value": "简洁输出",
+                            "category": "偏好",
+                        },
+                        {"op": "DELETE", "id": old_id},
+                    ]
+                },
+                ensure_ascii=False,
+            )
 
-        monkeypatch.setattr(core_mod, "run_agent", fake_agent)
+        monkeypatch.setattr(memory_mod, "_consolidate_llm", fake_llm)
         import asyncio
 
         assert asyncio.run(extract_memory_sweep(min_new=4)) == 1
-        assert "【记忆沉淀】" in captured["prompt"] and "msg0" in captured["prompt"]
+        assert "【记忆沉淀与巩固】" in captured["prompt"] and "msg0" in captured["prompt"]
+        assert "pref/old-theme" in captured["prompt"]  # 已有记忆已传入用于冲突消解
         rows = store.memories_for_prompt(workspace_id=ws, limit=100)
-        assert any(r["key"] == "pref/output-style" for r in rows)
+        assert any(r["key"] == "pref/output-style" and r["mem_type"] == "profile" for r in rows)
+        assert store.get_memory(old_id)["status"] == "archived"  # 冲突旧记忆已归档
 
-        # 状态推进：无新增 → 不再处理（run_agent 换成必炸版本）
+        # 状态推进：无新增 → 不再处理（extractor 换成必炸版本）
         async def boom(*a, **k):
             raise AssertionError("should not run")
 
-        monkeypatch.setattr(core_mod, "run_agent", boom)
+        monkeypatch.setattr(memory_mod, "_consolidate_llm", boom)
         import asyncio as _a
 
         assert _a.run(extract_memory_sweep(min_new=4)) == 0
         state = json.loads(
             (_paths.DATA_DIR / "memory_extract_state.json").read_text(encoding="utf-8")
         )
-        assert state.get(ws) == state.get(ws)  # 键存在
         assert ws in state
+
+    def test_fts5_hybrid_recall_and_stratified_prompt(self, tmp_path):
+        from my_jarvis.gateway.store import Store
+        from my_jarvis.tools.memory import memory_prompt
+
+        store = Store(tmp_path / "fts.db")
+        store.upsert_memory("pref/lang", "回复请尽量使用简洁中文", scope="global", mem_type="profile")
+        long_val = "测试环境网关部署在 8080 端口，数据库在 10.0.0.5:3306，发布前必须先执行迁移脚本。" * 5
+        store.upsert_memory(
+            "deploy/test-env", long_val, scope="workspace", workspace_id="ws1", mem_type="semantic"
+        )
+        store.upsert_memory(
+            "unrelated/lunch", "周五中午吃拉面", scope="workspace", workspace_id="ws1", mem_type="episodic"
+        )
+
+        # 多词中文模糊检索：LIKE 搜不到的复合问句，FTS5 能准确召回
+        hits = store.recall_memories("上次部署测试环境用的端口是多少", workspace_id="ws1")
+        assert hits and hits[0]["key"] == "deploy/test-env"
+
+        # 分层按需注入：常驻 profile + 命中 semantic（超过 200 字也不被硬截断），无关记忆不注入
+        prompt = memory_prompt(workspace_id="ws1", store=store, query="查一下测试环境端口")
+        assert "[用户画像与置顶记忆]" in prompt and "pref/lang" in prompt
+        assert "[与当前任务相关的召回记忆]" in prompt and "deploy/test-env" in prompt
+        assert "unrelated/lunch" not in prompt
+        assert len(prompt) > 300 and "10.0.0.5:3306" in prompt
+
+    def test_sliding_window_compaction_keeps_recent_items(self, tmp_path, monkeypatch):
+        from my_jarvis.agent import context as ctx_mod
+
+        class _FakeSession:
+            def __init__(self, items):
+                self._items = list(items)
+
+            async def get_items(self):
+                return list(self._items)
+
+            async def clear_session(self):
+                self._items.clear()
+
+            async def add_items(self, new_items):
+                self._items.extend(new_items)
+
+        items = [
+            {"role": "user" if i % 2 == 0 else "assistant", "content": f"turn-{i}"}
+            for i in range(10)
+        ]
+        sess = _FakeSession(items)
+
+        async def fake_sum(_prompt):
+            return json.dumps({"memory": [], "carry": "前序摘要内容"}, ensure_ascii=False)
+
+        monkeypatch.setattr(ctx_mod, "_summarize_llm", fake_sum)
+        res = asyncio.run(ctx_mod.compact_session(sess, keep_recent=4))
+        assert res["ok"] and res["kept_recent"] == 4
+        after_items = asyncio.run(sess.get_items())
+        # 1 条摘要 + 最近 4 条完整保留
+        assert len(after_items) == 5
+        assert "前序摘要内容" in str(after_items[0])
+        assert [it["content"] for it in after_items[1:]] == ["turn-6", "turn-7", "turn-8", "turn-9"]
 
     def test_extraction_loop_inert_under_pytest(self, client):
         import asyncio

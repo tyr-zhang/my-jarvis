@@ -129,3 +129,157 @@ def test_session_grant_cannot_bypass_critical(engine, tmp_path):
     finally:
         CURRENT_CTX.reset(token)
         allowlist.reset()
+
+
+def test_workspace_scoped_delete_auto_allowed_and_escape_blocked(tmp_path):
+    ws = tmp_path / "proj"
+    (ws / "dist").mkdir(parents=True)
+    eng = PermissionEngine(PERM, platform="darwin")
+
+    for cmd in ("rm -rf ./dist", "rm dist/app.js", "rm -rf ./dist/*", "rmdir ./dist"):
+        tc = {"tool": "run_command", "command": cmd, "_workspace_workdir": str(ws)}
+        assert eng.judge(tc, Entrance.web).decision == Decision.allow, cmd
+
+    # 逃逸工作区 / 删除工作区自身 / 含变量 / sudo → 必须确认
+    for cmd in (
+        "rm -rf ../outside",
+        "rm -rf .",
+        "rm -rf $BUILD_DIR",
+        "sudo rm -rf ./dist",
+        "rm -rf ~/Documents/notes",
+        f"rm -rf {tmp_path / 'other'}",
+    ):
+        tc = {"tool": "run_command", "command": cmd, "_workspace_workdir": str(ws)}
+        assert eng.judge(tc, Entrance.web).decision == Decision.confirm, cmd
+
+    # Windows PowerShell 方言同样按工作区作用域放行与拦截
+    win_eng = PermissionEngine(PERM, platform="windows")
+    assert (
+        win_eng.judge(
+            {
+                "tool": "run_command",
+                "command": "Remove-Item -Recurse -Force ./dist",
+                "_workspace_workdir": str(ws),
+            },
+            Entrance.web,
+        ).decision
+        == Decision.allow
+    )
+    assert (
+        win_eng.judge(
+            {
+                "tool": "run_command",
+                "command": "Remove-Item -Recurse ../escape",
+                "_workspace_workdir": str(ws),
+            },
+            Entrance.web,
+        ).decision
+        == Decision.confirm
+    )
+
+
+def test_semantic_markers_eliminate_false_positives(engine):
+    # 普通代码/文档里的 payment / transfer 不再误报
+    for cmd in (
+        "git diff payment.py",
+        "cat docs/transfer.md",
+        "echo 'file transfer complete'",
+        "grep payment src/app.py",
+    ):
+        assert (
+            engine.judge({"tool": "run_command", "command": cmd}, Entrance.web).decision
+            == Decision.allow
+        ), cmd
+
+    # 真正的资金/转账工具调用仍拦截
+    assert (
+        engine.judge(
+            {
+                "tool": "mcp:stripe/create_payment",
+                "mcp_server": "stripe",
+                "mcp_tool": "create_payment",
+                "risk": "network",
+            },
+            Entrance.web,
+        ).decision
+        == Decision.confirm
+    )
+    assert (
+        engine.judge(
+            {"tool": "http_post", "url": "https://api.bank.example/v1/transfer"},
+            Entrance.web,
+        ).decision
+        == Decision.confirm
+    )
+
+
+def test_same_run_dedup_merges_non_hardline_but_never_hardline(
+    engine, tmp_path, monkeypatch
+):
+    from my_jarvis.tools import confirmbus
+
+    asked: list[str] = []
+
+    async def auto_approve(action_id, timeout_min):
+        asked.append(action_id)
+        return True
+
+    async def send(_m):
+        return None
+
+    monkeypatch.setattr(confirmbus, "wait_approved", auto_approve)
+    ctx = ToolContext(
+        entrance=Entrance.web,
+        session_id="s-dedup",
+        engine=engine,
+        store=Store(tmp_path / "dedup.db"),
+        send=send,
+        msg_id="run-1",
+    )
+    token = CURRENT_CTX.set(ctx)
+    try:
+        # 同一目录下两次 rm：第一次询问，第二次同运行自动合并
+        asyncio.run(guard({"tool": "run_command", "command": "rm /tmp/d/a.txt"}, "删 a"))
+        asyncio.run(guard({"tool": "run_command", "command": "rm /tmp/d/b.txt"}, "删 b"))
+        assert len(asked) == 1
+
+        # 硬底线动作（凭据读取）永不合并：每次都问
+        asyncio.run(
+            guard(
+                {"tool": "run_command", "command": "cat ~/.my-jarvis/token"},
+                "读 token 1",
+            )
+        )
+        asyncio.run(
+            guard(
+                {"tool": "run_command", "command": "cat ~/.my-jarvis/token"},
+                "读 token 2",
+            )
+        )
+        assert len(asked) == 3
+    finally:
+        CURRENT_CTX.reset(token)
+
+
+def test_l2_taint_requires_confirm_for_write_but_allows_readonly(
+    engine, tmp_path, monkeypatch
+):
+    from my_jarvis.tools.context import mark_tainted
+
+    ctx = ToolContext(
+        entrance=Entrance.web,
+        session_id="s-taint",
+        engine=engine,
+        store=Store(tmp_path / "taint.db"),
+        send=None,  # type: ignore[arg-type]
+    )
+    token = CURRENT_CTX.set(ctx)
+    try:
+        mark_tainted("browser")
+        # 只读命令仍直接放行
+        asyncio.run(guard({"tool": "run_command", "command": "ls -la"}, "列目录"))
+        # 写操作在污染状态下被升级为确认（无人值守 → PermissionDenied）
+        with pytest.raises(PermissionDenied):
+            asyncio.run(guard({"tool": "run_command", "command": "mv a b"}, "移动"))
+    finally:
+        CURRENT_CTX.reset(token)

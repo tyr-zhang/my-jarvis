@@ -546,7 +546,9 @@ def _blank(output) -> bool:
     return output is None or not str(output).strip()
 
 
-def _runtime_instructions(built: object, workspace: dict | None, lang_code: str) -> str:
+def _runtime_instructions(
+    built: object, workspace: dict | None, lang_code: str, query: str = ""
+) -> str:
     """组装 Orchestrator 的运行时上下文段（普通轮次与单步闭环共用）。"""
     runtime = (
         _workspace_section(workspace)
@@ -558,7 +560,9 @@ def _runtime_instructions(built: object, workspace: dict | None, lang_code: str)
             dispatch=True, skills=getattr(built, "skills", None)
         )
         + "\n"
-        + memory_prompt(workspace_id=(workspace or {}).get("id", ""))
+        + memory_prompt(
+            workspace_id=(workspace or {}).get("id", ""), query=query
+        )
     )
     return (
         built.identity
@@ -591,7 +595,7 @@ async def run_agent(
     token = CURRENT_SUBAGENT.set(None)
     try:
         built = build_orchestrator(script_tools, workspace)
-        instructions = _runtime_instructions(built, workspace, lang_code)
+        instructions = _runtime_instructions(built, workspace, lang_code, query=text)
         orchestrator = built.orchestrator.clone(
             instructions=instructions, mcp_servers=_mcp_servers()
         )

@@ -444,3 +444,132 @@ def test_yaml_prompt_upgrades_declare_goal_loop_protocol():
         "failure_kind" in task
         and "Never claim completion without verification evidence" in task
     )
+
+
+async def test_core_loop_propagates_working_state_and_emits_progress(tmp_path):
+    from my_jarvis.gateway.permission import PermissionEngine
+    from my_jarvis.gateway.protocol import OutboundType
+    from my_jarvis.gateway.store import Store
+    from my_jarvis.tools.context import CURRENT_CTX, ToolContext
+
+    store = Store(tmp_path / "jarvis.db")
+    store.upsert_memory(
+        "deploy/port", "测试环境使用 8080 端口", scope="workspace", workspace_id="ws1"
+    )
+    artifact = tmp_path / "scan.json"
+    artifact.write_text('{"ok": true}', encoding="utf-8")
+    directives: list[str] = []
+    progress_msgs: list[str] = []
+
+    async def send(msg):
+        if msg.type == OutboundType.task_progress:
+            progress_msgs.append(msg.text)
+
+    async def fake_planner(text, workspace):
+        return CoreLoopPlan(
+            goal=GoalSpec(goal=text),
+            plan=_plan("扫描目录", "汇总结论"),
+        )
+
+    async def fake_step(
+        directive, output_type=None, script_tools=None, session=None, workspace=None
+    ):
+        directives.append(directive)
+        return StepResult(
+            status="success",
+            result="step ok",
+            changes="发现 3 个待优化模块",
+            verification="exit=0",
+            exit_code=0,
+            files=[str(artifact)],
+        )
+
+    perm_path = tmp_path / "perm.yaml"
+    perm_path.write_text("version: 1\n", encoding="utf-8")
+    ctx = ToolContext(
+        entrance=Entrance.web,
+        session_id="ws1",
+        engine=PermissionEngine(perm_path),
+        store=store,
+        send=send,
+        workspace_id="ws1",
+    )
+    loop = CoreLoop(store, run_step=fake_step, planner=fake_planner)
+
+    # 验证规划器输入注入工作区与召回记忆
+    planner_in = loop._planner_input(
+        "检查测试环境端口", {"id": "ws1", "name": "demo", "workdir": str(tmp_path)}
+    )
+    assert "demo" in planner_in and "8080" in planner_in
+
+    token = CURRENT_CTX.set(ctx)
+    try:
+        reply = await loop.run("排查 src/app.py 并生成总结", {"id": "ws1"})
+    finally:
+        CURRENT_CTX.reset(token)
+
+    assert "已完成" in reply
+    # 第二步收到第一步的 Working State（改动与产物文件）
+    assert "Working State" in directives[1]
+    assert "发现 3 个待优化模块" in directives[1]
+    assert str(artifact) in directives[1]
+    # 实时推送了规划、步骤开始与完成事件
+    assert any("已规划 2 步" in m for m in progress_msgs)
+    assert any("步骤 1/2" in m for m in progress_msgs)
+    assert any("✔ 步骤 2/2 完成" in m for m in progress_msgs)
+
+
+async def test_core_loop_dynamic_replanner_keeps_completed_prefix(tmp_path):
+    from my_jarvis.gateway.store import Store
+
+    store = Store(tmp_path / "jarvis.db")
+    out_file = tmp_path / "fixed.txt"
+    out_file.write_text("ok", encoding="utf-8")
+
+    async def fake_planner(text, workspace):
+        return CoreLoopPlan(
+            goal=GoalSpec(goal=text),
+            plan=_plan("收集日志", "执行旧方案"),
+        )
+
+    step_runs: list[str] = []
+
+    async def fake_step(directive, **kwargs):
+        step_runs.append(directive)
+        if "执行旧方案" in directive:
+            return StepResult(
+                status="failed", error="command not found", failure_kind="environment"
+            )
+        return StepResult(
+            status="success",
+            result="ok",
+            verification="exit=0",
+            exit_code=0,
+            files=[str(out_file)],
+        )
+
+    async def fake_replanner(goal, plan, steps, failed_index, failure, error):
+        assert failed_index == 1 and failure == FailureKind.ENVIRONMENT
+        revised = plan.model_copy(deep=True)
+        revised.steps[1] = StepSpec(
+            title="改用备用方案",
+            capability="execute_task",
+            directive="改用 Python 标准库完成",
+            acceptance=["完成"],
+        )
+        return revised
+
+    loop = CoreLoop(
+        store,
+        run_step=fake_step,
+        planner=fake_planner,
+        replanner=fake_replanner,
+    )
+    reply = await loop.run("排查 src/app.py 的错误日志")
+    assert "已完成" in reply
+    # 第一步「收集日志」只执行 1 次，重规划后直接从修改后的第二步继续（且第二步拿到第一步 Working State）
+    assert sum("当前步骤 1/2: 收集日志" in d for d in step_runs) == 1
+    assert any("改用 Python 标准库完成" in d for d in step_runs)
+    assert len(step_runs) == 3
+    # 明确带文件目标的复杂动作也会进入闭环
+    assert should_enter_loop("排查 src/app.py 里的内存泄漏")

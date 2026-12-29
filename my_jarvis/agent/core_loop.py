@@ -25,8 +25,10 @@ from my_jarvis.agent.cognitive import (
     classify_failure,
     decide_replan,
     evaluate_machine,
+    format_working_state,
     input_hash,
     needs_semantic_verification,
+    step_signature,
     transition,
     validate_plan,
 )
@@ -79,7 +81,14 @@ def _to_observation(raw: Any) -> dict[str, Any]:
 
 
 class CoreLoop:
-    """确定性闭环：Plan → Step → Observe → Evaluate → Replan/Complete。"""
+    """确定性闭环：Plan → Step → Observe → Evaluate → Replan/Complete。
+
+    增强特性：
+    - 规划期注入工作区上下文与按需召回记忆；模型不支持严格 output_type 时自动走 JSON 兜底；
+    - 步骤间通过 WorkingState 传递前序观察与产物文件（消除步骤失忆）；
+    - 失败时支持 LLM 动态重规划（权限拒绝与目标不可达硬终止，循环签名防死循环）；
+    - 关键节点通过 OutboundType.task_progress 实时推送执行进度。
+    """
 
     def __init__(
         self,
@@ -87,19 +96,81 @@ class CoreLoop:
         run_step: Any = None,
         planner: Any = None,
         semantic_verifier: Any = None,
+        replanner: Any = None,
         max_attempts: int = 3,
     ) -> None:
         self.store = store
         self._run_step = run_step or run_structured_step
         self._planner = planner
         self._semantic_verifier = semantic_verifier
+        self._replanner = replanner
         self.max_attempts = max_attempts
+
+    def _planner_input(self, text: str, workspace: dict | None) -> str:
+        """为规划器注入工作区上下文与相关长期记忆，避免盲规划。"""
+        parts: list[str] = [f"User request:\n{text}"]
+        if workspace:
+            ws_lines: list[str] = []
+            if workspace.get("name"):
+                ws_lines.append(f"Workspace: {workspace['name']} (id={workspace.get('id', '')})")
+            if workspace.get("workdir"):
+                ws_lines.append(f"Workdir: {workspace['workdir']}")
+            if workspace.get("description"):
+                ws_lines.append(f"Description: {str(workspace['description'])[:300]}")
+            if workspace.get("pinned_skills"):
+                ws_lines.append(f"Pinned skills: {', '.join(workspace['pinned_skills'])}")
+            if ws_lines:
+                parts.append("Workspace context:\n" + "\n".join(ws_lines))
+        ws_id = str((workspace or {}).get("id") or "")
+        if self.store is not None and hasattr(self.store, "recall_memories"):
+            try:
+                recalled = self.store.recall_memories(text, workspace_id=ws_id, limit=5)
+                if recalled:
+                    mem_lines = [
+                        f"- {r['key']}: {str(r['value'])[:200]}" for r in recalled
+                    ]
+                    parts.append("Relevant memories:\n" + "\n".join(mem_lines))
+            except Exception:
+                log.debug("planner memory recall skipped", exc_info=True)
+        return "\n\n".join(parts)
+
+    async def _plan_via_json_fallback(self, prompt_text: str) -> CoreLoopPlan | None:
+        """中转网关/模型不支持严格 output_type 时的 JSON 兜底规划。"""
+        import re as _re
+
+        from my_jarvis.agent.core import _client_for, _resolve_route
+
+        name, base_url, api_key, _, _env = _resolve_route("strong")
+        if not api_key:
+            return None
+        client = _client_for(base_url, api_key)
+        schema_hint = (
+            "Return ONLY a single valid JSON object (no markdown fences) matching:\n"
+            '{"goal": {"goal": "...", "success_criteria": ["..."], "constraints": {}, '
+            '"risk_level": "medium", "clarification_required": false, "rationale": ""}, '
+            '"plan": {"strategy": "...", "steps": [{"title": "...", '
+            '"capability": "execute_task|execute_skill|execute_shortcuts|execute_workflow|execute_deck|answer", '
+            '"directive": "...", "depends_on": [], "risk": "medium", "side_effect": true, '
+            '"acceptance": ["..."]}], "risks": [], "estimated_turns": 4}}'
+        )
+        resp = await client.chat.completions.create(
+            model=name,
+            temperature=0.1,
+            messages=[
+                {"role": "system", "content": PLANNER_INSTRUCTIONS + "\n" + schema_hint},
+                {"role": "user", "content": prompt_text},
+            ],
+        )
+        raw = (resp.choices[0].message.content or "").strip()
+        cleaned = _re.sub(r"^```[\w]*\n?|\n?```$", "", raw)
+        return CoreLoopPlan.model_validate_json(cleaned)
 
     async def _make_plan(
         self, text: str, workspace: dict | None
     ) -> CoreLoopPlan | None:
         if self._planner is not None:
             return await self._planner(text, workspace)
+        planner_text = self._planner_input(text, workspace)
         try:
             from agents import Agent, Runner
 
@@ -111,12 +182,147 @@ class CoreLoop:
                 output_type=CoreLoopPlan,
                 model=_model_for("strong"),
             )
-            result = await Runner.run(planner, text, max_turns=2)
+            result = await Runner.run(planner, planner_text, max_turns=2)
             return result.final_output
         except Exception as exc:  # noqa: BLE001
-            # 模型/网关不支持结构化输出时优雅降级回原 run_agent，不破坏主链路
-            log.warning("core loop planner unavailable, falling back: %s", exc)
+            log.warning("structured planner failed (%s), trying JSON fallback", exc)
+            try:
+                return await self._plan_via_json_fallback(planner_text)
+            except Exception as exc2:  # noqa: BLE001
+                log.warning("core loop planner unavailable, falling back: %s", exc2)
+                return None
+
+    async def _emit_progress(self, text: str) -> None:
+        """向当前会话推送轻量实时进度（无上下文或推送失败时静默跳过）。"""
+        from my_jarvis.tools.context import CURRENT_CTX
+
+        ctx = CURRENT_CTX.get()
+        if ctx is None or ctx.send is None:
+            return
+        try:
+            from my_jarvis.gateway.protocol import OutboundMessage, OutboundType
+
+            await ctx.send(
+                OutboundMessage(
+                    session_id=ctx.session_id,
+                    type=OutboundType.task_progress,
+                    text=text,
+                    entrance=ctx.entrance,
+                )
+            )
+        except Exception:
+            log.debug("progress push skipped", exc_info=True)
+
+    async def _llm_replan(
+        self,
+        goal: GoalSpec,
+        plan: PlanSpec,
+        steps: list[StepSpec],
+        failed_index: int,
+        failure: FailureKind,
+        error: str,
+    ) -> PlanSpec | None:
+        """利用 LLM 基于已完成工作状态与失败原因动态修订后续计划。"""
+        import re as _re
+
+        from my_jarvis.agent.core import _client_for, _resolve_route
+
+        name, base_url, api_key, _, _env = _resolve_route("strong")
+        if not api_key:
             return None
+        client = _client_for(base_url, api_key)
+        ws_summary = format_working_state(steps[:failed_index]) or "（无已完成前置步骤）"
+        failed_step = steps[failed_index]
+        remaining = [
+            {"index": i, "title": s.title, "capability": s.capability, "directive": s.directive}
+            for i, s in enumerate(steps[failed_index:], failed_index)
+        ]
+        prompt = (
+            "You are jarvis-core's dynamic replanner. A step failed; revise the failed and "
+            "remaining steps to recover cleanly without repeating the exact same failed action.\n"
+            f"Goal: {goal.goal}\n"
+            f"Completed steps:\n{ws_summary}\n"
+            f"Failed step #{failed_index + 1}: {failed_step.title} ({failed_step.capability})\n"
+            f"Failure kind: {failure.value}\n"
+            f"Error: {error[:800]}\n"
+            f"Remaining steps: {json.dumps(remaining, ensure_ascii=False)}\n"
+            "Return ONLY JSON matching {\"strategy\": \"...\", \"steps\": [StepSpec...]} "
+            "for the revised remaining steps (from the failed step onward). "
+            "Never suggest bypassing a permission denial."
+        )
+        resp = await client.chat.completions.create(
+            model=name,
+            temperature=0.1,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        raw = _re.sub(
+            r"^```[\w]*\n?|\n?```$",
+            "",
+            (resp.choices[0].message.content or "").strip(),
+        )
+        patch = PlanSpec.model_validate_json(raw)
+        if not patch.steps:
+            return None
+        merged_steps = [
+            s.model_copy(deep=True) for s in steps[:failed_index]
+        ] + [s.model_copy(deep=True) for s in patch.steps]
+        return PlanSpec(
+            strategy=patch.strategy or plan.strategy,
+            steps=merged_steps,
+            risks=plan.risks,
+            estimated_turns=plan.estimated_turns,
+        )
+
+    async def _replan(
+        self,
+        goal: GoalSpec,
+        plan: PlanSpec,
+        steps: list[StepSpec],
+        failed_index: int,
+        failure: FailureKind,
+        attempts: int,
+        signatures: set[str],
+        last_error: str,
+    ) -> PlanSpec | None:
+        """统一重规划入口：权限/不可达/超限硬终止；支持动态重规划并做循环签名校验。"""
+        if failure in (FailureKind.PERMISSION, FailureKind.GOAL_UNREACHABLE):
+            return None
+        if attempts >= self.max_attempts:
+            return None
+        if self._replanner is not None:
+            candidate = await self._replanner(
+                goal, plan, steps, failed_index, failure, last_error
+            )
+            if candidate is not None:
+                validated = validate_plan(candidate)
+                if failed_index < len(validated.steps):
+                    sig = step_signature(validated.steps[failed_index])
+                    if sig in signatures:
+                        return None
+                    signatures.add(sig)
+                return validated
+        # 真实运行期（未注入测试 fake planner）对环境/参数/永久失败尝试 LLM 动态重规划
+        if self._planner is None and failure in (
+            FailureKind.ENVIRONMENT,
+            FailureKind.PARAMETER,
+            FailureKind.PERMANENT,
+        ):
+            try:
+                candidate = await self._llm_replan(
+                    goal, plan, steps, failed_index, failure, last_error
+                )
+                if candidate is not None:
+                    validated = validate_plan(candidate)
+                    if failed_index < len(validated.steps):
+                        sig = step_signature(validated.steps[failed_index])
+                        if sig not in signatures:
+                            signatures.add(sig)
+                            return validated
+            except Exception as exc:  # noqa: BLE001
+                log.warning("dynamic LLM replan failed, falling back: %s", exc)
+        return decide_replan(
+            plan, failed_index, failure, attempts, self.max_attempts, signatures
+        )
 
     async def _semantic_evaluate(
         self, goal: str, step: StepSpec, observation: dict[str, Any]
@@ -184,15 +390,25 @@ class CoreLoop:
         index: int,
         workspace: dict | None,
         script_tools: list | None,
+        prior_steps: list[StepSpec] | None = None,
+        prior_error: str = "",
     ) -> dict[str, Any]:
+        ws_text = format_working_state(prior_steps or [])
+        ws_block = f"\n前序步骤观察与产物（Working State）：\n{ws_text}\n" if ws_text else ""
+        retry_block = (
+            f"\n上次尝试失败原因（请据此调整，勿原样重复）：{prior_error[:400]}\n"
+            if prior_error
+            else ""
+        )
         directive = (
             "【jarvis-core 目标闭环 · 单步执行】\n"
             f"任务ID: {task_id}\n总体目标: {goal}\n"
             f"当前步骤 {index + 1}/{len(plan.steps)}: {step.title}\n"
             f"建议能力: {step.capability}\n"
             f"执行要求: {step.directive or step.title}\n"
-            f"验收条件: {'; '.join(step.acceptance) if step.acceptance else '步骤真实完成且可验证'}\n\n"
-            "只执行这一个步骤，不要执行其他步骤；使用现有 executor/工具，"
+            f"验收条件: {'; '.join(step.acceptance) if step.acceptance else '步骤真实完成且可验证'}\n"
+            f"{ws_block}{retry_block}\n"
+            "只执行这一个步骤，不要执行其他步骤；充分利用前序步骤产物，使用现有 executor/工具，"
             "禁止绕过权限拒绝。最终按结构化输出契约返回结果。"
         )
         # 不传入 session：避免把单步协议塞进用户对话历史，减少上下文噪声
@@ -330,9 +546,14 @@ class CoreLoop:
             )
             self._event(task_id, "GoalCreated", goal_spec.model_dump(mode="json"))
             self._event(task_id, "TaskPlanned", plan.model_dump(mode="json"))
+            plan_preview = " → ".join(s.title for s in steps[:5])
+            await self._emit_progress(
+                f"📋 已规划 {len(steps)} 步：{plan_preview}"
+            )
 
         status = TaskStatus.READY
         last_error = ""
+        retry_error = ""
         while True:
             self.store.core_task_update(task_id, status=status.value, attempts=attempts)
             status = transition(status, TaskStatus.RUNNING)
@@ -345,9 +566,21 @@ class CoreLoop:
                 step.status = StepStatus.RUNNING
                 self.store.core_step_save(task_id, index, step.model_dump(mode="json"))
                 self._event(task_id, "StepStarted", {"seq": index, "title": step.title})
-                observation = await self._execute_step(
-                    task_id, goal_spec.goal, plan, step, index, workspace, script_tools
+                await self._emit_progress(
+                    f"▶ 步骤 {index + 1}/{len(steps)}：{step.title}"
                 )
+                observation = await self._execute_step(
+                    task_id,
+                    goal_spec.goal,
+                    plan,
+                    step,
+                    index,
+                    workspace,
+                    script_tools,
+                    prior_steps=steps[:index],
+                    prior_error=retry_error,
+                )
+                retry_error = ""
                 evaluation = evaluate_machine(step, observation)
                 semantic = await self._semantic_evaluate(
                     goal_spec.goal, step, observation
@@ -382,6 +615,9 @@ class CoreLoop:
                         attempts,
                         sorted(signatures),
                     )
+                    await self._emit_progress(
+                        f"✔ 步骤 {index + 1}/{len(steps)} 完成：{step.title}"
+                    )
                     continue
                 step.status = StepStatus.FAILED
                 step.error = "; ".join(evaluation.gaps) or str(
@@ -396,6 +632,9 @@ class CoreLoop:
                     task_id,
                     "StepFailed",
                     {"seq": index, "error": step.error, "kind": step.failure_kind},
+                )
+                await self._emit_progress(
+                    f"✖ 步骤 {index + 1}/{len(steps)} 失败：{step.title}（{step.error[:120]}）"
                 )
                 failed_index = index
                 last_error = step.error
@@ -439,8 +678,15 @@ class CoreLoop:
                 )
             attempts += 1
             status = transition(status, TaskStatus.REPLANNING)
-            revised = decide_replan(
-                plan, failed_index, failure, attempts, self.max_attempts, signatures
+            revised = await self._replan(
+                goal_spec,
+                plan,
+                steps,
+                failed_index,
+                failure,
+                attempts,
+                signatures,
+                last_error,
             )
             if revised is None:
                 status = transition(status, TaskStatus.FAILED)
@@ -452,7 +698,13 @@ class CoreLoop:
                 )
                 return self._compose_answer(goal_spec.goal, steps, status, last_error)
             plan = validate_plan(revised)
-            steps = [s.model_copy(deep=True) for s in plan.steps]
+            # 保留已完成的前序步骤状态与观察，仅重置失败步及后续步骤
+            new_steps = [s.model_copy(deep=True) for s in plan.steps]
+            for i in range(min(failed_index, len(new_steps), len(steps))):
+                if steps[i].status == StepStatus.COMPLETED:
+                    new_steps[i] = steps[i].model_copy(deep=True)
+            steps = new_steps
+            retry_error = last_error
             self.store.core_task_update(
                 task_id,
                 status=TaskStatus.REPLANNING.value,
@@ -461,6 +713,9 @@ class CoreLoop:
             )
             self._event(
                 task_id, "PlanRevised", {"version": attempts, "failure": failure.value}
+            )
+            await self._emit_progress(
+                f"↻ 动态重规划（第 {attempts} 次，原因：{failure.value}）"
             )
             status = TaskStatus.READY
 

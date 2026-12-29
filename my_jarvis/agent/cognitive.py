@@ -166,6 +166,10 @@ _SIMPLE_HINTS = re.compile(
     r"^(?:你好|hi|hello|谢谢|thanks|在吗|你是谁|什么意思|解释一下)",
     re.IGNORECASE,
 )
+_TARGET_HINTS = re.compile(
+    r"(?:~[/\\]|[/\\][\w.-]+|\b[\w.-]+\.(?:py|js|ts|tsx|java|go|rs|md|yaml|yml|json|sql|sh|csv|xlsx|pdf|pptx)\b|https?://)",
+    re.IGNORECASE,
+)
 _ALLOWED_CAPABILITIES = frozenset(
     {
         "execute_task",
@@ -218,7 +222,7 @@ def should_enter_loop(
     shortcut_ids: list[str] | None = None,
     workflow_ids: list[str] | None = None,
 ) -> bool:
-    """仅让复杂/多步任务进入闭环；快捷指令、workflow 与简单问答仍走原快速路由。"""
+    """让复杂/多步/带明确执行目标的任务进入闭环；快捷指令、workflow 与简单问答仍走快速路由。"""
     raw = (text or "").strip()
     if not raw or len(raw) < 12 or _SIMPLE_HINTS.match(raw):
         return False
@@ -230,9 +234,37 @@ def should_enter_loop(
             return False
     if len(raw) > 70 and _COMPLEX_VERBS.search(raw):
         return True
+    if _TARGET_HINTS.search(raw) and _COMPLEX_VERBS.search(raw):
+        return True
     return bool(
         _MULTI_MARKERS.search(raw) and (_COMPLEX_VERBS.search(raw) or len(raw) > 30)
     )
+
+
+def format_working_state(steps: list[StepSpec], max_chars: int = 2400) -> str:
+    """汇总前序已完成步骤的观察与产物，作为工作内存传给后续步骤（消除步骤间失忆）。"""
+    lines: list[str] = []
+    used = 0
+    for idx, st in enumerate(steps):
+        if st.status != StepStatus.COMPLETED or not st.observation:
+            continue
+        obs = st.observation
+        parts: list[str] = [f"- 步骤 {idx + 1}（{st.title}）已完成"]
+        if obs.get("changes"):
+            parts.append(f"改动: {str(obs['changes'])[:240]}")
+        elif obs.get("result"):
+            parts.append(f"结论: {str(obs['result'])[:240]}")
+        files = obs.get("files") or []
+        if files:
+            parts.append("产物文件: " + ", ".join(str(f) for f in files[:6]))
+        if obs.get("verification"):
+            parts.append(f"验证: {str(obs['verification'])[:160]}")
+        entry = " | ".join(parts)
+        if used + len(entry) > max_chars:
+            break
+        lines.append(entry)
+        used += len(entry)
+    return "\n".join(lines)
 
 
 def validate_plan(plan: PlanSpec, max_steps: int = 8) -> PlanSpec:

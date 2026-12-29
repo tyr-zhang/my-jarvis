@@ -1,6 +1,7 @@
 """SQLite 存储：sessions / pending_actions / audit_log / candidate_templates / schedules / memories。"""
 from __future__ import annotations
 
+import re
 import sqlite3
 import time
 import uuid
@@ -9,6 +10,84 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .protocol import Entrance, RiskLevel
+
+_ASCII_WORD_RE = re.compile(r"[a-zA-Z0-9_./:-]{2,}")
+_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
+_VALID_MEM_TYPES = ("profile", "semantic", "episodic", "procedural")
+
+
+def _memory_tokens(text: str) -> str:
+    """中英混合分词（零外部依赖）：ASCII 词 + CJK 二元组与单字，供 SQLite FTS5 索引与查询。"""
+    raw = str(text or "").lower()
+    toks: list[str] = []
+    for w in _ASCII_WORD_RE.findall(raw):
+        cleaned = re.sub(r"[^a-z0-9_]", " ", w).split()
+        toks.extend(t for t in cleaned if len(t) >= 2)
+    for run in _CJK_RUN_RE.findall(raw):
+        if len(run) == 1:
+            toks.append(run)
+        else:
+            for i in range(len(run) - 1):
+                toks.append(run[i : i + 2])
+            if len(run) <= 4:
+                toks.extend(list(run))
+    return " ".join(toks)
+
+
+def _fts_query(query: str) -> str:
+    """把用户查询转为安全的 FTS5 OR 表达式。"""
+    raw = str(query or "").lower().strip()
+    if not raw:
+        return ""
+    toks: list[str] = []
+    seen: set[str] = set()
+    for w in _ASCII_WORD_RE.findall(raw):
+        for part in re.sub(r"[^a-z0-9_]", " ", w).split():
+            if len(part) >= 2 and part not in seen:
+                seen.add(part)
+                toks.append(part)
+    for run in _CJK_RUN_RE.findall(raw):
+        if len(run) == 1:
+            if run not in seen:
+                seen.add(run)
+                toks.append(run)
+        else:
+            for i in range(len(run) - 1):
+                bg = run[i : i + 2]
+                if bg not in seen:
+                    seen.add(bg)
+                    toks.append(bg)
+    if not toks:
+        return ""
+    return " OR ".join(f'"{t}"' for t in toks[:16])
+
+
+def _infer_mem_type(key: str, category: str = "", mem_type: str = "") -> str:
+    if mem_type in _VALID_MEM_TYPES:
+        return mem_type
+    low_k = (key or "").lower()
+    cat = (category or "").lower()
+    if low_k.startswith(("pref/", "profile/", "user/")) or cat in (
+        "偏好",
+        "身份",
+        "称呼",
+        "profile",
+    ):
+        return "profile"
+    if low_k.startswith(("lesson/", "exp/", "pitfall/", "incident/")) or cat in (
+        "经验",
+        "教训",
+        "踩坑",
+        "episodic",
+    ):
+        return "episodic"
+    if low_k.startswith(("proc/", "sop/", "how/")) or cat in (
+        "流程",
+        "步骤",
+        "procedural",
+    ):
+        return "procedural"
+    return "semantic"
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -161,8 +240,62 @@ class Store:
                                ("last_run_at", "TEXT"), ("last_status", "TEXT")])
         add_cols("workflow_runs", [("workspace_id", "TEXT"), ("trigger", "TEXT")])
         add_cols("audit_log", [("workspace_id", "TEXT")])
+        add_cols("memories", [
+            ("mem_type", "TEXT DEFAULT 'semantic'"),
+            ("confidence", "REAL DEFAULT 1.0"),
+            ("last_accessed_at", "TEXT DEFAULT ''"),
+        ])
         self._migrate_legacy_schedules()
         self._migrate_memory_json()
+        self._init_memory_fts()
+
+    def _init_memory_fts(self) -> None:
+        """初始化 memories_fts 全文索引（SQLite FTS5，支持中英混合检索）。"""
+        self._fts_enabled = False
+        try:
+            self.conn.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts "
+                "USING fts5(memory_id UNINDEXED, tokens)"
+            )
+            self._fts_enabled = True
+        except Exception:  # noqa: BLE001
+            return
+        # 存量记忆补齐索引（幂等）
+        indexed = {
+            int(r[0])
+            for r in self.conn.execute("SELECT memory_id FROM memories_fts").fetchall()
+        }
+        rows = self.conn.execute(
+            "SELECT id, key, value, category FROM memories WHERE status='active'"
+        ).fetchall()
+        to_add = [
+            (r["id"], _memory_tokens(f"{r['key']} {r['category']} {r['value']}"))
+            for r in rows
+            if int(r["id"]) not in indexed
+        ]
+        if to_add:
+            self.conn.executemany(
+                "INSERT INTO memories_fts (memory_id, tokens) VALUES (?, ?)", to_add
+            )
+
+    def _sync_memory_fts(
+        self, mid: int, key: str, value: str, category: str = "", status: str = "active"
+    ) -> None:
+        if not getattr(self, "_fts_enabled", False):
+            return
+        self.conn.execute("DELETE FROM memories_fts WHERE memory_id=?", (mid,))
+        if status == "active":
+            self.conn.execute(
+                "INSERT INTO memories_fts (memory_id, tokens) VALUES (?, ?)",
+                (mid, _memory_tokens(f"{key} {category} {value}")),
+            )
+
+    def _delete_memory_fts(self, ids: list[int]) -> None:
+        if not getattr(self, "_fts_enabled", False) or not ids:
+            return
+        self.conn.executemany(
+            "DELETE FROM memories_fts WHERE memory_id=?", [(i,) for i in ids]
+        )
 
     def _migrate_memory_json(self) -> None:
         """旧版全局 memory.json → memories 表（一次性；导入后改名 .bak）。"""
@@ -266,9 +399,17 @@ class Store:
 
     def delete_workspace(self, ws_id: str) -> bool:
         cur = self.conn.execute("DELETE FROM workspaces WHERE id=?", (ws_id,))
+        mem_ids = [
+            int(r["id"])
+            for r in self.conn.execute(
+                "SELECT id FROM memories WHERE scope='workspace' AND workspace_id=?",
+                (ws_id,),
+            ).fetchall()
+        ]
         self.conn.execute(
             "DELETE FROM memories WHERE scope='workspace' AND workspace_id=?",
             (ws_id,))
+        self._delete_memory_fts(mem_ids)
         self.conn.execute("DELETE FROM chat_msgs WHERE workspace_id=?", (ws_id,))
         self.conn.execute(
             "DELETE FROM candidate_templates WHERE created_from_session=? AND status!='active'",
@@ -749,33 +890,45 @@ class Store:
 
     def upsert_memory(self, key: str, value: str, scope: str = "global",
                       workspace_id: str = "", category: str = "",
-                      created_from: str = "") -> tuple[int, bool]:
+                      created_from: str = "", mem_type: str = "",
+                      confidence: float | None = None) -> tuple[int, bool]:
         """同 (scope, workspace, key) 的 active 记忆：命中即更新（保 created_at），
         否则新建。返回 (id, 是否新建)。归档的同键记忆不挡路（可被顶替）。"""
         now = datetime.now().isoformat()
+        resolved_type = _infer_mem_type(key, category, mem_type)
+        conf = max(0.0, min(1.0, float(confidence))) if confidence is not None else 1.0
         row = self.conn.execute(
-            "SELECT id FROM memories WHERE scope=? AND workspace_id=? AND key=?"
-            " AND status='active'", (scope, workspace_id, key)).fetchone()
+            "SELECT id, mem_type, confidence FROM memories"
+            " WHERE scope=? AND workspace_id=? AND key=? AND status='active'",
+            (scope, workspace_id, key)).fetchone()
         if row:
+            keep_type = mem_type if mem_type in _VALID_MEM_TYPES else (row["mem_type"] or resolved_type)
+            keep_conf = conf if confidence is not None else (row["confidence"] if row["confidence"] is not None else 1.0)
             self.conn.execute(
-                "UPDATE memories SET value=?, category=?, updated_at=? WHERE id=?",
-                (value, category, now, row["id"]))
+                "UPDATE memories SET value=?, category=?, mem_type=?, confidence=?,"
+                " updated_at=? WHERE id=?",
+                (value, category, keep_type, keep_conf, now, row["id"]))
+            self._sync_memory_fts(int(row["id"]), key, value, category, "active")
             self.conn.commit()
             return row["id"], False
         cur = self.conn.execute(
             "INSERT INTO memories (key, value, scope, workspace_id, category,"
-            " status, created_at, updated_at, created_from)"
-            " VALUES (?,?,?,?,?,'active',?,?,?)",
-            (key, value, scope, workspace_id, category, now, now, created_from))
+            " mem_type, confidence, status, created_at, updated_at, created_from)"
+            " VALUES (?,?,?,?,?,?,?,'active',?,?,?)",
+            (key, value, scope, workspace_id, category, resolved_type, conf,
+             now, now, created_from))
+        mid = int(cur.lastrowid)
+        self._sync_memory_fts(mid, key, value, category, "active")
         self.conn.commit()
-        return cur.lastrowid, True
+        return mid, True
 
     def update_memory(self, mid: int, **fields) -> dict | None:
         row = self.get_memory(mid)
         if row is None:
             return None
         allowed = {}
-        for k in ("key", "value", "category", "pinned", "status", "expires_at"):
+        for k in ("key", "value", "category", "pinned", "status", "expires_at",
+                  "mem_type", "confidence"):
             if k in fields and fields[k] is not None:
                 allowed[k] = fields[k]
         if "key" in allowed or "status" in allowed:
@@ -792,30 +945,120 @@ class Store:
             sets = ", ".join(f"{k}=?" for k in allowed)
             self.conn.execute(f"UPDATE memories SET {sets} WHERE id=?",
                               (*allowed.values(), mid))
+            updated = self.get_memory(mid)
+            if updated is not None:
+                self._sync_memory_fts(
+                    mid, updated["key"], updated["value"],
+                    updated.get("category") or "", updated.get("status") or "active")
             self.conn.commit()
+            return updated
         return self.get_memory(mid)
 
     def delete_memory(self, mid: int) -> bool:
         cur = self.conn.execute("DELETE FROM memories WHERE id=?", (mid,))
+        self._delete_memory_fts([mid])
         self.conn.commit()
         return cur.rowcount > 0
 
+    def _score_memory_row(self, row: dict, lexical: float, now: datetime) -> float:
+        """综合排序：词法相关性(BM25/匹配) + 时间衰减 + 访问频次 + 置信度 + 置顶。"""
+        ts_str = row.get("last_accessed_at") or row.get("updated_at") or row.get("created_at") or ""
+        age_days = 0.0
+        if ts_str:
+            try:
+                age_days = max(0.0, (now - datetime.fromisoformat(ts_str)).total_seconds() / 86400.0)
+            except ValueError:
+                age_days = 30.0
+        recency = 1.0 / (1.0 + age_days / 30.0)
+        freq = min(int(row.get("hits") or 0), 20) / 20.0
+        conf = float(row.get("confidence") if row.get("confidence") is not None else 1.0)
+        pin = 1.0 if row.get("pinned") else 0.0
+        return lexical * 0.55 + recency * 0.20 + freq * 0.10 + conf * 0.10 + pin * 0.05
+
     def search_memories(self, q: str, workspace_id: str = "", limit: int = 8) -> list[dict]:
-        """agent 检索：关键词匹配 global + 指定 workspace 的 active 记忆。"""
-        rows = self.conn.execute(
+        """agent 混合检索：FTS5 BM25（支持中英多词/模糊）+ 子串兜底 + 综合重排。"""
+        query = str(q or "").strip()
+        if not query:
+            return []
+        candidates: dict[int, tuple[dict, float]] = {}
+
+        # 1. FTS5 BM25 召回
+        fts_expr = _fts_query(query)
+        if getattr(self, "_fts_enabled", False) and fts_expr:
+            try:
+                fts_rows = self.conn.execute(
+                    "SELECT m.*, bm25(memories_fts) AS rank"
+                    " FROM memories_fts f JOIN memories m ON m.id = f.memory_id"
+                    " WHERE memories_fts MATCH ? AND m.status='active'"
+                    " AND (m.scope='global' OR (m.scope='workspace' AND m.workspace_id=?))"
+                    " ORDER BY rank LIMIT ?",
+                    (fts_expr, workspace_id, max(limit * 4, 24)),
+                ).fetchall()
+                for r in fts_rows:
+                    d = dict(r)
+                    raw_rank = float(d.pop("rank", 0.0))
+                    # SQLite bm25 越小（越负）相关性越高，归一到 (0, 1]
+                    lex = 1.0 / (1.0 + max(0.0, raw_rank + 10.0) / 10.0) if raw_rank < 0 else 1.0 / (1.0 + raw_rank)
+                    candidates[int(d["id"])] = (d, lex)
+            except sqlite3.Error:
+                # FTS5 查询语法异常时回退到下方的子串兜底
+                candidates.clear()
+
+        # 2. 精确子串兜底（兼容特殊符号/路径/单字）
+        like_rows = self.conn.execute(
             "SELECT * FROM memories WHERE status='active' AND"
             " (scope='global' OR (scope='workspace' AND workspace_id=?))"
             " AND (key LIKE ? OR value LIKE ? OR category LIKE ?)"
             " ORDER BY pinned DESC, hits DESC, updated_at DESC LIMIT ?",
-            (workspace_id, f"%{q}%", f"%{q}%", f"%{q}%", limit)).fetchall()
+            (workspace_id, f"%{query}%", f"%{query}%", f"%{query}%", max(limit * 2, 16)),
+        ).fetchall()
+        for r in like_rows:
+            d = dict(r)
+            mid = int(d["id"])
+            prev_lex = candidates[mid][1] if mid in candidates else 0.0
+            # 精确子串命中给予较高词法分
+            candidates[mid] = (d, max(prev_lex, 0.95))
+
+        if not candidates:
+            return []
+        now = datetime.now()
+        ranked = sorted(
+            candidates.values(),
+            key=lambda pair: self._score_memory_row(pair[0], pair[1], now),
+            reverse=True,
+        )
+        return [row for row, _score in ranked[:limit]]
+
+    def recall_memories(
+        self, query: str, workspace_id: str = "", limit: int = 8
+    ) -> list[dict]:
+        """按当前轮用户意图自动召回相关记忆（供提示词按需注入）。"""
+        return self.search_memories(query, workspace_id=workspace_id, limit=limit)
+
+    def memories_by_type(
+        self,
+        workspace_id: str = "",
+        mem_types: tuple[str, ...] = ("profile",),
+        limit: int = 20,
+    ) -> list[dict]:
+        """按 mem_type 取记忆（如常驻注入的 profile 层 + pinned）。"""
+        marks = ",".join("?" * len(mem_types))
+        rows = self.conn.execute(
+            f"SELECT * FROM memories WHERE status='active'"
+            f" AND (scope='global' OR (scope='workspace' AND workspace_id=?))"
+            f" AND (pinned=1 OR mem_type IN ({marks}))"
+            f" ORDER BY pinned DESC, updated_at DESC LIMIT ?",
+            (workspace_id, *mem_types, limit),
+        ).fetchall()
         return [dict(r) for r in rows]
 
     def memory_hits(self, ids: list[int]) -> None:
         if not ids:
             return
+        now = datetime.now().isoformat()
         self.conn.executemany(
-            "UPDATE memories SET hits=hits+1 WHERE id=?",
-            [(i,) for i in ids])
+            "UPDATE memories SET hits=hits+1, last_accessed_at=? WHERE id=?",
+            [(now, i) for i in ids])
         self.conn.commit()
 
     def memories_for_prompt(self, workspace_id: str = "", limit: int = 100) -> list[dict]:
@@ -844,9 +1087,18 @@ class Store:
     def expire_memories(self) -> int:
         """到期的 active 记忆 → archived（sweep 调用，返回条数）。"""
         now = datetime.now().isoformat()
+        expired_ids = [
+            int(r["id"])
+            for r in self.conn.execute(
+                "SELECT id FROM memories WHERE status='active'"
+                " AND expires_at IS NOT NULL AND expires_at < ?",
+                (now,),
+            ).fetchall()
+        ]
         cur = self.conn.execute(
             "UPDATE memories SET status='archived' WHERE status='active'"
             " AND expires_at IS NOT NULL AND expires_at < ?", (now,))
+        self._delete_memory_fts(expired_ids)
         self.conn.commit()
         return cur.rowcount
 

@@ -127,7 +127,8 @@ class MessageRouter:
             entrance=msg.entrance, session_id=workspace_id, engine=self.engine,
             store=self.store, send=self.send,
             confirm_timeout_min=self.confirm_timeout_min, msg_id=msg.msg_id,
-            workspace_id=workspace_id)
+            workspace_id=workspace_id,
+            workspace_workdir=str(ws.get("workdir") or ""))
         token = CURRENT_CTX.set(ctx)
         log.info("group msg in: workspace=%s text=%r", workspace_id, msg.text[:80])
         self.store.log_chat(workspace_id, "user", msg.text)
@@ -175,6 +176,7 @@ class MessageRouter:
             store=self.store, send=self.send,
             confirm_timeout_min=self.confirm_timeout_min,
             workspace_id=workspace_id,
+            workspace_workdir=str(ws.get("workdir") or ""),
         )
         token = CURRENT_CTX.set(ctx)
         try:
@@ -252,7 +254,8 @@ class MessageRouter:
             entrance=msg.entrance, session_id=workspace_id, engine=self.engine,
             store=self.store, send=self.send,
             confirm_timeout_min=self.confirm_timeout_min, msg_id=msg.msg_id,
-            workspace_id=workspace_id)
+            workspace_id=workspace_id,
+            workspace_workdir=str(ws.get("workdir") or ""))
         token = CURRENT_CTX.set(ctx)
         log.info("msg in: entrance=%s workspace=%s text=%r",
                  msg.entrance.value, workspace_id, agent_text[:80])
