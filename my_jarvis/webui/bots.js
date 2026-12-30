@@ -32,8 +32,10 @@ register("bots",{title:t("机器人"),full:true,render:async function(el){
    '<div id="bot-memberbar"></div>'+
    '<div id="bot-log"></div>'+
    '<div id="mention-list"></div>'+
-   '<form class="chat-form" id="bot-form"><input id="bot-inp" placeholder="'+t("说点什么…（群聊可 @机器人 点名）")+'" autocomplete="off">'+
-   '<button class="btn primary">SEND</button></form></div></div></div>';
+   '<form class="chat-form" id="bot-form">'+
+   '<textarea id="bot-inp" rows="1" placeholder="'+t("说点什么…（Enter 发送，Shift+Enter 换行，群聊可 @机器人 点名）")+'" autocomplete="off"></textarea>'+
+   '<button type="button" class="btn danger sm hidden" id="bot-stop" title="'+t("停止当前发言/接力")+'">■ '+t("停止")+'</button>'+
+   '<button class="btn primary" id="bot-send">'+t("发送")+'</button></form></div></div></div>';
 
   el.querySelector("#bot-new").onclick=function(){openForm(null,null)};
   el.querySelector("#bot-group").onclick=openGroupCreate;
@@ -67,6 +69,65 @@ register("bots",{title:t("机器人"),full:true,render:async function(el){
   var log=el.querySelector("#bot-log");
   var mentionBox=el.querySelector("#mention-list");
   var inp=el.querySelector("#bot-inp");
+  var stopBtn=el.querySelector("#bot-stop");
+  var sendBtn=el.querySelector("#bot-send");
+  var thinkingEl=null, streamEl=null, streamBuf="", isRunning=false;
+
+  function autoGrow(){
+    inp.style.height="auto";
+    inp.style.height=Math.min(inp.scrollHeight, 160)+"px";
+  }
+  function draftKey(){ return BOT_STATE.current ? ("jarvis-bot-draft-"+BOT_STATE.current) : ""; }
+  function restoreDraft(){
+    var k=draftKey();
+    inp.value=k ? (localStorage.getItem(k)||"") : "";
+    autoGrow();
+  }
+  inp.addEventListener("input", function(){
+    autoGrow();
+    var k=draftKey();
+    if(k){
+      if(inp.value) localStorage.setItem(k, inp.value);
+      else localStorage.removeItem(k);
+    }
+  });
+  inp.addEventListener("keydown", function(e){
+    if(e.key==="Enter" && !e.shiftKey && !e.isComposing){
+      e.preventDefault();
+      el.querySelector("#bot-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    }
+  });
+
+  function clearStream(){
+    if(streamEl&&streamEl.parentNode)streamEl.parentNode.removeChild(streamEl);
+    streamEl=null; streamBuf="";
+  }
+  function setRunning(on, statusText){
+    isRunning=!!on;
+    if(stopBtn)stopBtn.classList.toggle("hidden", !on);
+    if(sendBtn)sendBtn.disabled=!!on;
+    if(on){
+      if(!thinkingEl){
+        thinkingEl=document.createElement("div");
+        thinkingEl.className="msg thinking";
+        thinkingEl.innerHTML='<span class="thinking-dots"><span></span><span></span><span></span></span><span class="thinking-txt"></span>';
+        log.appendChild(thinkingEl);
+      }
+      var txtNode=thinkingEl.querySelector(".thinking-txt");
+      if(txtNode)txtNode.textContent=statusText||t("正在思考与发言…");
+      log.scrollTop=1e9;
+    }else if(thinkingEl){
+      if(thinkingEl.parentNode)thinkingEl.parentNode.removeChild(thinkingEl);
+      thinkingEl=null;
+    }
+  }
+  if(stopBtn){
+    stopBtn.onclick=function(){
+      if(!BOT_STATE.current)return;
+      sendWS({type:"cancel", workspace_id:BOT_STATE.current});
+      setRunning(false);
+    };
+  }
 
   function add(cls,text,sender){
     var d=document.createElement("div");d.className="msg "+cls;
@@ -74,17 +135,51 @@ register("bots",{title:t("机器人"),full:true,render:async function(el){
       var s=document.createElement("span");s.className="g-sender";
       s.textContent="◈ "+sender.name;d.appendChild(s);
     }
-    d.appendChild(document.createTextNode(text));
-    log.appendChild(d);log.scrollTop=1e9;return d;
+    if(cls==="jarvis"){
+      var body=document.createElement("div");body.className="md-body";
+      body.innerHTML=(typeof renderMarkdown==="function")?renderMarkdown(text):esc(text);
+      d.appendChild(body);
+      if(typeof bindCopyButtons==="function")bindCopyButtons(body);
+      var bar=document.createElement("div");bar.className="msg-actions";
+      var cp=document.createElement("button");
+      cp.type="button";cp.className="msg-copy-btn";cp.textContent=t("复制");
+      cp.onclick=function(){if(typeof copyText==="function")copyText(text)};
+      bar.appendChild(cp);d.appendChild(bar);
+    }else{
+      d.appendChild(document.createTextNode(text));
+    }
+    if(thinkingEl&&thinkingEl.parentNode===log){log.insertBefore(d,thinkingEl)}
+    else{log.appendChild(d)}
+    log.scrollTop=1e9;return d;
   }
 
   connectWS(function(o){
     if(!BOT_STATE.current||o.session_id!==BOT_STATE.current)return;
+    if(o.type==="status"||o.type==="tool_event"||o.type==="task_progress"){
+      setRunning(true, o.text||t("正在思考与发言…"));
+      return;
+    }
+    if(o.type==="stream_delta"){
+      if(!streamEl){
+        streamEl=document.createElement("div");
+        streamEl.className="msg jarvis streaming";
+        if(thinkingEl&&thinkingEl.parentNode===log){log.insertBefore(streamEl,thinkingEl)}
+        else{log.appendChild(streamEl)}
+      }
+      streamBuf+=(o.text||"");
+      streamEl.textContent=streamBuf;
+      log.scrollTop=1e9;
+      return;
+    }
+    if(o.type==="cancelled"){
+      clearStream();setRunning(false);
+      add("debug","["+(o.text||t("已停止当前发言"))+"]");
+      return;
+    }
     if(o.type==="confirm_request"){
       var c=o.confirm;
       var d=add("confirm","["+t("需要确认 ")+c.risk_level+"] "+c.summary);
-      var opts=[[t("批准"),"approve"],[t("本次会话允许"),"approve_session"],
-                [t("本次运行允许"),"approve_run"],[t("始终允许"),"approve_always"],[t("拒绝"),"reject"]];
+      var opts=[[t("批准（仅本次）"),"approve"],[t("拒绝"),"reject"]];
       opts.forEach(function(pair){
         var b=document.createElement("button");
         b.textContent=pair[0];
@@ -95,26 +190,42 @@ register("bots",{title:t("机器人"),full:true,render:async function(el){
           d.textContent="["+t("已")+(pair[1]==="reject"?t("拒绝"):t("批准"))+"] "+c.summary};
         d.appendChild(b);
       });
-    } else if(o.type==="error"){add("confirm",o.text||"")}
+    } else if(o.type==="error"){clearStream();setRunning(false);add("confirm",o.text||"")}
     else if(o.type==="debug"){add("debug",o.text||"")}
-    else if(o.text){add("jarvis",o.text,o.sender)}
+    else if(o.text){
+      clearStream();
+      add("jarvis",o.text,o.sender);
+      // 单聊收到回复立即收起思考态；群聊若后续无接力会在短延时后自然收起（新 status 到来会续期）
+      if(BOT_STATE.mode!=="groups"){
+        setRunning(false);
+      }else{
+        var curBuf=log.childNodes.length;
+        setTimeout(function(){
+          if(isRunning && log.childNodes.length===curBuf) setRunning(false);
+        }, 1200);
+      }
+    }
   });
 
   el.querySelector("#bot-form").onsubmit=function(e){
     e.preventDefault();
-    var txt=inp.value;if(!txt)return;
+    var txt=inp.value.trim();if(!txt)return;
     var ent=selectedEntity();
     if(!ent){
       toast(BOT_STATE.mode==="groups"?t("先选择或新建一个群聊"):t("先选择或新建一个机器人"),true);
       return}
     var isGroup=BOT_STATE.mode==="groups";
-    add("user",txt);inp.value="";hideMention();
+    add("user",txt);
+    inp.value="";autoGrow();
+    var k=draftKey();if(k)localStorage.removeItem(k);
+    hideMention();
+    setRunning(true, isGroup ? t("群聊调度中…") : t("正在思考…"));
     if(!sendWS({entrance:"web",text:txt,workspace_id:ent.id})){
       var url=isGroup?"/api/bot-groups/"+ent.id+"/chat"
                      :"/api/bots/"+ent.id+"/chat";
       api("POST",url,{text:txt})
-        .then(function(d){add("jarvis",d.reply)})
-        .catch(function(e){add("confirm",t("发送失败: ")+e.message)});
+        .then(function(d){setRunning(false);if(d.reply)add("jarvis",d.reply)})
+        .catch(function(e){setRunning(false);add("confirm",t("发送失败: ")+e.message)});
     }
   };
 
@@ -147,6 +258,7 @@ register("bots",{title:t("机器人"),full:true,render:async function(el){
     mentionBox.querySelectorAll("[data-nm]").forEach(function(b){
       b.onclick=function(){
         inp.value=inp.value.replace(/@([^\s@]*)$/,"@"+b.dataset.nm+" ");
+        inp.dispatchEvent(new Event("input"));
         inp.focus();hideMention();
       };
     });
@@ -215,6 +327,8 @@ register("bots",{title:t("机器人"),full:true,render:async function(el){
     var head=el.querySelector("#bot-head");
     var bar=el.querySelector("#bot-memberbar");
     bar.innerHTML="";
+    setRunning(false);
+    restoreDraft();
     log.innerHTML="";hideMention();
     setComposerEnabled(false);   // 各分支按选中状态再开启
     if(BOT_STATE.mode==="groups"){renderGroupHead(head);return}

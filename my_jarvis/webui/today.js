@@ -20,15 +20,35 @@ register("today", {title: t("总览"), render: async function (el) {
     try {
       var results = await Promise.all([
         api("GET", "/api/dashboard"),
-        api("GET", "/api/starter-packs").catch(function () { return []; })
+        api("GET", "/api/starter-packs").catch(function () { return []; }),
+        api("GET", "/api/config").catch(function () { return null; })
       ]);
       var d = results[0] || {};
       var packs = results[1] || [];
+      var cfg = results[2] || {};
       var c = d.counts || {};
       var pendings = d.pending_items || [];
       var runs = d.recent_schedule_runs || [];
       var ws = d.workspaces || [];
       var scs = d.shortcuts || [];
+      var keyOk = !!(cfg && cfg.key_status && cfg.key_status.has_key);
+
+      var onboardingHtml = !keyOk
+        ? '<div class="panel" style="border-color:var(--accent-dim)">' +
+          '<h3>🚀 ' + t("快速上手（3 步就绪）") + '</h3>' +
+          '<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;align-items:center">' +
+          '<span class="badge warn">1. ' + t("未检测到模型 API Key") + '</span>' +
+          '<button class="btn sm primary" id="td-goto-cfg">' + t("去配置模型 Key →") + '</button>' +
+          '<span class="meta">2. ' + t("在下方安装一个场景模板包") + ' · 3. ' + t("在快速对话栏发第一条消息") + '</span>' +
+          '</div></div>'
+        : "";
+
+      var quickAskHtml =
+        '<div class="panel" style="padding:12px 14px">' +
+        '<form id="td-quick-form" style="display:flex;gap:8px;align-items:center">' +
+        '<input id="td-quick-inp" style="flex:1" placeholder="' + t("快速提问或下达指令（回车直接进入对话）…") + '" autocomplete="off">' +
+        '<button class="btn primary" type="submit">' + t("立即发送") + '</button>' +
+        '</form></div>';
 
       var kpiHtml =
         '<div class="kpi-grid">' +
@@ -117,7 +137,21 @@ register("today", {title: t("总览"), render: async function (el) {
         }).join("") +
         '</div></div>';
 
-      root.innerHTML = kpiHtml + pendingHtml + '<div class="grid2">' + wsHtml + runHtml + '</div>' + scHtml + packHtml;
+      root.innerHTML = onboardingHtml + quickAskHtml + kpiHtml + pendingHtml + '<div class="grid2">' + wsHtml + runHtml + '</div>' + scHtml + packHtml;
+
+      var gotoCfg = root.querySelector("#td-goto-cfg");
+      if (gotoCfg) gotoCfg.onclick = function () { location.hash = "#/config"; };
+      var qForm = root.querySelector("#td-quick-form");
+      if (qForm) {
+        qForm.onsubmit = function (e) {
+          e.preventDefault();
+          var qInp = root.querySelector("#td-quick-inp");
+          var txt = (qInp && qInp.value || "").trim();
+          if (!txt) return;
+          localStorage.setItem("jarvis-quick-ask", txt);
+          location.hash = "#/workspaces";
+        };
+      }
 
       root.querySelectorAll("[data-kpi-href]").forEach(function (card) {
         card.onclick = function () { location.hash = card.dataset.kpiHref; };

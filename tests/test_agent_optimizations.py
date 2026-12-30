@@ -313,3 +313,140 @@ def test_search_memories_huge_html_ppt_prompt_no_like_error(tmp_path: Path):
     assert any(h["key"] == "pref/style" for h in pct_hits)
 
 
+def test_backup_restore_endpoint_and_zip_slip_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """验证 /api/backup/restore：自动保存 pre-restore 备份、恢复快照、拒绝 Zip Slip。"""
+    import io
+    import zipfile
+
+    from fastapi.testclient import TestClient
+
+    import my_jarvis.gateway.app as app_mod
+    import my_jarvis.gateway.paths as paths_mod
+
+    old_store = app_mod.store
+    old_tok = app_mod.TOKEN
+    old_data = app_mod.DATA_DIR
+    old_cfg = app_mod.CONFIG_DIR
+
+    data_dir = tmp_path / "data"
+    cfg_dir = tmp_path / "config"
+    data_dir.mkdir(parents=True)
+    cfg_dir.mkdir(parents=True)
+    app_mod.DATA_DIR = data_dir
+    app_mod.CONFIG_DIR = cfg_dir
+    monkeypatch.setattr(paths_mod, "SKILLS_DIR", data_dir / "skills")
+    monkeypatch.setattr(paths_mod, "SHORTCUTS_DIR", data_dir / "shortcuts")
+    monkeypatch.setattr(paths_mod, "WORKFLOWS_DIR", data_dir / "workflows")
+    monkeypatch.setattr(paths_mod, "NOTEBOOKS_DIR", data_dir / "notebooks")
+    app_mod.store = Store(data_dir / "jarvis.db")
+    app_mod.TOKEN = "restore-tok"
+    headers = {"X-Jarvis-Token": "restore-tok"}
+
+    try:
+        c = TestClient(app_mod.app)
+        # 1. Zip Slip 拒绝
+        evil = io.BytesIO()
+        with zipfile.ZipFile(evil, "w") as zf:
+            zf.writestr("manifest.json", json.dumps({"format": "my-jarvis-backup"}))
+            zf.writestr("../../evil.txt", "pwned")
+        r_bad = c.post(
+            "/api/backup/restore",
+            headers=headers,
+            files={"file": ("evil.zip", evil.getvalue(), "application/zip")},
+        )
+        assert r_bad.status_code == 400
+
+        # 2. 导出 -> 修改状态 -> 恢复 -> 验证自动 pre-restore 备份存在且文件恢复
+        (cfg_dir / "permissions.yaml").write_text("version: 1\n", encoding="utf-8")
+        r_exp = c.get("/api/backup/export", headers=headers)
+        assert r_exp.status_code == 200
+        (cfg_dir / "permissions.yaml").write_text("version: 999\n", encoding="utf-8")
+
+        r_res = c.post(
+            "/api/backup/restore",
+            headers=headers,
+            files={"file": ("snap.zip", r_exp.content, "application/zip")},
+        )
+        assert r_res.status_code == 200
+        body = r_res.json()
+        assert body["ok"] is True and body["restored_count"] >= 1
+        assert Path(body["pre_backup"]).is_file()
+        assert "version: 1" in (cfg_dir / "permissions.yaml").read_text(encoding="utf-8")
+
+        # 3. 损坏 SQLite db 与非法 YAML 必须在预校验阶段返回 400，且绝不污染原配置
+        bad_db = io.BytesIO()
+        with zipfile.ZipFile(bad_db, "w") as zf:
+            zf.writestr("manifest.json", json.dumps({"format": "my-jarvis-backup"}))
+            zf.writestr("config/permissions.yaml", "version: 777\n")
+            zf.writestr("data/jarvis.db", b"NOT A SQLITE DB")
+        r_db = c.post(
+            "/api/backup/restore",
+            headers=headers,
+            files={"file": ("baddb.zip", bad_db.getvalue(), "application/zip")},
+        )
+        assert r_db.status_code == 400
+        assert "version: 1" in (cfg_dir / "permissions.yaml").read_text(encoding="utf-8")
+
+        bad_yaml = io.BytesIO()
+        with zipfile.ZipFile(bad_yaml, "w") as zf:
+            zf.writestr("manifest.json", json.dumps({"format": "my-jarvis-backup"}))
+            zf.writestr("config/jarvis.yaml", ":\n  - [broken {{{")
+        r_yml = c.post(
+            "/api/backup/restore",
+            headers=headers,
+            files={"file": ("badyml.zip", bad_yaml.getvalue(), "application/zip")},
+        )
+        assert r_yml.status_code == 400
+    finally:
+        app_mod.store = old_store
+        app_mod.TOKEN = old_tok
+        app_mod.DATA_DIR = old_data
+        app_mod.CONFIG_DIR = old_cfg
+
+
+def test_notebook_artifact_retry_endpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """验证 /api/notebooks/{nid}/artifacts/{aid}/retry 正确调用 artifact_entry 并触发重试。"""
+    from fastapi.testclient import TestClient
+
+    import my_jarvis.gateway.app as app_mod
+    import my_jarvis.gateway.paths as paths_mod
+
+    old_store = app_mod.store
+    old_tok = app_mod.TOKEN
+    monkeypatch.setattr(paths_mod, "NOTEBOOKS_DIR", tmp_path / "notebooks")
+    (tmp_path / "notebooks").mkdir(parents=True)
+    app_mod.store = Store(tmp_path / "nb.db")
+    app_mod.TOKEN = "nb-tok"
+    headers = {"X-Jarvis-Token": "nb-tok"}
+
+    captured: dict = {}
+
+    async def _fake_start(nb, kind, instruction, **kw):
+        captured["kind"] = kind
+        captured["instruction"] = instruction
+        return {"id": "art-new", "kind": kind, "title": "Retried"}
+
+    monkeypatch.setattr("my_jarvis.notebooks.generate.start_generation", _fake_start)
+    try:
+        c = TestClient(app_mod.app)
+        nb_r = c.post("/api/notebooks", headers=headers, json={"name": "RetryNB"}).json()
+        nid = nb_r.get("notebook", {}).get("id") or nb_r.get("id")
+        from my_jarvis.notebooks import get_notebook
+
+        nb = get_notebook(nid)
+        assert nb is not None
+        art = nb.add_artifact("html_ppt", "deck-1.html", "Old Deck")
+        r = c.post(f"/api/notebooks/{nid}/artifacts/{art['id']}/retry", headers=headers)
+        assert r.status_code == 200
+        assert r.json()["artifact"]["id"] == "art-new"
+        assert captured["kind"] == "html_ppt"
+    finally:
+        app_mod.store = old_store
+        app_mod.TOKEN = old_tok
+
+
+

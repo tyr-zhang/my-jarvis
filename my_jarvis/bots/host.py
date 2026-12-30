@@ -25,7 +25,7 @@ from typing import Any
 from agents import function_tool
 
 from my_jarvis.bots import runner as _runner
-from my_jarvis.gateway.protocol import OutboundMessage
+from my_jarvis.gateway.protocol import OutboundMessage, OutboundType
 from my_jarvis.tools.context import CURRENT_CTX
 
 log = logging.getLogger("jarvis.bots.host")
@@ -430,9 +430,22 @@ async def dispatch_group(
                 break
             if bot["id"] in muted:
                 continue
+            bot_name = str(bot.get("name") or bot["id"])
+            bot_sender = {"kind": "bot", "id": bot["id"], "name": bot_name}
+            await send(OutboundMessage(
+                session_id=gid,
+                type=OutboundType.status,
+                text=(
+                    f"{bot_name} 正在发言 ({total + 1}/{cap})…"
+                    if lang_code.startswith("zh")
+                    else f"{bot_name} is speaking ({total + 1}/{cap})..."
+                ),
+                entrance=entrance,
+                sender=bot_sender,
+            ))
             gtoken = CURRENT_GROUP.set({
                 "group_id": gid, "sender_bot_id": bot["id"],
-                "sender_name": bot.get("name") or "", "member_ids": known_ids})
+                "sender_name": bot_name, "member_ids": known_ids})
             try:
                 inbox = _drain_inbox(gid, bot["id"])
                 reply = await _runner.run_bot(

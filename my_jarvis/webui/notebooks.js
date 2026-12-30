@@ -201,7 +201,24 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     function add(role, text) {
       var d = document.createElement("div");
       d.className = "nb-msg " + (role === "user" ? "user" : "assistant");
-      d.textContent = text;
+      if (role !== "user" && typeof renderMarkdown === "function") {
+        var body = document.createElement("div");
+        body.className = "md-body";
+        body.innerHTML = renderMarkdown(text);
+        d.appendChild(body);
+        if (typeof bindCopyButtons === "function") bindCopyButtons(body);
+        var bar = document.createElement("div");
+        bar.className = "msg-actions";
+        var cp = document.createElement("button");
+        cp.type = "button";
+        cp.className = "msg-copy-btn";
+        cp.textContent = t("复制");
+        cp.onclick = function () { if (typeof copyText === "function") copyText(text); };
+        bar.appendChild(cp);
+        d.appendChild(bar);
+      } else {
+        d.textContent = text;
+      }
       log.appendChild(d);
       log.scrollTop = 1e9;
       return d;
@@ -232,8 +249,8 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
       var pending = add("assistant", t("思考中…"));
       try {
         var r = await api("POST", "/api/notebooks/" + n.id + "/chat", {message: text});
-        pending.textContent = r.reply;
-        log.scrollTop = 1e9;
+        pending.remove();
+        add("assistant", r.reply);
       } catch (err) {
         pending.remove();
         toast(err.message, true);
@@ -251,10 +268,31 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
      jobBadge(art.job) +
      '<span class=meta>' + t("产物会话——对话修改，agent 按技能方法论执行") + '</span>' +
      '<span class=spacer></span>' +
+     ((art.job && art.job.status === "failed")
+       ? '<button class="btn sm primary" id=ns-retry>↻ ' + t("一键重试") + '</button>'
+       : '') +
      '<button class="btn sm danger" id=ns-del>' + t("删除会话") + '</button>' +
      '<button class="btn sm" id=ns-back>' + t("返回笔记本") + '</button></div>' +
      '<div class="nb-work"><div class="nb-chat" id="ns-chat"></div>' +
      '<div class="nb-side-panel" id="ns-prev"></div></div>';
+    var retryBtn = main.querySelector("#ns-retry");
+    if (retryBtn) {
+      retryBtn.onclick = async function () {
+        retryBtn.disabled = true;
+        try {
+          var r = await api("POST", "/api/notebooks/" + n.id + "/artifacts/" + art.id + "/retry", {});
+          toast(t("已启动重试生成"));
+          if (r && r.artifact) {
+            NB_STATE.session = r.artifact.id;
+            await reload();
+            renderMain();
+          }
+        } catch (e) {
+          toast(e.message, true);
+          retryBtn.disabled = false;
+        }
+      };
+    }
     main.querySelector("#ns-del").onclick = function () { deleteArtifact(n, art); };
     main.querySelector("#ns-back").onclick = function () {
       NB_STATE.session = null; renderSide(); renderMain();
@@ -272,30 +310,65 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
   }
 
   function renderSessionPreview(box, n, art) {
-    box.innerHTML = '<div id="ns-prev-body">' + t("加载中…") + '</div>' +
-      '<button class="btn sm nb-wide" id="ns-dl" style="margin-top:8px">⬇ ' + t("下载产物") + '</button>';
+    box.innerHTML =
+      '<div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">' +
+      '<button class="btn sm hidden" id="ns-full">⛶ ' + t("全屏演示") + '</button>' +
+      '<button class="btn sm hidden" id="ns-pop">↗ ' + t("新窗口打开") + '</button>' +
+      '<button class="btn sm" id="ns-dl">⬇ ' + t("下载产物") + '</button>' +
+      '</div>' +
+      '<div id="ns-prev-body">' + t("加载中…") + '</div>';
     box.querySelector("#ns-dl").onclick = function () {
       nbDownload("/api/notebooks/" + n.id + "/artifacts/" + art.id + "/download", art.file);
     };
     var body = box.querySelector("#ns-prev-body");
+    var fullBtn = box.querySelector("#ns-full");
+    var popBtn = box.querySelector("#ns-pop");
+    var latestHtml = "";
+    var iframeEl = null;
+
+    function openHtmlTab() {
+      if (!latestHtml) return;
+      var blob = new Blob([latestHtml], {type: "text/html;charset=utf-8"});
+      var url = URL.createObjectURL(blob);
+      window.open(url, "_blank", "noopener");
+      setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+    }
+    fullBtn.onclick = function () {
+      if (iframeEl && iframeEl.requestFullscreen) {
+        iframeEl.requestFullscreen().catch(openHtmlTab);
+      } else {
+        openHtmlTab();
+      }
+    };
+    popBtn.onclick = openHtmlTab;
+
     async function load() {
       var d = await api("GET", "/api/notebooks/" + n.id + "/artifacts/" + art.id)
         .catch(function () { return null; });
       if (!d) {
+        fullBtn.classList.add("hidden");
+        popBtn.classList.add("hidden");
         body.innerHTML = (art.job && art.job.status === "running")
           ? "<div class=empty>" + t("产物文件生成中…完成后自动出现。") + "</div>"
           : "<div class=empty>" + t("(产物不存在)") + "</div>";
         return;
       }
       if (d.content) {
+        latestHtml = d.content;
+        fullBtn.classList.remove("hidden");
+        popBtn.classList.remove("hidden");
         body.innerHTML = "";
         var f = document.createElement("iframe");
+        f.setAttribute("allowfullscreen", "true");
         f.style.cssText = "width:100%;height:70vh;border:1px solid var(--line);background:#fff";
         f.srcdoc = d.content;
+        iframeEl = f;
         body.appendChild(f);
       } else {
+        fullBtn.classList.add("hidden");
+        popBtn.classList.add("hidden");
         body.innerHTML = "<div class=empty>" +
-          t("PPTX 无法在线预览——点下方「下载产物」获取最新版本。") + "</div>";
+          t("PPTX 无法在线预览——点上方「下载产物」获取最新版本。") + "</div>";
       }
     }
     load();
@@ -316,7 +389,24 @@ register("notebooks", {title: t("笔记本"), render: async function (el) {
     function add(role, text) {
       var d = document.createElement("div");
       d.className = "nb-msg " + (role === "user" ? "user" : "assistant");
-      d.textContent = text;
+      if (role !== "user" && typeof renderMarkdown === "function") {
+        var body = document.createElement("div");
+        body.className = "md-body";
+        body.innerHTML = renderMarkdown(text);
+        d.appendChild(body);
+        if (typeof bindCopyButtons === "function") bindCopyButtons(body);
+        var bar = document.createElement("div");
+        bar.className = "msg-actions";
+        var cp = document.createElement("button");
+        cp.type = "button";
+        cp.className = "msg-copy-btn";
+        cp.textContent = t("复制");
+        cp.onclick = function () { if (typeof copyText === "function") copyText(text); };
+        bar.appendChild(cp);
+        d.appendChild(bar);
+      } else {
+        d.textContent = text;
+      }
       log.appendChild(d);
       log.scrollTop = 1e9;
       return d;

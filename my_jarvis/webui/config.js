@@ -399,7 +399,9 @@ register("config",{title:t("配置"),render:async function(el){
        '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px">'+
        '<button class="btn primary" id="cf-backup-export">⬇ '+t("导出全量快照 (.zip)")+'</button>'+
        '<button class="btn" id="cf-backup-inspect-btn">🔍 '+t("校验备份包")+'</button>'+
+       '<button class="btn danger" id="cf-backup-restore-btn">♻ '+t("从快照恢复")+'</button>'+
        '<input type="file" id="cf-backup-file" accept=".zip,application/zip" class="hidden">'+
+       '<input type="file" id="cf-restore-file" accept=".zip,application/zip" class="hidden">'+
        '</div><pre id="cf-backup-out" class="out hidden" style="margin-top:10px"></pre></div>';
       el.querySelector("#cf-sys-save").onclick=async function(){
         try{await api("PUT","/api/config",{system:{
@@ -439,6 +441,27 @@ register("config",{title:t("配置"),render:async function(el){
           if(!r.ok)throw new Error(data.detail||("HTTP "+r.status));
           out.textContent=JSON.stringify(data,null,2);
           toast(t("备份包校验通过"));
+        }catch(e){out.textContent="✘ "+e.message;toast(e.message,true)}
+        this.value="";
+      };
+      el.querySelector("#cf-backup-restore-btn").onclick=function(){
+        el.querySelector("#cf-restore-file").click();
+      };
+      el.querySelector("#cf-restore-file").onchange=async function(){
+        var f=this.files&&this.files[0];if(!f)return;
+        if(!confirm(t("确认从备份包恢复？恢复前会自动将当前数据备份至本地 backups 目录。"))) {
+          this.value=""; return;
+        }
+        var out=el.querySelector("#cf-backup-out");
+        out.classList.remove("hidden");out.textContent=t("恢复中…");
+        try{
+          var fd=new FormData();fd.append("file",f);
+          var r=await fetch(API_PREFIX+"/api/backup/restore",{
+            method:"POST",headers:{"X-Jarvis-Token":TOKEN},body:fd});
+          var data=await r.json().catch(function(){return{}});
+          if(!r.ok)throw new Error(data.detail||("HTTP "+r.status));
+          out.textContent=JSON.stringify(data,null,2);
+          toast(t("快照恢复完成（已自动备份当前状态）"));
         }catch(e){out.textContent="✘ "+e.message;toast(e.message,true)}
         this.value="";
       };

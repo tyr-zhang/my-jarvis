@@ -120,6 +120,10 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
   function autoGrow(){
     inp.style.height="auto";
     inp.style.height=Math.min(inp.scrollHeight, 160)+"px";
+    if(WS_STATE.current){
+      if(inp.value)localStorage.setItem("jarvis-ws-draft-"+WS_STATE.current, inp.value);
+      else localStorage.removeItem("jarvis-ws-draft-"+WS_STATE.current);
+    }
   }
   inp.addEventListener("input", autoGrow);
   inp.addEventListener("keydown", function(ev){
@@ -225,6 +229,7 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
     }
     add("user",txt+(attachments.length?("  "+attachments.map(function(a){return "📎 "+a.name}).join(" ")):""));
     inp.value="";autoGrow();
+    if(WS_STATE.current)localStorage.removeItem("jarvis-ws-draft-"+WS_STATE.current);
     attachments=[];renderAttachments();
     setRunning(true, t("正在思考与执行…"));
     if(!sendWS({entrance:"web",text:payloadText,workspace_id:WS_STATE.current})){
@@ -256,6 +261,27 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
       it.onclick=function(){WS_STATE.current=it.dataset.id;
         localStorage.setItem("jarvis-ws",WS_STATE.current);loadList();renderHead()};
     });
+    // 若从首页 Quick Ask 跳转而来，无工作区时自动新建临时对话，再自动填入并发送
+    var qa=localStorage.getItem("jarvis-quick-ask");
+    if(qa){
+      if(!WS_STATE.current){
+        try{
+          var created=await api("POST","/api/workspaces",{name:qa.slice(0,20),type:"ephemeral"});
+          if(created && created.workspace && created.workspace.id){
+            WS_STATE.current=created.workspace.id;
+            localStorage.setItem("jarvis-ws",WS_STATE.current);
+            await loadList();
+            renderHead();
+            return;
+          }
+        }catch(e){}
+      }
+      if(WS_STATE.current){
+        localStorage.removeItem("jarvis-quick-ask");
+        inp.value=qa; autoGrow();
+        el.querySelector("#chat-form").dispatchEvent(new Event("submit",{cancelable:true}));
+      }
+    }
   }
   var wsSearch=el.querySelector("#ws-search");
   if(wsSearch)wsSearch.oninput=function(){loadList()};
@@ -263,6 +289,10 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
   function renderHead(){
     var w=WS_STATE.list.find(function(x){return x.id===WS_STATE.current});
     var head=el.querySelector("#ws-head");
+    if(w && inp && !localStorage.getItem("jarvis-quick-ask")){
+      inp.value=localStorage.getItem("jarvis-ws-draft-"+w.id)||"";
+      autoGrow();
+    }
     if(!w){head.innerHTML='<span class="meta" style="color:var(--dim)">'+t("未选择工作区")+'</span>';
       WS_STATE.assetItems=[];WS_STATE.assetWorkspace="";updateAssetButton();return}
     if(WS_STATE.assetDrawer&&WS_STATE.assetDrawer!==w.id&&WS_STATE.assetDrawerEl){

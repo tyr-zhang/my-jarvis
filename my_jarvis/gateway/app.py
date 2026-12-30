@@ -262,8 +262,8 @@ async def broadcast(out: OutboundMessage) -> None:
     for ws in dead:
         _ws_clients.remove(ws)
     if out.entrance in (Entrance.wecom, Entrance.whatsapp):
-        # 外部 IM 不支持逐 token 刷屏：仅投递完整消息，跳过流式增量与高频工具进度事件
-        if out.type in (OutboundType.stream_delta, OutboundType.tool_event):
+        # 外部 IM 不支持逐 token 刷屏：仅投递完整消息，跳过流式增量、状态条与高频工具进度事件
+        if out.type in (OutboundType.stream_delta, OutboundType.tool_event, OutboundType.status):
             return
         try:
             if out.entrance == Entrance.wecom:
@@ -4348,6 +4348,37 @@ async def notebook_generate(nid: str, body: NotebookGenerateIn,
     return {"ok": True, "artifact": art}
 
 
+@app.post("/api/notebooks/{nid}/artifacts/{aid}/retry")
+async def notebook_artifact_retry(nid: str, aid: str,
+                                  _: None = Depends(auth)) -> dict:
+    """一键重试失败的产物生成任务：沿用原 kind 与 instruction 启动新任务。"""
+    from my_jarvis.notebooks import NotebookError, get_notebook
+    from my_jarvis.notebooks.generate import start_generation
+
+    nb = get_notebook(nid)
+    if nb is None:
+        raise HTTPException(404, "notebook not found")
+    old = nb.artifact_entry(aid)
+    if old is None:
+        raise HTTPException(404, "artifact not found")
+    kind = str(old.get("kind") or "html_ppt")
+    instruction = str(old.get("instruction") or "")
+    try:
+        art = await start_generation(
+            nb, kind, instruction,
+            engine=engine, store=store, send=broadcast,
+            confirm_timeout_min=int(CFG.get("confirm", {}).get(
+                "default_timeout_min", 10)),
+            sessions=router.sessions)
+    except NotebookError as e:
+        raise HTTPException(400, str(e))
+    store.audit("web", f"notebook-{nid}", "notebook_retry",
+                {"from_artifact_id": aid, "kind": kind, "artifact_id": art["id"]},
+                "allow", "notebook")
+    log.info("notebook %s retried %s -> %s", nid, aid, art["id"])
+    return {"ok": True, "artifact": art}
+
+
 class NotebookChatIn(BaseModel):
     message: str
 
@@ -5055,6 +5086,150 @@ async def backup_inspect(file: UploadFile = File(...), _: None = Depends(auth)) 
             "buckets": buckets,
             "manifest": manifest,
         }
+
+
+@app.post("/api/backup/restore")
+async def backup_restore(file: UploadFile = File(...), _: None = Depends(auth)) -> dict:
+    """从备份快照 .zip 恢复配置、数据库与资产目录（恢复前自动热备份当前数据以防误操作）。"""
+    import io
+    import sqlite3
+    import tempfile
+    import zipfile
+
+    import my_jarvis.gateway.paths as paths_mod
+
+    raw = await file.read()
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(raw))
+    except zipfile.BadZipFile as e:
+        raise HTTPException(400, f"不是合法的 zip 文件: {e}") from e
+
+    _MAX_TOTAL_BYTES = 100 * 1024 * 1024
+    _MAX_FILE_BYTES = 50 * 1024 * 1024
+
+    with zf:
+        infos = zf.infolist()
+        names = [info.filename for info in infos]
+        total_uncompressed = 0
+        for info in infos:
+            n = info.filename
+            if n.startswith("/") or "\\" in n or ".." in Path(n).parts:
+                raise HTTPException(400, f"检测到不安全路径条目: {n}")
+            if info.file_size > _MAX_FILE_BYTES:
+                raise HTTPException(400, f"单文件过大（上限 50MB）: {n}")
+            total_uncompressed += info.file_size
+            if total_uncompressed > _MAX_TOTAL_BYTES:
+                raise HTTPException(400, "备份包解压总大小超过上限（100MB）")
+        if "manifest.json" not in names:
+            raise HTTPException(400, "缺少 manifest.json，不是有效的 my-jarvis 备份包")
+        try:
+            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+        except Exception as e:
+            raise HTTPException(400, f"manifest.json 解析失败: {e}") from e
+        if manifest.get("format") != "my-jarvis-backup":
+            raise HTTPException(400, "备份格式不匹配（非 my-jarvis-backup）")
+
+        prefix_roots = {
+            "skills": paths_mod.SKILLS_DIR,
+            "shortcuts": paths_mod.SHORTCUTS_DIR,
+            "workflows": paths_mod.WORKFLOWS_DIR,
+            "notebooks": paths_mod.NOTEBOOKS_DIR,
+        }
+
+        # Phase 1: 全量预校验（零写入），防止半恢复脏状态与损坏配置/数据库
+        staged_cfg: list[tuple[str, bytes]] = []
+        staged_assets: list[tuple[str, Path, bytes]] = []
+        staged_db: bytes | None = None
+
+        for n in names:
+            if n.endswith("/") or n == "manifest.json":
+                continue
+            parts = Path(n).parts
+            if not parts:
+                continue
+            head = parts[0]
+            if head == "config" and len(parts) == 2 and parts[1] in ("jarvis.yaml", "permissions.yaml"):
+                payload = zf.read(n)
+                try:
+                    parsed = yaml.safe_load(payload.decode("utf-8"))
+                except Exception as e:
+                    raise HTTPException(400, f"配置文件 YAML 语法无效 ({n}): {e}") from e
+                if parsed is not None and not isinstance(parsed, dict):
+                    raise HTTPException(400, f"配置文件顶层须为映射 ({n})")
+                staged_cfg.append((n, payload))
+            elif n == "data/jarvis.db":
+                db_bytes = zf.read(n)
+                with tempfile.TemporaryDirectory() as td_chk:
+                    chk_db = Path(td_chk) / "check.db"
+                    chk_db.write_bytes(db_bytes)
+                    try:
+                        chk_conn = sqlite3.connect(chk_db)
+                        try:
+                            row = chk_conn.execute("PRAGMA quick_check").fetchone()
+                            if not row or str(row[0]).lower() != "ok":
+                                raise HTTPException(400, "data/jarvis.db 完整性校验未通过")
+                        finally:
+                            chk_conn.close()
+                    except sqlite3.Error as e:
+                        raise HTTPException(400, f"data/jarvis.db 不是合法的 SQLite 数据库: {e}") from e
+                staged_db = db_bytes
+            elif head in prefix_roots and len(parts) >= 2:
+                root = prefix_roots[head].resolve()
+                target = (root / Path(*parts[1:])).resolve()
+                try:
+                    target.relative_to(root)
+                except ValueError as e:
+                    raise HTTPException(400, f"路径越界: {n}") from e
+                staged_assets.append((n, target, zf.read(n)))
+
+        # Phase 2: 自动保存恢复前快照，再执行落盘恢复
+        backups_dir = DATA_DIR / "backups"
+        backups_dir.mkdir(parents=True, exist_ok=True)
+        pre_path = backups_dir / f"pre-restore-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+        with zipfile.ZipFile(pre_path, "w", compression=zipfile.ZIP_DEFLATED) as pre_zf:
+            for cfg_name in ("jarvis.yaml", "permissions.yaml"):
+                cp = CONFIG_DIR / cfg_name
+                if cp.is_file():
+                    pre_zf.write(cp, arcname=f"config/{cfg_name}")
+            with tempfile.TemporaryDirectory() as td_pre:
+                pre_db = Path(td_pre) / "jarvis.db"
+                dst = sqlite3.connect(pre_db)
+                try:
+                    store.conn.backup(dst)
+                finally:
+                    dst.close()
+                pre_zf.write(pre_db, arcname="data/jarvis.db")
+
+        restored: list[str] = []
+        for n, payload in staged_cfg:
+            dst_p = CONFIG_DIR / Path(n).name
+            dst_p.parent.mkdir(parents=True, exist_ok=True)
+            dst_p.write_bytes(payload)
+            restored.append(n)
+        if staged_db is not None:
+            with tempfile.TemporaryDirectory() as td_db:
+                src_db = Path(td_db) / "restore.db"
+                src_db.write_bytes(staged_db)
+                src_conn = sqlite3.connect(src_db)
+                try:
+                    src_conn.backup(store.conn)
+                finally:
+                    src_conn.close()
+            restored.append("data/jarvis.db")
+        for n, target, payload in staged_assets:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(payload)
+            restored.append(n)
+
+    store.audit("web", "system", "backup_restore",
+                {"restored_count": len(restored), "pre_backup": str(pre_path)},
+                "allow", "backup")
+    return {
+        "ok": True,
+        "restored_count": len(restored),
+        "pre_backup": str(pre_path),
+        "hint": "已恢复快照（恢复前已自动备份当前状态）；建议重启 Gateway 使新配置完全生效。",
+    }
 
 
 @app.get("/api/starter-packs")
