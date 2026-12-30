@@ -11,16 +11,26 @@ from collections.abc import Iterable
 from typing import Any
 
 from my_jarvis.tools.assets import request_distillation
+from my_jarvis.tools.assistant import create_schedule, save_to_notebook
 from my_jarvis.tools.browser import browser_explore, solidify_browser
 from my_jarvis.tools.browser_session import browser_session
 from my_jarvis.tools.devagents import code_agent_status, create_goal, run_code_agent
+from my_jarvis.tools.documents import read_document
+from my_jarvis.tools.files import (
+    edit_file,
+    glob_files,
+    grep_files,
+    read_file,
+    write_file,
+)
 from my_jarvis.tools.images import read_image
-from my_jarvis.tools.memory import save_memory, search_memory
+from my_jarvis.tools.memory import delete_memory, save_memory, search_memory
 from my_jarvis.tools.shell import make_candidate, run_command
 from my_jarvis.tools.shortcuts import run_shortcut
 from my_jarvis.tools.skills import read_skill_file, use_skill
 from my_jarvis.tools.sop import propose_asset, propose_sop
 from my_jarvis.tools.ui import UI_TOOLS
+from my_jarvis.tools.web import web_fetch
 
 TOOL_CATALOG: dict[str, Any] = {}
 
@@ -34,6 +44,15 @@ def _register(*tools: Any) -> None:
 
 _register(
     run_command,
+    read_file,
+    write_file,
+    edit_file,
+    glob_files,
+    grep_files,
+    read_document,
+    web_fetch,
+    create_schedule,
+    save_to_notebook,
     make_candidate,
     propose_sop,
     propose_asset,
@@ -50,6 +69,7 @@ _register(
     code_agent_status,
     save_memory,
     search_memory,
+    delete_memory,
     read_image,
 )
 

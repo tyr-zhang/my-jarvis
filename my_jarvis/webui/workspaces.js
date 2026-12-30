@@ -141,8 +141,30 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
     setRunning(false);
   };
 
+  function scrollIfNearBottom(force){
+    var near=(log.scrollHeight - log.scrollTop - log.clientHeight) < 80;
+    if(force || near) log.scrollTop=log.scrollHeight;
+  }
+
+  async function saveTextToNotebook(title, content){
+    try{
+      var nbs=await api("GET","/api/notebooks");
+      if(!nbs||!nbs.length){toast(t("请先在「笔记本」页面新建一个笔记本"),true);return}
+      var list=nbs.map(function(n,i){return (i+1)+". "+n.name+" ("+n.id+")"}).join("\n");
+      var pick=prompt(t("输入目标笔记本编号（1-") + nbs.length + t("）：\n") + list, "1");
+      if(!pick)return;
+      var idx=parseInt(pick,10)-1;
+      if(isNaN(idx)||idx<0||idx>=nbs.length){toast(t("编号无效"),true);return}
+      await api("POST","/api/notebooks/"+nbs[idx].id+"/sources",{
+        title:(title||t("对话摘录")).slice(0,80), text:content
+      });
+      toast(t("已存入笔记本「")+nbs[idx].name+t("」"));
+    }catch(e){toast(e.message,true)}
+  }
+
   function add(cls,text){
     var d=document.createElement("div");d.className="msg "+cls;
+    var near=(log.scrollHeight - log.scrollTop - log.clientHeight) < 80;
     if(cls==="jarvis"){
       var body=document.createElement("div");
       body.className="md-body";
@@ -155,13 +177,31 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
       cp.type="button";cp.className="msg-copy-btn";cp.textContent=t("复制");
       cp.onclick=function(){copyText(text)};
       foot.appendChild(cp);
+      var nbBtn=document.createElement("button");
+      nbBtn.type="button";nbBtn.className="msg-copy-btn";nbBtn.textContent="📒 "+t("存笔记本");
+      nbBtn.onclick=function(){
+        var w=WS_STATE.list.find(function(x){return x.id===WS_STATE.current});
+        saveTextToNotebook((w?w.name:t("工作区"))+" · "+new Date().toISOString().slice(0,10), text);
+      };
+      foot.appendChild(nbBtn);
+      var regen=document.createElement("button");
+      regen.type="button";regen.className="msg-copy-btn";regen.textContent="↻ "+t("重新生成");
+      regen.onclick=function(){
+        var prev=d.previousElementSibling;
+        while(prev && !prev.classList.contains("user")) prev=prev.previousElementSibling;
+        if(!prev){toast(t("未找到上一条用户消息"),true);return}
+        inp.value=prev.textContent||""; autoGrow();
+        el.querySelector("#chat-form").dispatchEvent(new Event("submit",{cancelable:true}));
+      };
+      foot.appendChild(regen);
       d.appendChild(foot);
     }else{
       d.textContent=text;
     }
     if(thinkingEl&&thinkingEl.parentNode===log){log.insertBefore(d,thinkingEl)}
     else{log.appendChild(d)}
-    log.scrollTop=1e9;return d;
+    scrollIfNearBottom(cls==="user" || near);
+    return d;
   }
 
   connectWS(function(o){
@@ -180,7 +220,7 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
       }
       streamBuf+=(o.text||"");
       streamEl.textContent=streamBuf;
-      log.scrollTop=1e9;
+      scrollIfNearBottom(false);
       return;
     }
     if(o.type==="cancelled"){
@@ -306,6 +346,8 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
         ">"+t("上下文 ")+"≈"+fmtTok(w.context.tokens)+" tok · "+
         w.context.percent+"%</span>":"")+
       "<div class='spacer'></div>"+
+      "<input id='ws-inchat-q' type='text' placeholder='🔍 "+t("搜本会话")+"' style='width:128px;padding:4px 8px;font-size:12px'>"+
+      "<button class='btn sm' id='ws-export' title='"+t("导出本会话为 Markdown")+"'>⬇ "+t("导出")+"</button>"+
       "<button class='btn sm' id='ws-distill' title='"+t("打开候选知识侧栏")+"'>✨ "+t("沉淀")+"</button>"+
       (FEATURES.debug?"<button class='btn sm' id='ws-debug'>"+t("调试")+"</button>":"")+
       "<button class='btn sm danger' id='ws-clear'>"+t("清除上下文")+"</button>"+
@@ -317,6 +359,38 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
       WS_STATE.assetWorkspace=w.id;WS_STATE.assetItems=[];
     }
     updateAssetButton();
+    var inchatQ=head.querySelector("#ws-inchat-q");
+    if(inchatQ){
+      inchatQ.oninput=function(){
+        var q=this.value.trim().toLowerCase();
+        var firstHit=null;
+        log.querySelectorAll(".msg").forEach(function(m){
+          m.classList.remove("search-hit","search-dim");
+          if(!q)return;
+          var matched=(m.textContent||"").toLowerCase().indexOf(q)>=0;
+          m.classList.add(matched?"search-hit":"search-dim");
+          if(matched&&!firstHit)firstHit=m;
+        });
+        if(firstHit)firstHit.scrollIntoView({behavior:"smooth",block:"center"});
+      };
+    }
+    var expBtn=head.querySelector("#ws-export");
+    if(expBtn){
+      expBtn.onclick=async function(){
+        try{
+          var r=await fetch(API_PREFIX+"/api/workspaces/"+encodeURIComponent(w.id)+"/export",
+            {headers:{"X-Jarvis-Token":TOKEN}});
+          if(!r.ok)throw new Error("HTTP "+r.status);
+          var blob=await r.blob();
+          var url=URL.createObjectURL(blob);
+          var a=document.createElement("a");
+          a.href=url;a.download=(w.name||w.id).replace(/[^\w\u4e00-\u9fa5-]+/g,"_")+".md";
+          document.body.appendChild(a);a.click();a.remove();
+          setTimeout(function(){URL.revokeObjectURL(url)},1000);
+          toast(t("已导出 Markdown"));
+        }catch(e){toast(e.message,true)}
+      };
+    }
     head.querySelector("#ws-distill").onclick=function(){openAssets(w)};
     if(FEATURES.debug)head.querySelector("#ws-debug").onclick=function(){openSessionDebug(w)};
     head.querySelector("#ws-clear").onclick=async function(){

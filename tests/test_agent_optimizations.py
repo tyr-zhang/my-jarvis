@@ -449,4 +449,173 @@ def test_notebook_artifact_retry_endpoint(
         app_mod.TOKEN = old_tok
 
 
+def test_v16_workspace_export_schedule_preview_and_memory_recall(tmp_path: Path):
+    """验证 V1.6 新增接口：工作区 Markdown 导出（含中文名/inline）、Cron 触发时间预览、记忆模拟召回。"""
+    from fastapi.testclient import TestClient
+
+    import my_jarvis.gateway.app as app_mod
+
+    old_store = app_mod.store
+    old_router_store = app_mod.scheduler.router.store
+    old_tok = app_mod.TOKEN
+    app_mod.store = Store(tmp_path / "v16.db")
+    app_mod.scheduler.router.store = app_mod.store
+    app_mod.TOKEN = "v16-tok"
+    headers = {"X-Jarvis-Token": "v16-tok"}
+    try:
+        c = TestClient(app_mod.app)
+
+        # 1. 工作区导出（含中文名称，验证 Content-Disposition 不抛 latin-1 错误 + inline JSON）
+        ws = app_mod.store.create_workspace(name="中文工作区测试", ws_type="project")
+        ws_id = ws["id"]
+        app_mod.store.log_chat(ws_id, "user", "请总结今天进展")
+        app_mod.store.log_chat(ws_id, "assistant", "已完成三项优化。")
+
+        r_dl = c.get(f"/api/workspaces/{ws_id}/export", headers=headers)
+        assert r_dl.status_code == 200
+        assert "text/markdown" in r_dl.headers.get("content-type", "")
+        assert "filename*=" in r_dl.headers.get("content-disposition", "")
+        assert "请总结今天进展" in r_dl.text
+        assert "已完成三项优化。" in r_dl.text
+
+        r_in = c.get(f"/api/workspaces/{ws_id}/export?inline=1", headers=headers)
+        assert r_in.status_code == 200
+        in_body = r_in.json()
+        assert in_body["ok"] is True
+        assert in_body["count"] == 2
+        assert "中文工作区测试" in in_body["markdown"]
+
+        r_404 = c.get("/api/workspaces/nonexistent/export", headers=headers)
+        assert r_404.status_code == 404
+
+        # 2. Cron 触发时间预览（合法 5 段、非法、空）
+        r_ok = c.get("/api/schedules/preview", params={"cron": "0 8 * * *"}, headers=headers)
+        assert r_ok.status_code == 200
+        p_ok = r_ok.json()
+        assert p_ok["ok"] is True
+        assert len(p_ok["next_runs"]) == 3
+
+        r_bad = c.get("/api/schedules/preview", params={"cron": "99 99 * * *"}, headers=headers)
+        assert r_bad.status_code == 200
+        assert r_bad.json()["ok"] is False
+
+        r_empty = c.get("/api/schedules/preview", params={"cron": ""}, headers=headers)
+        assert r_empty.status_code == 200
+        assert r_empty.json()["ok"] is False
+
+        # 3. 记忆模拟召回
+        app_mod.store.upsert_memory(
+            key="deploy-branch",
+            value="生产发布必须从 release 分支打 tag",
+            scope="global",
+            category="约定",
+        )
+        r_mem = c.get(
+            "/api/memories/preview",
+            params={"query": "release 发布 tag"},
+            headers=headers,
+        )
+        assert r_mem.status_code == 200
+        m_body = r_mem.json()
+        assert "recalled" in m_body
+        assert any(x["key"] == "deploy-branch" for x in m_body["recalled"])
+
+        # 4. 实时体验发现的输入校验与 FTS 索引同步回归测试
+        # 4a. PUT /api/workspaces/{ws_id} 拒绝空白名称
+        r_ws_blank = c.put(f"/api/workspaces/{ws_id}", json={"name": "   "}, headers=headers)
+        assert r_ws_blank.status_code == 400
+
+        # 4b. POST /api/memories 拒绝空白 key/value，且成功创建后立即可被 FTS 召回
+        assert c.post("/api/memories", json={"key": "   ", "value": "v"}, headers=headers).status_code == 400
+        assert c.post("/api/memories", json={"key": "k", "value": "   "}, headers=headers).status_code == 400
+        r_m_new = c.post(
+            "/api/memories",
+            json={"key": "manual-fts-check", "value": "量子计算优先使用 Qiskit 框架", "scope": "global"},
+            headers=headers,
+        )
+        assert r_m_new.status_code == 200
+        mid = r_m_new.json()["id"]
+        assert c.put(f"/api/memories/{mid}", json={"value": "   "}, headers=headers).status_code == 400
+        r_m_rec = c.get("/api/memories/preview", params={"query": "Qiskit 框架"}, headers=headers)
+        assert r_m_rec.status_code == 200
+        assert any(x["key"] == "manual-fts-check" for x in r_m_rec.json().get("recalled", []))
+
+        # 4c. PUT /api/schedules/{sid} 先校验 cron 再写库，非法 cron 返回 400 且不污染原记录
+        r_sc = c.post(
+            "/api/schedules",
+            json={"name": "回归任务", "cron": "0 9 * * *", "kind": "llm", "payload": {"prompt": "hi"}},
+            headers=headers,
+        )
+        assert r_sc.status_code == 200
+        sid = r_sc.json()["id"]
+        r_sc_bad = c.put(
+            f"/api/schedules/{sid}",
+            json={"name": "坏任务", "cron": "not a cron", "kind": "llm", "payload": {"prompt": "hi"}},
+            headers=headers,
+        )
+        assert r_sc_bad.status_code == 400
+        row = app_mod.store.conn.execute("SELECT cron FROM schedules WHERE id=?", (sid,)).fetchone()
+        assert row["cron"] == "0 9 * * *"
+    finally:
+        app_mod.store = old_store
+        app_mod.scheduler.router.store = old_router_store
+        app_mod.TOKEN = old_tok
+
+
+def test_input_filter_preserves_tool_call_adjacency_and_heals_orphans():
+    """回归测试：动态记忆注入绝不能插到 function_call 与 function_call_output 之间导致 400。"""
+    from types import SimpleNamespace
+
+    from agents.models.chatcmpl_converter import Converter
+
+    from my_jarvis.agent.core import _make_input_filter
+
+    flt = _make_input_filter("（长期记忆：偏好中文）")
+
+    # 模拟第 2 轮（例如 HTML PPT 派发 execute_deck 返回结果后再次调模型）
+    turn2_items = [
+        {"role": "user", "content": "生成 HTML 幻灯片"},
+        {
+            "type": "function_call",
+            "id": "fc_1",
+            "call_id": "chatcmpl-tool-abc123",
+            "name": "execute_deck",
+            "arguments": '{"task":"make slides"}',
+        },
+        {
+            "type": "function_call_output",
+            "call_id": "chatcmpl-tool-abc123",
+            "output": "done: deck-1234.html",
+        },
+    ]
+    data = SimpleNamespace(model_data=SimpleNamespace(input=list(turn2_items)))
+    out = flt(data)
+    # 转换为实际发往 Chat Completions API 的 messages，验证 assistant(tool_calls) 后紧跟对应 tool 消息
+    msgs = Converter.items_to_messages(out.input)
+    tc_idx = next(i for i, m in enumerate(msgs) if m.get("role") == "assistant" and m.get("tool_calls"))
+    assert msgs[tc_idx + 1]["role"] == "tool"
+    assert msgs[tc_idx + 1]["tool_call_id"] == "chatcmpl-tool-abc123"
+    # 动态记忆必须位于 user 消息之前，而不是 tool_calls 与 tool 之间
+    assert msgs[0]["role"] == "user" and "长期记忆" in str(msgs[0]["content"])
+
+    # 模拟历史会话中断残留孤立 function_call（无对应 output）——应自动剔除以防再次 400
+    corrupted = [
+        {"role": "user", "content": "上次失败的任务"},
+        {
+            "type": "function_call",
+            "id": "fc_orphan",
+            "call_id": "chatcmpl-tool-orphan",
+            "name": "execute_deck",
+            "arguments": "{}",
+        },
+        {"role": "user", "content": "重试"},
+    ]
+    data2 = SimpleNamespace(model_data=SimpleNamespace(input=list(corrupted)))
+    out2 = flt(data2)
+    msgs2 = Converter.items_to_messages(out2.input)
+    assert not any(m.get("tool_calls") for m in msgs2)
+
+
+
+
 

@@ -28,9 +28,16 @@ instructions: |
 tools:
 - use_skill
 - read_skill_file
+- read_file
+- write_file
+- edit_file
+- glob_files
+- grep_files
+- read_document
+- web_fetch
+- read_image
 - run_command
 - make_candidate
-- propose_sop
 - propose_asset
 - request_distillation
 - browser_session

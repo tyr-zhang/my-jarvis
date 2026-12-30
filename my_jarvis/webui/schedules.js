@@ -12,7 +12,7 @@ register("schedules",{title:t("定时任务"),render:async function(el){
    '<span class="spacer"></span>' +
    '<button class="btn sm" id="sc-hb-toggle">'+t("切换启用")+'</button>' +
    '<button class="btn sm" id="sc-hb-cfg">'+t("编辑提示词")+'</button></div>' +
-   '<div class="panel"><h3>'+t("新建任务")+'</h3>'+
+   '<div class="panel"><h3 id="sc-form-title">'+t("新建任务")+'</h3>'+
    '<div class="tabs" id="sc-create-tabs" style="margin-bottom:10px">'+
    '<button data-t="form" class="on">'+t("表单创建")+'</button>'+
    '<button data-t="nl">✨ '+t("描述创建")+'</button></div>'+
@@ -24,7 +24,9 @@ register("schedules",{title:t("定时任务"),render:async function(el){
    '<div class="meta" style="margin-top:6px">'+t("AI 解析 cron 与执行方式；草稿会填入表单，确认后再点「添加任务」。")+'</div></div>'+
    '<div id="sc-tab-form" style="margin-top:8px">'+
    '<div id="sc-form"></div>'+
-   '<div style="margin-top:12px"><button class="btn primary" id="sc-add">'+t("添加任务")+'</button></div></div></div>'+
+   '<div style="margin-top:12px;display:flex;gap:8px;align-items:center">'+
+   '<button class="btn primary" id="sc-add">'+t("添加任务")+'</button>'+
+   '<button class="btn" id="sc-cancel-edit" style="display:none">'+t("取消编辑")+'</button></div></div></div>'+
    '<div id="sc-list"></div>' + '</div>';
 
   var skills=await api("GET","/api/skills").catch(function(){return[]});
@@ -49,11 +51,32 @@ register("schedules",{title:t("定时任务"),render:async function(el){
   };
   el.querySelector("#sc-hb-cfg").onclick=function(){location.hash="#/config"};
   var editing=null;   // 正在编辑的任务 id（null=新建）
+  function setEditMode(sc){
+    editing=sc?sc.id:null;
+    var titleEl=el.querySelector("#sc-form-title");
+    var addBtn=el.querySelector("#sc-add");
+    var cancelBtn=el.querySelector("#sc-cancel-edit");
+    if(titleEl)titleEl.textContent=sc?(t("编辑任务 · ")+(sc.name||sc.id)):t("新建任务");
+    if(addBtn)addBtn.textContent=sc?t("保存修改"):t("添加任务");
+    if(cancelBtn)cancelBtn.style.display=sc?"":"none";
+  }
+  el.querySelector("#sc-cancel-edit").onclick=function(){
+    setEditMode(null);
+    applyScheduleForm({name:"",cron:"0 8 * * *",kind:"llm",payload:{prompt:""}});
+    toast(t("已退出编辑模式"));
+  };
   var form=el.querySelector("#sc-form");
   form.innerHTML=
    '<div class="form-row">'+
    '<div><label>'+t("任务名")+'</label><input type=text id=sc-name placeholder='+"'"+t("可选，如：每日巡检")+"'"+'></div>'+
-   '<div><label>cron（5 段；秒级可用 6 段「秒 分 时 日 月 周」）</label><input type=text id=sc-cron value="0 8 * * *"></div>'+
+   '<div><label>cron（5 段；秒级可用 6 段「秒 分 时 日 月 周」）</label><input type=text id=sc-cron value="0 8 * * *">'+
+   '<div class="chip-bar" id="sc-cron-chips">'+
+   '<button type="button" class="chip-btn" data-cron="0 8 * * *">'+t("每天 08:00")+'</button>'+
+   '<button type="button" class="chip-btn" data-cron="30 9 * * 1-5">'+t("工作日 09:30")+'</button>'+
+   '<button type="button" class="chip-btn" data-cron="0 10 * * 1">'+t("每周一 10:00")+'</button>'+
+   '<button type="button" class="chip-btn" data-cron="0 * * * *">'+t("每小时")+'</button>'+
+   '<button type="button" class="chip-btn" data-cron="*/30 * * * *">'+t("每 30 分钟")+'</button>'+
+   '</div><div class="meta" id="sc-cron-preview" style="margin-top:4px"></div></div>'+
    '<div><label>'+t("类型")+'</label><select id=sc-kind>'+
    '<option value="llm">'+t("LLM 推理")+'</option><option value="skill">'+t("技能")+'</option>'+
    '<option value="shortcut">'+t("快捷指令")+'</option>'+
@@ -61,6 +84,38 @@ register("schedules",{title:t("定时任务"),render:async function(el){
    '<option value="bot_group">'+t("群聊发言")+'</option></select></div>'+
    
    '</div><div id="sc-payload" style="margin-top:6px"></div>';
+
+  var cronTimer=null;
+  async function updateCronPreview(){
+    var pv=form.querySelector("#sc-cron-preview");
+    var val=(form.querySelector("#sc-cron").value||"").trim();
+    if(!pv)return;
+    if(!val){pv.textContent="";return}
+    try{
+      var r=await api("GET","/api/schedules/preview?cron="+encodeURIComponent(val));
+      if(r.ok&&r.next_runs&&r.next_runs.length){
+        pv.style.color="var(--dim)";
+        pv.textContent=t("后续触发：")+r.next_runs.map(function(x){return fmtTime(x).slice(5,16)}).join(" · ");
+      }else{
+        pv.style.color="var(--bad)";
+        pv.textContent=r.error||t("cron 表达式不合法");
+      }
+    }catch(e){
+      pv.style.color="var(--bad)";
+      pv.textContent=e.message||t("cron 校验失败");
+    }
+  }
+  form.querySelector("#sc-cron").oninput=function(){
+    clearTimeout(cronTimer);
+    cronTimer=setTimeout(updateCronPreview,250);
+  };
+  form.querySelectorAll("#sc-cron-chips [data-cron]").forEach(function(b){
+    b.onclick=function(){
+      form.querySelector("#sc-cron").value=b.dataset.cron;
+      updateCronPreview();
+    };
+  });
+  updateCronPreview();
 
   var payloadBox=form.querySelector("#sc-payload");
   function renderPayload(){
@@ -109,6 +164,7 @@ register("schedules",{title:t("定时任务"),render:async function(el){
   function applyScheduleForm(sc){
     form.querySelector("#sc-name").value=sc.name||"";
     form.querySelector("#sc-cron").value=sc.cron||"";
+    updateCronPreview();
     var k=form.querySelector("#sc-kind");k.value=sc.kind;
     renderPayload();
     var p=sc.payload||{};
@@ -174,7 +230,7 @@ register("schedules",{title:t("定时任务"),render:async function(el){
       cron:form.querySelector("#sc-cron").value.trim(),kind:kind,payload:payload,
       push_entrance:"web"};
     try{
-      if(editing){await api("PUT","/api/schedules/"+editing,body);toast(t("已更新"));editing=null}
+      if(editing){await api("PUT","/api/schedules/"+editing,body);toast(t("已更新"));setEditMode(null)}
       else{await api("POST","/api/schedules",body);toast(t("已添加"))}
       load();
     }catch(e){toast(e.message,true)}
@@ -223,7 +279,7 @@ register("schedules",{title:t("定时任务"),render:async function(el){
           var items=(await api("GET","/api/schedules")).items;
           var sc=items.find(function(x){return x.id===b.dataset.edit});
           if(!sc)return;
-          editing=sc.id;
+          setEditMode(sc);
           applyScheduleForm(sc);
           switchTab("form");
           form.scrollIntoView({behavior:"smooth"});

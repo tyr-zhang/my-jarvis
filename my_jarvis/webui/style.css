@@ -176,6 +176,12 @@ label{display:block;font-size:11.5px;color:var(--dim);margin:12px 0 4px;letter-s
 .nb-chat{flex:1;display:flex;flex-direction:column;min-width:0;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb, var(--bg) 92%, transparent)}
 .nb-msgs{flex:1;overflow-y:auto;padding:18px 20px;display:flex;flex-direction:column;gap:10px}
 .nb-msg{max-width:78%;padding:10px 14px;border-radius:12px;white-space:pre-wrap;word-break:break-word;line-height:1.6}
+.nb-msg .md-body{white-space:normal}
+.msg.search-hit{outline:2px solid var(--accent);background:var(--accent-bg)}
+.msg.search-dim{opacity:.28}
+.chip-bar{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.chip-btn{border:1px solid var(--line);background:var(--panel2);color:var(--dim);padding:3px 9px;border-radius:999px;font-size:11.5px;cursor:pointer}
+.chip-btn:hover{border-color:var(--accent-dim);color:var(--bright)}
 .nb-msg.user{align-self:flex-end;background:color-mix(in srgb, var(--accent) 18%, transparent);border:1px solid color-mix(in srgb, var(--accent) 35%, transparent)}
 .nb-msg.assistant{align-self:flex-start;background:color-mix(in srgb, var(--fg) 6%, transparent);border:1px solid var(--line)}
 .nb-chat-empty{margin:auto;color:var(--dim);text-align:center;padding:0 8vw;line-height:1.8}
@@ -671,6 +677,7 @@ label.inline{display:inline-flex;align-items:center;gap:7px;margin:0;width:auto;
 .audit-row:hover td{background:var(--panel2)}
 .usage-bar{height:6px;border-radius:99px;background:var(--panel2);overflow:hidden;margin-top:4px}
 .usage-bar-fill{height:100%;background:var(--accent);border-radius:99px}
+.md-hr{border:none;border-top:1px solid var(--line);margin:10px 0}
 @media(max-width:860px){
   .sidebar{position:fixed;left:0;top:54px;bottom:0;z-index:45;box-shadow:var(--shadow)}
   .cmdk-trigger span{display:none}

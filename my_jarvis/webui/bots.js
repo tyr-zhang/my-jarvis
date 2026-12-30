@@ -129,7 +129,13 @@ register("bots",{title:t("机器人"),full:true,render:async function(el){
     };
   }
 
+  function scrollIfNearBottom(force){
+    var near=(log.scrollHeight - log.scrollTop - log.clientHeight) < 80;
+    if(force || near) log.scrollTop=log.scrollHeight;
+  }
+
   function add(cls,text,sender){
+    var near=(log.scrollHeight - log.scrollTop - log.clientHeight) < 80;
     var d=document.createElement("div");d.className="msg "+cls;
     if(sender&&sender.kind==="bot"){
       var s=document.createElement("span");s.className="g-sender";
@@ -150,7 +156,7 @@ register("bots",{title:t("机器人"),full:true,render:async function(el){
     }
     if(thinkingEl&&thinkingEl.parentNode===log){log.insertBefore(d,thinkingEl)}
     else{log.appendChild(d)}
-    log.scrollTop=1e9;return d;
+    scrollIfNearBottom(cls==="user" || near);return d;
   }
 
   connectWS(function(o){
@@ -389,9 +395,41 @@ register("bots",{title:t("机器人"),full:true,render:async function(el){
       (g.auto_relay?t("自动接力"):t("仅点名"))+
       (g.max_rounds?" · "+t("上限 ")+g.max_rounds+t(" 轮"):"")+"</span>"+
       "<div class='spacer'></div>"+
+      "<button class='btn sm' id='gh-export' title='"+t("导出群聊纪要为 Markdown")+"'>📝 "+t("导出纪要")+"</button>"+
+      "<button class='btn sm' id='gh-save-nb' title='"+t("将群聊记录存入指定笔记本作为资料来源")+"'>📒 "+t("存笔记本")+"</button>"+
       "<button class='btn sm' id='gh-set'>"+t("设置")+"</button>"+
       "<button class='btn sm danger' id='gh-clear'>"+t("清除上下文")+"</button>"+
       "<button class='btn sm danger' id='gh-del'>"+t("解散")+"</button>";
+    head.querySelector("#gh-export").onclick=async function(){
+      try{
+        var r=await fetch(API_PREFIX+"/api/workspaces/"+g.id+"/export",{headers:{"X-Jarvis-Token":TOKEN}});
+        if(!r.ok)throw new Error("HTTP "+r.status);
+        var blob=await r.blob();
+        var a=document.createElement("a");
+        a.href=URL.createObjectURL(blob);
+        a.download=(g.name||g.id)+"-minutes.md";
+        a.click();
+        setTimeout(function(){URL.revokeObjectURL(a.href)},5000);
+        toast(t("已导出群聊纪要"));
+      }catch(e){toast(e.message,true)}
+    };
+    head.querySelector("#gh-save-nb").onclick=async function(){
+      try{
+        var exp=await api("GET","/api/workspaces/"+g.id+"/export?inline=1");
+        var nbs=await api("GET","/api/notebooks");
+        if(!nbs||!nbs.length){toast(t("请先在「笔记本」页面新建一个笔记本"),true);return}
+        var list=nbs.map(function(n,i){return (i+1)+". "+n.name+" ("+n.id+")"}).join("\n");
+        var pick=prompt(t("输入目标笔记本编号（1-")+nbs.length+t("）：\n")+list,"1");
+        if(!pick)return;
+        var idx=parseInt(pick,10)-1;
+        if(isNaN(idx)||idx<0||idx>=nbs.length){toast(t("编号无效"),true);return}
+        await api("POST","/api/notebooks/"+nbs[idx].id+"/sources",{
+          title:t("群聊纪要 · ")+(g.name||g.id)+" ("+new Date().toISOString().slice(0,10)+")",
+          text:exp.markdown||""
+        });
+        toast(t("已存入笔记本「")+nbs[idx].name+t("」"));
+      }catch(e){toast(e.message,true)}
+    };
     head.querySelector("#gh-set").onclick=function(){openGroupSettings(g)};
     head.querySelector("#gh-clear").onclick=async function(){
       if(!confirm(t("清除该群聊的上下文记忆？（聊天记录保留）")))return;

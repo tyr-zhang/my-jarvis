@@ -31,7 +31,7 @@ function fallbackCopy(text){
 function renderMarkdown(raw){
   var s=String(raw==null?"":raw).replace(/\r\n/g,"\n");
   var blocks=[];
-  s=s.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g,function(_,lang,code){
+  s=s.replace(/```([a-zA-Z0-9_+-]*)[ \t]*\n([\s\S]*?)```/g,function(_,lang,code){
     var idx=blocks.length;
     var safeLang=esc(lang||"code");
     var cleanCode=code.replace(/\n$/,"");
@@ -94,9 +94,13 @@ function renderMarkdown(raw){
         "</tr></thead><tbody>"+trs.join("")+"</tbody></table>");
       continue;
     }
+    if(/^\s*([-*_])\1{2,}\s*$/.test(line)){
+      out.push("<hr class='md-hr'>");
+      i++;continue;
+    }
     if(!line.trim()){out.push("");i++;continue;}
     var para=[];
-    while(i<lines.length && lines[i].trim() && !/^(#{1,4}\s|>\s?|\s*[-*]\s+|\s*\d+\.\s+|\u0000CODE\d+\u0000$)/.test(lines[i])){
+    while(i<lines.length && lines[i].trim() && !/^(#{1,4}\s|>\s?|\s*[-*]\s+|\s*\d+\.\s+|\s*([-*_])\1{2,}\s*$|\u0000CODE\d+\u0000$)/.test(lines[i])){
       para.push(inline(lines[i]));i++;
     }
     out.push("<p class='md-p'>"+para.join("<br>")+"</p>");
@@ -506,6 +510,10 @@ function boot(){
     if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==="k"){
       e.preventDefault();
       if(TOKEN)openCommandPalette();
+    }else if(e.key==="Escape"){
+      if(document.querySelector(".cmdk-mask"))return;
+      var drawers=document.querySelectorAll(".drawer");
+      if(drawers.length){drawers[drawers.length-1].remove()}
     }
   });
   var pBtn=document.getElementById("pending-btn");
@@ -560,7 +568,8 @@ function connectWS(onMsg){
   wsHandler=onMsg;
   if(ws){try{ws.close()}catch(e){}}
   if(!TOKEN)return;
-  ws=new WebSocket("ws://"+location.host+API_PREFIX+"/api/ws?token="+encodeURIComponent(TOKEN));
+  var wsProto=location.protocol==="https:"?"wss://":"ws://";
+  ws=new WebSocket(wsProto+location.host+API_PREFIX+"/api/ws?token="+encodeURIComponent(TOKEN));
   ws.onmessage=function(e){try{wsHandler(JSON.parse(e.data))}catch(err){console.error(err)}};
   ws.onclose=function(){setTimeout(function(){if(wsHandler)connectWS(wsHandler)},3000)};
 }

@@ -101,10 +101,21 @@ register("connectors", {title: t("连接器"), render: async function (el) {
       return typeof x === "string" ? x : x.name;
     });
     var w = document.createElement("div"); w.className = "drawer";
+    var presetsHtml = isNew ? (
+      "<div class=meta style='margin-bottom:4px'>" + t("⚡ 常用 MCP 模板（一键预填）：") + "</div>" +
+      "<div class=chip-bar id=cne-presets style='margin-bottom:10px'>" +
+      "<button type=button class=chip-btn data-preset=filesystem>📁 Filesystem</button>" +
+      "<button type=button class=chip-btn data-preset=fetch>🌐 Fetch</button>" +
+      "<button type=button class=chip-btn data-preset=github>🐙 GitHub</button>" +
+      "<button type=button class=chip-btn data-preset=sqlite>🗄️ SQLite</button>" +
+      "<button type=button class=chip-btn data-preset=playwright>🎭 Playwright</button>" +
+      "</div>"
+    ) : "";
     w.innerHTML = "<div class=drawer-body style='max-width:760px'>" +
      "<div class=drawer-head><h2>" + (isNew ? t("新建连接器") : t("编辑 ") + esc(c.id)) + "</h2>" +
      "<button class='btn' id=cne-close>" + t("关闭") + "</button>" +
      "<button class='btn primary' id=cne-save>" + t("保存并连接") + "</button></div>" +
+     presetsHtml +
      "<div class=form-row>" +
      "<div><label>id" + (isNew ? t("（小写字母/数字/连字符）") : t("（不可改）")) + "</label>" +
      "<input type=text id=cne-id value='" + esc(c.id || "") + "'" + (isNew ? "" : " disabled") + "></div>" +
@@ -155,6 +166,55 @@ register("connectors", {title: t("连接器"), render: async function (el) {
      "</div>";
     document.body.appendChild(w);
     w.querySelector("#cne-close").onclick = function () { w.remove(); };
+    var MCP_PRESETS = {
+      filesystem: {
+        id: "filesystem", name: "Filesystem", description: t("读写指定本地目录文件"),
+        transport: "stdio", command: "npx",
+        args: ["-y", "@modelcontextprotocol/server-filesystem", "~/Documents"],
+        creds: [], ct: "env"
+      },
+      fetch: {
+        id: "fetch", name: "Fetch", description: t("抓取网页内容并转为 Markdown"),
+        transport: "stdio", command: "uvx",
+        args: ["mcp-server-fetch"],
+        creds: [], ct: "env"
+      },
+      github: {
+        id: "github", name: "GitHub", description: t("查询仓库、Issue、PR 与代码搜索"),
+        transport: "stdio", command: "npx",
+        args: ["-y", "@modelcontextprotocol/server-github"],
+        creds: ["GITHUB_PERSONAL_ACCESS_TOKEN"], ct: "env"
+      },
+      sqlite: {
+        id: "sqlite", name: "SQLite", description: t("只读/查询本地 SQLite 数据库"),
+        transport: "stdio", command: "uvx",
+        args: ["mcp-server-sqlite", "--db-path", "~/data.db"],
+        creds: [], ct: "env"
+      },
+      playwright: {
+        id: "playwright", name: "Playwright", description: t("自动化浏览器操作、截图与抓取"),
+        transport: "stdio", command: "npx",
+        args: ["-y", "@playwright/mcp@latest"],
+        creds: [], ct: "env"
+      }
+    };
+    w.querySelectorAll("#cne-presets [data-preset]").forEach(function (b) {
+      b.onclick = function () {
+        var p = MCP_PRESETS[b.dataset.preset];
+        if (!p) return;
+        w.querySelector("#cne-id").value = p.id;
+        w.querySelector("#cne-name").value = p.name;
+        w.querySelector("#cne-desc").value = p.description;
+        var trSel = w.querySelector("#cne-tr");
+        trSel.value = p.transport;
+        trSel.onchange();
+        w.querySelector("#cne-cmd").value = p.command;
+        w.querySelector("#cne-args").value = (p.args || []).join("\n");
+        w.querySelector("#cne-creds").value = (p.creds || []).join("\n");
+        w.querySelector("#cne-ct").value = p.ct || "env";
+        toast(t("已预填模板：") + p.name + (p.creds.length ? t("（保存后请在「凭据」中填入 Token）") : ""));
+      };
+    });
     w.querySelector("#cne-tr").onchange = function () {
       var isStdio = this.value === "stdio";
       w.querySelector("#cne-stdio").classList.toggle("hidden", !isStdio);

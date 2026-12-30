@@ -129,6 +129,36 @@ async def _search_memory_impl(query: str) -> str:
 search_memory = function_tool(_search_memory_impl, name_override="search_memory")
 
 
+async def _delete_memory_impl(key: str, scope: str = "global") -> str:
+    """删除一条已保存的长期记忆（用户明确要求忘掉某偏好或清理过时约定时调用）。
+
+    key: 要删除的记忆键（可先用 search_memory 确认）
+    scope: "global"（全局）或 "workspace"（当前工作区）
+    """
+    ctx = CURRENT_CTX.get()
+    if ctx is None:
+        return "no gateway context"
+    if scope not in _SCOPES:
+        return f"scope 须为 {'/'.join(_SCOPES)}"
+    clean_key = str(key or "").strip()
+    if not clean_key:
+        return "key 不能为空"
+    ws = "" if scope == "global" else (ctx.workspace_id or "")
+    if scope == "workspace" and not ws:
+        return "当前无工作区上下文，无法删除工作区记忆"
+    row = ctx.store.conn.execute(
+        "SELECT id FROM memories WHERE scope=? AND workspace_id=? AND key=? AND status='active'",
+        (scope, ws, clean_key),
+    ).fetchone()
+    if row is None:
+        return f"未找到键为 {clean_key!r} 的记忆（{scope}）"
+    ctx.store.delete_memory(int(row["id"]))
+    return f"已删除记忆：{clean_key}（{scope}）"
+
+
+delete_memory = function_tool(_delete_memory_impl, name_override="delete_memory")
+
+
 def memory_prompt(
     workspace_id: str = "",
     budget: int = PROMPT_BUDGET,

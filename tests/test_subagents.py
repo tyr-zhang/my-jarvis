@@ -53,7 +53,9 @@ TOOLS = [
 ORCH_TOOLS = [
     "save_memory",
     "search_memory",
-    "propose_sop",
+    "delete_memory",
+    "create_schedule",
+    "save_to_notebook",
     "propose_asset",
     "request_distillation",
     "browser_session",

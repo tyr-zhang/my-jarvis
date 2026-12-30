@@ -575,22 +575,59 @@ def _ephemeral_memory_block(workspace: dict | None, query: str = "") -> str:
     ).strip()
 
 
+def _sanitize_tool_call_pairs(items: list) -> list:
+    """剔除不成对的 function_call / function_call_output（防止中断/异常残留的孤立工具调用触发 400）。"""
+    call_ids = {
+        i.get("call_id")
+        for i in items
+        if isinstance(i, dict) and i.get("type") == "function_call" and i.get("call_id")
+    }
+    output_ids = {
+        i.get("call_id")
+        for i in items
+        if isinstance(i, dict) and i.get("type") == "function_call_output" and i.get("call_id")
+    }
+    if call_ids == output_ids:
+        return items
+    valid = call_ids & output_ids
+    return [
+        i
+        for i in items
+        if not (
+            isinstance(i, dict)
+            and i.get("type") in ("function_call", "function_call_output")
+            and i.get("call_id") not in valid
+        )
+    ]
+
+
 def _make_input_filter(ephemeral_context: str):
-    """组合 strip_legacy_handoffs 与动态记忆临时注入。"""
+    """组合 strip_legacy_handoffs、孤立工具调用自愈与动态记忆临时注入。
+
+    关键约束：call_model_input_filter 在同一轮 Runner 的每一次模型调用前都会执行
+    （包含工具返回后的第 2..N 步）。动态记忆必须插入到「最后一条 user 消息之前」，
+    绝不能用 items.insert(-1, ...) 插到 function_call 与 function_call_output 之间，
+    否则 Chat Completions 接口会报 400（tool_calls 后未紧跟对应 tool 消息）。
+    """
     def _filter(data):
         model_data = strip_legacy_handoffs(data)
-        if not ephemeral_context:
-            return model_data
         try:
-            items = list(model_data.input)
-            ephemeral_msg = {
-                "role": "user",
-                "content": f"[本轮按需召回的长期记忆（仅供当前参考）]\n{ephemeral_context}",
-            }
-            if items:
-                items.insert(-1, ephemeral_msg)
-            else:
-                items.append(ephemeral_msg)
+            items = _sanitize_tool_call_pairs(list(model_data.input))
+            if ephemeral_context:
+                ephemeral_msg = {
+                    "role": "user",
+                    "content": f"[本轮按需召回的长期记忆（仅供当前参考）]\n{ephemeral_context}",
+                }
+                last_user_idx = -1
+                for idx in range(len(items) - 1, -1, -1):
+                    it = items[idx]
+                    if isinstance(it, dict) and it.get("role") == "user":
+                        last_user_idx = idx
+                        break
+                if last_user_idx >= 0:
+                    items.insert(last_user_idx, ephemeral_msg)
+                else:
+                    items.insert(0, ephemeral_msg)
             model_data.input = items
         except Exception:  # noqa: BLE001
             log.debug("ephemeral memory injection skipped", exc_info=True)
@@ -711,6 +748,7 @@ async def _run_with_stream_and_usage(
     model_name = str(getattr(getattr(orchestrator, "model", None), "model", "") or "")
 
     if use_stream:
+        saw_progress = False
         try:
             stream = Runner.run_streamed(
                 orchestrator,
@@ -727,6 +765,7 @@ async def _run_with_stream_and_usage(
                     if dtype == "response.output_text.delta":
                         delta = getattr(data, "delta", "") or ""
                         if delta:
+                            saw_progress = True
                             await ctx.send(
                                 OutboundMessage(
                                     session_id=ctx.session_id,
@@ -738,6 +777,7 @@ async def _run_with_stream_and_usage(
                 elif ev_type == "run_item_stream_event":
                     ev_name = getattr(ev, "name", "")
                     if ev_name == "tool_called":
+                        saw_progress = True
                         item = getattr(ev, "item", None)
                         raw_item = getattr(item, "raw_item", None)
                         tname = getattr(raw_item, "name", "") or getattr(item, "name", "") or "tool"
@@ -752,7 +792,7 @@ async def _run_with_stream_and_usage(
             _record_usage_if_available(stream, model_name, workspace)
             return stream.final_output
         except Exception as exc:  # noqa: BLE001
-            if _is_transient_llm_error(exc):
+            if _is_transient_llm_error(exc) or saw_progress or "error code: 400" in str(exc).lower():
                 raise
             log.debug("run_streamed fallback to Runner.run: %s", exc)
 

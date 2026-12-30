@@ -4,7 +4,9 @@ title: 调度中心
 tools:
 - save_memory
 - search_memory
-- propose_sop
+- delete_memory
+- create_schedule
+- save_to_notebook
 - propose_asset
 - request_distillation
 - browser_session

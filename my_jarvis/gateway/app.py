@@ -490,8 +490,13 @@ async def workspace_get(ws_id: str, _: None = Depends(auth)) -> dict:
 
 @app.put("/api/workspaces/{ws_id}")
 async def workspace_update(ws_id: str, body: WorkspaceIn, _: None = Depends(auth)) -> dict:
+    clean_name: str | None = None
+    if body.name:
+        if not body.name.strip():
+            raise HTTPException(400, "工作区名称不能为空白")
+        clean_name = body.name.strip()
     ws = store.update_workspace(
-        ws_id, name=body.name or None, description=body.description or None,
+        ws_id, name=clean_name, description=body.description or None,
         workdir=body.workdir or None, notes=body.notes or None,
         pinned_skills=body.pinned_skills or None,
         auto_compact=(int(body.auto_compact)
@@ -3172,17 +3177,86 @@ async def memories_list(workspace_id: str | None = None, scope: str | None = Non
                                status=status, q=q, category=category)
 
 
+@app.get("/api/workspaces/{ws_id}/export")
+async def workspace_export(ws_id: str, inline: int = 0, _: None = Depends(auth)):
+    """导出工作区/机器人/群聊的完整聊天记录为 Markdown（支持直接下载或 inline JSON 供存入笔记本）。"""
+    from fastapi.responses import Response
+
+    ws = store.workspace(ws_id)
+    if ws is None:
+        raise HTTPException(404, "workspace not found")
+    msgs = store.chat_history(ws_id, limit=2000)
+    bots_cache: dict[str, str] = {}
+    lines = [
+        f"# {ws.get('name') or ws_id}",
+        "",
+        f"- 导出时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"- 类型：{ws.get('type') or 'ephemeral'}",
+        f"- 消息数：{len(msgs)}",
+        "",
+        "---",
+        "",
+    ]
+    for m in msgs:
+        role = str(m.get("role") or "")
+        if role == "user":
+            who = "用户"
+        elif role.startswith("bot:"):
+            bid = role[4:]
+            if bid not in bots_cache:
+                b = store.bot(bid)
+                bots_cache[bid] = (b.get("name") if b else None) or bid
+            who = f"机器人 · {bots_cache[bid]}"
+        else:
+            who = "Jarvis"
+        ts = str(m.get("created_at") or "")[:19].replace("T", " ")
+        lines.append(f"### {who}" + (f" ({ts})" if ts else ""))
+        lines.append("")
+        lines.append(str(m.get("text") or "").strip())
+        lines.append("")
+    md = "\n".join(lines).strip() + "\n"
+    if inline:
+        return {"ok": True, "title": ws.get("name") or ws_id, "markdown": md, "count": len(msgs)}
+    from urllib.parse import quote as _url_quote
+
+    raw_name = str(ws.get("name") or ws_id)[:40]
+    ascii_name = "".join(c if (c.isascii() and (c.isalnum() or c in "-_")) else "_" for c in raw_name).strip("_") or "chat"
+    utf8_name = _url_quote(f"{raw_name}.md")
+    return Response(
+        content=md.encode("utf-8"),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{ascii_name}.md"; filename*=UTF-8\'\'{utf8_name}'},
+    )
+
+
 @app.get("/api/memories/preview")
-async def memories_preview(workspace_id: str = "",
+async def memories_preview(workspace_id: str = "", query: str = "",
                            _: None = Depends(auth)) -> dict:
-    """注入预览：当前对话轮实际会注入哪些记忆、多少字符（控制台面板用）。"""
+    """注入预览：当前对话轮实际会注入哪些记忆、多少字符；传 query 时同时返回模拟召回结果。"""
     from my_jarvis.tools.memory import PROMPT_BUDGET, memory_prompt
     text = memory_prompt(workspace_id=workspace_id, store=store)
     rows = store.memories_for_prompt(workspace_id=workspace_id,
                                      limit=PROMPT_BUDGET)
     active = store.count_memories()
-    return {"text": text, "injected": len(rows), "active_total": active,
-            "chars": len(text)}
+    out: dict = {"text": text, "injected": len(rows), "active_total": active,
+                 "chars": len(text)}
+    q = (query or "").strip()
+    if q:
+        hits = store.recall_memories(q, workspace_id=workspace_id, limit=8)
+        out["query"] = q
+        out["recalled"] = [
+            {
+                "id": h.get("id"),
+                "key": h.get("key"),
+                "value": str(h.get("value") or "")[:200],
+                "scope": h.get("scope"),
+                "category": h.get("category") or "",
+                "pinned": bool(h.get("pinned")),
+                "hits": int(h.get("hits") or 0),
+            }
+            for h in hits
+        ]
+    return out
 
 
 class MemoryIn(BaseModel):
@@ -3197,6 +3271,12 @@ class MemoryIn(BaseModel):
 
 @app.post("/api/memories")
 async def memory_create(body: MemoryIn, _: None = Depends(auth)) -> dict:
+    key = (body.key or "").strip()
+    val = (body.value or "").strip()
+    if not key:
+        raise HTTPException(400, "记忆键不能为空")
+    if not val:
+        raise HTTPException(400, "记忆内容不能为空")
     if body.scope not in ("global", "workspace"):
         raise HTTPException(400, "scope 须为 global|workspace")
     if body.scope == "workspace":
@@ -3207,7 +3287,7 @@ async def memory_create(body: MemoryIn, _: None = Depends(auth)) -> dict:
     ws = "" if body.scope == "global" else body.workspace_id
     existing = store.conn.execute(
         "SELECT id FROM memories WHERE scope=? AND workspace_id=? AND key=?"
-        " AND status='active'", (body.scope, ws, body.key)).fetchone()
+        " AND status='active'", (body.scope, ws, key)).fetchone()
     if existing:
         raise HTTPException(409, f"同键记忆已存在 (id={existing['id']})，请编辑或删除")
     now = time.strftime("%Y-%m-%dT%H:%M:%S")
@@ -3215,10 +3295,12 @@ async def memory_create(body: MemoryIn, _: None = Depends(auth)) -> dict:
         "INSERT INTO memories (key, value, scope, workspace_id, category,"
         " pinned, status, expires_at, created_at, updated_at, created_from)"
         " VALUES (?,?,?,?,?,?,'active',?,?,?,'manual')",
-        (body.key, body.value, body.scope, ws, body.category,
+        (key, val, body.scope, ws, (body.category or "").strip(),
          1 if body.pinned else 0, body.expires_at, now, now))
+    mid = int(cur.lastrowid)
+    store._sync_memory_fts(mid, key, val, (body.category or "").strip(), "active")
     store.conn.commit()
-    return {"ok": True, "id": cur.lastrowid}
+    return {"ok": True, "id": mid}
 
 
 class MemoryPatchIn(BaseModel):
@@ -3234,6 +3316,14 @@ class MemoryPatchIn(BaseModel):
 async def memory_update(mid: int, body: MemoryPatchIn,
                         _: None = Depends(auth)) -> dict:
     fields = body.model_dump()
+    if fields.get("key") is not None:
+        fields["key"] = fields["key"].strip()
+        if not fields["key"]:
+            raise HTTPException(400, "记忆键不能为空")
+    if fields.get("value") is not None:
+        fields["value"] = fields["value"].strip()
+        if not fields["value"]:
+            raise HTTPException(400, "记忆内容不能为空")
     try:
         row = store.update_memory(mid, **fields)
     except ValueError as e:
@@ -3560,6 +3650,33 @@ async def connector_del_credential(cid: str, body: CredentialIn,
     return {"ok": True}
 
 
+@app.get("/api/schedules/preview")
+async def schedule_cron_preview(cron: str = "", _: None = Depends(auth)) -> dict:
+    """校验 cron 表达式并返回未来 3 次真实触发时间，供定时任务表单实时预览。"""
+    from datetime import datetime as _dt
+
+    from my_jarvis.gateway.scheduler import cron_trigger
+
+    expr = (cron or "").strip()
+    if not expr:
+        return {"ok": False, "error": "cron 不能为空", "next_runs": []}
+    try:
+        trig = cron_trigger(expr)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": str(e), "next_runs": []}
+    runs: list[str] = []
+    cur = _dt.now().astimezone()
+    prev = None
+    for _ in range(3):
+        nxt = trig.get_next_fire_time(prev, cur)
+        if nxt is None:
+            break
+        runs.append(nxt.strftime("%Y-%m-%d %H:%M:%S"))
+        prev = nxt
+        cur = nxt
+    return {"ok": True, "cron": expr, "next_runs": runs}
+
+
 @app.get("/api/schedules")
 async def schedules_list(_: None = Depends(auth)) -> dict:
     return {"items": scheduler.list_schedules()}
@@ -3640,6 +3757,12 @@ async def schedules_update(sid: str, body: ScheduleIn,
         from my_jarvis.shortcuts import get_shortcut
         if get_shortcut(str(body.payload.get("shortcut") or "")) is None:
             raise HTTPException(400, "快捷指令不存在")
+    from my_jarvis.gateway.scheduler import cron_trigger
+
+    try:
+        trig = cron_trigger(body.cron)
+    except ValueError as e:
+        raise HTTPException(400, f"cron 表达式不合法：{e}") from e
     store.conn.execute(
         "UPDATE schedules SET cron=?, kind=?, payload_json=?, name=? WHERE id=?",
         (body.cron, body.kind, json.dumps(body.payload, ensure_ascii=False),
@@ -3647,10 +3770,11 @@ async def schedules_update(sid: str, body: ScheduleIn,
     store.conn.commit()
     try:
         scheduler.sched.remove_job(sid)
-    except Exception:
+    except Exception:  # noqa: BLE001
         pass
-    scheduler.sched.add_job(scheduler._fire, scheduler.cron_trigger(body.cron),
-                            args=[sid], id=sid, replace_existing=True)
+    if int(row["enabled"] or 0):
+        scheduler.sched.add_job(scheduler._fire, trig,
+                                args=[sid], id=sid, replace_existing=True)
     return {"ok": True, "id": sid}
 
 

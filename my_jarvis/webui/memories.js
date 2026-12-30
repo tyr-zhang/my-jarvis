@@ -5,6 +5,7 @@ register("memories", {title: t("记忆"), render: async function (el) {
   el.innerHTML =
    '<div class="page-head"><h1>' + t("记忆") + '</h1>' +
    '<button class="btn primary" id="mem-new">' + t("新建记忆") + '</button>' +
+   '<button class="btn" id="mem-export">⬇ ' + t("导出 (.json)") + '</button>' +
    '<div class="sub">' + t("agent 跨会话记住的偏好与约定（保存为同键即更新）。") +
    t("「全局」在所有工作区生效；「工作区」记忆随工作区注入、随工作区删除。") +
    t("置顶的记忆") + '<b>' + t("永远") + '</b>' + t("注入提示词，其余按更新时间在预算内注入。") + '</div></div>' +
@@ -30,6 +31,20 @@ register("memories", {title: t("记忆"), render: async function (el) {
   });
 
   el.querySelector("#mem-new").onclick = function () { openEditor(null); };
+  el.querySelector("#mem-export").onclick = async function () {
+    try {
+      var all = await api("GET", "/api/memories?status=" + (scope === "archived" ? "archived" : "active") +
+                          (wsFilter ? "&workspace_id=" + encodeURIComponent(wsFilter) : ""));
+      var blob = new Blob([JSON.stringify(all, null, 2)], {type: "application/json;charset=utf-8"});
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = "jarvis-memories-" + new Date().toISOString().slice(0, 10) + ".json";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      toast(t("已导出 ") + (all || []).length + t(" 条记忆"));
+    } catch (e) { toast(e.message, true); }
+  };
   el.querySelector("#mem-q").oninput = function () { load(); };
   el.querySelector("#mem-ws").onchange = function () {
     wsFilter = this.value; load(); loadPreview(); };
@@ -52,7 +67,33 @@ register("memories", {title: t("记忆"), render: async function (el) {
         t(" 条 · ") + p.chars + t(" 字符") + (wsFilter ? t(" · 工作区 ") + esc(wsFilter) : t(" · 仅全局（未选工作区）")) +
         "</div>" +
         (lines.length ? "<div class=out style='max-height:200px'>" + esc(lines.join("\n")) + "</div>"
-                      : "<div class=meta>" + t("(暂无记忆)") + "</div>");
+                      : "<div class=meta>" + t("(暂无记忆)") + "</div>") +
+        "<div style='margin-top:10px;display:flex;gap:6px;align-items:center'>" +
+        "<input type=text id=mem-recall-q placeholder='🧪 " + t("模拟召回测试：输入一句提问，看哪些记忆会被命中") + "' style='flex:1'>" +
+        "<button class='btn sm' id=mem-recall-go>" + t("测试召回") + "</button></div>" +
+        "<div id=mem-recall-out style='margin-top:6px'></div>";
+      var rq = box.querySelector("#mem-recall-q");
+      var ro = box.querySelector("#mem-recall-out");
+      async function runRecall() {
+        var q = (rq.value || "").trim();
+        if (!q) { ro.innerHTML = ""; return; }
+        ro.innerHTML = "<div class=meta>" + t("检索中…") + "</div>";
+        try {
+          var r = await api("GET", "/api/memories/preview?workspace_id=" +
+                            encodeURIComponent(wsFilter) + "&query=" + encodeURIComponent(q));
+          var hits = r.recalled || [];
+          ro.innerHTML = hits.length
+            ? "<div class=meta style='margin-bottom:4px'>" + t("命中 ") + hits.length + t(" 条相关记忆：") + "</div>" +
+              hits.map(function (m) {
+                return "<div class=meta style='padding:4px 8px;border-left:2px solid var(--acc);margin-bottom:4px'>" +
+                  "<b>" + esc(m.key) + "</b>" + (m.category ? " [" + esc(m.category) + "]" : "") +
+                  ": " + esc(String(m.value || "").slice(0, 140)) + "</div>";
+              }).join("")
+            : "<div class=meta>" + t("未命中任何记忆（仅注入置顶/默认记忆）") + "</div>";
+        } catch (e) { ro.innerHTML = "<div class=meta style='color:var(--bad)'>" + esc(e.message) + "</div>"; }
+      }
+      box.querySelector("#mem-recall-go").onclick = runRecall;
+      rq.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); runRecall(); } };
     } catch (e) { box.innerHTML = ""; }
   }
 
