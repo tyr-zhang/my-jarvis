@@ -34,9 +34,19 @@ def _memory_tokens(text: str) -> str:
     return " ".join(toks)
 
 
+_LIKE_MAX_CHARS = 200
+
+
+def _safe_like_pattern(q: str, *, max_len: int = _LIKE_MAX_CHARS) -> str:
+    """构造安全的 SQLite LIKE 模式：截断长度并转义通配符，避免 LIKE pattern too complex。"""
+    s = str(q or "").strip()[:max_len]
+    s = s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{s}%"
+
+
 def _fts_query(query: str) -> str:
     """把用户查询转为安全的 FTS5 OR 表达式。"""
-    raw = str(query or "").lower().strip()
+    raw = str(query or "")[:2000].lower().strip()
     if not raw:
         return ""
     toks: list[str] = []
@@ -103,6 +113,13 @@ CREATE TABLE IF NOT EXISTS audit_log (
   session_id TEXT, tool_name TEXT, params_json TEXT,
   decision TEXT, matched_rule TEXT, exit_code INTEGER,
   duration_ms INTEGER, msg_id TEXT);
+CREATE TABLE IF NOT EXISTS llm_usage (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT,
+  workspace_id TEXT DEFAULT '', entrance TEXT DEFAULT '',
+  model TEXT DEFAULT '', input_tokens INTEGER DEFAULT 0,
+  output_tokens INTEGER DEFAULT 0, cached_tokens INTEGER DEFAULT 0,
+  total_tokens INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS idx_llm_usage_ts ON llm_usage(ts DESC);
 CREATE TABLE IF NOT EXISTS candidate_templates (
   id TEXT PRIMARY KEY, created_from_session TEXT, origin_tool TEXT,
   script_text TEXT, description TEXT, status TEXT DEFAULT 'candidate',
@@ -226,7 +243,8 @@ class Store:
                                 ("members_json", "TEXT DEFAULT '[]'"),
                                 ("muted_json", "TEXT DEFAULT '[]'"),
                                 ("auto_relay", "INTEGER DEFAULT 1"),
-                                ("max_rounds", "INTEGER DEFAULT 6")])
+                                ("max_rounds", "INTEGER DEFAULT 6"),
+                                ("discussion_mode", "TEXT DEFAULT 'smart'")])
         add_cols("bots", [("avatar_image", "TEXT DEFAULT ''"),
                           ("is_primary", "INTEGER DEFAULT 0")])
         add_cols("candidate_templates", [
@@ -376,7 +394,7 @@ class Store:
     def update_workspace(self, ws_id: str, **fields) -> Optional[dict]:
         allowed = {"name", "description", "workdir", "notes", "pinned_skills",
                    "status", "type", "auto_compact", "members", "muted",
-                   "auto_relay", "max_rounds"}
+                   "auto_relay", "max_rounds", "discussion_mode"}
         sets, args = [], []
         for k, v in fields.items():
             if k not in allowed or v is None:
@@ -572,12 +590,13 @@ class Store:
         return [dict(r) for r in rows]
 
     def search_bot_memories(self, bot_id: str, q: str, limit: int = 8) -> list[dict]:
+        pat = _safe_like_pattern(q)
         rows = self.conn.execute(
             "SELECT * FROM memories WHERE status='active' AND scope='bot'"
             " AND workspace_id=?"
-            " AND (key LIKE ? OR value LIKE ? OR category LIKE ?)"
+            " AND (key LIKE ? ESCAPE '\\' OR value LIKE ? ESCAPE '\\' OR category LIKE ? ESCAPE '\\')"
             " ORDER BY pinned DESC, hits DESC, updated_at DESC LIMIT ?",
-            (bot_id, f"%{q}%", f"%{q}%", f"%{q}%", limit)).fetchall()
+            (bot_id, pat, pat, pat, limit)).fetchall()
         return [dict(r) for r in rows]
 
     def sweep_ephemeral(self, retention_days: int = 30) -> list[str]:
@@ -873,8 +892,11 @@ class Store:
                 conds.append("scope='workspace' AND workspace_id=?")
                 args.append(workspace_id)
         if q:
-            conds.append("(key LIKE ? OR value LIKE ? OR category LIKE ?)")
-            args += [f"%{q}%"] * 3
+            pat = _safe_like_pattern(q)
+            conds.append(
+                "(key LIKE ? ESCAPE '\\' OR value LIKE ? ESCAPE '\\' OR category LIKE ? ESCAPE '\\')"
+            )
+            args += [pat] * 3
         if category:
             conds.append("category=?")
             args.append(category)
@@ -1004,20 +1026,27 @@ class Store:
                 # FTS5 查询语法异常时回退到下方的子串兜底
                 candidates.clear()
 
-        # 2. 精确子串兜底（兼容特殊符号/路径/单字）
-        like_rows = self.conn.execute(
-            "SELECT * FROM memories WHERE status='active' AND"
-            " (scope='global' OR (scope='workspace' AND workspace_id=?))"
-            " AND (key LIKE ? OR value LIKE ? OR category LIKE ?)"
-            " ORDER BY pinned DESC, hits DESC, updated_at DESC LIMIT ?",
-            (workspace_id, f"%{query}%", f"%{query}%", f"%{query}%", max(limit * 2, 16)),
-        ).fetchall()
-        for r in like_rows:
-            d = dict(r)
-            mid = int(d["id"])
-            prev_lex = candidates[mid][1] if mid in candidates else 0.0
-            # 精确子串命中给予较高词法分
-            candidates[mid] = (d, max(prev_lex, 0.95))
+        # 2. 精确子串兜底（兼容特殊符号/路径/单字；超长文档提示词如 HTML PPT 生成任务跳过整段 LIKE，
+        #    并转义 %/_，避免触发 SQLite "LIKE or GLOB pattern too complex"）
+        if len(query) <= _LIKE_MAX_CHARS:
+            pat = _safe_like_pattern(query)
+            try:
+                like_rows = self.conn.execute(
+                    "SELECT * FROM memories WHERE status='active' AND"
+                    " (scope='global' OR (scope='workspace' AND workspace_id=?))"
+                    " AND (key LIKE ? ESCAPE '\\' OR value LIKE ? ESCAPE '\\'"
+                    " OR category LIKE ? ESCAPE '\\')"
+                    " ORDER BY pinned DESC, hits DESC, updated_at DESC LIMIT ?",
+                    (workspace_id, pat, pat, pat, max(limit * 2, 16)),
+                ).fetchall()
+            except sqlite3.Error:
+                like_rows = []
+            for r in like_rows:
+                d = dict(r)
+                mid = int(d["id"])
+                prev_lex = candidates[mid][1] if mid in candidates else 0.0
+                # 精确子串命中给予较高词法分
+                candidates[mid] = (d, max(prev_lex, 0.95))
 
         if not candidates:
             return []
@@ -1321,6 +1350,77 @@ class Store:
         row = self.conn.execute(
             "SELECT * FROM core_checkpoints WHERE task_id=?", (task_id,)).fetchone()
         return json.loads(row["state_json"]) if row else None
+
+    def record_llm_usage(
+        self,
+        *,
+        workspace_id: str = "",
+        entrance: str = "",
+        model: str = "",
+        input_tokens: int = 0,
+        output_tokens: int = 0,
+        cached_tokens: int = 0,
+        total_tokens: int = 0,
+    ) -> None:
+        tot = int(total_tokens or (int(input_tokens or 0) + int(output_tokens or 0)))
+        self.conn.execute(
+            "INSERT INTO llm_usage (ts, workspace_id, entrance, model, "
+            "input_tokens, output_tokens, cached_tokens, total_tokens) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (
+                datetime.now().isoformat(),
+                str(workspace_id or ""),
+                str(entrance or ""),
+                str(model or ""),
+                int(input_tokens or 0),
+                int(output_tokens or 0),
+                int(cached_tokens or 0),
+                tot,
+            ),
+        )
+        self.conn.commit()
+
+    def llm_usage_summary(self, days: int = 14) -> dict[str, Any]:
+        row = self.conn.execute(
+            "SELECT COALESCE(SUM(input_tokens), 0) AS inp, "
+            "COALESCE(SUM(output_tokens), 0) AS outp, "
+            "COALESCE(SUM(cached_tokens), 0) AS cached, "
+            "COALESCE(SUM(total_tokens), 0) AS tot, "
+            "COUNT(*) AS calls FROM llm_usage"
+        ).fetchone()
+        inp = int(row["inp"] or 0)
+        cached = int(row["cached"] or 0)
+        by_model = [
+            dict(r)
+            for r in self.conn.execute(
+                "SELECT COALESCE(model, 'unknown') AS model, COUNT(*) AS calls, "
+                "SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens, "
+                "SUM(cached_tokens) AS cached_tokens, SUM(total_tokens) AS total_tokens "
+                "FROM llm_usage GROUP BY model ORDER BY total_tokens DESC LIMIT 10"
+            ).fetchall()
+        ]
+        by_day = [
+            dict(r)
+            for r in self.conn.execute(
+                "SELECT substr(ts, 1, 10) AS day, COUNT(*) AS calls, "
+                "SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens, "
+                "SUM(cached_tokens) AS cached_tokens, SUM(total_tokens) AS total_tokens "
+                "FROM llm_usage WHERE ts IS NOT NULL "
+                "GROUP BY substr(ts, 1, 10) ORDER BY day DESC LIMIT ?",
+                (max(1, int(days or 14)),),
+            ).fetchall()
+        ]
+        by_day.reverse()
+        return {
+            "calls": int(row["calls"] or 0),
+            "input_tokens": inp,
+            "output_tokens": int(row["outp"] or 0),
+            "cached_tokens": cached,
+            "total_tokens": int(row["tot"] or 0),
+            "cache_hit_rate": round(cached / inp, 4) if inp > 0 else 0.0,
+            "by_model": by_model,
+            "by_day": by_day,
+        }
 
 
 def _json(o: Any) -> str:

@@ -142,16 +142,34 @@ register("audit", {title: t("审计与用量"), render: function (el) {
       var u = await api("GET", "/api/usage?days=14");
       var unitPrice = parseFloat(localStorage.getItem("jarvis-price-per-1m") || "2.0");
       if (isNaN(unitPrice) || unitPrice < 0) unitPrice = 2.0;
-      var estCost = ((u.total_context_tokens || 0) / 1000000 * unitPrice).toFixed(4);
+      var llm = u.llm_usage || {};
+      var realTok = llm.total_tokens || 0;
+      var inTok = llm.input_tokens || 0;
+      var cachedTok = llm.cached_tokens || 0;
+      var cacheRate = inTok > 0 ? Math.round(cachedTok * 1000 / inTok) / 10 : 0;
+      var billingTok = realTok > 0 ? realTok : (u.total_context_tokens || 0);
+      var estCost = (billingTok / 1000000 * unitPrice).toFixed(4);
       var wsList = u.by_workspace || [];
       var maxTok = wsList.reduce(function (m, w) { return Math.max(m, w.tokens || 0); }, 1);
+      var byModel = llm.by_model || [];
 
       box.innerHTML =
         '<div class="kpi-grid">' +
+        '<div class="kpi-card"><div class="kpi-val">' + esc(realTok) + '</div><div class="kpi-lbl">' + t("累计真实 Token（LLM 实测）") + '</div></div>' +
+        '<div class="kpi-card"><div class="kpi-val">' + esc(cacheRate) + '%</div><div class="kpi-lbl">' + t("Prompt Cache 命中率") + ' (' + esc(cachedTok) + ' tok)</div></div>' +
         '<div class="kpi-card"><div class="kpi-val">' + esc(u.total_context_tokens || 0) + '</div><div class="kpi-lbl">' + t("当前会话上下文总 Token") + '</div></div>' +
         '<div class="kpi-card"><div class="kpi-val">' + esc(u.total_audit_calls || 0) + '</div><div class="kpi-lbl">' + t("累计工具调用次数") + '</div></div>' +
-        '<div class="kpi-card"><div class="kpi-val" id="us-est-cost">¥' + esc(estCost) + '</div><div class="kpi-lbl">' + t("上下文估算参考成本") + '</div></div>' +
+        '<div class="kpi-card"><div class="kpi-val" id="us-est-cost">¥' + esc(estCost) + '</div><div class="kpi-lbl">' + t("估算参考成本") + '</div></div>' +
         '</div>' +
+        (byModel.length
+          ? '<div class="panel"><h3>' + t("按模型真实 Token 用量") + '</h3>' +
+            '<table><tr><th>' + t("模型") + '</th><th>' + t("调用") + '</th><th>' + t("输入") + '</th><th>' + t("缓存命中") + '</th><th>' + t("输出") + '</th><th>' + t("总 Token") + '</th></tr>' +
+            byModel.map(function (m) {
+              return '<tr><td class=mono>' + esc(m.model || "-") + '</td><td class=mono>' + esc(m.calls || 0) +
+                '</td><td class=mono>' + esc(m.input_tokens || 0) + '</td><td class=mono>' + esc(m.cached_tokens || 0) +
+                '</td><td class=mono>' + esc(m.output_tokens || 0) + '</td><td class=mono>' + esc(m.total_tokens || 0) + '</td></tr>';
+            }).join("") + '</table></div>'
+          : '') +
         '<div class="panel"><h3>' + t("参考单价设置（本地估算，不上传）") + '</h3>' +
         '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
         '<label style="margin:0">' + t("每百万 Token 参考单价 (¥)：") + '</label>' +
@@ -191,7 +209,7 @@ register("audit", {title: t("审计与用量"), render: function (el) {
         var v = parseFloat(box.querySelector("#us-price").value || "2.0");
         if (isNaN(v) || v < 0) v = 0;
         localStorage.setItem("jarvis-price-per-1m", String(v));
-        box.querySelector("#us-est-cost").textContent = "¥" + ((u.total_context_tokens || 0) / 1000000 * v).toFixed(4);
+        box.querySelector("#us-est-cost").textContent = "¥" + (billingTok / 1000000 * v).toFixed(4);
         toast(t("已更新估算单价"));
       };
     } catch (e) {

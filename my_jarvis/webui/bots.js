@@ -512,12 +512,13 @@ register("bots",{title:t("机器人"),full:true,render:async function(el){
     var d=botPickerDrawer(t("群聊设置"),(g.members||[]).map(function(m){return m.id}),
       async function(d,ids){
         if(ids.length<2){toast(t("至少选择 2 个机器人"),true);return false}
-        var relay=d.querySelector("#bg-relay").checked;
+        var mode=d.querySelector("#bg-mode").value||"smart";
+        var relay=mode==="mention_only"?false:d.querySelector("#bg-relay").checked;
         var rounds=parseInt(d.querySelector("#bg-rounds").value,10)||6;
         try{
           var r=await api("PUT","/api/bot-groups/"+g.id,{
             name:d.querySelector("#bg-name").value.trim(),bot_ids:ids,
-            auto_relay:relay,max_rounds:rounds});
+            auto_relay:relay,max_rounds:rounds,discussion_mode:mode});
           d.remove();
           BOT_STATE.groups=BOT_STATE.groups.map(function(x){
             return x.id===g.id?r.group:x});
@@ -525,8 +526,15 @@ register("bots",{title:t("机器人"),full:true,render:async function(el){
           return true;
         }catch(e){toast(e.message,true);return false}
       });
+    var curMode=g.discussion_mode||(g.auto_relay?"smart":"mention_only");
     d.querySelector("#bg-extra").innerHTML=
       "<label>"+t("群名")+"</label><input type=text id=bg-name value=\""+esc(g.name)+"\">"+
+      "<label>"+t("讨论模式")+"</label>"+
+      "<select id=bg-mode>"+
+        "<option value='smart'"+(curMode==="smart"?" selected":"")+">"+t("智能接力（互补视角自动接话 + @接力）")+"</option>"+
+        "<option value='roundtable'"+(curMode==="roundtable"?" selected":"")+">"+t("圆桌讨论（全员依次表态 + 幕僚长总结）")+"</option>"+
+        "<option value='mention_only'"+(curMode==="mention_only"?" selected":"")+">"+t("仅点名（仅响应 @成员）")+"</option>"+
+      "</select>"+
       "<label style='display:flex;gap:8px;align-items:center;margin-top:8px'>"+
       "<input type=checkbox id=bg-relay"+(g.auto_relay?" checked":"")+"> "+
       t("自动接力（无人点名时由调度器决定发言者）")+"</label>"+

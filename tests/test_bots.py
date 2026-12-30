@@ -769,3 +769,95 @@ class TestEmptyGroupFeedback:
         # 提示已落群聊记录
         roles = [m["role"] for m in app_mod.store.chat_history(g["id"])]
         assert roles == ["user", "jarvis"]
+
+
+class TestGroupRelayOptimizations:
+    def test_bot_to_bot_mention_relay_and_name_resolution(self, client, monkeypatch):
+        """Bot 发言中 @另一位成员 自动接力；decider 返回成员名也能容错解析为 bot_id。"""
+        c, app_mod = client
+        h = _h(app_mod)
+        b1 = _create_bot(c, h, name="架构师")
+        b2 = _create_bot(c, h, name="测试专家")
+        b3 = _create_bot(c, h, name="产品经理")
+        g = _create_group(c, h, [b1["id"], b2["id"], b3["id"]], name="技术评审")
+
+        spoken: list[str] = []
+
+        async def fake_run_bot(text, bot=None, **kw):
+            spoken.append(bot["id"])
+            if bot["id"] == b1["id"]:
+                return "方案已出，@测试专家 请补充风险点。"
+            if bot["id"] == b2["id"]:
+                return "已确认 3 个边界风险。"
+            return "产品侧已对齐。"
+
+        decider_calls: list[dict] = []
+
+        async def fake_decide(user_text, briefs, history, known_ids,
+                              lang_code="zh-CN", last_speaker="", next_turn=False):
+            decider_calls.append({"next_turn": next_turn, "history": history})
+            if not next_turn:
+                # 模拟轻量模型返回带 @ 的成员名而非 bot_id
+                return {"ok": True, "speakers": ["@架构师"], "stop": False, "reason": ""}
+            # b1 -> @测试专家 后，再由 decider 用成员名接力给 产品经理
+            if len(decider_calls) == 2:
+                return {"ok": True, "speakers": ["产品经理"], "stop": False, "reason": ""}
+            return {"ok": True, "speakers": [], "stop": True, "reason": "converged"}
+
+        import my_jarvis.bots.host as host_mod
+        import my_jarvis.bots.runner as runner_mod
+
+        monkeypatch.setattr(runner_mod, "run_bot", fake_run_bot)
+        monkeypatch.setattr(host_mod, "decide_speakers", fake_decide)
+
+        r = c.post(f"/api/bot-groups/{g['id']}/chat", headers=h, json={"text": "评审上线方案"})
+        assert r.status_code == 200, r.text
+        assert spoken == [b1["id"], b2["id"], b3["id"]]
+        # 验证 next_turn 注入了本轮进度
+        assert any("本轮讨论进度" in call["history"] for call in decider_calls if call["next_turn"])
+
+    def test_roundtable_and_mention_only_modes(self, client, monkeypatch):
+        """圆桌模式：全员依次表态 + 幕僚长总结；仅点名模式：不主动接力。"""
+        c, app_mod = client
+        h = _h(app_mod)
+        b1 = _create_bot(c, h, name="幕僚长")
+        app_mod.store.update_bot(b1["id"], is_primary=1)
+        b2 = _create_bot(c, h, name="研发")
+        b3 = _create_bot(c, h, name="设计")
+        g = _create_group(c, h, [b1["id"], b2["id"], b3["id"]], name="圆桌群")
+
+        r_put = c.put(
+            f"/api/bot-groups/{g['id']}",
+            headers=h,
+            json={"discussion_mode": "roundtable", "max_rounds": 6},
+        )
+        assert r_put.status_code == 200
+        assert r_put.json()["group"]["discussion_mode"] == "roundtable"
+
+        spoken: list[str] = []
+
+        async def fake_run_bot(text, bot=None, **kw):
+            spoken.append(bot["id"])
+            return f"[{bot['name']}] 观点"
+
+        import my_jarvis.bots.runner as runner_mod
+
+        monkeypatch.setattr(runner_mod, "run_bot", fake_run_bot)
+
+        r = c.post(f"/api/bot-groups/{g['id']}/chat", headers=h, json={"text": "讨论 Q3 路线图"})
+        assert r.status_code == 200, r.text
+        # 幕僚长 -> 研发 -> 设计 -> 幕僚长总结
+        assert spoken == [b1["id"], b2["id"], b3["id"], b1["id"]]
+
+        # 切换到 mention_only 模式：无点名不发言
+        spoken.clear()
+        r_m = c.put(
+            f"/api/bot-groups/{g['id']}",
+            headers=h,
+            json={"discussion_mode": "mention_only"},
+        )
+        assert r_m.status_code == 200
+        r2 = c.post(f"/api/bot-groups/{g['id']}/chat", headers=h, json={"text": "随便聊聊"})
+        assert r2.status_code == 200 and r2.json()["reply"] == ""
+        assert spoken == []
+

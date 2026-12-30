@@ -262,6 +262,9 @@ async def broadcast(out: OutboundMessage) -> None:
     for ws in dead:
         _ws_clients.remove(ws)
     if out.entrance in (Entrance.wecom, Entrance.whatsapp):
+        # 外部 IM 不支持逐 token 刷屏：仅投递完整消息，跳过流式增量与高频工具进度事件
+        if out.type in (OutboundType.stream_delta, OutboundType.tool_event):
+            return
         try:
             if out.entrance == Entrance.wecom:
                 from my_jarvis.channels.registry import bound
@@ -426,7 +429,8 @@ def _ws_brief(ws: dict) -> dict:
     return {k: ws.get(k) for k in ("id", "name", "type", "description", "workdir",
                                     "notes", "pinned_skills", "status", "message_count",
                                     "auto_compact", "created_at", "last_active_at",
-                                    "members", "muted", "auto_relay", "max_rounds")}
+                                    "members", "muted", "auto_relay", "max_rounds",
+                                    "discussion_mode")}
 
 
 def _attach_ctx(brief: dict, usage: dict | None = None) -> dict:
@@ -465,8 +469,11 @@ async def workspaces_list(type: str | None = None, _: None = Depends(auth)) -> l
 async def workspace_create(body: WorkspaceIn, _: None = Depends(auth)) -> dict:
     if body.type not in ("ephemeral", "project"):
         raise HTTPException(400, "type 须为 ephemeral|project")
+    raw_name = body.name or ""
+    if raw_name and not raw_name.strip():
+        raise HTTPException(400, "工作区名称不能为空白")
     ws = store.create_workspace(
-        body.name or ("新项目" if body.type == "project" else "新会话"),
+        raw_name.strip() or ("新项目" if body.type == "project" else "新会话"),
         body.type, description=body.description, workdir=body.workdir,
         notes=body.notes, pinned_skills=body.pinned_skills, entrance="web",
         auto_compact=int(bool(body.auto_compact)))
@@ -697,6 +704,7 @@ class BotGroupIn(BaseModel):
     muted: list[str] = []
     auto_relay: bool | None = None
     max_rounds: int | None = None
+    discussion_mode: str | None = None
 
 
 def _group_view(ws: dict) -> dict:
@@ -734,10 +742,14 @@ async def bot_group_create(body: BotGroupIn, _: None = Depends(auth)) -> dict:
     name = (body.name or "").strip() or "新群聊"
     gid = f"bgrp-{uuid.uuid4().hex[:8]}"
     store.create_workspace(name, "bot_group", entrance="web", ws_id=gid)
+    mode = (body.discussion_mode or "smart").strip().lower()
+    if mode not in ("smart", "roundtable", "mention_only"):
+        raise HTTPException(400, "discussion_mode 须为 smart|roundtable|mention_only")
     store.update_workspace(
         gid, members=ids,
-        auto_relay=int(body.auto_relay) if body.auto_relay is not None else 1,
-        max_rounds=body.max_rounds if body.max_rounds else None)
+        auto_relay=int(body.auto_relay) if body.auto_relay is not None else (0 if mode == "mention_only" else 1),
+        max_rounds=body.max_rounds if body.max_rounds else None,
+        discussion_mode=mode)
     store.audit("web", gid, "create_bot_group",
                 {"group_id": gid, "name": name, "members": ids}, "allow", "bots")
     return {"ok": True, "group": _group_view(store.workspace(gid) or {})}
@@ -768,6 +780,15 @@ async def bot_group_update(gid: str, body: BotGroupIn,
         fields["auto_relay"] = int(body.auto_relay)
     if body.max_rounds is not None:
         fields["max_rounds"] = max(1, min(int(body.max_rounds), 10))
+    if body.discussion_mode is not None:
+        mode = body.discussion_mode.strip().lower()
+        if mode not in ("smart", "roundtable", "mention_only"):
+            raise HTTPException(400, "discussion_mode 须为 smart|roundtable|mention_only")
+        fields["discussion_mode"] = mode
+        if mode == "mention_only" and body.auto_relay is None:
+            fields["auto_relay"] = 0
+        elif mode in ("smart", "roundtable") and body.auto_relay is None:
+            fields["auto_relay"] = 1
     ws = store.update_workspace(gid, **fields) or store.workspace(gid)
     store.audit("web", gid, "update_bot_group", {"group_id": gid}, "allow", "bots")
     return {"ok": True, "group": _group_view(ws or {})}
@@ -4795,9 +4816,11 @@ async def usage_stats(days: int = 14, _: None = Depends(auth)) -> dict:
         ).fetchall()
     ]
     total_calls = store.conn.execute("SELECT COUNT(*) c FROM audit_log").fetchone()["c"]
+    llm_real = store.llm_usage_summary(days)
     return {
         "total_context_tokens": total_tokens,
         "total_audit_calls": total_calls,
+        "llm_usage": llm_real,
         "by_workspace": by_workspace[:20],
         "by_day": by_day,
         "by_entrance": by_entrance,
@@ -4821,8 +4844,11 @@ async def global_search(q: str = "", limit: int = 8, _: None = Depends(auth)) ->
             "workflows": [],
             "notebooks": [],
         }
+    from my_jarvis.gateway.store import _safe_like_pattern
+
+    needle = needle[:200]
     low = needle.lower()
-    like = f"%{needle}%"
+    like = _safe_like_pattern(needle)
 
     ws_hits = [
         {"id": w["id"], "name": w["name"], "type": w.get("type", "ephemeral"),
@@ -4837,7 +4863,7 @@ async def global_search(q: str = "", limit: int = 8, _: None = Depends(auth)) ->
             "SELECT m.id, m.workspace_id, COALESCE(w.name, m.workspace_id) AS workspace_name, "
             "m.role, substr(m.text, 1, 180) AS snippet, m.created_at "
             "FROM chat_msgs m LEFT JOIN workspaces w ON w.id = m.workspace_id "
-            "WHERE m.text LIKE ? ORDER BY m.id DESC LIMIT ?",
+            "WHERE m.text LIKE ? ESCAPE '\\' ORDER BY m.id DESC LIMIT ?",
             (like, lim),
         ).fetchall()
     ]
@@ -4846,7 +4872,8 @@ async def global_search(q: str = "", limit: int = 8, _: None = Depends(auth)) ->
         dict(r)
         for r in store.conn.execute(
             "SELECT id, key, substr(value, 1, 160) AS value, scope, category "
-            "FROM memories WHERE status='active' AND (key LIKE ? OR value LIKE ? OR category LIKE ?) "
+            "FROM memories WHERE status='active'"
+            " AND (key LIKE ? ESCAPE '\\' OR value LIKE ? ESCAPE '\\' OR category LIKE ? ESCAPE '\\') "
             "ORDER BY pinned DESC, updated_at DESC LIMIT ?",
             (like, like, like, lim),
         ).fetchall()
@@ -4876,9 +4903,14 @@ async def global_search(q: str = "", limit: int = 8, _: None = Depends(auth)) ->
     ][:lim]
 
     nb_hits = [
-        {"id": n.id, "title": n.name or n.id, "description": n.description or ""}
+        {
+            "id": n.id,
+            "title": n.name or n.id,
+            "description": str(n.manifest.get("description") or ""),
+        }
         for n in load_notebooks()
-        if low in (n.name or "").lower() or low in (n.description or "").lower()
+        if low in (n.name or "").lower()
+        or low in str(n.manifest.get("description") or "").lower()
     ][:lim]
 
     return {

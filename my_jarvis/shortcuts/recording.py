@@ -176,8 +176,29 @@ def _alive(rec: Recording) -> bool:
     return str(rec.root) in _proc_cmdline(rec.pid)
 
 
+_SIGKILL = getattr(signal, "SIGKILL", signal.SIGTERM)
+
+
 def _signal_group(rec: Recording, sig: int) -> None:
-    """终止信号：自有进程组整组杀；重挂的旧会话杀 pid + 直系子进程。"""
+    """终止信号：自有进程组整组杀；重挂的旧会话杀 pid + 直系子进程；Windows 走 proc.kill/taskkill。"""
+    if sys.platform == "win32":
+        if rec.proc is not None and rec.proc.returncode is None:
+            try:
+                rec.proc.kill()
+            except OSError:
+                pass
+        pid = rec.pid or (rec.proc.pid if rec.proc else None)
+        if pid:
+            try:
+                subprocess.run(
+                    ["taskkill", "/PID", str(pid), "/T", "/F"],
+                    capture_output=True,
+                    check=False,
+                    timeout=5,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        return
     pid = rec.pid or (rec.proc.pid if rec.proc else None)
     if not pid:
         return
@@ -192,7 +213,7 @@ def _signal_group(rec: Recording, sig: int) -> None:
     except (ProcessLookupError, PermissionError):
         pass
     if shutil.which("pkill"):
-        flag = "-KILL" if sig == signal.SIGKILL else "-TERM"
+        flag = "-KILL" if sig == _SIGKILL else "-TERM"
         try:
             subprocess.run(
                 ["pkill", flag, "-P", str(pid)], capture_output=True, timeout=5
@@ -221,7 +242,7 @@ async def _terminate_and_wait(rec: Recording) -> None:
         return
     _signal_group(rec, signal.SIGTERM)
     if not await _wait_exit(rec, 5):
-        _signal_group(rec, signal.SIGKILL)
+        _signal_group(rec, _SIGKILL)
         await _wait_exit(rec, 3)
 
 
@@ -409,7 +430,7 @@ def discard(rid: str) -> bool:
     rec.secret_values.clear()
     rec.vault_created_label = ""
     if _alive(rec):
-        _signal_group(rec, signal.SIGKILL)
+        _signal_group(rec, _SIGKILL)
     shutil.rmtree(rec.root, ignore_errors=True)
     return True
 

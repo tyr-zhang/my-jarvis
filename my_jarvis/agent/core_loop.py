@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from my_jarvis.agent.cognitive import (
     EvaluationSpec,
+    ExecutionBudget,
     FailureKind,
     GoalSpec,
     PlanSpec,
@@ -28,6 +29,7 @@ from my_jarvis.agent.cognitive import (
     format_working_state,
     input_hash,
     needs_semantic_verification,
+    ready_wave,
     step_signature,
     transition,
     validate_plan,
@@ -98,6 +100,8 @@ class CoreLoop:
         semantic_verifier: Any = None,
         replanner: Any = None,
         max_attempts: int = 3,
+        max_step_executions: int = 16,
+        max_wall_s: float = 600.0,
     ) -> None:
         self.store = store
         self._run_step = run_step or run_structured_step
@@ -105,6 +109,8 @@ class CoreLoop:
         self._semantic_verifier = semantic_verifier
         self._replanner = replanner
         self.max_attempts = max_attempts
+        self.max_step_executions = max_step_executions
+        self.max_wall_s = max_wall_s
 
     def _planner_input(self, text: str, workspace: dict | None) -> str:
         """为规划器注入工作区上下文与相关长期记忆，避免盲规划。"""
@@ -551,6 +557,14 @@ class CoreLoop:
                 f"📋 已规划 {len(steps)} 步：{plan_preview}"
             )
 
+        import asyncio
+        import time as _time
+
+        budget = ExecutionBudget(
+            max_steps=self.max_step_executions,
+            max_wall_s=self.max_wall_s,
+            started_at=_time.monotonic(),
+        )
         status = TaskStatus.READY
         last_error = ""
         retry_error = ""
@@ -560,26 +574,65 @@ class CoreLoop:
             last_error = ""
             failed_index = -1
 
+            # 预检：若有多个前置依赖已满足且无副作用的步骤，并发跑完其观察并按序验收
+            wave = ready_wave(steps)
+            parallel_obs: dict[int, dict[str, Any]] = {}
+            ro_wave = [i for i in wave if not steps[i].side_effect]
+            if len(ro_wave) > 1 and not retry_error:
+                await self._emit_progress(
+                    f"⚡ 并发执行 {len(ro_wave)} 个只读步骤…"
+                )
+                gathered = await asyncio.gather(
+                    *(
+                        self._execute_step(
+                            task_id,
+                            goal_spec.goal,
+                            plan,
+                            steps[i],
+                            i,
+                            workspace,
+                            script_tools,
+                            prior_steps=steps[:i],
+                            prior_error="",
+                        )
+                        for i in ro_wave
+                    )
+                )
+                for i, obs in zip(ro_wave, gathered):
+                    parallel_obs[i] = obs
+
             for index, step in enumerate(steps):
                 if step.status == StepStatus.COMPLETED:
                     continue
+                reason = budget.exceeded_reason()
+                if reason:
+                    self._event(task_id, "BudgetExceeded", {"seq": index, "reason": reason})
+                    status = transition(status, TaskStatus.FAILED)
+                    self.store.core_task_update(
+                        task_id, status=status.value, final_summary=reason
+                    )
+                    return f"任务已触达执行预算护栏并停止：{reason}"
+                budget.used_steps += 1
                 step.status = StepStatus.RUNNING
                 self.store.core_step_save(task_id, index, step.model_dump(mode="json"))
                 self._event(task_id, "StepStarted", {"seq": index, "title": step.title})
                 await self._emit_progress(
                     f"▶ 步骤 {index + 1}/{len(steps)}：{step.title}"
                 )
-                observation = await self._execute_step(
-                    task_id,
-                    goal_spec.goal,
-                    plan,
-                    step,
-                    index,
-                    workspace,
-                    script_tools,
-                    prior_steps=steps[:index],
-                    prior_error=retry_error,
-                )
+                if index in parallel_obs:
+                    observation = parallel_obs[index]
+                else:
+                    observation = await self._execute_step(
+                        task_id,
+                        goal_spec.goal,
+                        plan,
+                        step,
+                        index,
+                        workspace,
+                        script_tools,
+                        prior_steps=steps[:index],
+                        prior_error=retry_error,
+                    )
                 retry_error = ""
                 evaluation = evaluate_machine(step, observation)
                 semantic = await self._semantic_evaluate(

@@ -120,10 +120,11 @@ class AgentRunner:
         with open(log_path, "w", encoding="utf-8") as fh:
             fh.write(f"# my-jarvis 代理运行 {run_id}\n"
                      f"# agent: {' '.join(argv)}\n# workdir: {zone.workdir}\n\n")
-        proc = await asyncio.create_subprocess_exec(
-            *argv, cwd=str(Path(zone.workdir).expanduser()),
-            stdout=open(log_path, "ab"), stderr=asyncio.subprocess.STDOUT,
-            **_GROUP_KW)
+        with open(log_path, "ab") as log_fh:
+            proc = await asyncio.create_subprocess_exec(
+                *argv, cwd=str(Path(zone.workdir).expanduser()),
+                stdout=log_fh, stderr=asyncio.subprocess.STDOUT,
+                **_GROUP_KW)
         record["pid"] = proc.pid
         ctx.store.create_agent_run(record)
         self._procs[run_id] = proc

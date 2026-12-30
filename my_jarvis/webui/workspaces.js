@@ -53,7 +53,14 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
   var fileInput=el.querySelector("#chat-file");
   var attachments=[];
   var thinkingEl=null;
+  var streamEl=null;
+  var streamBuf="";
   var isRunning=false;
+
+  function clearStream(){
+    if(streamEl){streamEl.remove();streamEl=null;}
+    streamBuf="";
+  }
 
   function setRunning(on, statusText){
     isRunning=!!on;
@@ -156,11 +163,24 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
   connectWS(function(o){
     if(o.session_id && WS_STATE.current && o.session_id!==WS_STATE.current)return;
     if(o.session_id){WS_STATE.current=o.session_id;localStorage.setItem("jarvis-ws",o.session_id)}
-    if(o.type==="status"){
+    if(o.type==="status"||o.type==="tool_event"||o.type==="task_progress"){
       setRunning(true, o.text||t("正在思考与执行…"));
       return;
     }
+    if(o.type==="stream_delta"){
+      if(!streamEl){
+        streamEl=document.createElement("div");
+        streamEl.className="msg jarvis streaming";
+        if(thinkingEl&&thinkingEl.parentNode===log){log.insertBefore(streamEl,thinkingEl)}
+        else{log.appendChild(streamEl)}
+      }
+      streamBuf+=(o.text||"");
+      streamEl.textContent=streamBuf;
+      log.scrollTop=1e9;
+      return;
+    }
     if(o.type==="cancelled"){
+      clearStream();
       setRunning(false);
       add("debug","["+(o.text||t("已停止当前执行"))+"]");
       return;
@@ -183,12 +203,12 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
       pollStatus();
     } else if(o.type==="asset_candidate"){
       if(o.candidate){toast(t("识别到候选知识，请在工作区「沉淀」中查看"));loadAssetCandidates()}
-    } else if(o.type==="error"){setRunning(false);add("confirm",o.text||"")}
+    } else if(o.type==="error"){clearStream();setRunning(false);add("confirm",o.text||"")}
     else if(o.type==="debug"){
       if(isRunning&&o.text)setRunning(true, String(o.text).slice(0,80));
       add("debug",o.text||"");
     }
-    else if(o.text){setRunning(false);add("jarvis",o.text);loadList()}
+    else if(o.text){clearStream();setRunning(false);add("jarvis",o.text);loadList()}
   });
 
   el.querySelector("#chat-form").onsubmit=function(e){

@@ -38,7 +38,12 @@ async def browser_explore(instruction: str) -> str:
             ExecSpec(kind="shell", script_text=script, timeout=120))
     except PermissionDenied as e:
         return denial_text(e)
-    return result.brief()
+    from my_jarvis.tools.offload import offload_if_large, wrap_untrusted
+
+    return wrap_untrusted(
+        offload_if_large(result.brief(), label="browser"),
+        source="browser_explore",
+    )
 
 
 @function_tool

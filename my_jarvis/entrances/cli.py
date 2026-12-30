@@ -218,7 +218,7 @@ _FOLLOW: dict = {}
 
 
 def main() -> None:
-    SUBCOMMANDS = {"status", "token", "open", "config", "install", "uninstall",
+    SUBCOMMANDS = {"status", "token", "open", "eval", "config", "install", "uninstall",
                    "scripts", "skills", "workflows", "shortcuts", "connectors",
                    "zones", "agents",
                    "runs", "market", "workspaces",
@@ -227,7 +227,12 @@ def main() -> None:
     first = next((a for a in argv if not a.startswith("-")), None)
 
     if first not in SUBCOMMANDS:
-        p = argparse.ArgumentParser(prog="jarvis")
+        sub_list = ", ".join(sorted(SUBCOMMANDS))
+        p = argparse.ArgumentParser(
+            prog="jarvis",
+            description="my jarvis · 私人 AI 助手",
+            epilog=f"可用子命令: {sub_list}（运行 `jarvis <子命令> -h` 查看详情）",
+        )
         p.add_argument("text", nargs="*", help="单发消息（无参数时进入交互 REPL）")
         p.add_argument("--timeout", type=float, default=300, help="单发超时秒数")
         args = p.parse_args(argv)
@@ -361,7 +366,24 @@ def main() -> None:
     op = sub.add_parser("open", help="在默认浏览器中打开 Web 控制台（自动携带本地 Token）")
     op.add_argument("--no-browser", action="store_true", help="仅打印控制台地址，不拉起浏览器")
 
+    # eval
+    evp = sub.add_parser("eval", help="运行离线 Agent 架构评测基准（路由/安全/预算/上下文）")
+    evp.add_argument("--json", action="store_true", dest="as_json", help="输出原始 JSON 评测结果")
+
     args = p.parse_args(argv)
+
+    if args.cmd == "eval":
+        from my_jarvis.agent.evals import run_eval_suite
+
+        report = run_eval_suite()
+        if args.as_json:
+            _print(report)
+        else:
+            print(f"my-jarvis Agent Eval: {report['passed']}/{report['total']} passed ({report['pass_rate'] * 100:.1f}%)")
+            for c in report["cases"]:
+                mark = "✔" if c["passed"] else "✘"
+                print(f"  {mark} [{c['category']}] {c['id']} — {c['description']} ({c['detail']})")
+        return
 
     if args.cmd == "token":
         print(_token() or "(未生成，启动 Gateway 后自动创建)")

@@ -44,7 +44,9 @@ async def _run_command_impl(command: str, timeout: int = 60) -> str:
         result = await run_guarded(command, timeout)
     except PermissionDenied as e:
         return denial_text(e)
-    return result.brief()
+    from my_jarvis.tools.offload import offload_if_large
+
+    return offload_if_large(result.brief(), label="shell")
 
 
 run_command = function_tool(_run_command_impl, name_override="run_command")

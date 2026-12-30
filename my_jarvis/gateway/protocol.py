@@ -49,6 +49,8 @@ class OutboundType(str, Enum):
     reply = "reply"
     confirm_request = "confirm_request"
     task_progress = "task_progress"
+    stream_delta = "stream_delta"
+    tool_event = "tool_event"
     push = "push"
     debug = "debug"
     asset_candidate = "asset_candidate"

@@ -546,10 +546,10 @@ def _blank(output) -> bool:
     return output is None or not str(output).strip()
 
 
-def _runtime_instructions(
-    built: object, workspace: dict | None, lang_code: str, query: str = ""
+def _static_runtime_instructions(
+    built: object, workspace: dict | None, lang_code: str
 ) -> str:
-    """组装 Orchestrator 的运行时上下文段（普通轮次与单步闭环共用）。"""
+    """稳定可缓存的 System Prompt 前缀（不含随 query 变动的动态记忆召回），最大化 KV Prompt Cache 命中率。"""
     runtime = (
         _workspace_section(workspace)
         + _shortcut_section()
@@ -558,10 +558,6 @@ def _runtime_instructions(
         + "\n"
         + skill_prompt_section(
             dispatch=True, skills=getattr(built, "skills", None)
-        )
-        + "\n"
-        + memory_prompt(
-            workspace_id=(workspace or {}).get("id", ""), query=query
         )
     )
     return (
@@ -572,6 +568,205 @@ def _runtime_instructions(
     )
 
 
+def _ephemeral_memory_block(workspace: dict | None, query: str = "") -> str:
+    """每轮动态召回的记忆上下文（通过 input filter 临时注入，不破坏 System Prompt 前缀也不污染会话历史）。"""
+    return memory_prompt(
+        workspace_id=(workspace or {}).get("id", ""), query=query
+    ).strip()
+
+
+def _make_input_filter(ephemeral_context: str):
+    """组合 strip_legacy_handoffs 与动态记忆临时注入。"""
+    def _filter(data):
+        model_data = strip_legacy_handoffs(data)
+        if not ephemeral_context:
+            return model_data
+        try:
+            items = list(model_data.input)
+            ephemeral_msg = {
+                "role": "user",
+                "content": f"[本轮按需召回的长期记忆（仅供当前参考）]\n{ephemeral_context}",
+            }
+            if items:
+                items.insert(-1, ephemeral_msg)
+            else:
+                items.append(ephemeral_msg)
+            model_data.input = items
+        except Exception:  # noqa: BLE001
+            log.debug("ephemeral memory injection skipped", exc_info=True)
+        return model_data
+
+    return _filter
+
+
+def _runtime_instructions(
+    built: object, workspace: dict | None, lang_code: str, query: str = ""
+) -> str:
+    """组装 Orchestrator 的运行时上下文段（保留兼容签名；包含静态段 + 记忆段）。"""
+    mem = _ephemeral_memory_block(workspace, query=query)
+    static = _static_runtime_instructions(built, workspace, lang_code)
+    if not mem:
+        return static
+    return static.replace(RUNTIME_NOTE_END, "\n" + mem + RUNTIME_NOTE_END, 1)
+
+
+def _is_transient_llm_error(exc: Exception) -> bool:
+    """判断是否属于可重试/可降级的瞬态模型接口错误（429 / 5xx / 超时 / 连接中断）。"""
+    msg = f"{type(exc).__name__}: {exc}".lower()
+    markers = (
+        "429",
+        "rate limit",
+        "too many requests",
+        "502",
+        "503",
+        "504",
+        "bad gateway",
+        "service unavailable",
+        "timed out",
+        "timeout",
+        "connection reset",
+        "temporarily unavailable",
+    )
+    return any(m in msg for m in markers)
+
+
+def _fallback_model_ids(primary_id: str | None = None) -> list[str]:
+    """返回可用于降级的备用模型 id 列表（有可用 key 且不同于主路由）。"""
+    out: list[str] = []
+    for r in model_routes():
+        rid = str(r.get("id") or "")
+        if not rid or rid == (primary_id or "") or r.get("is_default"):
+            continue
+        if r.get("has_key") and r.get("model"):
+            out.append(rid)
+    return out
+
+
+def _extract_usage(result: object) -> dict[str, int]:
+    """从 Agents SDK RunResult / RunResultStreaming 中提取真实 Token 用量。"""
+    cw = getattr(result, "context_wrapper", None)
+    usage = getattr(cw, "usage", None) if cw is not None else None
+    if usage is None:
+        return {}
+    inp = int(getattr(usage, "input_tokens", 0) or 0)
+    outp = int(getattr(usage, "output_tokens", 0) or 0)
+    tot = int(getattr(usage, "total_tokens", 0) or (inp + outp))
+    details = getattr(usage, "input_tokens_details", None)
+    cached = int(getattr(details, "cached_tokens", 0) or 0) if details is not None else 0
+    if inp == 0 and outp == 0 and tot == 0:
+        return {}
+    return {
+        "input_tokens": inp,
+        "output_tokens": outp,
+        "cached_tokens": cached,
+        "total_tokens": tot,
+    }
+
+
+def _record_usage_if_available(result: object, model_name: str, workspace: dict | None) -> None:
+    stats = _extract_usage(result)
+    if not stats:
+        return
+    from my_jarvis.tools.context import CURRENT_CTX
+
+    ctx = CURRENT_CTX.get()
+    if ctx is None or getattr(ctx, "store", None) is None:
+        return
+    rec = getattr(ctx.store, "record_llm_usage", None)
+    if rec is None:
+        return
+    try:
+        rec(
+            workspace_id=str((workspace or {}).get("id") or ctx.workspace_id or ctx.session_id or ""),
+            entrance=ctx.entrance.value if getattr(ctx, "entrance", None) else "",
+            model=model_name,
+            **stats,
+        )
+    except Exception:  # noqa: BLE001
+        log.debug("record_llm_usage skipped", exc_info=True)
+
+
+async def _run_with_stream_and_usage(
+    orchestrator,
+    prompt: str,
+    *,
+    session,
+    max_turns: int,
+    run_config,
+    workspace: dict | None,
+):
+    """优先使用 Runner.run_streamed 推送真流式 delta 与工具事件，并采集真实 Token 用量；
+    若 Runner.run 被测试替换或流式不可用，则无缝回落到 Runner.run。"""
+    from my_jarvis.gateway.protocol import OutboundMessage, OutboundType
+    from my_jarvis.tools.context import CURRENT_CTX
+
+    ctx = CURRENT_CTX.get()
+    # 当测试 monkeypatch 了 Runner.run 时，直接走 Runner.run 保持测试契约一致
+    use_stream = (
+        ctx is not None
+        and ctx.send is not None
+        and hasattr(Runner, "run_streamed")
+        and getattr(Runner.run, "__module__", "").startswith("agents")
+    )
+    model_name = str(getattr(getattr(orchestrator, "model", None), "model", "") or "")
+
+    if use_stream:
+        try:
+            stream = Runner.run_streamed(
+                orchestrator,
+                prompt,
+                session=session,
+                max_turns=max_turns,
+                run_config=run_config,
+            )
+            async for ev in stream.stream_events():
+                ev_type = getattr(ev, "type", "")
+                if ev_type == "raw_response_event":
+                    data = getattr(ev, "data", None)
+                    dtype = getattr(data, "type", "")
+                    if dtype == "response.output_text.delta":
+                        delta = getattr(data, "delta", "") or ""
+                        if delta:
+                            await ctx.send(
+                                OutboundMessage(
+                                    session_id=ctx.session_id,
+                                    type=OutboundType.stream_delta,
+                                    text=delta,
+                                    entrance=ctx.entrance,
+                                )
+                            )
+                elif ev_type == "run_item_stream_event":
+                    ev_name = getattr(ev, "name", "")
+                    if ev_name == "tool_called":
+                        item = getattr(ev, "item", None)
+                        raw_item = getattr(item, "raw_item", None)
+                        tname = getattr(raw_item, "name", "") or getattr(item, "name", "") or "tool"
+                        await ctx.send(
+                            OutboundMessage(
+                                session_id=ctx.session_id,
+                                type=OutboundType.tool_event,
+                                text=f"正在调用 {tname}…",
+                                entrance=ctx.entrance,
+                            )
+                        )
+            _record_usage_if_available(stream, model_name, workspace)
+            return stream.final_output
+        except Exception as exc:  # noqa: BLE001
+            if _is_transient_llm_error(exc):
+                raise
+            log.debug("run_streamed fallback to Runner.run: %s", exc)
+
+    res = await Runner.run(
+        orchestrator,
+        prompt,
+        session=session,
+        max_turns=max_turns,
+        run_config=run_config,
+    )
+    _record_usage_if_available(res, model_name, workspace)
+    return res.final_output
+
+
 async def run_agent(
     text: str,
     script_tools: list | None = None,
@@ -580,13 +775,13 @@ async def run_agent(
 ) -> str:
     """执行一轮 Orchestrator（Gateway MessageRouter 调用）。
 
-    script_tools: 注册器动态生成的固化脚本 function tools（经 workflow_execute 调用）。
-    session: Agents SDK Session（SQLiteSession），传入即获得跨轮对话记忆。
-    workspace: 工作区（临时会话 / 项目），注入上下文（目录/说明/固定技能）。
-
-    返回值恒为非空字符串：模型的最终输出为空（只有思考、没有动作也没有答复）时补一轮
-    提示；仍为空则给用户一条明确说明，而不是把空回复落库、推送。
+    优化特性：
+    - Prompt Cache 动静分离：System Prompt 仅放稳定前缀，动态召回记忆经 input filter 临时注入；
+    - 真流式推送（stream_delta / tool_event）与真实 Token 用量落库；
+    - 瞬态错误（429 / 5xx / 超时）带指数退避重试及多模型自动 Fallback。
     """
+    import asyncio
+
     from agents import RunConfig
 
     from my_jarvis.gateway.sysconfig import lang
@@ -595,38 +790,64 @@ async def run_agent(
     token = CURRENT_SUBAGENT.set(None)
     try:
         built = build_orchestrator(script_tools, workspace)
-        instructions = _runtime_instructions(built, workspace, lang_code, query=text)
+        static_instructions = _static_runtime_instructions(built, workspace, lang_code)
+        ephemeral_mem = _ephemeral_memory_block(workspace, query=text)
         orchestrator = built.orchestrator.clone(
-            instructions=instructions, mcp_servers=_mcp_servers()
+            instructions=static_instructions, mcp_servers=_mcp_servers()
         )
         run_config = RunConfig(
-            call_model_input_filter=strip_legacy_handoffs,
+            call_model_input_filter=_make_input_filter(ephemeral_mem),
             tool_not_found_behavior="return_error_to_model",
         )
-        output = (
-            await Runner.run(
-                orchestrator,
-                text,
-                session=session,
-                max_turns=built.max_turns,
-                run_config=run_config,
-            )
-        ).final_output
+
+        async def _invoke(agent_obj, prompt_text: str):
+            last_exc: Exception | None = None
+            # 主路由最多重试 1 次（短暂退避），仍失败则尝试备用模型路由
+            for attempt in range(2):
+                try:
+                    return await _run_with_stream_and_usage(
+                        agent_obj,
+                        prompt_text,
+                        session=session,
+                        max_turns=built.max_turns,
+                        run_config=run_config,
+                        workspace=workspace,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    last_exc = exc
+                    if not _is_transient_llm_error(exc):
+                        raise
+                    if attempt == 0:
+                        log.warning("transient LLM error (%s), retrying once…", exc)
+                        await asyncio.sleep(0.8)
+            for fb_id in _fallback_model_ids():
+                try:
+                    log.warning("primary model failed, falling back to model_id=%s", fb_id)
+                    fb_agent = agent_obj.clone(model=_model_for("strong", fb_id))
+                    return await _run_with_stream_and_usage(
+                        fb_agent,
+                        prompt_text,
+                        session=session,
+                        max_turns=built.max_turns,
+                        run_config=run_config,
+                        workspace=workspace,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    last_exc = exc
+                    if not _is_transient_llm_error(exc):
+                        raise
+            if last_exc is not None:
+                raise last_exc
+            return ""
+
+        output = await _invoke(orchestrator, text)
         if _blank(output):
             log.warning(
                 "agent run returned no action and no reply; nudging once (text=%r)",
                 text[:80],
             )
             nudge = _nudge(lang_code, [t.name for t in orchestrator.tools])
-            output = (
-                await Runner.run(
-                    orchestrator,
-                    nudge,
-                    session=session,
-                    max_turns=built.max_turns,
-                    run_config=run_config,
-                )
-            ).final_output
+            output = await _invoke(orchestrator, nudge)
         if _blank(output):
             log.warning("agent run still blank after nudge (text=%r)", text[:80])
             return _EMPTY_REPLY_NOTICE.get(lang_code, _EMPTY_REPLY_NOTICE["en"])

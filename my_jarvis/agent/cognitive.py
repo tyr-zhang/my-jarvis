@@ -412,3 +412,38 @@ def decide_replan(
     for later in revised.steps[failed_index + 1 :]:
         later.status = StepStatus.PENDING
     return revised
+
+
+class ExecutionBudget(BaseModel):
+    """任务级执行预算护栏：防止复杂重规划无限消耗步骤或墙钟时间。"""
+
+    max_steps: int = 16
+    max_wall_s: float = 600.0
+    used_steps: int = 0
+    started_at: float = 0.0
+
+    def exceeded_reason(self, now: float | None = None) -> str | None:
+        import time
+
+        if self.used_steps >= self.max_steps:
+            return f"已达到最大步骤执行预算（{self.used_steps}/{self.max_steps}）"
+        if self.started_at > 0:
+            cur = time.monotonic() if now is None else now
+            elapsed = cur - self.started_at
+            if elapsed >= self.max_wall_s:
+                return f"已达到最大执行时长预算（{int(elapsed)}s/{int(self.max_wall_s)}s）"
+        return None
+
+
+def ready_wave(steps: list[StepSpec]) -> list[int]:
+    """基于 depends_on 返回当前可执行波次（所有前置依赖均已 COMPLETED 的 PENDING 步骤索引）。"""
+    wave: list[int] = []
+    for i, st in enumerate(steps):
+        if st.status != StepStatus.PENDING:
+            continue
+        if all(
+            0 <= dep < len(steps) and steps[dep].status == StepStatus.COMPLETED
+            for dep in st.depends_on
+        ):
+            wave.append(i)
+    return wave
