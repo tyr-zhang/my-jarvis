@@ -4,6 +4,11 @@
 var TOKEN = localStorage.getItem("jarvis-token") || "";
 var ROUTES = {};
 var THEMES = ["night", "paper", "amber", "forest"];
+var VIEW_CLEANUPS = [];
+function onViewUnmount(fn){VIEW_CLEANUPS.push(fn)}
+function runViewCleanups(){
+  VIEW_CLEANUPS.splice(0).forEach(function(fn){try{fn()}catch(e){console.error(e)}});
+}
 
 
 function esc(s){
@@ -141,12 +146,26 @@ function applyTheme(name){
   localStorage.setItem("jarvis-theme",name);
 }
 
+var CONN_STATE="offline";
+function setConnStatus(state){
+  CONN_STATE=state;
+  var el=document.getElementById("conn-status");
+  if(!el)return;
+  el.classList.remove("online","reconnecting","offline");
+  el.classList.add(state);
+  var label=t(state==="online"?"在线":(state==="reconnecting"?"重连中":"离线"));
+  var tip=t(state==="online"?"实时连接正常":(state==="reconnecting"?"WebSocket 断开，正在自动重连…":"与网关失去连接，请检查服务是否运行"));
+  var txt=el.querySelector(".conn-label");
+  if(txt)txt.textContent=label;
+  el.title=tip;
+}
 
 function showGate(){
   document.getElementById("token-gate").classList.remove("hidden");
   document.querySelector(".topbar").style.display="none";
   var sh=document.querySelector(".app-shell");
   if(sh)sh.style.display="none";
+  setConnStatus("offline");
 }
 function hideGate(){
   document.getElementById("token-gate").classList.add("hidden");
@@ -167,8 +186,14 @@ function route(){
   if(name==="devzones"&&!FEATURES.devzones){
     location.hash="#/workspaces";return}
   var r=ROUTES[name]||ROUTES.workspaces;
+  runViewCleanups();
   document.querySelectorAll("#nav a").forEach(function(a){
     a.classList.toggle("active",a.dataset.route===name)});
+  var sb=document.getElementById("sidebar");
+  if(sb && window.innerWidth<860 && !sb.classList.contains("collapsed")){
+    sb.classList.add("collapsed");
+    localStorage.setItem("jarvis-sidebar-collapsed","1");
+  }
   var el=document.getElementById("view");
   el.innerHTML="";
   el.classList.add("full");   // 统一全幅脚手架：顶栏/页头固定，内容区内部滚动
@@ -306,7 +331,13 @@ async function pollStatus(){
     if(s.features){FEATURES=s.features;applyNavFeatures();}
     if(s.authenticated){updateGlobalControls(s.pending, s.frozen);}
     document.getElementById("ver").textContent="v"+s.version;
-  }catch(e){document.getElementById("ver").textContent=t("离线")}
+    if(CONN_STATE==="offline"){
+      setConnStatus(ws && ws.readyState===1 ? "online" : "reconnecting");
+    }
+  }catch(e){
+    document.getElementById("ver").textContent=t("离线");
+    setConnStatus("offline");
+  }
 }
 
 function openOnboardingWizard(){
@@ -380,6 +411,7 @@ function openCommandPalette(){
   var inp=ov.querySelector("#cmdk-inp");
   var res=ov.querySelector("#cmdk-results");
   var timer=null;
+  var cursor=-1;
 
   var NAV_ITEMS=[
     {label:t("总览 (Today)"),href:"#/today"},
@@ -402,6 +434,16 @@ function openCommandPalette(){
   ov.querySelector("#cmdk-close").onclick=close;
   ov.onclick=function(e){if(e.target===ov)close()};
 
+  function paletteRows(){return Array.prototype.slice.call(res.querySelectorAll(".cmdk-row"))}
+  function setCursor(i){
+    var rows=paletteRows();
+    if(!rows.length){cursor=-1;return}
+    cursor=Math.max(0,Math.min(i,rows.length-1));
+    rows.forEach(function(r,idx){r.classList.toggle("active",idx===cursor)});
+    rows[cursor].scrollIntoView({block:"nearest"});
+  }
+  function resetCursor(){cursor=-1;setCursor(0)}
+
   function renderQuick(q){
     var low=(q||"").trim().toLowerCase();
     var navHits=NAV_ITEMS.filter(function(x){return !low||x.label.toLowerCase().indexOf(low)>=0});
@@ -414,6 +456,7 @@ function openCommandPalette(){
       "<div class='cmdk-row' data-act='freeze'><span>"+(FROZEN?"🔓 "+t("解除全局冻结"):"🔒 "+t("启用全局冻结"))+"</span></div>";
     res.innerHTML=html;
     bindRows();
+    resetCursor();
   }
 
   function bindRows(){
@@ -479,7 +522,8 @@ function openCommandPalette(){
       if(!parts.length){renderQuick(q);return}
       res.innerHTML=parts.join("");
       bindRows();
-    }catch(e){res.innerHTML="<div class=empty>"+esc(e.message)+"</div>"}
+      resetCursor();
+    }catch(e){res.innerHTML="<div class=empty>"+esc(e.message)+"</div>";cursor=-1}
   }
 
   inp.oninput=function(){
@@ -487,7 +531,15 @@ function openCommandPalette(){
     var v=inp.value.trim();
     timer=setTimeout(function(){doSearch(v)}, 180);
   };
-  inp.onkeydown=function(e){if(e.key==="Escape")close()};
+  inp.onkeydown=function(e){
+    if(e.key==="Escape"){close();return}
+    if(e.key==="ArrowDown"){e.preventDefault();setCursor(cursor+1)}
+    else if(e.key==="ArrowUp"){e.preventDefault();setCursor(cursor-1)}
+    else if(e.key==="Enter"){
+      var rows=paletteRows();
+      if(cursor>=0&&cursor<rows.length){e.preventDefault();rows[cursor].click()}
+    }
+  };
   renderQuick("");
   inp.focus();
 }
@@ -506,6 +558,18 @@ function boot(){
   }
   var cmdkBtn=document.getElementById("cmdk-btn");
   if(cmdkBtn)cmdkBtn.onclick=openCommandPalette;
+  var themeBtn=document.getElementById("theme-btn");
+  if(themeBtn){
+    themeBtn.title=t("快速切换主题");
+    themeBtn.onclick=function(){
+      var cur=localStorage.getItem("jarvis-theme")||"night";
+      var i=THEMES.indexOf(cur);
+      var next=THEMES[(i+1)%THEMES.length];
+      applyTheme(next);
+      toast(t("已切换主题：")+t({"night":"夜空","paper":"纸白","amber":"琥珀","forest":"森林"}[next]||next));
+    };
+  }
+  setConnStatus("reconnecting");
   document.addEventListener("keydown",function(e){
     if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==="k"){
       e.preventDefault();
@@ -563,15 +627,28 @@ function boot(){
 }
 
 
-var ws=null, wsHandler=null;
+var ws=null, wsHandler=null, wsReconnectTimer=null;
 function connectWS(onMsg){
   wsHandler=onMsg;
+  if(wsReconnectTimer){clearTimeout(wsReconnectTimer);wsReconnectTimer=null}
   if(ws){try{ws.close()}catch(e){}}
-  if(!TOKEN)return;
+  ws=null;
+  if(!TOKEN){setConnStatus("offline");return}
   var wsProto=location.protocol==="https:"?"wss://":"ws://";
-  ws=new WebSocket(wsProto+location.host+API_PREFIX+"/api/ws?token="+encodeURIComponent(TOKEN));
-  ws.onmessage=function(e){try{wsHandler(JSON.parse(e.data))}catch(err){console.error(err)}};
-  ws.onclose=function(){setTimeout(function(){if(wsHandler)connectWS(wsHandler)},3000)};
+  var cur=new WebSocket(wsProto+location.host+API_PREFIX+"/api/ws?token="+encodeURIComponent(TOKEN));
+  ws=cur;
+  cur.onopen=function(){if(ws===cur)setConnStatus("online")};
+  cur.onmessage=function(e){try{wsHandler(JSON.parse(e.data))}catch(err){console.error(err)}};
+  cur.onerror=function(){if(ws===cur)setConnStatus("offline")};
+  cur.onclose=function(){
+    if(ws!==cur)return;
+    ws=null;
+    setConnStatus("reconnecting");
+    wsReconnectTimer=setTimeout(function(){
+      wsReconnectTimer=null;
+      if(wsHandler)connectWS(wsHandler);
+    },3000);
+  };
 }
 function sendWS(payload){
   if(ws&&ws.readyState===1){ws.send(JSON.stringify(payload));return true}

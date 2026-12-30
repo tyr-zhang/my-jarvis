@@ -4400,6 +4400,27 @@ async def notebook_source_upload(nid: str, file: UploadFile = File(...),
     return {"ok": True, "source": entry}
 
 
+@app.post("/api/extract-text")
+async def extract_uploaded_text(file: UploadFile = File(...),
+                                _: None = Depends(auth)) -> dict:
+    """聊天附件轻量解析：PDF / DOCX / PPTX / XLSX / CSV / HTML → 纯文本（不落盘）。"""
+    from my_jarvis.notebooks import NotebookError
+    from my_jarvis.notebooks.extract import extract_text, max_bytes_for
+
+    fname = file.filename or ""
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "空文件")
+    limit = max_bytes_for(fname)
+    if len(data) > limit:
+        raise HTTPException(400, f"文件过大（上限 {limit // 1_000_000}MB）")
+    try:
+        text = extract_text(fname, data)
+    except NotebookError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "name": fname, "text": text, "chars": len(text)}
+
+
 @app.get("/api/notebooks/{nid}/sources/{sid}")
 async def notebook_source_get(nid: str, sid: str,
                               _: None = Depends(auth)) -> dict:
@@ -4816,21 +4837,11 @@ async def reload_all(_: None = Depends(auth)) -> dict:
     return {"ok": True, "reloaded": reloaded, "connectors": state}
 
 
-@app.get("/api/audit")
-async def audit(page: int = 1, size: int = 50, decision: str | None = None,
-                tool_name: str | None = None, entrance: str | None = None,
-                session_id: str | None = None,
-                workspace_id: str | None = None,
-                since: str | None = None,
-                until: str | None = None,
-                only_failed: bool = False,
-                _: None = Depends(auth)) -> dict:
-    try:
-        page = max(1, min(int(page or 1), 100000))
-        size = max(1, min(int(size or 50), 500))
-    except (TypeError, ValueError):
-        page, size = 1, 50
-    off = (page - 1) * size
+def _audit_where(decision: str | None = None, tool_name: str | None = None,
+                 entrance: str | None = None, session_id: str | None = None,
+                 workspace_id: str | None = None, since: str | None = None,
+                 until: str | None = None,
+                 only_failed: bool = False) -> tuple[str, list]:
     conds, args = [], []
     if decision:
         conds.append("decision=?"); args.append(decision)
@@ -4847,7 +4858,26 @@ async def audit(page: int = 1, size: int = 50, decision: str | None = None,
         conds.append("ts <= ?"); args.append(until)
     if only_failed:
         conds.append("(decision = 'deny' OR (exit_code IS NOT NULL AND exit_code != 0))")
-    where = ("WHERE " + " AND ".join(conds)) if conds else ""
+    return (("WHERE " + " AND ".join(conds)) if conds else ""), args
+
+
+@app.get("/api/audit")
+async def audit(page: int = 1, size: int = 50, decision: str | None = None,
+                tool_name: str | None = None, entrance: str | None = None,
+                session_id: str | None = None,
+                workspace_id: str | None = None,
+                since: str | None = None,
+                until: str | None = None,
+                only_failed: bool = False,
+                _: None = Depends(auth)) -> dict:
+    try:
+        page = max(1, min(int(page or 1), 100000))
+        size = max(1, min(int(size or 50), 500))
+    except (TypeError, ValueError):
+        page, size = 1, 50
+    off = (page - 1) * size
+    where, args = _audit_where(decision, tool_name, entrance, session_id,
+                               workspace_id, since, until, only_failed)
     rows = store.conn.execute(
         f"SELECT * FROM audit_log {where} ORDER BY id DESC LIMIT ? OFFSET ?",
         (*args, size, off)).fetchall()
@@ -4859,6 +4889,38 @@ async def audit(page: int = 1, size: int = 50, decision: str | None = None,
             d["workspace_id"] = d.get("session_id") or ""
         items.append(d)
     return {"total": total, "items": items}
+
+
+@app.get("/api/audit/export")
+async def audit_export(decision: str | None = None, tool_name: str | None = None,
+                       entrance: str | None = None, session_id: str | None = None,
+                       workspace_id: str | None = None, since: str | None = None,
+                       until: str | None = None, only_failed: bool = False,
+                       _: None = Depends(auth)):
+    """按当前筛选条件导出全量审计日志为 CSV（UTF-8 BOM，Excel 直接打开不乱码）。"""
+    import csv
+    import io
+
+    from fastapi.responses import Response
+
+    where, args = _audit_where(decision, tool_name, entrance, session_id,
+                               workspace_id, since, until, only_failed)
+    rows = store.conn.execute(
+        f"SELECT * FROM audit_log {where} ORDER BY id DESC LIMIT 20000",
+        args).fetchall()
+    cols = ["id", "ts", "entrance", "workspace_id", "tool_name", "decision",
+            "matched_rule", "exit_code", "duration_ms", "params_json"]
+    buf = io.StringIO(newline="")
+    writer = csv.writer(buf)
+    writer.writerow(cols)
+    for r in rows:
+        d = dict(r)
+        writer.writerow([d.get(c) if d.get(c) is not None else "" for c in cols])
+    return Response(
+        content=("\ufeff" + buf.getvalue()).encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="jarvis-audit.csv"'},
+    )
 
 
 @app.get("/api/dashboard")

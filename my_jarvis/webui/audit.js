@@ -1,7 +1,15 @@
 "use strict";
 
+var AUDIT_TIMER=null;
+function stopAuditTimer(){if(AUDIT_TIMER){clearInterval(AUDIT_TIMER);AUDIT_TIMER=null}}
+function resumeAuditTimer(box){
+  stopAuditTimer();
+  if(box && box.checked) AUDIT_TIMER=setInterval(load, 6000);
+}
+
 register("audit", {title: t("审计与用量"), render: function (el) {
-  var page = 1, size = 25, timer = null, activeTab = "log";
+  var page = 1, size = 25, activeTab = "log";
+  onViewUnmount(stopAuditTimer);
   el.innerHTML =
    '<div class="page-head"><h1>' + t("审计与用量") + '</h1>' +
    '<div class="sub">' + t("全量工具调用审计（点击任意行查看完整参数详情），以及本地 Token 上下文与工具调用统计。") + '</div></div>' +
@@ -22,6 +30,10 @@ register("audit", {title: t("审计与用量"), render: function (el) {
    '</div>' +
    '<div style="margin-top:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">' +
    '<button class="btn primary" id="au-query">' + t("查询") + '</button>' +
+   '<button class="btn sm" id="au-today">' + t("今天") + '</button>' +
+   '<button class="btn sm" id="au-7d">' + t("近 7 天") + '</button>' +
+   '<button class="btn sm" id="au-reset">' + t("重置") + '</button>' +
+   '<button class="btn sm" id="au-export">⬇ ' + t("导出 CSV") + '</button>' +
    '<label style="display:inline-flex;align-items:center;gap:6px;margin:0">' +
    '<input type="checkbox" id="au-failed" style="width:auto">' + t("仅看失败/拒绝") + '</label>' +
    '<label style="display:inline-flex;align-items:center;gap:6px;margin:0">' +
@@ -40,14 +52,50 @@ register("audit", {title: t("审计与用量"), render: function (el) {
       el.querySelectorAll("#au-main-tabs button").forEach(function (x) { x.classList.toggle("on", x === b); });
       el.querySelector("#au-tab-log").classList.toggle("hidden", activeTab !== "log");
       el.querySelector("#au-tab-usage").classList.toggle("hidden", activeTab !== "usage");
-      if (activeTab === "usage") loadUsage();
+      if (activeTab === "usage") { stopAuditTimer(); loadUsage(); }
+      else resumeAuditTimer(el.querySelector("#au-auto"));
     };
   });
 
-  el.querySelector("#au-auto").onchange = function () {
-    if (timer) { clearInterval(timer); timer = null; }
-    if (this.checked) timer = setInterval(load, 6000);
+  var dateStr = function (daysAgo) {
+    var d = new Date();
+    d.setDate(d.getDate() - daysAgo);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" +
+      String(d.getDate()).padStart(2, "0");
   };
+  el.querySelector("#au-today").onclick = function () {
+    el.querySelector("#au-since").value = dateStr(0); page = 1; load();
+  };
+  el.querySelector("#au-7d").onclick = function () {
+    el.querySelector("#au-since").value = dateStr(6); page = 1; load();
+  };
+  el.querySelector("#au-reset").onclick = function () {
+    ["decision", "tool", "entrance", "ws", "since"].forEach(function (id) {
+      el.querySelector("#au-" + id).value = "";
+    });
+    el.querySelector("#au-failed").checked = false;
+    el.querySelector("#au-auto").checked = false;
+    stopAuditTimer();
+    page = 1; load();
+  };
+  el.querySelector("#au-export").onclick = async function () {
+    var btn = el.querySelector("#au-export");
+    btn.disabled = true;
+    try {
+      var r = await fetch(API_PREFIX + "/api/audit/export" + buildQuery(false),
+        { headers: { "X-Jarvis-Token": TOKEN } });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      var blob = await r.blob();
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url; a.download = "jarvis-audit-" + dateStr(0) + ".csv";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      toast(t("已导出 CSV"));
+    } catch (e) { toast(e.message, true); }
+    finally { btn.disabled = false; }
+  };
+  el.querySelector("#au-auto").onchange = function () { resumeAuditTimer(this); };
   el.querySelector("#au-query").onclick = function () { page = 1; load(); };
   el.querySelector("#au-failed").onchange = function () { page = 1; load(); };
   el.querySelector("#au-prev").onclick = function () { if (page > 1) { page--; load(); } };
@@ -97,16 +145,20 @@ register("audit", {title: t("审计与用量"), render: function (el) {
     }
   }
 
-  async function load() {
-    var q = "/api/audit?page=" + page + "&size=" + size;
+  function buildQuery(withPage) {
+    var q = withPage === false ? "?" : ("?page=" + page + "&size=" + size);
     var d = el.querySelector("#au-decision").value; if (d) q += "&decision=" + encodeURIComponent(d);
     var tool = el.querySelector("#au-tool").value.trim(); if (tool) q += "&tool_name=" + encodeURIComponent(tool);
     var en = el.querySelector("#au-entrance").value; if (en) q += "&entrance=" + encodeURIComponent(en);
     var ws = el.querySelector("#au-ws").value.trim(); if (ws) q += "&workspace_id=" + encodeURIComponent(ws);
     var since = el.querySelector("#au-since").value.trim(); if (since) q += "&since=" + encodeURIComponent(since);
     if (el.querySelector("#au-failed").checked) q += "&only_failed=true";
+    return q;
+  }
+
+  async function load() {
     try {
-      var data = await api("GET", q);
+      var data = await api("GET", "/api/audit" + buildQuery());
       el.querySelector("#au-total").textContent = t("共 ") + data.total + t(" 条");
       el.querySelector("#au-page").textContent = page + " / " + Math.max(1, Math.ceil(data.total / size));
       var items = data.items || [];

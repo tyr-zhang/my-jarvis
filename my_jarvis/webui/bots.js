@@ -72,6 +72,8 @@ register("bots",{title:t("机器人"),full:true,render:async function(el){
   var stopBtn=el.querySelector("#bot-stop");
   var sendBtn=el.querySelector("#bot-send");
   var thinkingEl=null, streamEl=null, streamBuf="", isRunning=false;
+  var runStartedAt=0, runTimer=null;
+  onViewUnmount(function(){if(runTimer){clearInterval(runTimer);runTimer=null}runStartedAt=0});
 
   function autoGrow(){
     inp.style.height="auto";
@@ -102,23 +104,38 @@ register("bots",{title:t("机器人"),full:true,render:async function(el){
     if(streamEl&&streamEl.parentNode)streamEl.parentNode.removeChild(streamEl);
     streamEl=null; streamBuf="";
   }
+  function tickElapsed(){
+    if(!thinkingEl)return;
+    var node=thinkingEl.querySelector(".thinking-elapsed");
+    if(node)node.textContent=Math.floor((Date.now()-runStartedAt)/1000)+"s";
+  }
   function setRunning(on, statusText){
     isRunning=!!on;
     if(stopBtn)stopBtn.classList.toggle("hidden", !on);
     if(sendBtn)sendBtn.disabled=!!on;
     if(on){
+      if(!runStartedAt){
+        runStartedAt=Date.now();
+        tickElapsed();
+        runTimer=setInterval(tickElapsed,1000);
+      }
       if(!thinkingEl){
         thinkingEl=document.createElement("div");
         thinkingEl.className="msg thinking";
-        thinkingEl.innerHTML='<span class="thinking-dots"><span></span><span></span><span></span></span><span class="thinking-txt"></span>';
+        thinkingEl.innerHTML='<span class="thinking-dots"><span></span><span></span><span></span></span><span class="thinking-txt"></span><span class="thinking-elapsed mono"></span>';
         log.appendChild(thinkingEl);
       }
       var txtNode=thinkingEl.querySelector(".thinking-txt");
       if(txtNode)txtNode.textContent=statusText||t("正在思考与发言…");
+      tickElapsed();
       log.scrollTop=1e9;
-    }else if(thinkingEl){
-      if(thinkingEl.parentNode)thinkingEl.parentNode.removeChild(thinkingEl);
-      thinkingEl=null;
+    }else{
+      if(runTimer){clearInterval(runTimer);runTimer=null}
+      runStartedAt=0;
+      if(thinkingEl){
+        if(thinkingEl.parentNode)thinkingEl.parentNode.removeChild(thinkingEl);
+        thinkingEl=null;
+      }
     }
   }
   if(stopBtn){

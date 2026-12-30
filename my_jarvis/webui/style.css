@@ -682,3 +682,28 @@ label.inline{display:inline-flex;align-items:center;gap:7px;margin:0;width:auto;
   .sidebar{position:fixed;left:0;top:54px;bottom:0;z-index:45;box-shadow:var(--shadow)}
   .cmdk-trigger span{display:none}
 }
+
+/* UX polish: live connection status, theme switch, workspace "more" menu, elapsed timer */
+.conn-status{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:99px;
+  border:1px solid var(--line);background:var(--panel);font:11px var(--mono);color:var(--dim);
+  white-space:nowrap;cursor:default}
+.conn-dot{width:7px;height:7px;border-radius:50%;background:var(--bad);flex:none}
+.conn-status.online .conn-dot{background:#3ecf8e;box-shadow:0 0 6px #3ecf8e80}
+.conn-status.reconnecting .conn-dot{background:var(--warn);animation:jarvisPulse 1s ease-in-out infinite}
+.conn-status.offline .conn-dot{background:var(--bad)}
+#theme-btn{flex:0 0 auto;font-size:14px;padding:3px 10px}
+.ws-head{row-gap:6px}
+.ws-head h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px}
+.ws-more{position:relative;flex:0 0 auto}
+.ws-more>summary.btn{list-style:none;cursor:pointer;user-select:none}
+.ws-more>summary::-webkit-details-marker{display:none}
+.ws-more[open]>summary.btn{border-color:var(--accent);color:var(--accent)}
+.ws-more-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:150px;
+  display:flex;flex-direction:column;gap:4px;padding:8px;border:1px solid var(--line2);
+  border-radius:var(--radius);background:var(--panel);box-shadow:var(--shadow)}
+.ws-more-menu .btn{text-align:left;white-space:nowrap}
+.ws-more-info{padding:2px 6px 6px;word-break:break-all;font-size:11px;border-bottom:1px solid var(--line)}
+.ws-more-sep{height:1px;background:var(--line);margin:2px 0}
+.attach-meta{color:var(--dim);font-size:11px}
+.thinking-elapsed{font-size:11px;color:var(--dim);opacity:.8;flex:none}
+.cmdk-row.active{background:var(--panel2);color:var(--bright);outline:1px solid var(--accent-dim)}

@@ -39,7 +39,7 @@ register("skills",{title:t("技能"),render:async function(el){
     var f=this.files[0];this.value="";if(!f)return;
     var fd=new FormData();fd.append("file",f);
     try{
-      var r=await fetch("/api/skills/upload",{method:"POST",headers:{"X-Jarvis-Token":TOKEN},body:fd});
+      var r=await fetch(API_PREFIX+"/api/skills/upload",{method:"POST",headers:{"X-Jarvis-Token":TOKEN},body:fd});
       var d=await r.json();
       if(!r.ok)throw new Error(d.detail||r.status);
       toast(t("已安装技能包: ")+d.name);load();
@@ -294,7 +294,7 @@ register("skills",{title:t("技能"),render:async function(el){
       for(var i=0;i<this.files.length;i++){
         var fd=new FormData();fd.append("file",this.files[i]);
         try{
-          var r=await fetch("/api/skills/"+name+"/files",
+          var r=await fetch(API_PREFIX+"/api/skills/"+encodeURIComponent(name)+"/files",
             {method:"POST",headers:{"X-Jarvis-Token":TOKEN},body:fd});
           if(!r.ok){var d=await r.json();throw new Error(d.detail||r.status)}
         }catch(e){toast(t("附件上传失败: ")+e.message,true)}

@@ -321,3 +321,25 @@ Object.keys(CONTEXT_TIMELINE_I18N).forEach(function(k){
   I18N_DICT["zh-TW"][k] = CONTEXT_TIMELINE_I18N[k][0];
   I18N_DICT.en[k] = CONTEXT_TIMELINE_I18N[k][1];
 });
+var UX_POLISH_I18N = {
+  "附加本地文件（PDF/Word/Excel/PPT/CSV/纯文本自动提取为上下文）": ["附加本機檔案（PDF/Word/Excel/PPT/CSV/純文字自動擷取為上下文）", "Attach local files (PDF/Word/Excel/PPT/CSV/text extracted as context)"],
+  "解析中…": ["解析中…", "Extracting…"],
+  "未命名文件": ["未命名檔案", "Untitled file"],
+  "附件解析失败: ": ["附件解析失敗: ", "Failed to extract attachment: "],
+  "更多操作": ["更多操作", "More actions"],
+  "更多": ["更多", "More"],
+  "快速切换主题": ["快速切換主題", "Quick theme switch"],
+  "已切换主题：": ["已切換主題：", "Theme switched: "],
+  "实时连接正常": ["即時連線正常", "Live connection is healthy"],
+  "WebSocket 断开，正在自动重连…": ["WebSocket 中斷，正在自動重連…", "WebSocket disconnected, reconnecting…"],
+  "与网关失去连接，请检查服务是否运行": ["與閘道失去連線，請檢查服務是否運行", "Lost connection to gateway — check whether the service is running"],
+  "今天": ["今天", "Today"],
+  "近 7 天": ["近 7 天", "Last 7 days"],
+  "重置": ["重設", "Reset"],
+  "导出 CSV": ["匯出 CSV", "Export CSV"],
+  "已导出 CSV": ["已匯出 CSV", "CSV exported"]
+};
+Object.keys(UX_POLISH_I18N).forEach(function(k){
+  I18N_DICT["zh-TW"][k] = UX_POLISH_I18N[k][0];
+  I18N_DICT.en[k] = UX_POLISH_I18N[k][1];
+});

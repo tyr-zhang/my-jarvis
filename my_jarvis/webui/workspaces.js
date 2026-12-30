@@ -31,7 +31,7 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
    '<div id="chat-attach-bar" class="chat-attach-bar hidden"></div>'+
    '<form class="chat-form" id="chat-form">'+
    '<input type="file" id="chat-file" class="hidden" multiple>'+
-   '<button type="button" class="btn sm chat-attach-btn" id="chat-attach-btn" title="'+t("附加本地文件（文本内容将作为上下文发送）")+'">📎</button>'+
+   '<button type="button" class="btn sm chat-attach-btn" id="chat-attach-btn" title="'+t("附加本地文件（PDF/Word/Excel/PPT/CSV/纯文本自动提取为上下文）")+'">📎</button>'+
    '<textarea id="chat-inp" rows="1" placeholder="'+t("对 jarvis 说点什么…（Enter 发送，Shift+Enter 换行，支持拖拽文件）")+'" autocomplete="off"></textarea>'+
    '<button type="submit" class="btn primary" id="chat-send-btn">SEND</button>'+
    '<button type="button" class="btn danger hidden" id="chat-stop-btn">'+t("停止")+'</button>'+
@@ -52,14 +52,35 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
   var attachBar=el.querySelector("#chat-attach-bar");
   var fileInput=el.querySelector("#chat-file");
   var attachments=[];
+  var attachSeq=0;
   var thinkingEl=null;
   var streamEl=null;
   var streamBuf="";
   var isRunning=false;
+  var runStartedAt=0;
+  var runTimer=null;
+
+  var closeMoreMenu=function(ev){
+    if(!ev.target||!ev.target.closest||!ev.target.closest(".ws-more")){
+      el.querySelectorAll(".ws-more[open]").forEach(function(d){d.removeAttribute("open")});
+    }
+  };
+  document.addEventListener("click",closeMoreMenu);
+  onViewUnmount(function(){
+    document.removeEventListener("click",closeMoreMenu);
+    if(runTimer){clearInterval(runTimer);runTimer=null}
+    runStartedAt=0;
+  });
 
   function clearStream(){
     if(streamEl){streamEl.remove();streamEl=null;}
     streamBuf="";
+  }
+
+  function tickElapsed(){
+    if(!thinkingEl)return;
+    var node=thinkingEl.querySelector(".thinking-elapsed");
+    if(node)node.textContent=Math.floor((Date.now()-runStartedAt)/1000)+"s";
   }
 
   function setRunning(on, statusText){
@@ -67,17 +88,27 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
     sendBtn.classList.toggle("hidden", isRunning);
     stopBtn.classList.toggle("hidden", !isRunning);
     if(isRunning){
+      if(!runStartedAt){
+        runStartedAt=Date.now();
+        tickElapsed();
+        runTimer=setInterval(tickElapsed,1000);
+      }
       if(!thinkingEl){
         thinkingEl=document.createElement("div");
         thinkingEl.className="msg thinking";
-        thinkingEl.innerHTML='<span class="pulse-dot"></span><span class="thinking-txt"></span>';
+        thinkingEl.innerHTML='<span class="pulse-dot"></span><span class="thinking-txt"></span><span class="thinking-elapsed mono"></span>';
         log.appendChild(thinkingEl);
       }
       thinkingEl.querySelector(".thinking-txt").textContent=statusText||t("正在思考与执行…");
+      tickElapsed();
       log.scrollTop=1e9;
-    }else if(thinkingEl){
-      thinkingEl.remove();
-      thinkingEl=null;
+    }else{
+      if(runTimer){clearInterval(runTimer);runTimer=null}
+      runStartedAt=0;
+      if(thinkingEl){
+        thinkingEl.remove();
+        thinkingEl=null;
+      }
     }
   }
 
@@ -85,22 +116,65 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
     if(!attachments.length){attachBar.classList.add("hidden");attachBar.innerHTML="";return}
     attachBar.classList.remove("hidden");
     attachBar.innerHTML=attachments.map(function(a,idx){
-      return '<span class="attach-chip">📄 '+esc(a.name)+' <button type="button" data-rm-att="'+idx+'">×</button></span>';
+      var meta=a.status?t("解析中…"):(a.chars?(" · "+a.chars+t(" 字符")):"");
+      return '<span class="attach-chip">📄 '+esc(a.name)+
+        (meta?" <span class=attach-meta>"+esc(meta)+"</span>":"")+
+        ' <button type="button" data-rm-att="'+idx+'">×</button></span>';
     }).join("");
     attachBar.querySelectorAll("[data-rm-att]").forEach(function(b){
       b.onclick=function(){attachments.splice(Number(b.dataset.rmAtt),1);renderAttachments()};
     });
   }
 
+  var DOC_EXTS=[".pdf",".docx",".pptx",".xlsx",".xlsm",".doc",".xls",".html",".htm"];
+  var MAX_ATTACH_CHARS=12000;
+
   function readAttachedFiles(fileList){
     Array.prototype.slice.call(fileList||[]).forEach(function(f){
+      var name=f.name||t("未命名文件");
+      var lower=name.toLowerCase();
+      var token=++attachSeq;
+      var isDoc=DOC_EXTS.some(function(ext){return lower.slice(-ext.length)===ext});
+      if(isDoc){
+        if(f.size>10*1024*1024){
+          attachments.push({token:token,name:name,content:"[文件过大 ("+Math.round(f.size/1024/1024)+"MB)，仅附文件名]"});
+          renderAttachments();return;
+        }
+        attachments.push({token:token,name:name,content:"",status:"parsing"});
+        renderAttachments();
+        var fd=new FormData();fd.append("file",f);
+        fetch(API_PREFIX+"/api/extract-text",{
+          method:"POST",headers:{"X-Jarvis-Token":TOKEN},body:fd
+        }).then(async function(r){
+          var d=await r.json().catch(function(){return{}});
+          if(!r.ok)throw new Error(d.detail||("HTTP "+r.status));
+          return d;
+        }).then(function(d){
+          var item=attachments.find(function(a){return a.token===token});
+          if(!item)return;
+          var text=String(d.text||"");
+          item.content=text.slice(0,MAX_ATTACH_CHARS);
+          item.chars=d.chars||text.length;
+          delete item.status;
+          renderAttachments();
+        }).catch(function(e){
+          var item=attachments.find(function(a){return a.token===token});
+          if(!item)return;
+          item.content="[无法解析附件内容: "+e.message+"，仅附文件名]";
+          delete item.status;
+          renderAttachments();
+          toast(t("附件解析失败: ")+name+" · "+e.message,true);
+        });
+        return;
+      }
       if(f.size>512*1024){
-        attachments.push({name:f.name,content:"[文件过大 ("+Math.round(f.size/1024)+"KB)，仅附文件名]"});
+        attachments.push({token:token,name:name,content:"[文件过大 ("+Math.round(f.size/1024)+"KB)，仅附文件名]"});
         renderAttachments();return;
       }
       var reader=new FileReader();
       reader.onload=function(){
-        attachments.push({name:f.name,content:String(reader.result||"").slice(0,12000)});
+        var text=String(reader.result||"");
+        attachments.push({token:token,name:name,content:text.slice(0,MAX_ATTACH_CHARS),chars:text.length});
         renderAttachments();
       };
       reader.readAsText(f);
@@ -263,7 +337,7 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
     var payloadText=txt;
     if(attachments.length){
       var attBlock=attachments.map(function(a){
-        return "\n\n[附件: "+a.name+"]\n```\n"+a.content+"\n```";
+        return "\n\n[附件: "+a.name+"]\n```\n"+(a.status?"[附件解析中，内容暂不可用]":a.content)+"\n```";
       }).join("");
       payloadText=(txt||t("请查看以下附件内容："))+attBlock;
     }
@@ -340,7 +414,6 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
     }
     head.innerHTML="<h2>"+esc(w.name)+"</h2>"+
       (w.type==="project"?"<span class='badge info'>"+t("项目")+"</span>":"<span class='badge disabled'>"+t("临时会话")+"</span>")+
-      (w.workdir?"<span class='meta'><code>"+esc(w.workdir)+"</code></span>":"")+
       (w.context?"<span class='meta'"+
         (w.context.percent>=80?" style='color:var(--bad);font-weight:600'":"")+
         ">"+t("上下文 ")+"≈"+fmtTok(w.context.tokens)+" tok · "+
@@ -349,12 +422,17 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
       "<input id='ws-inchat-q' type='text' placeholder='🔍 "+t("搜本会话")+"' style='width:128px;padding:4px 8px;font-size:12px'>"+
       "<button class='btn sm' id='ws-export' title='"+t("导出本会话为 Markdown")+"'>⬇ "+t("导出")+"</button>"+
       "<button class='btn sm' id='ws-distill' title='"+t("打开候选知识侧栏")+"'>✨ "+t("沉淀")+"</button>"+
-      (FEATURES.debug?"<button class='btn sm' id='ws-debug'>"+t("调试")+"</button>":"")+
-      "<button class='btn sm danger' id='ws-clear'>"+t("清除上下文")+"</button>"+
+      "<button class='btn sm' id='ws-edit'>"+t("设置")+"</button>"+
+      "<details class='ws-more'><summary class='btn sm' title='"+t("更多操作")+"'>⋯ "+t("更多")+"</summary>"+
+      "<div class='ws-more-menu'>"+
+      (w.workdir?"<div class='ws-more-info meta'><code>"+esc(w.workdir)+"</code></div>":"")+
       "<button class='btn sm' id='ws-compact'>"+t("压缩上下文")+"</button>"+
       "<button class='btn sm"+(w.auto_compact?" primary":"")+"' id='ws-auto' title='"+t("上下文超阈值时自动压缩（阈值可配 agent.auto_compact_tokens）")+"'>"+t("自动压缩")+(w.auto_compact?" ✓":"")+"</button>"+
-      "<button class='btn sm' id='ws-edit'>"+t("设置")+"</button>"+
-      "<button class='btn sm danger' id='ws-del'>"+t("删除")+"</button>";
+      (FEATURES.debug?"<button class='btn sm' id='ws-debug'>"+t("调试")+"</button>":"")+
+      "<div class='ws-more-sep'></div>"+
+      "<button class='btn sm danger' id='ws-clear'>"+t("清除上下文")+"</button>"+
+      "<button class='btn sm danger' id='ws-del'>"+t("删除")+"</button>"+
+      "</div></details>";
     if(WS_STATE.assetWorkspace!==w.id){
       WS_STATE.assetWorkspace=w.id;WS_STATE.assetItems=[];
     }
@@ -392,9 +470,13 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
       };
     }
     head.querySelector("#ws-distill").onclick=function(){openAssets(w)};
-    if(FEATURES.debug)head.querySelector("#ws-debug").onclick=function(){openSessionDebug(w)};
+    if(FEATURES.debug)head.querySelector("#ws-debug").onclick=function(){
+      var more=head.querySelector(".ws-more");if(more)more.removeAttribute("open");
+      openSessionDebug(w);
+    };
     head.querySelector("#ws-clear").onclick=async function(){
       if(!confirm(t("清除该会话的上下文记忆？agent 将忘记之前的内容（聊天记录保留）。")))return;
+      var more=head.querySelector(".ws-more");if(more)more.removeAttribute("open");
       try{
         await api("POST","/api/workspaces/"+w.id+"/context/clear");
         add("debug","["+t("上下文已清除")+"]");
@@ -402,6 +484,7 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
       }catch(e){toast(e.message,true)}
     };
     head.querySelector("#ws-compact").onclick=async function(){
+      var more=head.querySelector(".ws-more");if(more)more.removeAttribute("open");
       var b=head.querySelector("#ws-compact");b.disabled=true;
       try{
         var r=await api("POST","/api/workspaces/"+w.id+"/context/compact");
@@ -418,6 +501,7 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
       }catch(e){toast(e.message,true)}finally{b.disabled=false}
     };
     head.querySelector("#ws-auto").onclick=async function(){
+      var more=head.querySelector(".ws-more");if(more)more.removeAttribute("open");
       try{
         await api("PUT","/api/workspaces/"+w.id,{auto_compact:!w.auto_compact});
         toast(w.auto_compact?t("已关闭自动压缩"):t("已开启自动压缩"));
@@ -427,6 +511,7 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
     head.querySelector("#ws-edit").onclick=function(){openEdit(w)};
     head.querySelector("#ws-del").onclick=async function(){
       if(!confirm(t("删除工作区 ")+w.name+t("？（对话记忆一并清除）")))return;
+      var more=head.querySelector(".ws-more");if(more)more.removeAttribute("open");
       try{await api("DELETE","/api/workspaces/"+w.id);
         WS_STATE.current=null;localStorage.removeItem("jarvis-ws");
         log.innerHTML="";loadList();renderHead()}catch(e){toast(e.message,true)}
