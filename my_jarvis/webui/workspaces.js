@@ -23,11 +23,19 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
    '<button data-f="all" class="on">'+t("全部")+'</button><button data-f="ephemeral">'+t("临时会话")+'</button>'+
    '<button data-f="project">'+t("项目")+'</button></div></div>'+
    '<div class="page-body fill"><div class="ws-layout">'+
-   '<div class="ws-side"><div class="ws-list" id="ws-list"></div></div>'+
+   '<div class="ws-side"><div style="padding:8px 10px;border-bottom:1px solid var(--line)">'+
+   '<input type="text" id="ws-search" placeholder="'+t("筛选工作区…")+'" autocomplete="off"></div>'+
+   '<div class="ws-list" id="ws-list"></div></div>'+
    '<div class="ws-main"><div class="ws-head" id="ws-head"></div>'+
    '<div id="chat-log"></div>'+
-   '<form class="chat-form" id="chat-form"><input id="chat-inp" placeholder="'+t("对 jarvis 说点什么…")+'" autocomplete="off">'+
-   '<button class="btn primary">SEND</button></form></div></div></div>';
+   '<div id="chat-attach-bar" class="chat-attach-bar hidden"></div>'+
+   '<form class="chat-form" id="chat-form">'+
+   '<input type="file" id="chat-file" class="hidden" multiple>'+
+   '<button type="button" class="btn sm chat-attach-btn" id="chat-attach-btn" title="'+t("附加本地文件（文本内容将作为上下文发送）")+'">📎</button>'+
+   '<textarea id="chat-inp" rows="1" placeholder="'+t("对 jarvis 说点什么…（Enter 发送，Shift+Enter 换行，支持拖拽文件）")+'" autocomplete="off"></textarea>'+
+   '<button type="submit" class="btn primary" id="chat-send-btn">SEND</button>'+
+   '<button type="button" class="btn danger hidden" id="chat-stop-btn">'+t("停止")+'</button>'+
+   '</form></div></div></div>';
 
   el.querySelectorAll("#ws-tabs button").forEach(function(b){
     b.onclick=function(){WS_STATE.filter=b.dataset.f;
@@ -38,44 +46,171 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
   el.querySelector("#ws-new-proj").onclick=function(){openCreate("project")};
 
   var log=el.querySelector("#chat-log");
+  var inp=el.querySelector("#chat-inp");
+  var sendBtn=el.querySelector("#chat-send-btn");
+  var stopBtn=el.querySelector("#chat-stop-btn");
+  var attachBar=el.querySelector("#chat-attach-bar");
+  var fileInput=el.querySelector("#chat-file");
+  var attachments=[];
+  var thinkingEl=null;
+  var isRunning=false;
+
+  function setRunning(on, statusText){
+    isRunning=!!on;
+    sendBtn.classList.toggle("hidden", isRunning);
+    stopBtn.classList.toggle("hidden", !isRunning);
+    if(isRunning){
+      if(!thinkingEl){
+        thinkingEl=document.createElement("div");
+        thinkingEl.className="msg thinking";
+        thinkingEl.innerHTML='<span class="pulse-dot"></span><span class="thinking-txt"></span>';
+        log.appendChild(thinkingEl);
+      }
+      thinkingEl.querySelector(".thinking-txt").textContent=statusText||t("正在思考与执行…");
+      log.scrollTop=1e9;
+    }else if(thinkingEl){
+      thinkingEl.remove();
+      thinkingEl=null;
+    }
+  }
+
+  function renderAttachments(){
+    if(!attachments.length){attachBar.classList.add("hidden");attachBar.innerHTML="";return}
+    attachBar.classList.remove("hidden");
+    attachBar.innerHTML=attachments.map(function(a,idx){
+      return '<span class="attach-chip">📄 '+esc(a.name)+' <button type="button" data-rm-att="'+idx+'">×</button></span>';
+    }).join("");
+    attachBar.querySelectorAll("[data-rm-att]").forEach(function(b){
+      b.onclick=function(){attachments.splice(Number(b.dataset.rmAtt),1);renderAttachments()};
+    });
+  }
+
+  function readAttachedFiles(fileList){
+    Array.prototype.slice.call(fileList||[]).forEach(function(f){
+      if(f.size>512*1024){
+        attachments.push({name:f.name,content:"[文件过大 ("+Math.round(f.size/1024)+"KB)，仅附文件名]"});
+        renderAttachments();return;
+      }
+      var reader=new FileReader();
+      reader.onload=function(){
+        attachments.push({name:f.name,content:String(reader.result||"").slice(0,12000)});
+        renderAttachments();
+      };
+      reader.readAsText(f);
+    });
+  }
+
+  el.querySelector("#chat-attach-btn").onclick=function(){fileInput.click()};
+  fileInput.onchange=function(){readAttachedFiles(fileInput.files);fileInput.value=""};
+  el.querySelector("#chat-form").addEventListener("dragover",function(ev){ev.preventDefault()});
+  el.querySelector("#chat-form").addEventListener("drop",function(ev){
+    ev.preventDefault();
+    if(ev.dataTransfer&&ev.dataTransfer.files&&ev.dataTransfer.files.length){
+      readAttachedFiles(ev.dataTransfer.files);
+    }
+  });
+
+  function autoGrow(){
+    inp.style.height="auto";
+    inp.style.height=Math.min(inp.scrollHeight, 160)+"px";
+  }
+  inp.addEventListener("input", autoGrow);
+  inp.addEventListener("keydown", function(ev){
+    if(ev.key==="Enter"&&!ev.shiftKey&&!ev.isComposing){
+      ev.preventDefault();
+      if(!isRunning)el.querySelector("#chat-form").requestSubmit();
+    }
+  });
+
+  stopBtn.onclick=function(){
+    if(!WS_STATE.current)return;
+    if(!sendWS({type:"cancel",workspace_id:WS_STATE.current})){
+      api("POST","/api/workspaces/"+WS_STATE.current+"/cancel").catch(function(e){toast(e.message,true)});
+    }
+    setRunning(false);
+  };
+
   function add(cls,text){
-    var d=document.createElement("div");d.className="msg "+cls;d.textContent=text;
-    log.appendChild(d);log.scrollTop=1e9;return d;
+    var d=document.createElement("div");d.className="msg "+cls;
+    if(cls==="jarvis"){
+      var body=document.createElement("div");
+      body.className="md-body";
+      body.innerHTML=renderMarkdown(text);
+      bindCopyButtons(body);
+      d.appendChild(body);
+      var foot=document.createElement("div");
+      foot.className="msg-tools";
+      var cp=document.createElement("button");
+      cp.type="button";cp.className="msg-copy-btn";cp.textContent=t("复制");
+      cp.onclick=function(){copyText(text)};
+      foot.appendChild(cp);
+      d.appendChild(foot);
+    }else{
+      d.textContent=text;
+    }
+    if(thinkingEl&&thinkingEl.parentNode===log){log.insertBefore(d,thinkingEl)}
+    else{log.appendChild(d)}
+    log.scrollTop=1e9;return d;
   }
 
   connectWS(function(o){
     if(o.session_id && WS_STATE.current && o.session_id!==WS_STATE.current)return;
     if(o.session_id){WS_STATE.current=o.session_id;localStorage.setItem("jarvis-ws",o.session_id)}
+    if(o.type==="status"){
+      setRunning(true, o.text||t("正在思考与执行…"));
+      return;
+    }
+    if(o.type==="cancelled"){
+      setRunning(false);
+      add("debug","["+(o.text||t("已停止当前执行"))+"]");
+      return;
+    }
     if(o.type==="confirm_request"){
       var c=o.confirm;
       var d=add("confirm","["+t("需要确认 ")+c.risk_level+"] "+c.summary);
-      var opts=[[t("批准"),"approve"],[t("本次会话允许"),"approve_session"],
-                [t("本次运行允许"),"approve_run"],[t("始终允许"),"approve_always"],[t("拒绝"),"reject"]];
+      var opts=[[t("批准（仅本次）"),"approve"],[t("拒绝"),"reject"]];
       opts.forEach(function(pair){
         var b=document.createElement("button");
         b.textContent=pair[0];
         if(pair[1]==="reject")b.className="no";
         b.onclick=function(){
           api("POST","/api/confirm",{action_id:c.action_id,decision:pair[1]})
+            .then(function(){pollStatus()})
             .catch(function(e){toast(e.message,true)});
           d.textContent="["+t("已")+(pair[1]==="reject"?t("拒绝"):t("批准"))+"] "+c.summary};
         d.appendChild(b);
       });
+      pollStatus();
     } else if(o.type==="asset_candidate"){
       if(o.candidate){toast(t("识别到候选知识，请在工作区「沉淀」中查看"));loadAssetCandidates()}
-    } else if(o.type==="error"){add("confirm",o.text||"")}
-    else if(o.type==="debug"){add("debug",o.text||"")}
-    else if(o.text){add("jarvis",o.text);loadList()}
+    } else if(o.type==="error"){setRunning(false);add("confirm",o.text||"")}
+    else if(o.type==="debug"){
+      if(isRunning&&o.text)setRunning(true, String(o.text).slice(0,80));
+      add("debug",o.text||"");
+    }
+    else if(o.text){setRunning(false);add("jarvis",o.text);loadList()}
   });
 
   el.querySelector("#chat-form").onsubmit=function(e){
     e.preventDefault();
-    var inp=el.querySelector("#chat-inp"),txt=inp.value;if(!txt)return;
+    var txt=inp.value.trim();
+    if(!txt&&!attachments.length)return;
     if(!WS_STATE.current){toast(t("先选择或新建一个工作区"),true);return}
-    add("user",txt);inp.value="";
-    if(!sendWS({entrance:"web",text:txt,workspace_id:WS_STATE.current})){
-      api("POST","/api/chat",{text:txt,workspace_id:WS_STATE.current})
-        .then(function(d){add("jarvis",d.reply)}).catch(function(e){add("confirm",t("发送失败: ")+e.message)});
+    var payloadText=txt;
+    if(attachments.length){
+      var attBlock=attachments.map(function(a){
+        return "\n\n[附件: "+a.name+"]\n```\n"+a.content+"\n```";
+      }).join("");
+      payloadText=(txt||t("请查看以下附件内容："))+attBlock;
+    }
+    add("user",txt+(attachments.length?("  "+attachments.map(function(a){return "📎 "+a.name}).join(" ")):""));
+    inp.value="";autoGrow();
+    attachments=[];renderAttachments();
+    setRunning(true, t("正在思考与执行…"));
+    if(!sendWS({entrance:"web",text:payloadText,workspace_id:WS_STATE.current})){
+      api("POST","/api/chat",{text:payloadText,workspace_id:WS_STATE.current})
+        .then(function(d){setRunning(false);add("jarvis",d.reply);loadList()})
+        .catch(function(err){setRunning(false);add("confirm",t("发送失败: ")+err.message)});
     }
   };
 
@@ -83,9 +218,13 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
     var items=await api("GET","/api/workspaces"+
       (WS_STATE.filter==="all"?"":"?type="+WS_STATE.filter)).catch(function(){return[]});
     WS_STATE.list=items;
+    var q=((el.querySelector("#ws-search")&&el.querySelector("#ws-search").value)||"").trim().toLowerCase();
+    var shown=q?items.filter(function(w){
+      return ((w.name||"")+" "+(w.description||"")).toLowerCase().indexOf(q)>=0;
+    }):items;
     if(!WS_STATE.current && items.length){WS_STATE.current=items[0].id;
       localStorage.setItem("jarvis-ws",WS_STATE.current)}
-    el.querySelector("#ws-list").innerHTML=items.length?items.map(function(w){
+    el.querySelector("#ws-list").innerHTML=shown.length?shown.map(function(w){
       var badge=w.type==="project"?
         "<span class='badge info'>"+t("项目")+"</span>":"<span class='badge disabled'>"+t("临时")+"</span>";
       var ctx=(w.context&&w.context.tokens)?t("上下文 ")+"≈"+fmtTok(w.context.tokens)+" tok · ":"";
@@ -98,6 +237,8 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
         localStorage.setItem("jarvis-ws",WS_STATE.current);loadList();renderHead()};
     });
   }
+  var wsSearch=el.querySelector("#ws-search");
+  if(wsSearch)wsSearch.oninput=function(){loadList()};
 
   function renderHead(){
     var w=WS_STATE.list.find(function(x){return x.id===WS_STATE.current});
@@ -257,14 +398,41 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
       "<span class=meta id=ak-count></span>"+
       "<button class='btn' id=ak-refresh>"+t("刷新")+"</button>"+
       "<button class='btn' id=ak-close>"+t("关闭")+"</button></div>"+
-      "<p class=meta>"+t("生成新候选请前往 配置 → 会话沉淀；此处只展示当前工作区已识别内容。")+"<br>"+
-      t("稳定偏好、常用路径与项目约定属于长期记忆，请到「记忆」页保存，不生成候选。")+"</p>"+
+      "<div class='panel' style='margin:8px 0 12px;padding:10px 12px'>"+
+      "<div style='display:flex;gap:8px;align-items:center;flex-wrap:wrap'>"+
+      "<select id=ak-kind style='width:auto;min-width:120px'>"+
+      "<option value='auto'>"+t("自动选择类型")+"</option>"+
+      "<option value='skill'>"+t("技能")+"</option>"+
+      "<option value='shortcut'>"+t("快捷指令")+"</option>"+
+      "<option value='workflow'>"+t("工作流")+"</option></select>"+
+      "<button class='btn sm primary' id=ak-distill-now>✨ "+t("从当前会话提炼")+"</button>"+
+      "<span class=meta id=ak-distill-status></span></div>"+
+      "<p class=meta style='margin:6px 0 0'>"+t("仅生成不可执行候选，审核演练并确认发布后才会生效；偏好与约定请保存到「记忆」页。")+"</p></div>"+
       "<div id=asset-candidates class=asset-candidates></div></div>";
     document.body.appendChild(d);
     d.querySelector("#ak-close").onclick=function(){
       WS_STATE.assetDrawer=null;WS_STATE.assetDrawerEl=null;d.remove()
     };
-    d.querySelector("#ak-refresh").onclick=loadAssetCandidates;
+    d.querySelector("#ak-refresh").onclick=function(){loadAssetCandidates(w.id)};
+    d.querySelector("#ak-distill-now").onclick=async function(){
+      var btn=d.querySelector("#ak-distill-now");
+      var st=d.querySelector("#ak-distill-status");
+      btn.disabled=true;
+      st.textContent=t("提炼中…（模型只输出草稿，不执行工具）");
+      try{
+        var r=await api("POST","/api/candidates/from-session",{
+          workspace_id:w.id,
+          target_kind:d.querySelector("#ak-kind").value,
+          message_limit:40
+        });
+        st.textContent=r.created?t("已生成候选，请在下方审核"):t("相同证据已有候选");
+        toast(r.created?t("已生成候选知识"):t("相同证据已有候选"));
+        await loadAssetCandidates(w.id);
+      }catch(e){
+        st.textContent=e.message;
+        toast(e.message,true);
+      }finally{btn.disabled=false}
+    };
     renderAssetCandidates();
     loadAssetCandidates(w.id);
   }

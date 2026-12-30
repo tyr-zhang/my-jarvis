@@ -301,6 +301,26 @@ def _ws_origin_ok(ws: WebSocket) -> bool:
     return o.netloc.lower() in hosts
 
 
+_ACTIVE_CHAT_TASKS: dict[str, set[asyncio.Task]] = {}
+
+
+def _cancel_workspace_tasks(workspace_id: str) -> int:
+    """取消指定工作区正在进行的聊天任务，返回取消数量。"""
+    tasks = list(_ACTIVE_CHAT_TASKS.get(workspace_id) or ())
+    cancelled = 0
+    for t in tasks:
+        if not t.done():
+            t.cancel()
+            cancelled += 1
+    return cancelled
+
+
+@app.post("/api/workspaces/{wid}/cancel")
+async def workspace_cancel(wid: str, _: None = Depends(auth)) -> dict:
+    n = _cancel_workspace_tasks(wid)
+    return {"ok": True, "cancelled": n}
+
+
 @app.websocket("/api/ws")
 async def ws_endpoint(ws: WebSocket) -> None:
     if not _ws_origin_ok(ws):
@@ -318,6 +338,20 @@ async def ws_endpoint(ws: WebSocket) -> None:
             raw = await ws.receive_text()
             try:
                 data = json.loads(raw)
+            except Exception as e:  # noqa: BLE001
+                await ws.send_text(json.dumps({"type": "error", "text": f"bad message: {e}"}))
+                continue
+            if isinstance(data, dict) and data.get("type") == "cancel":
+                wid = str(data.get("workspace_id") or data.get("session_id") or "")
+                n = _cancel_workspace_tasks(wid) if wid else 0
+                await ws.send_text(json.dumps({
+                    "type": "cancelled",
+                    "session_id": wid,
+                    "cancelled": n,
+                    "text": "已停止当前执行" if n else "当前没有正在执行的任务",
+                }, ensure_ascii=False))
+                continue
+            try:
                 msg = InboundMessage(**data)
             except Exception as e:  # noqa: BLE001
                 await ws.send_text(json.dumps({"type": "error", "text": f"bad message: {e}"}))
@@ -325,9 +359,34 @@ async def ws_endpoint(ws: WebSocket) -> None:
             if len(pending) >= _WS_MAX_INFLIGHT:
                 await ws.send_text(json.dumps({"type": "error", "text": "忙碌：并发消息过多，请稍后再发"}))
                 continue
-            task = asyncio.create_task(router.handle(msg))
+            wid = msg.workspace_id or msg.session_id or ""
+
+            async def _run_msg(m: InboundMessage = msg, target_wid: str = wid) -> None:
+                try:
+                    await router.handle(m)
+                except asyncio.CancelledError:
+                    try:
+                        await ws.send_text(json.dumps({
+                            "type": "cancelled",
+                            "session_id": target_wid,
+                            "text": "已停止当前执行",
+                        }, ensure_ascii=False))
+                    except Exception:  # noqa: BLE001
+                        log.debug("ws send cancelled notice failed", exc_info=True)
+
+            task = asyncio.create_task(_run_msg())
             pending.add(task)
-            task.add_done_callback(pending.discard)
+            if wid:
+                _ACTIVE_CHAT_TASKS.setdefault(wid, set()).add(task)
+
+            def _cleanup(t: asyncio.Task, target_wid: str = wid) -> None:
+                pending.discard(t)
+                if target_wid and target_wid in _ACTIVE_CHAT_TASKS:
+                    _ACTIVE_CHAT_TASKS[target_wid].discard(t)
+                    if not _ACTIVE_CHAT_TASKS[target_wid]:
+                        _ACTIVE_CHAT_TASKS.pop(target_wid, None)
+
+            task.add_done_callback(_cleanup)
     except WebSocketDisconnect:
         pass
     finally:
@@ -4455,7 +4514,66 @@ async def notebook_artifact_download(nid: str, aid: str,
 
 @app.get("/api/permissions")
 async def permissions_get(_: None = Depends(auth)) -> dict:
-    return {"yaml": (CONFIG_DIR / "permissions.yaml").read_text(encoding="utf-8")}
+    from my_jarvis.gateway.sysconfig import frozen_enabled
+
+    return {
+        "mode": "zero-config-v2",
+        "frozen": frozen_enabled(),
+        "policy_summary": [
+            {
+                "id": "credentials",
+                "title": "凭据与密钥保护",
+                "detail": "禁止静默读取 token、agent-pwd 凭据库、SSH 私钥、云凭据与系统钥匙串。",
+            },
+            {
+                "id": "self-modify",
+                "title": "权限与审计自改防护",
+                "detail": "拦截任何试图修改权限配置、IM 白名单、监听地址或审计记录的操作。",
+            },
+            {
+                "id": "destructive",
+                "title": "不可逆删除与破坏性操作",
+                "detail": "sudo、强制删除、git reset --hard / clean / 强制覆盖等操作必须当场人工确认。",
+            },
+            {
+                "id": "external-code",
+                "title": "安装代码 / 生产部署 / 资金动作",
+                "detail": "全局包安装、管道执行远程脚本、生产部署或资金类操作必须人工确认。",
+            },
+        ],
+        "yaml": (CONFIG_DIR / "permissions.yaml").read_text(encoding="utf-8"),
+    }
+
+
+class FreezeIn(BaseModel):
+    frozen: bool
+
+
+@app.get("/api/freeze")
+async def freeze_get(_: None = Depends(auth)) -> dict:
+    from my_jarvis.gateway.sysconfig import frozen_enabled
+
+    return {"ok": True, "frozen": frozen_enabled()}
+
+
+@app.post("/api/freeze")
+async def freeze_set(body: FreezeIn, _: None = Depends(auth)) -> dict:
+    cfg_path = CONFIG_DIR / "jarvis.yaml"
+    raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict):
+        raw = {}
+    sys_sec = raw.get("system")
+    if not isinstance(sys_sec, dict):
+        sys_sec = {}
+    sys_sec["frozen"] = bool(body.frozen)
+    raw["system"] = sys_sec
+    cfg_path.write_text(
+        yaml.safe_dump(raw, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+    CFG.setdefault("system", {})["frozen"] = bool(body.frozen)
+    log.warning("global freeze set to %s", body.frozen)
+    return {"ok": True, "frozen": bool(body.frozen)}
 
 
 class PermissionsIn(BaseModel):
@@ -4526,6 +4644,10 @@ async def reload_all(_: None = Depends(auth)) -> dict:
 async def audit(page: int = 1, size: int = 50, decision: str | None = None,
                 tool_name: str | None = None, entrance: str | None = None,
                 session_id: str | None = None,
+                workspace_id: str | None = None,
+                since: str | None = None,
+                until: str | None = None,
+                only_failed: bool = False,
                 _: None = Depends(auth)) -> dict:
     try:
         page = max(1, min(int(page or 1), 100000))
@@ -4540,14 +4662,442 @@ async def audit(page: int = 1, size: int = 50, decision: str | None = None,
         conds.append("tool_name LIKE ?"); args.append(f"%{tool_name}%")
     if entrance:
         conds.append("entrance=?"); args.append(entrance)
-    if session_id:
-        conds.append("session_id=?"); args.append(session_id)
+    sid = session_id or workspace_id
+    if sid:
+        conds.append("session_id=?"); args.append(sid)
+    if since:
+        conds.append("ts >= ?"); args.append(since)
+    if until:
+        conds.append("ts <= ?"); args.append(until)
+    if only_failed:
+        conds.append("(decision = 'deny' OR (exit_code IS NOT NULL AND exit_code != 0))")
     where = ("WHERE " + " AND ".join(conds)) if conds else ""
     rows = store.conn.execute(
         f"SELECT * FROM audit_log {where} ORDER BY id DESC LIMIT ? OFFSET ?",
         (*args, size, off)).fetchall()
     total = store.conn.execute(f"SELECT COUNT(*) c FROM audit_log {where}", args).fetchone()["c"]
-    return {"total": total, "items": [dict(r) for r in rows]}
+    items = []
+    for r in rows:
+        d = dict(r)
+        if not d.get("workspace_id"):
+            d["workspace_id"] = d.get("session_id") or ""
+        items.append(d)
+    return {"total": total, "items": items}
+
+
+@app.get("/api/dashboard")
+async def dashboard(_: None = Depends(auth)) -> dict:
+    """个人中枢首页（Today）聚合接口。"""
+    from my_jarvis.connectors.manager import MANAGER
+    from my_jarvis.gateway.sysconfig import frozen_enabled
+    from my_jarvis.shortcuts import load_shortcuts
+    from my_jarvis.skills import load_skills
+    from my_jarvis.workflow import load_workflows
+
+    pendings = store.pending_list()
+    ws_rows = store.list_workspaces()[:6]
+    shortcuts = [s for s in load_shortcuts() if s.is_active()]
+    workflows = [w for w in load_workflows() if w.is_active()]
+    skills = [s for s in load_skills() if s.is_active()]
+    scheds = scheduler.list_schedules()
+
+    recent_runs = [
+        dict(r)
+        for r in store.conn.execute(
+            "SELECT r.run_id, r.schedule_id, r.status, r.summary, r.started_at, r.finished_at, "
+            "COALESCE(s.name, r.schedule_id) AS schedule_name "
+            "FROM schedule_runs r LEFT JOIN schedules s ON s.id = r.schedule_id "
+            "ORDER BY r.started_at DESC LIMIT 10"
+        ).fetchall()
+    ]
+    active_conns = MANAGER.active_servers()
+    return {
+        "frozen": frozen_enabled(),
+        "pending_items": pendings,
+        "workspaces": [_ws_brief(w) for w in ws_rows],
+        "recent_schedule_runs": recent_runs,
+        "shortcuts": [
+            {"id": s.id, "name": s.name, "description": s.description, "category": s.category}
+            for s in shortcuts[:6]
+        ],
+        "workflows": [
+            {"id": w.id, "description": w.description}
+            for w in workflows[:6]
+        ],
+        "connectors_online": list(active_conns),
+        "counts": {
+            "pending": len(pendings),
+            "workspaces": len(store.list_workspaces()),
+            "skills_active": len(skills),
+            "shortcuts_active": len(shortcuts),
+            "workflows_active": len(workflows),
+            "schedules": len(scheds),
+            "connectors_online": len(active_conns),
+        },
+    }
+
+
+@app.get("/api/usage")
+async def usage_stats(days: int = 14, _: None = Depends(auth)) -> dict:
+    """本地用量与审计活动统计（按工作区上下文 Token 估算 + 近 N 天工具调用趋势）。"""
+    from my_jarvis.agent.context import sessions_usage
+    from my_jarvis.gateway.session import sanitize_session_id
+
+    days = max(1, min(int(days or 14), 90))
+    usage_map = sessions_usage()
+    ws_list = store.list_workspaces()
+    by_workspace = []
+    total_tokens = 0
+    for w in ws_list:
+        ctx = usage_map.get(sanitize_session_id(str(w["id"]))) or {"tokens": 0, "messages": 0}
+        tok = int(ctx.get("tokens") or 0)
+        total_tokens += tok
+        by_workspace.append({
+            "id": w["id"],
+            "name": w["name"],
+            "type": w.get("type", "ephemeral"),
+            "tokens": tok,
+            "messages": int(w.get("message_count") or 0),
+            "last_active_at": w.get("last_active_at") or "",
+        })
+    by_workspace.sort(key=lambda x: x["tokens"], reverse=True)
+
+    by_day = [
+        dict(r)
+        for r in store.conn.execute(
+            "SELECT substr(ts, 1, 10) AS day, COUNT(*) AS total, "
+            "SUM(CASE WHEN decision='confirm' THEN 1 ELSE 0 END) AS confirmed, "
+            "SUM(CASE WHEN decision='deny' OR (exit_code IS NOT NULL AND exit_code != 0) "
+            "THEN 1 ELSE 0 END) AS failed "
+            "FROM audit_log WHERE ts IS NOT NULL "
+            "GROUP BY substr(ts, 1, 10) ORDER BY day DESC LIMIT ?",
+            (days,),
+        ).fetchall()
+    ]
+    by_day.reverse()
+
+    by_entrance = [
+        dict(r)
+        for r in store.conn.execute(
+            "SELECT COALESCE(entrance, 'unknown') AS entrance, COUNT(*) AS total "
+            "FROM audit_log GROUP BY entrance ORDER BY total DESC"
+        ).fetchall()
+    ]
+
+    top_tools = [
+        dict(r)
+        for r in store.conn.execute(
+            "SELECT tool_name, COUNT(*) AS total, "
+            "ROUND(AVG(COALESCE(duration_ms, 0)), 1) AS avg_duration_ms, "
+            "SUM(CASE WHEN decision='deny' OR (exit_code IS NOT NULL AND exit_code != 0) "
+            "THEN 1 ELSE 0 END) AS failed "
+            "FROM audit_log GROUP BY tool_name ORDER BY total DESC LIMIT 10"
+        ).fetchall()
+    ]
+    total_calls = store.conn.execute("SELECT COUNT(*) c FROM audit_log").fetchone()["c"]
+    return {
+        "total_context_tokens": total_tokens,
+        "total_audit_calls": total_calls,
+        "by_workspace": by_workspace[:20],
+        "by_day": by_day,
+        "by_entrance": by_entrance,
+        "top_tools": top_tools,
+    }
+
+
+@app.get("/api/search")
+async def global_search(q: str = "", limit: int = 8, _: None = Depends(auth)) -> dict:
+    """跨模块统一搜索：工作区 / 聊天记录 / 长期记忆 / 技能 / 快捷指令 / 工作流 / 笔记本。"""
+    needle = (q or "").strip()
+    lim = max(1, min(int(limit or 8), 30))
+    if not needle:
+        return {
+            "query": "",
+            "workspaces": [],
+            "messages": [],
+            "memories": [],
+            "skills": [],
+            "shortcuts": [],
+            "workflows": [],
+            "notebooks": [],
+        }
+    low = needle.lower()
+    like = f"%{needle}%"
+
+    ws_hits = [
+        {"id": w["id"], "name": w["name"], "type": w.get("type", "ephemeral"),
+         "description": w.get("description") or ""}
+        for w in store.list_workspaces()
+        if low in (w.get("name") or "").lower() or low in (w.get("description") or "").lower()
+    ][:lim]
+
+    msg_hits = [
+        dict(r)
+        for r in store.conn.execute(
+            "SELECT m.id, m.workspace_id, COALESCE(w.name, m.workspace_id) AS workspace_name, "
+            "m.role, substr(m.text, 1, 180) AS snippet, m.created_at "
+            "FROM chat_msgs m LEFT JOIN workspaces w ON w.id = m.workspace_id "
+            "WHERE m.text LIKE ? ORDER BY m.id DESC LIMIT ?",
+            (like, lim),
+        ).fetchall()
+    ]
+
+    mem_hits = [
+        dict(r)
+        for r in store.conn.execute(
+            "SELECT id, key, substr(value, 1, 160) AS value, scope, category "
+            "FROM memories WHERE status='active' AND (key LIKE ? OR value LIKE ? OR category LIKE ?) "
+            "ORDER BY pinned DESC, updated_at DESC LIMIT ?",
+            (like, like, like, lim),
+        ).fetchall()
+    ]
+
+    from my_jarvis.notebooks.registry import load_notebooks
+    from my_jarvis.shortcuts import load_shortcuts
+    from my_jarvis.skills import load_skills
+    from my_jarvis.workflow import load_workflows
+
+    skill_hits = [
+        {"name": s.name, "description": s.description, "status": s.status}
+        for s in load_skills()
+        if low in s.name.lower() or low in (s.description or "").lower()
+    ][:lim]
+
+    sc_hits = [
+        {"id": s.id, "name": s.name, "description": s.description, "category": s.category}
+        for s in load_shortcuts()
+        if low in s.id.lower() or low in (s.name or "").lower() or low in (s.description or "").lower()
+    ][:lim]
+
+    wf_hits = [
+        {"id": w.id, "description": w.description, "status": w.status}
+        for w in load_workflows()
+        if low in w.id.lower() or low in (w.description or "").lower()
+    ][:lim]
+
+    nb_hits = [
+        {"id": n.id, "title": n.name or n.id, "description": n.description or ""}
+        for n in load_notebooks()
+        if low in (n.name or "").lower() or low in (n.description or "").lower()
+    ][:lim]
+
+    return {
+        "query": needle,
+        "workspaces": ws_hits,
+        "messages": msg_hits,
+        "memories": mem_hits,
+        "skills": skill_hits,
+        "shortcuts": sc_hits,
+        "workflows": wf_hits,
+        "notebooks": nb_hits,
+    }
+
+
+def _redact_config_dict(obj: object) -> object:
+    """递归脱敏配置对象中的任何敏感密钥字段（api_key / secret / token / password）。"""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            kl = str(k).lower()
+            if any(w in kl for w in ("api_key", "secret", "password", "token")):
+                continue
+            out[k] = _redact_config_dict(v)
+        return out
+    if isinstance(obj, list):
+        return [_redact_config_dict(x) for x in obj]
+    return obj
+
+
+@app.get("/api/backup/export")
+async def backup_export(_: None = Depends(auth)):
+    """导出全量脱敏数据快照（.zip）：含配置、数据库热备份、技能/快捷指令/工作流/笔记本，不含密钥与 token。"""
+    import io
+    import sqlite3
+    import tempfile
+    import zipfile
+
+    from fastapi.responses import Response
+
+    import my_jarvis.gateway.paths as paths_mod
+    from my_jarvis import __version__
+
+    buf = io.BytesIO()
+    included: list[str] = []
+    skip_dirs = {".git", "__pycache__", "node_modules", ".venv"}
+
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        # 1. 脱敏配置
+        cfg_file = CONFIG_DIR / "jarvis.yaml"
+        if cfg_file.exists():
+            raw_cfg = yaml.safe_load(cfg_file.read_text(encoding="utf-8")) or {}
+            clean_cfg = _redact_config_dict(raw_cfg)
+            zf.writestr(
+                "config/jarvis.yaml",
+                yaml.safe_dump(clean_cfg, allow_unicode=True, sort_keys=False),
+            )
+            included.append("config/jarvis.yaml")
+        perm_file = CONFIG_DIR / "permissions.yaml"
+        if perm_file.exists():
+            zf.writestr("config/permissions.yaml", perm_file.read_text(encoding="utf-8"))
+            included.append("config/permissions.yaml")
+
+        # 2. SQLite 安全热备份
+        with tempfile.TemporaryDirectory() as td:
+            snap_db = Path(td) / "jarvis.db"
+            dst = sqlite3.connect(snap_db)
+            try:
+                store.conn.backup(dst)
+            finally:
+                dst.close()
+            zf.write(snap_db, arcname="data/jarvis.db")
+            included.append("data/jarvis.db")
+
+        # 3. 资产目录（skills / shortcuts / workflows / notebooks）
+        asset_dirs = [
+            ("skills", paths_mod.SKILLS_DIR),
+            ("shortcuts", paths_mod.SHORTCUTS_DIR),
+            ("workflows", paths_mod.WORKFLOWS_DIR),
+            ("notebooks", paths_mod.NOTEBOOKS_DIR),
+        ]
+        for prefix, root in asset_dirs:
+            if not root.exists():
+                continue
+            for p in root.rglob("*"):
+                if not p.is_file():
+                    continue
+                if any(part in skip_dirs for part in p.parts):
+                    continue
+                rel = p.relative_to(root).as_posix()
+                arc = f"{prefix}/{rel}"
+                zf.write(p, arcname=arc)
+                included.append(arc)
+
+        manifest = {
+            "format": "my-jarvis-backup",
+            "version": __version__,
+            "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "secrets_excluded": True,
+            "file_count": len(included),
+            "files": included[:200],
+        }
+        zf.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+
+    fname = f"my-jarvis-backup-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@app.post("/api/backup/inspect")
+async def backup_inspect(file: UploadFile = File(...), _: None = Depends(auth)) -> dict:
+    """校验并预览上传的备份快照 .zip（含 Zip Slip 路径安全检查）。"""
+    import io
+    import zipfile
+
+    raw = await file.read()
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(raw))
+    except zipfile.BadZipFile as e:
+        raise HTTPException(400, f"不是合法的 zip 文件: {e}") from e
+
+    with zf:
+        names = zf.namelist()
+        for n in names:
+            if n.startswith("/") or ".." in Path(n).parts:
+                raise HTTPException(400, f"检测到不安全路径条目: {n}")
+        manifest = {}
+        if "manifest.json" in names:
+            try:
+                manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+            except Exception as e:
+                raise HTTPException(400, f"manifest.json 解析失败: {e}") from e
+        buckets: dict[str, int] = {}
+        for n in names:
+            top = n.split("/", 1)[0]
+            buckets[top] = buckets.get(top, 0) + 1
+        return {
+            "ok": True,
+            "file_count": len(names),
+            "buckets": buckets,
+            "manifest": manifest,
+        }
+
+
+@app.get("/api/starter-packs")
+async def starter_packs_list(_: None = Depends(auth)) -> list:
+    from my_jarvis.shortcuts import load_shortcuts
+    from my_jarvis.starter_packs import list_packs
+
+    sc_ids = {s.id for s in load_shortcuts()}
+    sd_ids = {str(s["id"]) for s in scheduler.list_schedules()}
+    return list_packs(sc_ids, sd_ids)
+
+
+@app.post("/api/starter-packs/{pack_id}/install")
+async def starter_pack_install(pack_id: str, _: None = Depends(auth)) -> dict:
+    from my_jarvis.shortcuts.registry import get_shortcut, write_shortcut
+    from my_jarvis.starter_packs import get_pack
+
+    pack = get_pack(pack_id)
+    if not pack:
+        raise HTTPException(404, "模板包不存在")
+
+    created_shortcuts: list[str] = []
+    skipped_shortcuts: list[str] = []
+    for sc in pack.get("shortcuts", []):
+        if get_shortcut(sc["id"]) is not None:
+            skipped_shortcuts.append(sc["id"])
+        else:
+            write_shortcut(sc["id"], sc)
+            created_shortcuts.append(sc["id"])
+
+    created_schedules: list[str] = []
+    skipped_schedules: list[str] = []
+    existing_sids = {str(s["id"]) for s in scheduler.list_schedules()}
+    for sd in pack.get("schedules", []):
+        sid = sd["id"]
+        if sid in existing_sids:
+            skipped_schedules.append(sid)
+        else:
+            store.conn.execute(
+                "INSERT INTO schedules (id, name, cron, kind, payload_json, push_entrance, enabled, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
+                (
+                    sid,
+                    sd["name"],
+                    sd["cron"],
+                    sd["kind"],
+                    json.dumps(sd["payload"], ensure_ascii=False),
+                    sd.get("push_entrance", "web"),
+                    time.strftime("%Y-%m-%dT%H:%M:%S"),
+                ),
+            )
+            store.conn.commit()
+            try:
+                from my_jarvis.gateway.scheduler import cron_trigger
+
+                scheduler.sched.add_job(
+                    scheduler._fire,
+                    cron_trigger(sd["cron"]),
+                    args=[sid],
+                    id=sid,
+                    replace_existing=True,
+                )
+            except Exception:
+                log.warning("starter pack schedule register skipped: %s", sid, exc_info=True)
+            created_schedules.append(sid)
+
+    return {
+        "ok": True,
+        "pack_id": pack_id,
+        "created_shortcuts": created_shortcuts,
+        "skipped_shortcuts": skipped_shortcuts,
+        "created_schedules": created_schedules,
+        "skipped_schedules": skipped_schedules,
+        "already_installed": not created_shortcuts and not created_schedules,
+    }
 
 
 @app.get("/api/schedules/{sid}/runs")
@@ -4571,12 +5121,17 @@ async def status(x_jarvis_token: str | None = Header(default=None)) -> dict:
     from my_jarvis.shortcuts import load_shortcuts
     scripts = load_scripts()
     shortcuts = load_shortcuts()
-    from my_jarvis.gateway.sysconfig import debug_enabled, devzones_enabled
+    from my_jarvis.gateway.sysconfig import (
+        debug_enabled,
+        devzones_enabled,
+        frozen_enabled,
+    )
 
     return {"status": "online", "version": __version__, "authenticated": True,
             "ui_version": _webui_version(),
             "uptime_s": int(time.time() - _STARTED_AT),
             "pending": len(store.pending_list()),
+            "frozen": frozen_enabled(),
             "scripts_active": sum(1 for s in scripts if s.is_active()),
             "shortcuts_active": sum(1 for s in shortcuts if s.is_active()),
             "connectors_online": len(MANAGER.active_servers()),

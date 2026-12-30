@@ -800,7 +800,7 @@ class TestDistillLayout:
         assert "function openDistill" not in source
         assert "renderAssetCandidates" in source
 
-    def test_manual_generation_lives_in_config(self):
+    def test_manual_generation_lives_in_config_and_workspace_drawer(self):
         root = Path(__file__).parent.parent / "my_jarvis" / "webui"
         config = (root / "config.js").read_text(encoding="utf-8")
         workspaces = (root / "workspaces.js").read_text(encoding="utf-8")
@@ -808,7 +808,8 @@ class TestDistillLayout:
         assert "id=cf-distill-ws" in config
         assert "id=cf-distill-run" in config
         assert "/api/candidates/from-session" in config
-        assert "/api/candidates/from-session" not in workspaces
+        assert "id=ak-distill-now" in workspaces
+        assert "/api/candidates/from-session" in workspaces
 
     def test_distill_ui_explains_memory_separately(self):
         """配置页与沉淀侧栏都要说明偏好进记忆、只有三类资产进候选。"""

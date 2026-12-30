@@ -311,11 +311,16 @@ class JarvisScheduler:
         log.info("schedule fired: %s kind=%s", schedule_id, kind)
         status, summary = "failed", ""
         started_at = datetime.now().isoformat()
-        try:
-            status, summary = await self._execute(kind, payload, entrance, schedule_id)
-        except Exception as e:  # noqa: BLE001
-            log.exception("schedule %s failed", schedule_id)
-            summary = f"执行异常: {e}"
+        from my_jarvis.gateway.sysconfig import frozen_enabled
+
+        if frozen_enabled():
+            status, summary = "skipped:frozen", "全局冻结已开启，已跳过本次定时执行"
+        else:
+            try:
+                status, summary = await self._execute(kind, payload, entrance, schedule_id)
+            except Exception as e:
+                log.exception("schedule %s failed", schedule_id)
+                summary = f"执行异常: {e}"
         self.router.store.conn.execute(
             "UPDATE schedules SET last_run_at=?, last_status=? WHERE id=?",
             (datetime.now().isoformat(), status, schedule_id))

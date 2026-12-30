@@ -6,6 +6,12 @@ register("schedules",{title:t("定时任务"),render:async function(el){
    '<div class="page-head"><h1>'+t("定时任务")+'</h1>'+
    '<div class="sub">'+t("按 cron 定时执行：技能（按方法论跑）、脚本、快捷指令、工作流、LLM 推理；结果推送到指定入口，执行状态回写列表。")+'</div></div>'+
    '<div class=page-body>' +
+   '<div class="panel" id="sc-hb-panel" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">' +
+   '<span>💓 <b>'+t("内置心跳简报")+'</b></span>' +
+   '<span class="meta" id="sc-hb-meta">'+t("加载中…")+'</span>' +
+   '<span class="spacer"></span>' +
+   '<button class="btn sm" id="sc-hb-toggle">'+t("切换启用")+'</button>' +
+   '<button class="btn sm" id="sc-hb-cfg">'+t("编辑提示词")+'</button></div>' +
    '<div class="panel"><h3>'+t("新建任务")+'</h3>'+
    '<div class="tabs" id="sc-create-tabs" style="margin-bottom:10px">'+
    '<button data-t="form" class="on">'+t("表单创建")+'</button>'+
@@ -25,6 +31,23 @@ register("schedules",{title:t("定时任务"),render:async function(el){
   var flows=await api("GET","/api/workflows").catch(function(){return[]});
   var shortcuts=await api("GET","/api/shortcuts").catch(function(){return[]});
   var botGroups=await api("GET","/api/bot-groups").catch(function(){return[]});
+  var hbCfg=((await api("GET","/api/config").catch(function(){return{}})).heartbeat)||{};
+  function paintHeartbeat(){
+    var meta=el.querySelector("#sc-hb-meta");
+    var tgl=el.querySelector("#sc-hb-toggle");
+    if(!meta||!tgl)return;
+    meta.textContent=(hbCfg.enabled?t("已启用"):t("未启用"))+" · cron "+(hbCfg.cron||"0 8 * * *");
+    tgl.textContent=hbCfg.enabled?t("停用心跳"):t("启用心跳");
+  }
+  paintHeartbeat();
+  el.querySelector("#sc-hb-toggle").onclick=async function(){
+    var next=!hbCfg.enabled;
+    try{
+      await api("PUT","/api/config",{heartbeat:{enabled:next,cron:hbCfg.cron||"0 8 * * *",prompt:hbCfg.prompt||""}});
+      hbCfg.enabled=next;paintHeartbeat();toast(t("已保存（重启生效）"));
+    }catch(e){toast(e.message,true)}
+  };
+  el.querySelector("#sc-hb-cfg").onclick=function(){location.hash="#/config"};
   var editing=null;   // 正在编辑的任务 id（null=新建）
   var form=el.querySelector("#sc-form");
   form.innerHTML=

@@ -218,7 +218,7 @@ _FOLLOW: dict = {}
 
 
 def main() -> None:
-    SUBCOMMANDS = {"status", "token", "config", "install", "uninstall",
+    SUBCOMMANDS = {"status", "token", "open", "config", "install", "uninstall",
                    "scripts", "skills", "workflows", "shortcuts", "connectors",
                    "zones", "agents",
                    "runs", "market", "workspaces",
@@ -357,10 +357,30 @@ def main() -> None:
     wssub = wsp.add_subparsers(dest="action")
     wssub.add_parser("list", help="工作区列表")
 
+    # open
+    op = sub.add_parser("open", help="在默认浏览器中打开 Web 控制台（自动携带本地 Token）")
+    op.add_argument("--no-browser", action="store_true", help="仅打印控制台地址，不拉起浏览器")
+
     args = p.parse_args(argv)
 
     if args.cmd == "token":
         print(_token() or "(未生成，启动 Gateway 后自动创建)")
+        return
+
+    if args.cmd == "open":
+        token = _token()
+        if not token:
+            print("未找到 ~/.my-jarvis/token，请先启动 Gateway："
+                  ".venv/bin/python -m my_jarvis.gateway.app 或 jarvis install")
+            return
+        url = f"{_base()}/jarvis#/login?token={quote(token)}"
+        if args.no_browser:
+            print(url)
+            return
+        import webbrowser
+
+        print(f"正在打开控制台：{_base()}/jarvis")
+        webbrowser.open(url)
         return
 
     if args.cmd == "config":

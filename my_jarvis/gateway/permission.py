@@ -1130,6 +1130,14 @@ class PermissionEngine:
         既有调用与测试 monkeypatch。无人值守时 confirm 由 guard() 终止。
         """
         risk = self._risk_of(tool_call)
+        from .sysconfig import frozen_enabled
+
+        if frozen_enabled() and risk != RiskLevel.readonly:
+            return Verdict(
+                Decision.deny,
+                "global:frozen",
+                "全局冻结已开启，已阻断非只读操作",
+            )
         tc_check = (
             {**tool_call, "_platform": self.platform}
             if self.platform and "_platform" not in tool_call

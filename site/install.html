@@ -102,7 +102,7 @@ uv pip install -p .venv/bin/python -e ".[dev]"
     <h2>启动<em>网关</em>与控制台</h2>
     <div class="steps">
       <div class="step"><h3>启动网关</h3><p><code>.venv/bin/python -m my_jarvis.gateway.app</code>——首次启动会创建 <code>~/.my-jarvis/</code>(配置模板、权限 0600 的 token 文件、空数据库)。网关默认只监听 <b>127.0.0.1:8080</b>;局域网访问需显式改 <code>server.host</code>,且应放在 TLS + 鉴权代理之后(API 是明文 HTTP + 单一 token)。</p></div>
-      <div class="step"><h3>打开控制台</h3><p>访问 <code>http://127.0.0.1:8080/jarvis</code>,粘贴 <code>jarvis token</code> 输出的 token。十三页:工作区 · 笔记本 · 机器人 · 开发区 · 技能 · 快捷指令 · 连接器 · 工作流 · 定时 · 记忆 · 通道 · 审计 · 配置。</p></div>
+      <div class="step"><h3>打开控制台</h3><p>访问 <code>http://127.0.0.1:8080/jarvis</code>（或运行 <code>jarvis open</code>）,粘贴 <code>jarvis token</code> 输出的 token。十四页:总览 · 工作区 · 笔记本 · 机器人 · 开发区 · 技能 · 快捷指令 · 连接器 · 工作流 · 定时 · 记忆 · 通道 · 审计 · 配置。</p></div>
       <div class="step"><h3>或者用终端</h3><p><code>jarvis</code> 交互 REPL(y/n 确认);<code>jarvis "列出 ~/Downloads 里最大的 5 个文件"</code> 单次任务。写操作会触发确认:REPL 里回 y/n,控制台点按钮,聊天通道里回卡片。</p></div>
     </div>
   </section>

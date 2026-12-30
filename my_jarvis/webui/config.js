@@ -304,16 +304,39 @@ register("config",{title:t("配置"),render:async function(el){
     }
 
     else if(tab==="perm"){
+      var isFrozen=!!(perm.frozen||(typeof FROZEN!=="undefined"&&FROZEN));
+      var policies=perm.policy_summary||[
+        {title:t("凭据与密钥保护"),detail:t("禁止静默读取 token、agent-pwd 凭据库、SSH 私钥、云凭据与系统钥匙串。")},
+        {title:t("权限与审计自改防护"),detail:t("拦截任何试图修改权限配置、IM 白名单、监听地址或审计记录的操作。")},
+        {title:t("不可逆删除与破坏性操作"),detail:t("sudo、强制删除、git reset --hard / clean / 强制覆盖等操作必须当场人工确认。")},
+        {title:t("安装代码 / 生产部署 / 资金动作"),detail:t("全局包安装、管道执行远程脚本、生产部署或资金类操作必须人工确认。")}
+      ];
       el.querySelector("#cf-body").innerHTML=
-       '<div class="panel"><h3>'+t("权限规则（permissions.yaml 全文）")+'</h3>'+
-       '<textarea id=cf-perm rows=20>'+esc(perm.yaml||"")+'</textarea>'+
-       '<div class=pick-foot><span class=grow></span>'+
-       '<button class="btn primary" id=cf-perm-save>'+t("校验并保存（热重载）")+'</button></div></div>';
-      el.querySelector("#cf-perm-save").onclick=async function(){
-        try{await api("PUT","/api/permissions",{yaml_text:el.querySelector("#cf-perm").value});
-          toast(t("权限已保存并热重载"));perm=await api("GET","/api/permissions")}
-        catch(e){toast(e.message,true)}
+       '<div class="panel"><h3>'+t("安全边界（零配置权限引擎 v2）")+'</h3>'+
+       '<p class=meta>'+t("常规读写与日常开发动作默认放行，无需手工维护权限规则；只有命中下方内置安全底线的极度危险动作才需要当场人工确认（无人值守自动拒绝并报告），且不存在可绕过的永久放行规则。")+'</p>'+
+       '<div class="policy-grid" style="margin-top:12px">'+
+       policies.map(function(p){
+         return '<div class="policy-card"><b>'+esc(p.title)+'</b><div class="meta">'+esc(p.detail)+'</div></div>';
+       }).join("")+
+       '</div>'+
+       '<div class="meta" style="margin-top:12px">'+t("此外：L2 输入污染保护会在本轮读入外部不可信网页/内容后，自动将后续写与出站动作降级为需人工确认。")+'</div>'+
+       '</div>'+
+       '<div class="panel"><h3>'+t("全局冻结（Kill Switch）与审计")+'</h3>'+
+       '<p class=meta>'+t("紧急情况下可一键冻结：立即阻断所有非只读工具调用与定时任务自动执行，仅保留只读排障能力。")+'</p>'+
+       '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px">'+
+       '<button class="btn '+(isFrozen?"primary":"danger")+'" id="cf-freeze-toggle">'+
+       (isFrozen?("🔓 "+t("解除全局冻结")):("🔒 "+t("启用全局冻结")))+'</button>'+
+       '<button class="btn" id="cf-audit-confirm">'+t("查看需确认审计记录")+'</button>'+
+       '<button class="btn" id="cf-audit-deny">'+t("查看已拒绝审计记录")+'</button>'+
+       '</div></div>';
+      el.querySelector("#cf-freeze-toggle").onclick=async function(){
+        if(await setGlobalFreeze(!isFrozen)){
+          perm=await api("GET","/api/permissions").catch(function(){return perm});
+          render();
+        }
       };
+      el.querySelector("#cf-audit-confirm").onclick=function(){location.hash="#/audit?decision=confirm"};
+      el.querySelector("#cf-audit-deny").onclick=function(){location.hash="#/audit?decision=deny"};
     }
 
     else if(tab==="market"){
@@ -370,7 +393,14 @@ register("config",{title:t("配置"),render:async function(el){
        (sysc.devzones!==false?"checked":"")+'><span class=tr></span></span>'+t("显示开发区")+'</label>'+
        '<div class=meta style="margin-top:6px">'+t("关闭后控制台隐藏「开发区」菜单，开发区接口一并停用（agent 提示词里也不再注入开发区清单）。")+'</div>'+
        '<div class=pick-foot><span class=grow></span>'+
-       '<button class="btn primary" id=cf-sys-save>'+t("保存")+'</button></div></div>';
+       '<button class="btn primary" id=cf-sys-save>'+t("保存")+'</button></div></div>'+
+       '<div class="panel"><h3>'+t("数据备份与换机迁移")+'</h3>'+
+       '<p class=meta>'+t("一键导出全量脱敏快照（.zip）：包含配置（自动剔除密钥）、SQLite 数据库热备份、技能、快捷指令、工作流与笔记本。不包含 API Key 与本地 Token。")+'</p>'+
+       '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px">'+
+       '<button class="btn primary" id="cf-backup-export">⬇ '+t("导出全量快照 (.zip)")+'</button>'+
+       '<button class="btn" id="cf-backup-inspect-btn">🔍 '+t("校验备份包")+'</button>'+
+       '<input type="file" id="cf-backup-file" accept=".zip,application/zip" class="hidden">'+
+       '</div><pre id="cf-backup-out" class="out hidden" style="margin-top:10px"></pre></div>';
       el.querySelector("#cf-sys-save").onclick=async function(){
         try{await api("PUT","/api/config",{system:{
           debug:el.querySelector("#cf-debug").checked,
@@ -378,6 +408,39 @@ register("config",{title:t("配置"),render:async function(el){
           lang:sysc.lang||getLang()}});
           cfg=await api("GET","/api/config");pollStatus();toast(t("已保存（即时生效）"));}
         catch(e){toast(e.message,true)}
+      };
+      el.querySelector("#cf-backup-export").onclick=async function(){
+        var btn=el.querySelector("#cf-backup-export");btn.disabled=true;
+        try{
+          var r=await fetch(API_PREFIX+"/api/backup/export",{headers:{"X-Jarvis-Token":TOKEN}});
+          if(!r.ok)throw new Error("HTTP "+r.status);
+          var blob=await r.blob();
+          var a=document.createElement("a");
+          a.href=URL.createObjectURL(blob);
+          a.download="my-jarvis-backup-"+new Date().toISOString().slice(0,10)+".zip";
+          a.click();
+          setTimeout(function(){URL.revokeObjectURL(a.href)},5000);
+          toast(t("快照已开始下载"));
+        }catch(e){toast(e.message,true)}
+        finally{btn.disabled=false}
+      };
+      el.querySelector("#cf-backup-inspect-btn").onclick=function(){
+        el.querySelector("#cf-backup-file").click();
+      };
+      el.querySelector("#cf-backup-file").onchange=async function(){
+        var f=this.files&&this.files[0];if(!f)return;
+        var out=el.querySelector("#cf-backup-out");
+        out.classList.remove("hidden");out.textContent=t("校验中…");
+        try{
+          var fd=new FormData();fd.append("file",f);
+          var r=await fetch(API_PREFIX+"/api/backup/inspect",{
+            method:"POST",headers:{"X-Jarvis-Token":TOKEN},body:fd});
+          var data=await r.json().catch(function(){return{}});
+          if(!r.ok)throw new Error(data.detail||("HTTP "+r.status));
+          out.textContent=JSON.stringify(data,null,2);
+          toast(t("备份包校验通过"));
+        }catch(e){out.textContent="✘ "+e.message;toast(e.message,true)}
+        this.value="";
       };
     }
 

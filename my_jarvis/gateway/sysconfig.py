@@ -64,6 +64,11 @@ def devzones_enabled() -> bool:
     return bool(system_cfg().get("devzones", True))
 
 
+def frozen_enabled() -> bool:
+    """全局冻结（Kill Switch，默认关）：开启后阻断非只读操作与定时任务自动执行。"""
+    return bool(system_cfg().get("frozen", False))
+
+
 LANGS = ("zh-CN", "zh-TW", "en")
 
 

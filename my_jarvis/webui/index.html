@@ -20,33 +20,62 @@
 </div>
 
 <header class="topbar">
+  <button id="sidebar-toggle" class="btn sm" title="展开/收起导航栏">☰</button>
   <div class="brand">MY<span>JARVIS</span><em id="ver"></em></div>
-  <nav id="nav">
-    <a href="#/workspaces" data-route="workspaces">工作区</a>
-    <a href="#/bots" data-route="bots">机器人</a>
-    <a href="#/notebooks" data-route="notebooks">笔记本</a>
-    <a href="#/devzones" data-route="devzones">开发区</a>
-    <a href="#/skills" data-route="skills">技能</a>
-    <a href="#/shortcuts" data-route="shortcuts">快捷指令</a>
-    <a href="#/connectors" data-route="connectors">连接器</a>
-    <a href="#/workflows" data-route="workflows">工作流</a>
-    <a href="#/schedules" data-route="schedules">定时任务</a>
-    <a href="#/memories" data-route="memories">记忆</a>
-    <a href="#/audit" data-route="audit">审计</a>
-    <a href="#/channels" data-route="channels">通道</a>
-    <a href="#/config" data-route="config">配置</a>
-  </nav>
+  <button id="cmdk-btn" class="cmdk-trigger" type="button" title="全局搜索与命令面板 (Cmd/Ctrl+K)">
+    <span>🔍 搜索工作区、记忆、技能或命令…</span><kbd>⌘K</kbd>
+  </button>
+  <div class="spacer"></div>
   <a id="website-link" class="site-link" href="https://tyr-zhang.github.io/my-jarvis/index.html" target="_blank" rel="noopener noreferrer">官网</a>
+  <button id="pending-btn" class="btn sm" title="全局待确认操作">⏸ 待确认 <span id="pending-count" class="pending-badge hidden">0</span></button>
+  <button id="freeze-btn" class="btn sm" title="全局冻结：阻断非只读操作与定时任务">❄ 冻结</button>
   <button id="logout-btn" class="btn sm" title="退出登录">⏻ 退出</button>
 </header>
+<div id="freeze-banner" class="freeze-banner hidden">
+  <span>🔒 全局冻结已启用：所有非只读操作与定时自动任务均已被阻断。</span>
+  <button id="freeze-banner-off" class="btn sm">解除冻结</button>
+</div>
 
-<main id="view" class="view"></main>
+<div class="app-shell">
+  <aside id="sidebar" class="sidebar">
+    <nav id="nav">
+      <div class="nav-group">
+        <div class="nav-group-title">日常对话</div>
+        <a href="#/today" data-route="today">总览</a>
+        <a href="#/workspaces" data-route="workspaces">工作区</a>
+        <a href="#/bots" data-route="bots">机器人</a>
+        <a href="#/notebooks" data-route="notebooks">笔记本</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">自动化与能力</div>
+        <a href="#/skills" data-route="skills">技能</a>
+        <a href="#/shortcuts" data-route="shortcuts">快捷指令</a>
+        <a href="#/workflows" data-route="workflows">工作流</a>
+        <a href="#/schedules" data-route="schedules">定时任务</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">开发与连接</div>
+        <a href="#/devzones" data-route="devzones">开发区</a>
+        <a href="#/connectors" data-route="connectors">连接器</a>
+        <a href="#/channels" data-route="channels">通道</a>
+      </div>
+      <div class="nav-group">
+        <div class="nav-group-title">记忆与治理</div>
+        <a href="#/memories" data-route="memories">记忆</a>
+        <a href="#/audit" data-route="audit">审计与用量</a>
+        <a href="#/config" data-route="config">配置</a>
+      </div>
+    </nav>
+  </aside>
+  <main id="view" class="view"></main>
+</div>
 
 <script src="i18n.js"></script>
 <script src="app.js"></script>
 <script src="vendor/qr/qrcode.js"></script>
 <script src="vendor/xterm/xterm.js"></script>
 <script src="vendor/xterm/addon-fit.js"></script>
+<script src="today.js"></script>
 <script src="workspaces.js"></script>
 <script src="bots.js"></script>
 <script src="notebooks.js"></script>
