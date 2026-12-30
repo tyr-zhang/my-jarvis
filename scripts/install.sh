@@ -78,29 +78,63 @@ ok "Token: $TOKEN"
 
 # ── agent-pwd：凭据代理与 jarvis 保险库 ──
 # 主密码使用上面的 jarvis token，与密码管理自动解锁保持一致。
-# 幂等：已有 agent-pwd 不重复安装；jarvis 已初始化时不重置主密码。
+# 幂等：已有 agent-pwd 不重复安装；服务/保险库初始化失败不阻断 my-jarvis 安装。
 say "配置 agent-pwd 与 jarvis 保险库…"
-AGENT_PWD_BIN="$(command -v agent-pwd 2>/dev/null || true)"
-if [ -z "$AGENT_PWD_BIN" ] && [ -x "$HOME/.local/bin/agent-pwd" ]; then
-  AGENT_PWD_BIN="$HOME/.local/bin/agent-pwd"
-fi
+find_agent_pwd() {
+  local p
+  p="$(command -v agent-pwd 2>/dev/null || true)"
+  case "$p" in
+    /*) if [ -x "$p" ]; then echo "$p"; return 0; fi ;;
+  esac
+  for p in "$HOME/.local/bin/agent-pwd" "/usr/local/bin/agent-pwd" "/opt/homebrew/bin/agent-pwd"; do
+    if [ -x "$p" ]; then echo "$p"; return 0; fi
+  done
+  return 1
+}
+AGENT_PWD_BIN="$(find_agent_pwd || true)"
 if [ -z "$AGENT_PWD_BIN" ]; then
   # agent-pwd 的一键安装脚本已挪到其仓库 scripts/ 目录（旧路径 main/install.sh 已 404）。
-  curl -fsSL https://raw.githubusercontent.com/tyr-zhang/agent-password/main/scripts/install.sh | bash \
-    || err "agent-pwd 安装失败；可稍后执行 agent-pwd 技能中的安装命令"
-  AGENT_PWD_BIN="$(command -v agent-pwd 2>/dev/null || true)"
-  [ -z "$AGENT_PWD_BIN" ] && [ -x "$HOME/.local/bin/agent-pwd" ] && AGENT_PWD_BIN="$HOME/.local/bin/agent-pwd"
+  # 仅真的找不到二进制时才下载；已安装包存在时绝不重复执行，以免安装器报错。
+  if ! curl -fsSL https://raw.githubusercontent.com/tyr-zhang/agent-password/main/scripts/install.sh | bash; then
+    say "agent-pwd 安装脚本执行失败；继续检查本地是否已有 agent-pwd"
+  fi
+  AGENT_PWD_BIN="$(find_agent_pwd || true)"
 fi
-[ -n "$AGENT_PWD_BIN" ] && [ -x "$AGENT_PWD_BIN" ] || err "未找到 agent-pwd 可执行文件"
-"$AGENT_PWD_BIN" service install >/dev/null 2>&1 \
-  || say "agent-pwd 服务安装未完成；可稍后执行：agent-pwd service install"
-if ! "$AGENT_PWD_BIN" vault list | "$PYTHON" -c 'import json,sys
-v = json.load(sys.stdin).get("vaults", [])
-sys.exit(0 if any(x.get("name") == "jarvis" and x.get("initialized") for x in v) else 1)'; then
-  "$AGENT_PWD_BIN" init --vault jarvis --password "$TOKEN" >/dev/null \
-    || err "jarvis 保险库初始化失败；请检查 agent-pwd daemon 后重试"
+if [ -z "$AGENT_PWD_BIN" ]; then
+  say "未找到 agent-pwd（密码管理暂不可用）；可稍后执行 agent-pwd 技能中的安装命令"
+else
+  "$AGENT_PWD_BIN" service install >/dev/null 2>&1 \
+    || say "agent-pwd 服务安装未完成（可能已安装）；可稍后执行：agent-pwd service install"
+  # 只有明确解析成功且 jarvis 未初始化时才执行 init；vault list 失败 / daemon 未就绪时
+  # 绝不盲目 init（对已初始化或未支持的 CLI 会报错，导致整个安装脚本失败）。
+  VAULT_JSON="$("$AGENT_PWD_BIN" vault list 2>/dev/null)" || VAULT_JSON=""
+  VAULT_STATE="unknown"
+  if [ -n "$VAULT_JSON" ]; then
+    VAULT_STATE="$(printf '%s' "$VAULT_JSON" | "$PYTHON" -c 'import json,sys
+try:
+    d = json.loads(sys.stdin.read())
+    v = d.get("vaults", []) if isinstance(d, dict) else d
+    if not isinstance(v, list):
+        print("unknown")
+    else:
+        print("initialized" if any(isinstance(x, dict) and x.get("name") == "jarvis" and x.get("initialized") for x in v) else "uninitialized")
+except Exception:
+    print("unknown")' 2>/dev/null || echo unknown)"
+  fi
+  case "$VAULT_STATE" in
+    initialized)
+      ok "agent-pwd 就绪，jarvis 保险库已初始化" ;;
+    uninitialized)
+      if "$AGENT_PWD_BIN" init --vault jarvis --password "$TOKEN" >/dev/null 2>&1; then
+        ok "agent-pwd 就绪，jarvis 保险库已初始化（主密码与 jarvis token 一致）"
+      else
+        say "jarvis 保险库初始化未完成；可稍后执行：agent-pwd init --vault jarvis --password \"$TOKEN\""
+      fi
+      ;;
+    *)
+      say "无法读取 agent-pwd 保险库状态（daemon 可能未启动）；可稍后执行：agent-pwd service install && agent-pwd init --vault jarvis" ;;
+  esac
 fi
-ok "agent-pwd 就绪，jarvis 保险库已初始化（主密码与 jarvis token 一致）"
 
 # ── 可选：安装系统服务 ──
 if [ "${1:-}" = "--service" ]; then

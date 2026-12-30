@@ -80,32 +80,72 @@ Ok "Token: $token"
 
 # ── agent-pwd：凭据代理与 jarvis 保险库 ──
 # 主密码使用上面的 jarvis token，与密码管理自动解锁保持一致。
-# 幂等：已有 agent-pwd 不重复安装；jarvis 已初始化时不重置主密码。
+# 幂等：已有 agent-pwd 不重复安装；服务/保险库初始化失败不阻断 my-jarvis 安装。
 Say "配置 agent-pwd 与 jarvis 保险库…"
-$agentPwd = $null
-$cmd = Get-Command agent-pwd -ErrorAction SilentlyContinue
-if ($cmd) { $agentPwd = $cmd.Source }
+function Find-AgentPwd {
+  $c = Get-Command agent-pwd -ErrorAction SilentlyContinue
+  if ($c -and $c.Source -and (Test-Path $c.Source)) { return $c.Source }
+  foreach ($p in @(
+    "$env:LOCALAPPDATA\Programs\agent-pwd\agent-pwd.exe",
+    "$env:USERPROFILE\.local\bin\agent-pwd.exe",
+    "$env:USERPROFILE\.local\bin\agent-pwd"
+  )) {
+    if (Test-Path $p) { return $p }
+  }
+  return $null
+}
+$agentPwd = Find-AgentPwd
 if (-not $agentPwd) {
   # agent-pwd 的一键安装脚本已挪到其仓库 scripts/ 目录（旧路径 main/install.ps1 已 404）。
-  Invoke-RestMethod https://raw.githubusercontent.com/tyr-zhang/agent-password/main/scripts/install.ps1 | Invoke-Expression
-  $cmd = Get-Command agent-pwd -ErrorAction SilentlyContinue
-  if ($cmd) { $agentPwd = $cmd.Source }
+  # 仅真的找不到二进制时才下载；已安装包存在时绝不重复执行，以免安装器报错。
+  try {
+    Invoke-RestMethod https://raw.githubusercontent.com/tyr-zhang/agent-password/main/scripts/install.ps1 | Invoke-Expression
+  } catch {
+    Say "agent-pwd 安装脚本执行失败（$($_.Exception.Message)）；继续检查本地是否已有 agent-pwd"
+  }
+  $agentPwd = Find-AgentPwd
 }
-if (-not $agentPwd -and (Test-Path "$env:LOCALAPPDATA\Programs\agent-pwd\agent-pwd.exe")) {
-  $agentPwd = "$env:LOCALAPPDATA\Programs\agent-pwd\agent-pwd.exe"
+if (-not $agentPwd) {
+  Say "未找到 agent-pwd（密码管理暂不可用）；可稍后执行 agent-pwd 技能中的安装命令"
+} else {
+  # 原生命令失败在 PS 7.4+ 可能触发终止错误，临时放开以免服务已安装时中断整个安装。
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    & $agentPwd service install 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      Say "agent-pwd 服务安装未完成（可能已安装）；可稍后执行：agent-pwd service install"
+    }
+    # 只有明确解析成功且 jarvis 未初始化时才执行 init；vault list 失败时不盲目 init。
+    $vaultJson = ""
+    $LASTEXITCODE = 0
+    try { $vaultJson = & $agentPwd vault list 2>$null } catch {}
+    $vaultState = "unknown"
+    if ($LASTEXITCODE -eq 0 -and $vaultJson) {
+      $vaultState = ($vaultJson | & .venv\Scripts\python.exe -c "import json,sys
+try:
+    d=json.load(sys.stdin)
+    v=d.get('vaults',[]) if isinstance(d,dict) else d
+    print('unknown' if not isinstance(v,list) else ('initialized' if any(isinstance(x,dict) and x.get('name')=='jarvis' and x.get('initialized') for x in v) else 'uninitialized'))
+except Exception:
+    print('unknown')")
+    }
+    if ($vaultState -eq "initialized") {
+      Ok "agent-pwd 就绪，jarvis 保险库已初始化"
+    } elseif ($vaultState -eq "uninitialized") {
+      & $agentPwd init --vault jarvis --password $token 2>$null | Out-Null
+      if ($LASTEXITCODE -eq 0) {
+        Ok "agent-pwd 就绪，jarvis 保险库已初始化（主密码与 jarvis token 一致）"
+      } else {
+        Say "jarvis 保险库初始化未完成；可稍后执行：agent-pwd init --vault jarvis --password `"$token`""
+      }
+    } else {
+      Say "无法读取 agent-pwd 保险库状态（daemon 可能未启动）；可稍后执行：agent-pwd service install && agent-pwd init --vault jarvis"
+    }
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
 }
-if (-not $agentPwd) { Fail "未找到 agent-pwd 可执行文件；请检查安装脚本输出" }
-& $agentPwd service install 2>$null | Out-Null
-if ($LASTEXITCODE -ne 0) {
-  Say "agent-pwd 服务安装未完成；可稍后执行：agent-pwd service install"
-}
-$vaultList = & $agentPwd vault list 2>$null | & .venv\Scripts\python.exe -c "import json,sys; d=json.load(sys.stdin); print('1' if any(v.get('name') == 'jarvis' and v.get('initialized') for v in d.get('vaults', [])) else '0')"
-if ($LASTEXITCODE -ne 0) { Fail "无法读取 agent-pwd 保险库状态" }
-if ($vaultList.Trim() -ne "1") {
-  & $agentPwd init --vault jarvis --password $token 2>$null | Out-Null
-  if ($LASTEXITCODE -ne 0) { Fail "jarvis 保险库初始化失败；请检查 agent-pwd daemon 后重试" }
-}
-Ok "agent-pwd 就绪，jarvis 保险库已初始化（主密码与 jarvis token 一致）"
 
 Write-Host ""
 Say "========================================"
