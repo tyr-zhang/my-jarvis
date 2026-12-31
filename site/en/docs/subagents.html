@@ -69,7 +69,8 @@ orchestrator.</p>
 <pre><code>            ┌──────────── execute_skill ─────►  skill_execute    (one well-defined task, optional skill)
             ├──────────── execute_shortcuts ─►  shortcuts_execute (run a registered shortcut)
 jarvis-core ┼──────────── execute_workflow ──►  workflow_execute  (run a promoted workflow)
-            └──────────── execute_task ───────►  task_execute      (general tasks: plan → execute → adapt)
+            ├──────────── execute_task ───────►  task_execute      (general tasks: plan → execute → adapt)
+            └──────────── execute_knowledge_base ► knowledge_base    (Knowledge Base query/sync/register)
                                                    │
                                                    └── execute_shortcuts / execute_workflow
 </code></pre>
@@ -95,11 +96,12 @@ jarvis-core ┼──────────── execute_workflow ──►  
 <td>The orchestrator</td>
 </tr>
 <tr>
-<td><code>skill_execute.yaml</code>, <code>shortcuts_execute.yaml</code>, <code>workflow_execute.yaml</code>, <code>task_execute.yaml</code></td>
-<td>The four executors</td>
+<td><code>skill_execute.yaml</code>, <code>shortcuts_execute.yaml</code>, <code>workflow_execute.yaml</code>, <code>task_execute.yaml</code>, <code>deck_execute.yaml</code>, <code>knowledge_distill.yaml</code>, <code>knowledge_base.yaml</code></td>
+<td>Seven executors (including the dedicated Knowledge Base agent and the internal-only distillation agent)</td>
 </tr>
 </tbody>
 </table>
+<p><code>knowledge_base</code> exclusively holds the readonly <code>codegraph_*</code> query tools and the <code>knowledge_*</code> register/sync tools; registering a new repository downloads external code and always requires human confirmation.</p>
 <p>Put your own definitions and overrides in <code>~/.my-jarvis/subagents/&lt;name&gt;.yaml</code>.
 Definitions are loaded on <strong>every turn</strong>, so an edit applies to the next
 message without a restart. <code>GET /api/subagents</code> lists what is loaded and

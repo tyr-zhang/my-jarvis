@@ -1,9 +1,15 @@
-"""Bot 档案校验与人设模板（数据纯函数，无 I/O 依赖）。"""
+"""Bot 档案校验与人设模板（内置预置岗位 + 随包 agency-agents 人设目录）。"""
+
 from __future__ import annotations
 
+import json
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 MAX_NAME_LEN = 40
+PERSONAS_PATH = Path(__file__).parent / "personas" / "personas.json"
+PRESET_GROUP = "preset"
 
 # 预置岗位模板（只读；「以此创建」= 用同字段 POST /api/bots）
 BOT_TEMPLATES: list[dict[str, Any]] = [
@@ -81,11 +87,135 @@ BOT_TEMPLATES: list[dict[str, Any]] = [
 ]
 
 # 导出/导入 JSON 携带的档案字段（不含 id/时间戳/头像文件）
-EXPORT_FIELDS = ("name", "title", "description", "greeting", "avatar_emoji",
-                 "avatar_color", "model_id", "is_primary")
+EXPORT_FIELDS = (
+    "name",
+    "title",
+    "description",
+    "greeting",
+    "avatar_emoji",
+    "avatar_color",
+    "model_id",
+    "is_primary",
+)
 
 
-def validate_bot(data: dict, store: Any = None, exclude_id: str = "") -> tuple[dict | None, str]:
+@lru_cache(maxsize=1)
+def _persona_catalog() -> dict:
+    """随包目录（wheel 内 JSON，UTF-8）；进程内缓存避免每次请求解析 2MB。"""
+    if not PERSONAS_PATH.is_file():
+        return {"source": {}, "divisions": [], "templates": []}
+    try:
+        data = json.loads(PERSONAS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"source": {}, "divisions": [], "templates": []}
+    return data if isinstance(data, dict) else {}
+
+
+def clear_persona_cache() -> None:
+    _persona_catalog.cache_clear()
+
+
+def persona_source() -> dict:
+    return dict(_persona_catalog().get("source") or {})
+
+
+def template_divisions() -> list[dict]:
+    """分组清单（含每组数量）；预置岗位作为独立分组排在最后。"""
+    out = [dict(d) for d in (_persona_catalog().get("divisions") or [])]
+    out.append(
+        {
+            "id": PRESET_GROUP,
+            "label": "Preset roles",
+            "label_zh": "预置岗位",
+            "color": "#4f7cff",
+            "emoji": "🧭",
+            "count": len(BOT_TEMPLATES),
+        }
+    )
+    return out
+
+
+def _preset_templates() -> list[dict]:
+    return [
+        {
+            "id": f"builtin-{i + 1}",
+            "group": PRESET_GROUP,
+            "group_label": "Preset roles",
+            "group_label_zh": "预置岗位",
+            "name": t["name"],
+            "title": t["title"],
+            "description": t["description"],
+            "summary": t["description"][:180],
+            "greeting": t["greeting"],
+            "vibe": "",
+            "avatar_emoji": t["avatar_emoji"],
+            "avatar_color": t["avatar_color"],
+            "source": "builtin",
+            "path": "",
+        }
+        for i, t in enumerate(BOT_TEMPLATES)
+    ]
+
+
+def all_templates() -> list[dict]:
+    """完整模板记录（含最长 8000 字的人设正文），仅服务端内部使用。"""
+    return [
+        *(dict(t) for t in (_persona_catalog().get("templates") or [])),
+        *_preset_templates(),
+    ]
+
+
+_LIST_FIELDS = (
+    "id",
+    "name",
+    "title",
+    "group",
+    "group_label",
+    "group_label_zh",
+    "summary",
+    "avatar_emoji",
+    "avatar_color",
+    "source",
+)
+
+
+def list_templates() -> list[dict]:
+    """列表接口投影：不含人设正文，description 用短摘要（兼容旧字段）。"""
+    items = []
+    for t in all_templates():
+        row = {k: t.get(k, "") for k in _LIST_FIELDS}
+        row["description"] = t.get("summary") or str(t.get("description", ""))[:180]
+        items.append(row)
+    return items
+
+
+def get_template(template_id: str) -> dict | None:
+    """详情：返回可直接填进「新建机器人」表单的完整字段。"""
+    for t in all_templates():
+        if t.get("id") == template_id:
+            return {
+                k: t.get(k, "")
+                for k in (
+                    "id",
+                    "name",
+                    "title",
+                    "description",
+                    "greeting",
+                    "avatar_emoji",
+                    "avatar_color",
+                    "group",
+                    "group_label",
+                    "group_label_zh",
+                    "summary",
+                    "source",
+                )
+            }
+    return None
+
+
+def validate_bot(
+    data: dict, store: Any = None, exclude_id: str = ""
+) -> tuple[dict | None, str]:
     """校验并收敛 Bot 表单数据。返回 (干净数据, 错误信息)；有错时前者为 None。
 
     model_id 指向配置页「模型」列表（models.items）的 id，留空 = 跟随默认模型；

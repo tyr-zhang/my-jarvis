@@ -1,7 +1,7 @@
 """知识库代码查询工具：包装本机 codegraph CLI 的只读查询命令。
 
 只暴露查询类命令（files/status/query/explore/context/node/callers/callees/impact/
-affected），索引 `.codegraph/` 由用户自行 `codegraph init` / `sync` 创建。
+affected），索引 `.codegraph/` 由代码同步流程自动更新（init -y / sync -q），不是 agent 工具。
 所有工具声明 risk=readonly 过 guard 审计；外部仓库内容经 wrap_untrusted 作为数据边界。
 """
 

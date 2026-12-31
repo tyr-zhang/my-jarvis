@@ -31,7 +31,7 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
    '<div id="chat-attach-bar" class="chat-attach-bar hidden"></div>'+
    '<form class="chat-form" id="chat-form">'+
    '<input type="file" id="chat-file" class="hidden" multiple>'+
-   '<button type="button" class="btn sm chat-attach-btn" id="chat-attach-btn" title="'+t("附加本地文件（PDF/Word/Excel/PPT/CSV/纯文本自动提取为上下文）")+'">📎</button>'+
+   '<button type="button" class="btn sm chat-attach-btn" id="chat-attach-btn" title="'+t("附加本地文件（图片直接展示；PDF/Word/Excel/PPT/CSV/纯文本自动提取为上下文）")+'">📎</button>'+
    '<textarea id="chat-inp" rows="1" placeholder="'+t("对 jarvis 说点什么…（Enter 发送，Shift+Enter 换行，支持拖拽文件）")+'" autocomplete="off"></textarea>'+
    '<button type="submit" class="btn primary" id="chat-send-btn">SEND</button>'+
    '<button type="button" class="btn danger hidden" id="chat-stop-btn">'+t("停止")+'</button>'+
@@ -116,8 +116,10 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
     if(!attachments.length){attachBar.classList.add("hidden");attachBar.innerHTML="";return}
     attachBar.classList.remove("hidden");
     attachBar.innerHTML=attachments.map(function(a,idx){
-      var meta=a.status?t("解析中…"):(a.chars?(" · "+a.chars+t(" 字符")):"");
-      return '<span class="attach-chip">📄 '+esc(a.name)+
+      var meta=a.status?(a.status==="uploading"?t("上传中…"):t("解析中…")):
+        (a.image?t("图片"):(a.chars?(" · "+a.chars+t(" 字符")):""));
+      var icon=a.image?'<img class="attach-img" src="'+esc(a.image)+'" alt="'+esc(a.name)+'">':"📄";
+      return '<span class="attach-chip">'+icon+' '+esc(a.name)+
         (meta?" <span class=attach-meta>"+esc(meta)+"</span>":"")+
         ' <button type="button" data-rm-att="'+idx+'">×</button></span>';
     }).join("");
@@ -127,6 +129,8 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
   }
 
   var DOC_EXTS=[".pdf",".docx",".pptx",".xlsx",".xlsm",".doc",".xls",".html",".htm"];
+  var IMAGE_EXTS=[".png",".jpg",".jpeg",".gif",".webp"];
+  var MAX_IMAGE_BYTES=10*1024*1024;
   var MAX_ATTACH_CHARS=12000;
 
   function readAttachedFiles(fileList){
@@ -134,6 +138,48 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
       var name=f.name||t("未命名文件");
       var lower=name.toLowerCase();
       var token=++attachSeq;
+      var isImage=IMAGE_EXTS.some(function(ext){return lower.slice(-ext.length)===ext});
+      if(isImage){
+        // 图片：本地先直接展示缩略图，同时落盘到网关，让模型可用 read_image 查看、
+        // 并在刷新/切换工作区后仍能通过历史里的路径重新展示（base64 不进模型上下文）。
+        if(f.size>MAX_IMAGE_BYTES){
+          attachments.push({token:token,name:name,content:"[图片过大 ("+Math.round(f.size/1024/1024)+"MB)，仅附文件名]"});
+          renderAttachments();return;
+        }
+        var reader=new FileReader();
+        reader.onload=function(){
+          var src=String(reader.result||"");
+          if(src.slice(0,11)!=="data:image/")return;
+          attachments.push({token:token,name:name,image:src,status:"uploading",
+            content:"[图片附件: "+name+"（已在工作区直接展示）]"});
+          renderAttachments();
+          var fd=new FormData();fd.append("file",f);
+          var ws=WS_STATE.current;
+          if(!ws){var none=attachments.find(function(a){return a.token===token});
+            if(none)delete none.status;renderAttachments();return}
+          fetch(API_PREFIX+"/api/workspaces/"+encodeURIComponent(ws)+"/images",{
+            method:"POST",headers:{"X-Jarvis-Token":TOKEN},body:fd
+          }).then(async function(r){
+            var d=await r.json().catch(function(){return{}});
+            if(!r.ok)throw new Error(d.detail||("HTTP "+r.status));
+            return d;
+          }).then(function(d){
+            var item=attachments.find(function(a){return a.token===token});
+            if(!item)return;
+            item.path=d.path;item.url=d.url;delete item.status;
+            item.content="[图片附件: "+name+"（本机路径: "+d.path+"；可用 read_image 查看图像内容）]";
+            renderAttachments();
+          }).catch(function(e){
+            var item=attachments.find(function(a){return a.token===token});
+            if(!item)return;
+            delete item.status;item.content="[图片附件: "+name+"（上传失败: "+e.message+"，仅本地展示）]";
+            renderAttachments();
+            toast(t("附件解析失败: ")+name+" · "+e.message,true);
+          });
+        };
+        reader.readAsDataURL(f);
+        return;
+      }
       var isDoc=DOC_EXTS.some(function(ext){return lower.slice(-ext.length)===ext});
       if(isDoc){
         if(f.size>10*1024*1024){
@@ -236,7 +282,7 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
     }catch(e){toast(e.message,true)}
   }
 
-  function add(cls,text){
+  function add(cls,text,images){
     var d=document.createElement("div");d.className="msg "+cls;
     var near=(log.scrollHeight - log.scrollTop - log.clientHeight) < 80;
     if(cls==="jarvis"){
@@ -269,9 +315,20 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
       };
       foot.appendChild(regen);
       d.appendChild(foot);
+    }else if(cls==="user"&&(/!\[/.test(text)||/\.(png|jpe?g|gif|webp)/i.test(text))){
+      // 历史回放时消息里带图片路径，也要直接显示图片
+      d.innerHTML=renderMarkdown(text);
     }else{
       d.textContent=text;
     }
+    (images||[]).forEach(function(im){
+      var img=document.createElement("img");
+      img.className="chat-img";
+      img.src=im.src;             // FileReader 生成的 data:image/*，不来自模型输出
+      img.alt=im.name||"image";
+      img.loading="lazy";
+      d.appendChild(img);
+    });
     if(thinkingEl&&thinkingEl.parentNode===log){log.insertBefore(d,thinkingEl)}
     else{log.appendChild(d)}
     scrollIfNearBottom(cls==="user" || near);
@@ -337,11 +394,14 @@ register("workspaces",{title:t("工作区"),full:true,render:async function(el){
     var payloadText=txt;
     if(attachments.length){
       var attBlock=attachments.map(function(a){
+        if(a.image)return "\n\n"+a.content;
         return "\n\n[附件: "+a.name+"]\n```\n"+(a.status?"[附件解析中，内容暂不可用]":a.content)+"\n```";
       }).join("");
       payloadText=(txt||t("请查看以下附件内容："))+attBlock;
     }
-    add("user",txt+(attachments.length?("  "+attachments.map(function(a){return "📎 "+a.name}).join(" ")):""));
+    var shownImages=attachments.filter(function(a){return a.image})
+      .map(function(a){return {name:a.name,src:a.image}});
+    add("user",txt+(attachments.length?("  "+attachments.map(function(a){return "📎 "+a.name}).join(" ")):""),shownImages);
     inp.value="";autoGrow();
     if(WS_STATE.current)localStorage.removeItem("jarvis-ws-draft-"+WS_STATE.current);
     attachments=[];renderAttachments();

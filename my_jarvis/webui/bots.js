@@ -611,24 +611,71 @@ register("bots",{title:t("机器人"),full:true,render:async function(el){
   }
 
   async function openTemplates(){
-    var tpls=await api("GET","/api/bots/templates").catch(function(){return[]});
+    var data=await api("GET","/api/bots/templates").catch(function(){return{items:[],divisions:[]}});
+    var tpls=data.items||[], divisions=data.divisions||[];
+    var group="all", kw="";
+    var zh=(typeof getLang==="function"&&(getLang()==="zh-CN"||getLang()==="zh-TW"));
     var d=document.createElement("div");d.className="drawer";
-    d.innerHTML="<div class=drawer-body style='max-width:640px'>"+
+    d.innerHTML="<div class=drawer-body style='max-width:960px'>"+
      "<div class=drawer-head><h2>"+t("人设模板")+"</h2>"+
+     "<span class=meta id=bt-count></span>"+
+     "<div class=spacer></div>"+
      "<button class='btn' id=bt-close>"+t("关闭")+"</button></div>"+
-     "<div class=meta>"+t("预置岗位模板：一键复制为你的机器人，字段可改。")+"</div>"+
-     (tpls.length?tpls.map(function(x,i){
-      return "<div class=panel style='margin-top:10px'>"+
-       "<div class='bot-head'><span class='bot-avatar' style='background:"+(esc(x.avatar_color)||"var(--panel2)")+"'>"+esc(x.avatar_emoji)+"</span>"+
-       "<div><b>"+esc(x.name)+"</b> <span class='meta'>"+esc(x.title||"")+"</span></div>"+
-       "<div class='spacer'></div><button class='btn sm primary' data-i='"+i+"'>"+t("以此创建")+"</button></div>"+
-       "<div class='meta' style='margin-top:6px;white-space:pre-wrap'>"+esc(x.description)+"</div></div>";
-     }).join(""):"<div class=empty>"+t("(无模板)")+"</div>")+"</div>";
+     "<div class=meta>"+t("内置 agency-agents 人设目录与预置岗位：按分组挑选或搜索，一键复制为机器人，字段可改。")+"</div>"+
+     "<div class=form-row style='margin:10px 0'>"+
+     "<div><input type=text id=bt-q placeholder='"+t("搜索名称 / 描述 / 分组…")+"' autocomplete=off></div></div>"+
+     "<div class='chip-bar' id=bt-groups style='margin-bottom:10px'>"+
+     "<button type=button class='chip-btn on' data-g='all'>"+t("全部")+" ("+tpls.length+")</button>"+
+     divisions.map(function(g){
+       return "<button type=button class=chip-btn data-g='"+esc(g.id)+"'>"+
+         esc(zh?(g.label_zh||g.label):g.label)+" ("+esc(g.count||0)+")</button>";
+     }).join("")+"</div>"+
+     "<div id=bt-list class=grid2></div></div>";
     document.body.appendChild(d);
+    var listBox=d.querySelector("#bt-list"),countBox=d.querySelector("#bt-count");
+
+    function render(){
+      var needle=kw.trim().toLowerCase();
+      var rows=tpls.filter(function(x){
+        if(group!=="all"&&x.group!==group)return false;
+        if(!needle)return true;
+        var hay=[x.name,x.title,x.summary,x.description,x.group_label,x.group_label_zh,x.group]
+          .join(" ").toLowerCase();
+        return hay.indexOf(needle)>=0;
+      });
+      countBox.textContent=t("共 ")+rows.length+" / "+tpls.length+t(" 个模板");
+      listBox.innerHTML=rows.length?rows.map(function(x){
+        return "<div class=panel style='margin:0'>"+
+         "<div class='bot-head'><span class='bot-avatar' style='background:"+
+         (esc(x.avatar_color)||"var(--panel2)")+"'>"+esc(x.avatar_emoji)+"</span>"+
+         "<div style='min-width:0'><b>"+esc(x.name)+"</b> "+
+         "<span class='badge info'>"+esc(zh?(x.group_label_zh||x.group_label):x.group_label)+"</span>"+
+         "<div class=meta>"+esc(x.title||"")+"</div></div></div>"+
+         "<div class=meta style='margin-top:6px;white-space:pre-wrap'>"+esc(x.description||"")+"</div>"+
+         "<div style='margin-top:8px;text-align:right'>"+
+         "<button class='btn sm primary' data-i='"+esc(x.id)+"'>"+t("以此创建")+"</button></div></div>";
+      }).join(""):"<div class=empty style='grid-column:1/-1'>"+
+        (tpls.length?t("(无匹配模板——调整搜索或分组)"):t("(无模板)"))+"</div>";
+      listBox.querySelectorAll("[data-i]").forEach(function(btn){
+        btn.onclick=async function(){
+          btn.disabled=true;
+          try{
+            var full=await api("GET","/api/bots/templates/"+encodeURIComponent(btn.dataset.i));
+            d.remove();openForm(null,full);
+          }catch(e){toast(e.message,true);btn.disabled=false}
+        };
+      });
+    }
     d.querySelector("#bt-close").onclick=function(){d.remove()};
-    d.querySelectorAll("[data-i]").forEach(function(btn){
-      btn.onclick=function(){d.remove();openForm(null,tpls[+btn.dataset.i])};
+    d.querySelector("#bt-q").oninput=function(){kw=this.value;render()};
+    d.querySelectorAll("#bt-groups button").forEach(function(b){
+      b.onclick=function(){
+        group=b.dataset.g;
+        d.querySelectorAll("#bt-groups button").forEach(function(x){x.classList.toggle("on",x===b)});
+        render();
+      };
     });
+    render();
   }
 
   function botPickerDrawer(title, checkedIds, onSave){

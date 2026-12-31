@@ -42,6 +42,7 @@ EXECUTORS = [
     "task_execute",
     "deck_execute",
     "knowledge_distill",
+    "knowledge_base",
 ]
 TOOLS = [
     "execute_skill",
@@ -49,6 +50,7 @@ TOOLS = [
     "execute_workflow",
     "execute_task",
     "execute_deck",
+    "execute_knowledge_base",
 ]
 ORCH_TOOLS = [
     "save_memory",
@@ -281,7 +283,7 @@ class TestLoad:
         )
         from my_jarvis.subagents import BUILTIN_DIR
 
-        assert len(list(BUILTIN_DIR.glob("*.yaml"))) == 7
+        assert len(list(BUILTIN_DIR.glob("*.yaml"))) == 8
         for path in BUILTIN_DIR.glob("*.yaml"):
             lines = path.read_text(encoding="utf-8").splitlines()
             assert not any(line.startswith("description:") for line in lines), path.name

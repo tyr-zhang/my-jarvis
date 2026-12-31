@@ -243,10 +243,14 @@ _OUTWARD_ACTION_MARKERS = (
     r"(?<![a-zA-Z0-9])(?:payment|payoff|transfer)(?![a-zA-Z0-9])",
 )
 
+# 登记外部代码仓库等价于把不可信代码下载到本机，固定需人工确认（只按工具名匹配）
+_KNOWLEDGE_REGISTER_MARKERS = (r"\bknowledge_add_repo\b",)
+
 CRITICAL_MARKERS = (
     *_CREDENTIAL_AND_CONFIG_MARKERS,
     *_INSTALL_AND_DEPLOY_MARKERS,
     *_OUTWARD_ACTION_MARKERS,
+    *_KNOWLEDGE_REGISTER_MARKERS,
 )
 
 # 硬底线系统破坏命令（即使在工作区内也永不自动放行或合并）
@@ -273,9 +277,7 @@ _SIMPLE_DELETE_CMDS_WIN = frozenset(
 _SHELL_VAR_RE = re.compile(r"[\$`%]")
 
 
-def _extract_delete_targets(
-    seg: str, posix: bool
-) -> tuple[str, list[str]] | None:
+def _extract_delete_targets(seg: str, posix: bool) -> tuple[str, list[str]] | None:
     """若该段是简单文件/目录删除命令（rm/rmdir/Remove-Item/del 等），返回 (cmd, targets)；
     否则返回 None。含变量展开或无法解析时返回 None（按不安全处理）。"""
     if _SHELL_VAR_RE.search(seg):
@@ -327,9 +329,7 @@ def _is_safe_workspace_root(root: Path) -> bool:
     return True
 
 
-def _is_scoped_safe_delete(
-    cmd: str, workspace_workdir: str, platform: str
-) -> bool:
+def _is_scoped_safe_delete(cmd: str, workspace_workdir: str, platform: str) -> bool:
     """判断一条命令中的破坏性动作是否全部落在当前工作区目录内的安全删除。
 
     规则：
@@ -369,7 +369,13 @@ def _is_scoped_safe_delete(
                 if "*" in raw_target or "?" in raw_target:
                     # 允许工作区子路径通配（如 ./dist/*），禁止根/父级通配
                     clean_prefix = raw_target.split("*", 1)[0].split("?", 1)[0]
-                    if not clean_prefix or clean_prefix in ("/", "\\", ".", "./", ".\\"):
+                    if not clean_prefix or clean_prefix in (
+                        "/",
+                        "\\",
+                        ".",
+                        "./",
+                        ".\\",
+                    ):
                         return False
                     candidate = (
                         Path(clean_prefix).expanduser()
@@ -381,7 +387,9 @@ def _is_scoped_safe_delete(
                         return False
                     continue
                 p = Path(raw_target).expanduser()
-                resolved = p.resolve() if p.is_absolute() else (base_resolved / p).resolve()
+                resolved = (
+                    p.resolve() if p.is_absolute() else (base_resolved / p).resolve()
+                )
                 if not _is_strict_subpath(resolved, base_resolved):
                     return False
         elif seg_risk == RiskLevel.destructive:
@@ -645,9 +653,7 @@ def _ps_expression(text: str) -> bool:
     return value
 
 
-_ENV_PREFIX = re.compile(
-    r"^(?:[A-Za-z_]\w*(?:\+=|=)(?:'[^']*'|\"[^\"]*\"|\S+)\s+)+"
-)
+_ENV_PREFIX = re.compile(r"^(?:[A-Za-z_]\w*(?:\+=|=)(?:'[^']*'|\"[^\"]*\"|\S+)\s+)+")
 _MAX_UNWRAP = 3
 _STRIPPABLE = {
     "time",
@@ -998,7 +1004,16 @@ class PermissionEngine:
         # 1. 凭据与权限配置：检查路径/命令/脚本/参数
         cred_blob = cls._join_fields(
             tool_call,
-            ("command", "script_text", "path", "file_path", "target", "url", "args", "arguments"),
+            (
+                "command",
+                "script_text",
+                "path",
+                "file_path",
+                "target",
+                "url",
+                "args",
+                "arguments",
+            ),
         )
         if any(
             re.search(pat, cred_blob, re.IGNORECASE)
@@ -1015,9 +1030,16 @@ class PermissionEngine:
         outward_blob = cls._join_fields(
             tool_call, ("tool", "mcp_tool", "url", "target")
         )
-        return any(
+        if any(
             re.search(pat, outward_blob, re.IGNORECASE)
             for pat in _OUTWARD_ACTION_MARKERS
+        ):
+            return True
+        # 4. 登记外部代码仓库：只查工具名，避免查询词误报
+        tool_name = cls._join_fields(tool_call, ("tool",))
+        return any(
+            re.search(pat, tool_name, re.IGNORECASE)
+            for pat in _KNOWLEDGE_REGISTER_MARKERS
         )
 
     @classmethod
@@ -1037,7 +1059,11 @@ class PermissionEngine:
         ).strip()
         if cmd:
             raw_plat = tool_call.get("_platform")
-            plat = raw_plat if isinstance(raw_plat, str) and raw_plat else current_platform()
+            plat = (
+                raw_plat
+                if isinstance(raw_plat, str) and raw_plat
+                else current_platform()
+            )
             posix = plat != "windows"
             try:
                 segs = split_command(cmd, plat)
@@ -1076,7 +1102,11 @@ class PermissionEngine:
                 or ""
             ).strip()
             raw_plat = tool_call.get("_platform")
-            plat = raw_plat if isinstance(raw_plat, str) and raw_plat else current_platform()
+            plat = (
+                raw_plat
+                if isinstance(raw_plat, str) and raw_plat
+                else current_platform()
+            )
             return not (ws_dir and cmd and _is_scoped_safe_delete(cmd, ws_dir, plat))
         return False
 
@@ -1101,16 +1131,14 @@ class PermissionEngine:
             except ValueError:
                 segs = [(cmd, False)]
             if len(segs) == 1:
-                seg_clean = _ENV_PREFIX.sub("", segs[0][0], count=1) if posix else segs[0][0]
+                seg_clean = (
+                    _ENV_PREFIX.sub("", segs[0][0], count=1) if posix else segs[0][0]
+                )
                 extracted = _extract_delete_targets(seg_clean, posix)
                 if extracted is not None:
                     _head, targets = extracted
                     parents = sorted(
-                        {
-                            str(Path(t).expanduser().parent)
-                            for t in targets
-                            if t
-                        }
+                        {str(Path(t).expanduser().parent) for t in targets if t}
                     )
                     return f"delete:{'|'.join(parents[:3])}"
                 toks = _tokens(seg_clean, posix)

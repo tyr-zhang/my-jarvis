@@ -44,7 +44,7 @@ memory:
   extract_interval_min: 10   # 扫描间隔（分钟）
 
 knowledge:
-  # 已登记 Git 仓库的定时同步（公开 https / git 协议地址；索引由用户自行 codegraph init/sync）
+  # 已登记 Git 仓库的定时同步（公开 https / git 协议地址；同步时自动更新 codegraph 索引）
   sync_cron: "0 */6 * * *"
 
 session:

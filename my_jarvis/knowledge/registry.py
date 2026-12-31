@@ -199,6 +199,10 @@ def add_repo(url: str, ref: str = "") -> dict:
         "last_error": "",
         "sync_state": "idle",
         "status": "cloning",
+        "index_state": "pending",
+        "index_command": "",
+        "index_error": "",
+        "last_index_at": "",
         "file_count": 0,
         "size_bytes": 0,
     }

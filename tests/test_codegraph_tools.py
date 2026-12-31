@@ -70,7 +70,7 @@ def test_codegraph_tools_in_catalog_and_yaml():
     root = (
         Path(__file__).resolve().parent.parent / "my_jarvis" / "subagents" / "builtin"
     )
-    for name in ("task_execute.yaml", "skill_execute.yaml"):
+    for name in ("knowledge_base.yaml",):
         text = (root / name).read_text(encoding="utf-8")
         for tool in names:
             assert f"- {tool}" in text, (name, tool)
@@ -162,7 +162,7 @@ def test_run_query_output_cap_timeout_and_missing_index_hint(kb_env, monkeypatch
     monkeypatch.setattr(graph.subprocess, "run", long_run)
     result = asyncio.run(graph.run_query("files", repo["id"]))
     assert result["truncated"] is True and "已截断" in result["output"]
-    assert "codegraph init" in result["hint"]
+    assert "立即同步" in result["hint"]
 
     def timeout(argv, **kwargs):
         raise subprocess.TimeoutExpired(argv, 90)

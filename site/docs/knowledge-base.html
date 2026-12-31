@@ -81,9 +81,10 @@
 每个工具的第一个参数都是已登记仓库 id，路径只能由注册表推导，不能传任意绝对路径。
 所有工具声明只读、经过权限引擎并写入审计；输出有超时与长度上限，外部代码被包在显式数据边界里，
 绝不会被当作指令执行。</p>
-<p><strong>索引由用户维护</strong>：请在克隆目录自行运行 <code>codegraph init</code>
-（内容变化后 <code>codegraph sync</code>）。本页不管理索引、不运行 <code>init/index/sync</code>；
-未安装 CLI 或缺索引时，工具返回可操作提示而不是反复重试。
+<p><strong>代码同步会自动更新 codegraph 索引</strong>：克隆成功后首次执行 <code>codegraph init -y</code>，
+后续每次登记/手动同步/cron 同步执行 <code>codegraph sync -q</code>（增量）。索引状态、命令与错误
+写在清单并在仓库卡片显示；未安装 CLI 时跳过并提示，索引更新失败不影响 git 同步结果。
+agent 工具仍只暴露查询类命令，不会自行创建或重建索引。
 随包内置技能 <code>knowledge-repo-reading</code> 教 AI 何时查仓库、先看文件树再定位符号、
 用调用链/影响面工具取证，并要求结论引用 <code>&lt;repo_id&gt;/&lt;路径&gt;:&lt;行号&gt;</code>。</p>
 <h2 id="两个 TAB">两个 TAB</h2>

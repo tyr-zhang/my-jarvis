@@ -93,12 +93,13 @@
   <table class="tbl">
     <thead><tr><th>Built-in definition</th><th>Tool / role</th><th>max_turns</th><th>Key relationship</th></tr></thead>
     <tbody>
-      <tr><td>jarvis-core</td><td>Main orchestrator</td><td>25</td><td>References all five executors and holds coordination, memory, and candidate tools.</td></tr>
+      <tr><td>jarvis-core</td><td>Main orchestrator</td><td>25</td><td>References all six executors and holds coordination, memory, and candidate tools.</td></tr>
       <tr><td>skill_execute</td><td>execute_skill</td><td>40</td><td>Skill, command, and browser/UI capabilities; runtime=workspace.</td></tr>
       <tr><td>task_execute</td><td>execute_task</td><td>30</td><td>General tasks; nests shortcuts_execute and workflow_execute.</td></tr>
       <tr><td>deck_execute</td><td>execute_deck</td><td>32</td><td>Deck pipeline; runtime=workspace and skills.</td></tr>
       <tr><td>shortcuts_execute</td><td>execute_shortcuts</td><td>4</td><td>Shortcuts; requires shortcut_id.</td></tr>
       <tr><td>workflow_execute</td><td>execute_workflow</td><td>4</td><td>Dynamic run_script; requires workflow_id.</td></tr>
+      <tr><td>knowledge_base</td><td>execute_knowledge_base</td><td>20</td><td>Dedicated Knowledge Base agent: readonly codegraph_* queries, knowledge_* register/sync tools, skills allowlist knowledge-repo-reading.</td></tr>
     </tbody>
   </table>
   <p>These values come from current built-in YAML, not older defaults in stale documentation. Every built-in is active with no platforms restriction. The built-in jarvis-core tool minimalism is a configuration fact, not a security invariant for arbitrary YAML: validation specifically prevents an orchestrator from declaring dynamic run_script, but does not categorically prohibit every static atomic tool.</p>

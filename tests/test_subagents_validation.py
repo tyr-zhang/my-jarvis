@@ -20,6 +20,7 @@ EXECUTORS = [
     "task_execute",
     "deck_execute",
     "knowledge_distill",
+    "knowledge_base",
 ]
 HELPER = "name: helper\ndescription: {zh-CN: x}\ninstructions: {zh-CN: x}\n"
 VALID = {
@@ -73,6 +74,7 @@ def test_malformed_user_values_are_reported_not_crashing(user_dir, body, fragmen
     # workflow_execute 需要 run_script（此处未传）→ 装配缺位；deck_execute 随内置清单在场
     assert sorted(built.executor_tools) == [
         "deck_execute",
+        "knowledge_base",
         "knowledge_distill",
         "shortcuts_execute",
         "skill_execute",

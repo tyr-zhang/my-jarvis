@@ -1,4 +1,5 @@
 """Gateway FastAPI 装配。"""
+
 from __future__ import annotations
 
 import asyncio
@@ -38,11 +39,14 @@ def _relay_configured() -> bool:
         return True
     try:
         import yaml as _yaml
+
         home_cfg = Path.home() / ".my-jarvis" / "config" / "jarvis.yaml"
         cfg_path = (
             home_cfg
             if home_cfg.exists()
-            else (Path(__file__).resolve().parent.parent.parent / "config" / "jarvis.yaml")
+            else (
+                Path(__file__).resolve().parent.parent.parent / "config" / "jarvis.yaml"
+            )
         )
         m = (_yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}).get(
             "models"
@@ -82,7 +86,12 @@ from my_jarvis.gateway.paths import (
     ensure_dirs,
 )
 from my_jarvis.gateway.permission import PermissionEngine
-from my_jarvis.gateway.protocol import Entrance, InboundMessage, OutboundMessage, OutboundType
+from my_jarvis.gateway.protocol import (
+    Entrance,
+    InboundMessage,
+    OutboundMessage,
+    OutboundType,
+)
 from my_jarvis.gateway.router import MessageRouter
 from my_jarvis.gateway.scheduler import JarvisScheduler
 from my_jarvis.gateway.store import Store
@@ -170,32 +179,39 @@ async def _lifespan(app: FastAPI):
     hb = CFG.get("heartbeat") or {}
     if hb.get("enabled") and hb.get("prompt") and hb.get("cron"):
         try:
-            scheduler.register_heartbeat(hb["cron"], hb["prompt"], hb.get("entrance", "web"))
+            scheduler.register_heartbeat(
+                hb["cron"], hb["prompt"], hb.get("entrance", "web")
+            )
             log.info("heartbeat registered: cron=%r", hb["cron"])
         except Exception as e:  # noqa: BLE001
             log.warning("heartbeat cron invalid: %s", e)
     from my_jarvis.shortcuts import recording as _recording
+
     try:
         await _recording.recover()
     except Exception:
         log.warning("recording recover failed", exc_info=True)
     from my_jarvis.devzones.runner import RUNNER as _agent_runner
+
     try:
         await _agent_runner.recover(store)
     except Exception:
         log.warning("agent run recover failed", exc_info=True)
     from my_jarvis.entrances.wecom import WECOM_BOT
+
     try:
         if WECOM_BOT.maybe_start(router):
             log.info("wecom bot long-connection starting")
     except Exception:
         log.warning("wecom bot start failed", exc_info=True)
     from my_jarvis.entrances.whatsapp import WA_BRIDGE
+
     try:
         WA_BRIDGE.maybe_start(router)
     except Exception:
         log.warning("whatsapp bridge start failed", exc_info=True)
     from my_jarvis.connectors.manager import MANAGER
+
     try:
         await MANAGER.start()
     except Exception:
@@ -206,34 +222,36 @@ async def _lifespan(app: FastAPI):
         from my_jarvis.knowledge import sync as kb_sync
 
         kb_sync.startup_recover()
-        kb_cron = str((CFG.get("knowledge") or {}).get("sync_cron")
-                      or DEFAULT_SYNC_CRON)
-        scheduler.add(kb_cron, "knowledge_sync", {}, sid="kb-sync-6h",
-                      name="知识库同步")
+        kb_cron = str(
+            (CFG.get("knowledge") or {}).get("sync_cron") or DEFAULT_SYNC_CRON
+        )
+        scheduler.add(
+            kb_cron, "knowledge_sync", {}, sid="kb-sync-6h", name="知识库同步"
+        )
         _kb_task = asyncio.create_task(kb_sync.startup_sync_missing())
-        _kb_task.add_done_callback(
-            lambda t: None if t.cancelled() else t.exception())
+        _kb_task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
     except Exception:
         log.warning("knowledge sync not scheduled", exc_info=True)
     try:
         from my_jarvis.skills.market import seed_curated_skills
+
         _seed_task = asyncio.create_task(seed_curated_skills())
-        _seed_task.add_done_callback(
-            lambda t: None if t.cancelled() else t.exception())
+        _seed_task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
     except Exception:
         log.warning("curated skill seed not scheduled", exc_info=True)
     # Memory extraction loop: periodically scan for new conversations, refine preferences/conventions -> save_memory
     # (silent under pytest / JARVIS_NO_SEED / when disabled via config; never blocks startup)
     try:
         from my_jarvis.tools.memory import memory_extraction_loop
+
         _mem_task = asyncio.create_task(memory_extraction_loop(engine=engine))
-        _mem_task.add_done_callback(
-            lambda t: None if t.cancelled() else t.exception())
+        _mem_task.add_done_callback(lambda t: None if t.cancelled() else t.exception())
     except Exception:
         log.warning("memory extraction loop not scheduled", exc_info=True)
     yield
     try:
         from my_jarvis.tools.base import kill_all
+
         await kill_all()
     except Exception:  # noqa: BLE001
         pass
@@ -243,11 +261,13 @@ async def _lifespan(app: FastAPI):
         pass
     try:
         from my_jarvis.entrances.wecom import WECOM_BOT
+
         await WECOM_BOT.stop()
     except Exception:  # noqa: BLE001
         pass
     try:
         from my_jarvis.entrances.whatsapp import WA_BRIDGE
+
         await WA_BRIDGE.stop()
     except Exception:  # noqa: BLE001
         pass
@@ -261,7 +281,12 @@ app = FastAPI(title="my-jarvis gateway", lifespan=_lifespan)
 store = Store(DATA_DIR / "jarvis.db")
 perm_path = CONFIG_DIR / "permissions.yaml"
 if not perm_path.exists():
-    perm_path.write_text((Path(__file__).parent.parent.parent / "config" / "permissions.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    perm_path.write_text(
+        (Path(__file__).parent.parent.parent / "config" / "permissions.yaml").read_text(
+            encoding="utf-8"
+        ),
+        encoding="utf-8",
+    )
 engine = PermissionEngine(perm_path)
 
 _ws_clients: list[WebSocket] = []
@@ -271,32 +296,46 @@ async def broadcast(out: OutboundMessage) -> None:
     dead = []
     for ws in _ws_clients:
         try:
-            await ws.send_text(json.dumps(out.model_dump(), default=str, ensure_ascii=False))
+            await ws.send_text(
+                json.dumps(out.model_dump(), default=str, ensure_ascii=False)
+            )
         except Exception:
             dead.append(ws)
     for ws in dead:
         _ws_clients.remove(ws)
     if out.entrance in (Entrance.wecom, Entrance.whatsapp):
         # 外部 IM 不支持逐 token 刷屏：仅投递完整消息，跳过流式增量、状态条与高频工具进度事件
-        if out.type in (OutboundType.stream_delta, OutboundType.tool_event, OutboundType.status):
+        if out.type in (
+            OutboundType.stream_delta,
+            OutboundType.tool_event,
+            OutboundType.status,
+        ):
             return
         try:
             if out.entrance == Entrance.wecom:
                 from my_jarvis.channels.registry import bound
+
                 if bound("wecom"):
                     from my_jarvis.entrances.wecom import WECOM_BOT
+
                     await WECOM_BOT.deliver(out.text, out.session_id or "")
             else:
                 from my_jarvis.channels.registry import bound
+
                 if bound("whatsapp"):
                     from my_jarvis.entrances.whatsapp import WA_BRIDGE
+
                     await WA_BRIDGE.deliver(out.text, out.session_id or "")
         except Exception as e:  # noqa: BLE001
             log.warning("channel send failed: %s", e)
 
 
-router = MessageRouter(store, engine, broadcast,
-                       confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)))
+router = MessageRouter(
+    store,
+    engine,
+    broadcast,
+    confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)),
+)
 scheduler = JarvisScheduler(router)
 
 _WS_MAX_INFLIGHT = 8
@@ -314,8 +353,11 @@ def _ws_origin_ok(ws: WebSocket) -> bool:
         return False
     if not o.netloc:
         return False
-    hosts = {h.strip().lower() for h in
-             (ws.headers.get("host"), ws.headers.get("x-forwarded-host")) if h}
+    hosts = {
+        h.strip().lower()
+        for h in (ws.headers.get("host"), ws.headers.get("x-forwarded-host"))
+        if h
+    }
     return o.netloc.lower() in hosts
 
 
@@ -357,25 +399,38 @@ async def ws_endpoint(ws: WebSocket) -> None:
             try:
                 data = json.loads(raw)
             except Exception as e:  # noqa: BLE001
-                await ws.send_text(json.dumps({"type": "error", "text": f"bad message: {e}"}))
+                await ws.send_text(
+                    json.dumps({"type": "error", "text": f"bad message: {e}"})
+                )
                 continue
             if isinstance(data, dict) and data.get("type") == "cancel":
                 wid = str(data.get("workspace_id") or data.get("session_id") or "")
                 n = _cancel_workspace_tasks(wid) if wid else 0
-                await ws.send_text(json.dumps({
-                    "type": "cancelled",
-                    "session_id": wid,
-                    "cancelled": n,
-                    "text": "已停止当前执行" if n else "当前没有正在执行的任务",
-                }, ensure_ascii=False))
+                await ws.send_text(
+                    json.dumps(
+                        {
+                            "type": "cancelled",
+                            "session_id": wid,
+                            "cancelled": n,
+                            "text": "已停止当前执行" if n else "当前没有正在执行的任务",
+                        },
+                        ensure_ascii=False,
+                    )
+                )
                 continue
             try:
                 msg = InboundMessage(**data)
             except Exception as e:  # noqa: BLE001
-                await ws.send_text(json.dumps({"type": "error", "text": f"bad message: {e}"}))
+                await ws.send_text(
+                    json.dumps({"type": "error", "text": f"bad message: {e}"})
+                )
                 continue
             if len(pending) >= _WS_MAX_INFLIGHT:
-                await ws.send_text(json.dumps({"type": "error", "text": "忙碌：并发消息过多，请稍后再发"}))
+                await ws.send_text(
+                    json.dumps(
+                        {"type": "error", "text": "忙碌：并发消息过多，请稍后再发"}
+                    )
+                )
                 continue
             wid = msg.workspace_id or msg.session_id or ""
 
@@ -384,11 +439,16 @@ async def ws_endpoint(ws: WebSocket) -> None:
                     await router.handle(m)
                 except asyncio.CancelledError:
                     try:
-                        await ws.send_text(json.dumps({
-                            "type": "cancelled",
-                            "session_id": target_wid,
-                            "text": "已停止当前执行",
-                        }, ensure_ascii=False))
+                        await ws.send_text(
+                            json.dumps(
+                                {
+                                    "type": "cancelled",
+                                    "session_id": target_wid,
+                                    "text": "已停止当前执行",
+                                },
+                                ensure_ascii=False,
+                            )
+                        )
                     except Exception:  # noqa: BLE001
                         log.debug("ws send cancelled notice failed", exc_info=True)
 
@@ -422,12 +482,18 @@ class ChatIn(BaseModel):
 @app.post("/api/chat")
 async def chat(body: ChatIn, _: None = Depends(auth)) -> dict:
     """同步单发：等 agent 跑完（含确认等待）并返回回复，便于脚本化集成。"""
-    msg = InboundMessage(entrance=Entrance(body.entrance),
-                         workspace_id=body.workspace_id or body.session_id,
-                         text=body.text)
+    msg = InboundMessage(
+        entrance=Entrance(body.entrance),
+        workspace_id=body.workspace_id or body.session_id,
+        text=body.text,
+    )
     out = await router.handle(msg)
-    return {"ok": True, "reply": out.text, "workspace_id": out.session_id,
-            "session_id": out.session_id}
+    return {
+        "ok": True,
+        "reply": out.text,
+        "workspace_id": out.session_id,
+        "session_id": out.session_id,
+    }
 
 
 class WorkspaceIn(BaseModel):
@@ -437,15 +503,32 @@ class WorkspaceIn(BaseModel):
     workdir: str = ""
     notes: str = ""
     pinned_skills: list[str] = []
-    auto_compact: bool | None = None   # None=不改动；True=上下文超阈值自动压缩
+    auto_compact: bool | None = None  # None=不改动；True=上下文超阈值自动压缩
 
 
 def _ws_brief(ws: dict) -> dict:
-    return {k: ws.get(k) for k in ("id", "name", "type", "description", "workdir",
-                                    "notes", "pinned_skills", "status", "message_count",
-                                    "auto_compact", "created_at", "last_active_at",
-                                    "members", "muted", "auto_relay", "max_rounds",
-                                    "discussion_mode")}
+    return {
+        k: ws.get(k)
+        for k in (
+            "id",
+            "name",
+            "type",
+            "description",
+            "workdir",
+            "notes",
+            "pinned_skills",
+            "status",
+            "message_count",
+            "auto_compact",
+            "created_at",
+            "last_active_at",
+            "members",
+            "muted",
+            "auto_relay",
+            "max_rounds",
+            "discussion_mode",
+        )
+    }
 
 
 def _attach_ctx(brief: dict, usage: dict | None = None) -> dict:
@@ -459,7 +542,10 @@ def _attach_ctx(brief: dict, usage: dict | None = None) -> dict:
     if usage is None:
         usage = sessions_usage()
     ctx = usage.get(sanitize_session_id(str(brief["id"]))) or {
-        "items": 0, "chars": 0, "tokens": 0}
+        "items": 0,
+        "chars": 0,
+        "tokens": 0,
+    }
     window = context_window_tokens()
     ctx["window"] = window
     ctx["percent"] = round(ctx["tokens"] / window * 100, 1) if window else 0
@@ -470,13 +556,17 @@ def _attach_ctx(brief: dict, usage: dict | None = None) -> dict:
 @app.get("/api/workspaces")
 async def workspaces_list(type: str | None = None, _: None = Depends(auth)) -> list:
     from my_jarvis.agent.context import sessions_usage
+
     usage = sessions_usage()
     if type:
         items = store.list_workspaces(type)
     else:
         # 默认列表不含 Bot 会话——它们在「机器人」页查看
-        items = [w for w in store.list_workspaces()
-                 if w.get("type") not in ("bot", "bot_group")]
+        items = [
+            w
+            for w in store.list_workspaces()
+            if w.get("type") not in ("bot", "bot_group")
+        ]
     return [_attach_ctx(_ws_brief(w), usage) for w in items]
 
 
@@ -489,9 +579,14 @@ async def workspace_create(body: WorkspaceIn, _: None = Depends(auth)) -> dict:
         raise HTTPException(400, "工作区名称不能为空白")
     ws = store.create_workspace(
         raw_name.strip() or ("新项目" if body.type == "project" else "新会话"),
-        body.type, description=body.description, workdir=body.workdir,
-        notes=body.notes, pinned_skills=body.pinned_skills, entrance="web",
-        auto_compact=int(bool(body.auto_compact)))
+        body.type,
+        description=body.description,
+        workdir=body.workdir,
+        notes=body.notes,
+        pinned_skills=body.pinned_skills,
+        entrance="web",
+        auto_compact=int(bool(body.auto_compact)),
+    )
     return {"ok": True, "workspace": _attach_ctx(_ws_brief(ws))}
 
 
@@ -504,18 +599,25 @@ async def workspace_get(ws_id: str, _: None = Depends(auth)) -> dict:
 
 
 @app.put("/api/workspaces/{ws_id}")
-async def workspace_update(ws_id: str, body: WorkspaceIn, _: None = Depends(auth)) -> dict:
+async def workspace_update(
+    ws_id: str, body: WorkspaceIn, _: None = Depends(auth)
+) -> dict:
     clean_name: str | None = None
     if body.name:
         if not body.name.strip():
             raise HTTPException(400, "工作区名称不能为空白")
         clean_name = body.name.strip()
     ws = store.update_workspace(
-        ws_id, name=clean_name, description=body.description or None,
-        workdir=body.workdir or None, notes=body.notes or None,
+        ws_id,
+        name=clean_name,
+        description=body.description or None,
+        workdir=body.workdir or None,
+        notes=body.notes or None,
         pinned_skills=body.pinned_skills or None,
-        auto_compact=(int(body.auto_compact)
-                      if body.auto_compact is not None else None))
+        auto_compact=(
+            int(body.auto_compact) if body.auto_compact is not None else None
+        ),
+    )
     if ws is None:
         raise HTTPException(404, "workspace not found")
     return {"ok": True, "workspace": _attach_ctx(_ws_brief(ws))}
@@ -529,8 +631,9 @@ async def workspace_delete(ws_id: str, _: None = Depends(auth)) -> dict:
 
 
 @app.get("/api/workspaces/{ws_id}/history")
-async def workspace_history(ws_id: str, limit: int = 200,
-                            _: None = Depends(auth)) -> list:
+async def workspace_history(
+    ws_id: str, limit: int = 200, _: None = Depends(auth)
+) -> list:
     """工作区对话历史（聊天页回放；按时间升序）。"""
     return store.chat_history(ws_id, limit=max(1, min(limit, 500)))
 
@@ -541,6 +644,7 @@ async def workspace_context_clear(ws_id: str, _: None = Depends(auth)) -> dict:
     if store.workspace(ws_id) is None:
         raise HTTPException(404, "workspace not found")
     from my_jarvis.agent.context import _maybe_await
+
     await _maybe_await(router.sessions.get(ws_id).clear_session())
     return {"ok": True}
 
@@ -552,14 +656,17 @@ async def workspace_context_compact(ws_id: str, _: None = Depends(auth)) -> dict
     if store.workspace(ws_id) is None:
         raise HTTPException(404, "workspace not found")
     from my_jarvis.agent.context import compact_session
+
     try:
         return await compact_session(
-            router.sessions.get(ws_id), store=store, workspace_id=ws_id)
+            router.sessions.get(ws_id), store=store, workspace_id=ws_id
+        )
     except RuntimeError as e:
         return {"ok": False, "error": str(e)}
 
 
 # ── 机器人（Bots）：角色化实体 CRUD + 专属会话对话 ──
+
 
 class BotIn(BaseModel):
     name: str = ""
@@ -591,11 +698,30 @@ def _validate_bot_body(body: BotIn, exclude_id: str = "") -> dict:
 
 
 @app.get("/api/bots/templates")
-async def bots_templates(_: None = Depends(auth)) -> list:
-    """预置人设模板（只读；「以此创建」= 用同字段 POST /api/bots）。"""
-    from my_jarvis.bots.profile import BOT_TEMPLATES
+async def bots_templates(_: None = Depends(auth)) -> dict:
+    """人设模板目录（只读）：分组 + 轻量卡片；「以此创建」再取详情。"""
+    from my_jarvis.bots.profile import (
+        list_templates,
+        persona_source,
+        template_divisions,
+    )
 
-    return [dict(t) for t in BOT_TEMPLATES]
+    return {
+        "items": list_templates(),
+        "divisions": template_divisions(),
+        "source": persona_source(),
+    }
+
+
+@app.get("/api/bots/templates/{template_id}")
+async def bots_template_detail(template_id: str, _: None = Depends(auth)) -> dict:
+    """人设模板详情：完整正文/开场白/头像字段，可直接填入新建机器人表单。"""
+    from my_jarvis.bots.profile import get_template
+
+    tpl = get_template(template_id)
+    if tpl is None:
+        raise HTTPException(404, "模板不存在")
+    return tpl
 
 
 @app.get("/api/bots/export")
@@ -603,10 +729,12 @@ async def bots_export(_: None = Depends(auth)) -> dict:
     """导出全部 Bot 档案（不含 id/时间戳/头像文件）。"""
     from my_jarvis.bots.profile import EXPORT_FIELDS
 
-    return {"format": "jarvis-bots-export", "version": 1,
-            "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            "bots": [{k: b.get(k) for k in EXPORT_FIELDS}
-                     for b in store.list_bots()]}
+    return {
+        "format": "jarvis-bots-export",
+        "version": 1,
+        "exported_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "bots": [{k: b.get(k) for k in EXPORT_FIELDS} for b in store.list_bots()],
+    }
 
 
 class BotImportIn(BaseModel):
@@ -640,11 +768,21 @@ async def bots_import(body: BotImportIn, _: None = Depends(auth)) -> dict:
         else:
             store.create_bot(**clean)
             created += 1
-    store.audit("web", "bots", "import_bots",
-                {"created": created, "updated": updated, "skipped": skipped},
-                "allow", "bots")
-    return {"ok": True, "created": created, "updated": updated,
-            "skipped": skipped, "errors": errors[:10]}
+    store.audit(
+        "web",
+        "bots",
+        "import_bots",
+        {"created": created, "updated": updated, "skipped": skipped},
+        "allow",
+        "bots",
+    )
+    return {
+        "ok": True,
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+        "errors": errors[:10],
+    }
 
 
 @app.get("/api/bots")
@@ -657,8 +795,14 @@ async def bots_create(body: BotIn, _: None = Depends(auth)) -> dict:
     clean = _validate_bot_body(body)
     bot = store.create_bot(**clean)
     _enforce_single_primary(bot["id"])
-    store.audit("web", bot["id"], "create_bot",
-                {"bot_id": bot["id"], "name": bot["name"]}, "allow", "bots")
+    store.audit(
+        "web",
+        bot["id"],
+        "create_bot",
+        {"bot_id": bot["id"], "name": bot["name"]},
+        "allow",
+        "bots",
+    )
     return {"ok": True, "bot": bot}
 
 
@@ -718,6 +862,7 @@ async def bot_chat(bot_id: str, body: BotChatIn, _: None = Depends(auth)) -> dic
 
 # ── 机器人群聊（Bot Groups）：2–6 个 Bot 的共享可见对话空间 ──
 
+
 class BotGroupIn(BaseModel):
     name: str = ""
     bot_ids: list[str] = []
@@ -729,8 +874,16 @@ class BotGroupIn(BaseModel):
 
 def _group_view(ws: dict) -> dict:
     """群聊视图：workspace 概要 + 成员 Bot 简档（前端渲染头像/禁言用）。"""
-    keys = ("id", "name", "title", "avatar_emoji", "avatar_color",
-            "avatar_image", "capabilities", "status")
+    keys = (
+        "id",
+        "name",
+        "title",
+        "avatar_emoji",
+        "avatar_color",
+        "avatar_image",
+        "capabilities",
+        "status",
+    )
     members = []
     for bid in ws.get("members") or []:
         b = store.bot(bid)
@@ -766,12 +919,22 @@ async def bot_group_create(body: BotGroupIn, _: None = Depends(auth)) -> dict:
     if mode not in ("smart", "roundtable", "mention_only"):
         raise HTTPException(400, "discussion_mode 须为 smart|roundtable|mention_only")
     store.update_workspace(
-        gid, members=ids,
-        auto_relay=int(body.auto_relay) if body.auto_relay is not None else (0 if mode == "mention_only" else 1),
+        gid,
+        members=ids,
+        auto_relay=int(body.auto_relay)
+        if body.auto_relay is not None
+        else (0 if mode == "mention_only" else 1),
         max_rounds=body.max_rounds if body.max_rounds else None,
-        discussion_mode=mode)
-    store.audit("web", gid, "create_bot_group",
-                {"group_id": gid, "name": name, "members": ids}, "allow", "bots")
+        discussion_mode=mode,
+    )
+    store.audit(
+        "web",
+        gid,
+        "create_bot_group",
+        {"group_id": gid, "name": name, "members": ids},
+        "allow",
+        "bots",
+    )
     return {"ok": True, "group": _group_view(store.workspace(gid) or {})}
 
 
@@ -784,8 +947,7 @@ async def bot_group_get(gid: str, _: None = Depends(auth)) -> dict:
 
 
 @app.put("/api/bot-groups/{gid}")
-async def bot_group_update(gid: str, body: BotGroupIn,
-                           _: None = Depends(auth)) -> dict:
+async def bot_group_update(gid: str, body: BotGroupIn, _: None = Depends(auth)) -> dict:
     ws = store.workspace(gid)
     if ws is None or ws.get("type") != "bot_group":
         raise HTTPException(404, "bot group not found")
@@ -803,7 +965,9 @@ async def bot_group_update(gid: str, body: BotGroupIn,
     if body.discussion_mode is not None:
         mode = body.discussion_mode.strip().lower()
         if mode not in ("smart", "roundtable", "mention_only"):
-            raise HTTPException(400, "discussion_mode 须为 smart|roundtable|mention_only")
+            raise HTTPException(
+                400, "discussion_mode 须为 smart|roundtable|mention_only"
+            )
         fields["discussion_mode"] = mode
         if mode == "mention_only" and body.auto_relay is None:
             fields["auto_relay"] = 0
@@ -825,8 +989,7 @@ async def bot_group_delete(gid: str, _: None = Depends(auth)) -> dict:
 
 
 @app.post("/api/bot-groups/{gid}/chat")
-async def bot_group_chat(gid: str, body: BotChatIn,
-                         _: None = Depends(auth)) -> dict:
+async def bot_group_chat(gid: str, body: BotChatIn, _: None = Depends(auth)) -> dict:
     """HTTP 单发兜底；返回最后一条 Bot 回复（实时多条经 WS 推送）。"""
     ws = store.workspace(gid)
     if ws is None or ws.get("type") != "bot_group":
@@ -837,8 +1000,9 @@ async def bot_group_chat(gid: str, body: BotChatIn,
 
 
 @app.post("/api/bots/{bot_id}/avatar")
-async def bot_avatar_upload(bot_id: str, file: UploadFile,
-                            _: None = Depends(auth)) -> dict:
+async def bot_avatar_upload(
+    bot_id: str, file: UploadFile, _: None = Depends(auth)
+) -> dict:
     """上传头像（png/jpg/webp，≤5MB），存 DATA_DIR/bots/avatars/（不进静态挂载）。"""
     if store.bot(bot_id) is None:
         raise HTTPException(404, "bot not found")
@@ -864,8 +1028,11 @@ async def bot_avatar_upload(bot_id: str, file: UploadFile,
 
 
 @app.get("/api/bots/{bot_id}/avatar")
-async def bot_avatar_get(bot_id: str, token: str | None = None,
-                         x_jarvis_token: str | None = Header(default=None)):
+async def bot_avatar_get(
+    bot_id: str,
+    token: str | None = None,
+    x_jarvis_token: str | None = Header(default=None),
+):
     """读取头像。<img> 无法带请求头：允许 ?token= 查询参数鉴权（与 WS 同口径）。"""
     supplied = token or x_jarvis_token
     if not supplied or not secrets.compare_digest(supplied, TOKEN):
@@ -892,7 +1059,9 @@ _APPROVE_DECISIONS = ("approve", "approve_session", "approve_run", "approve_alwa
 @app.post("/api/confirm")
 async def confirm(body: ConfirmIn, _: None = Depends(auth)) -> dict:
     if body.decision not in _APPROVE_DECISIONS + ("reject",):
-        raise HTTPException(400, f"decision must be one of {_APPROVE_DECISIONS + ('reject',)}")
+        raise HTTPException(
+            400, f"decision must be one of {_APPROVE_DECISIONS + ('reject',)}"
+        )
     approved = body.decision != "reject"
     row = store.decide(body.action_id, "approve" if approved else "reject")
     if not row:
@@ -917,6 +1086,7 @@ def apply_extended_decision(decision: str, row: dict) -> str:
     if decision in ("approve", "reject"):
         return ""
     from my_jarvis.gateway import allowlist
+
     try:
         tc = json.loads(row.get("params") or row.get("params_json") or "{}")
     except Exception:  # noqa: BLE001
@@ -944,6 +1114,7 @@ async def confirm_list(_: None = Depends(auth)) -> list:
 @app.get("/api/scripts")
 async def scripts_list(_: None = Depends(auth)) -> list:
     from my_jarvis.scripts import load_scripts
+
     return [_flow_brief(s) for s in load_scripts()]
 
 
@@ -952,8 +1123,11 @@ class ScriptStatusIn(BaseModel):
 
 
 @app.post("/api/scripts/{script_id}/status")
-async def script_status(script_id: str, body: ScriptStatusIn, _: None = Depends(auth)) -> dict:
+async def script_status(
+    script_id: str, body: ScriptStatusIn, _: None = Depends(auth)
+) -> dict:
     from my_jarvis.scripts.registry import set_script_status
+
     try:
         s = set_script_status(script_id, body.status)
     except ValueError as e:
@@ -973,6 +1147,7 @@ async def promote_script(script_id: str, _: None = Depends(auth)) -> dict:
 @app.delete("/api/scripts/{script_id}")
 async def script_delete(script_id: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.scripts.registry import delete_script
+
     if not delete_script(script_id):
         raise HTTPException(400, "仅用户配置目录脚本可删除（内置请用禁用）")
     router.reload_scripts()
@@ -981,12 +1156,14 @@ async def script_delete(script_id: str, _: None = Depends(auth)) -> dict:
 
 async def _set_workflow_status(wf_id: str, status: str) -> dict:
     from my_jarvis.workflow import get_workflow, write_workflow
+
     if status not in ("active", "candidate", "disabled"):
         raise HTTPException(400, "status 须为 active/candidate/disabled")
     w = get_workflow(wf_id)
     if w is None:
         raise HTTPException(404, "workflow not found")
     from my_jarvis.gateway import paths as gw_paths
+
     if w.root.parent != gw_paths.WORKFLOWS_DIR:
         raise HTTPException(400, "仅用户目录工作流可改状态")
     write_workflow(wf_id, {**w.manifest, "status": status})
@@ -1000,8 +1177,9 @@ class WorkflowStatusIn(BaseModel):
 
 
 @app.post("/api/workflows/{wf_id}/status")
-async def workflow_status(wf_id: str, body: WorkflowStatusIn,
-                          _: None = Depends(auth)) -> dict:
+async def workflow_status(
+    wf_id: str, body: WorkflowStatusIn, _: None = Depends(auth)
+) -> dict:
     """工作流启用/禁用（用户目录工作流；脚本走 /api/scripts/{id}/status）。"""
     return await _set_workflow_status(wf_id, body.status)
 
@@ -1011,10 +1189,12 @@ class WorkflowRenameIn(BaseModel):
 
 
 @app.post("/api/workflows/{wf_id}/rename")
-async def workflow_rename(wf_id: str, body: WorkflowRenameIn,
-                          _: None = Depends(auth)) -> dict:
+async def workflow_rename(
+    wf_id: str, body: WorkflowRenameIn, _: None = Depends(auth)
+) -> dict:
     """重命名工作流（改 id/目录名）；定时任务 wf:<id> 随后自动重同步。"""
     from my_jarvis.workflow import rename_workflow
+
     try:
         w = rename_workflow(wf_id, body.new_id)
     except ValueError as e:
@@ -1027,8 +1207,9 @@ async def workflow_rename(wf_id: str, body: WorkflowRenameIn,
 
 
 @app.get("/api/candidates")
-async def candidates(status: str | None = None, session_id: str | None = None,
-                     _: None = Depends(auth)) -> list:
+async def candidates(
+    status: str | None = None, session_id: str | None = None, _: None = Depends(auth)
+) -> list:
     return store.candidates(status, session_id=session_id)
 
 
@@ -1058,25 +1239,33 @@ async def candidates_from_session(body: SessionIn2, _: None = Depends(auth)) -> 
         raise HTTPException(404, "workspace not found")
     if body.target_kind is None:
         from my_jarvis.scripts import candidate_from_session
+
         cand = candidate_from_session(store, session_id)
         if not cand:
             raise HTTPException(404, "该会话无可提炼的成功步骤（命令执行成功才有记录）")
         return {"ok": True, "candidate": cand, "created": True}
 
     from my_jarvis.assets import distill_session
+
     try:
         cand, created = await distill_session(
-            store, session_id, target_kind=body.target_kind,
+            store,
+            session_id,
+            target_kind=body.target_kind,
             message_limit=body.message_limit,
         )
     except LookupError as e:
         raise HTTPException(404, str(e))
     except (ValueError, TypeError) as e:
         raise HTTPException(400, str(e))
-    await broadcast(OutboundMessage(
-        session_id=session_id, type=OutboundType.asset_candidate,
-        candidate=cand, entrance=Entrance.web,
-    ))
+    await broadcast(
+        OutboundMessage(
+            session_id=session_id,
+            type=OutboundType.asset_candidate,
+            candidate=cand,
+            entrance=Entrance.web,
+        )
+    )
     return {"ok": True, "candidate": cand, "created": created}
 
 
@@ -1089,9 +1278,11 @@ async def candidate_get(cid: str, _: None = Depends(auth)) -> dict:
 
 
 @app.put("/api/candidates/{cid}")
-async def candidate_update(cid: str, body: CandidateUpdateIn,
-                           _: None = Depends(auth)) -> dict:
+async def candidate_update(
+    cid: str, body: CandidateUpdateIn, _: None = Depends(auth)
+) -> dict:
     from my_jarvis.assets import update_candidate
+
     try:
         cand = update_candidate(store, cid, body.description, body.payload)
     except KeyError:
@@ -1104,6 +1295,7 @@ async def candidate_update(cid: str, body: CandidateUpdateIn,
 @app.post("/api/candidates/{cid}/validate")
 async def candidate_validate(cid: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.assets import revalidate_candidate
+
     try:
         validation = revalidate_candidate(store, cid)
     except KeyError:
@@ -1112,10 +1304,12 @@ async def candidate_validate(cid: str, _: None = Depends(auth)) -> dict:
 
 
 @app.post("/api/candidates/{cid}/dry-run")
-async def candidate_dry_run(cid: str, body: CandidateRunIn,
-                            _: None = Depends(auth)) -> dict:
+async def candidate_dry_run(
+    cid: str, body: CandidateRunIn, _: None = Depends(auth)
+) -> dict:
     """候选只读演练；写入/破坏性步骤按既有 dry 语义跳过。"""
     from my_jarvis.assets import dry_run_candidate
+
     try:
         return await dry_run_candidate(store, cid, body.params, engine, broadcast)
     except KeyError:
@@ -1134,19 +1328,30 @@ async def promote_candidate(cid: str, _: None = Depends(auth)) -> dict:
     try:
         if row.get("payload_json") and kind in ("skill", "shortcut", "workflow"):
             from my_jarvis.assets import publish_candidate
+
             result = publish_candidate(store, cid)
         else:
             from my_jarvis.scripts import promote_candidate as do_promote
+
             asset = do_promote(store, cid)
             result = {
-                "ok": True, "script_id": asset.id, "id": asset.id, "kind": asset.kind,
-                "description": asset.description, "status": asset.manifest.get("status"),
+                "ok": True,
+                "script_id": asset.id,
+                "id": asset.id,
+                "kind": asset.kind,
+                "description": asset.description,
+                "status": asset.manifest.get("status"),
             }
             session_id = row.get("created_from_session") or ""
             store.audit(
-                "web", session_id, "asset_candidate.publish",
+                "web",
+                session_id,
+                "asset_candidate.publish",
                 {"candidate_id": cid, "kind": asset.kind, "asset_id": asset.id},
-                "allow", "user_confirmed_legacy", exit_code=0, workspace_id=session_id,
+                "allow",
+                "user_confirmed_legacy",
+                exit_code=0,
+                workspace_id=session_id,
             )
     except FileExistsError as e:
         raise HTTPException(409, str(e))
@@ -1168,17 +1373,26 @@ async def delete_candidate(cid: str, _: None = Depends(auth)) -> dict:
         raise HTTPException(404, "candidate not found (或已转正不可删)")
     session_id = (row or {}).get("created_from_session") or ""
     store.audit(
-        "web", session_id, "asset_candidate.delete",
+        "web",
+        session_id,
+        "asset_candidate.delete",
         {"candidate_id": cid, "kind": (row or {}).get("kind")},
-        "allow", "user_dismissed", exit_code=0, workspace_id=session_id,
+        "allow",
+        "user_dismissed",
+        exit_code=0,
+        workspace_id=session_id,
     )
     return {"ok": True}
 
 
 def _flow_brief(s) -> dict:
-    common = {"id": s.id, "kind": s.kind, "description": s.description,
-              "status": s.manifest.get("status"),
-              "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin"}
+    common = {
+        "id": s.id,
+        "kind": s.kind,
+        "description": s.description,
+        "status": s.manifest.get("status"),
+        "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin",
+    }
     if s.kind == "skill":
         common["params"] = {}
     else:
@@ -1207,26 +1421,41 @@ def _valid_flow_id(sid: str | None) -> str:
 @app.get("/api/skills")
 async def skills_list(_: None = Depends(auth)) -> list:
     from my_jarvis.skills import load_skills
-    return [{"name": s.name, "description": s.description, "status": s.status,
-             "files": s.files,
-             "body_len": len(s.body),
-             "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin",
-             "market_source": s.market_source, "git_url": s.git_url,
-             "local_modified": s.local_modified}
-            for s in load_skills()]
+
+    return [
+        {
+            "name": s.name,
+            "description": s.description,
+            "status": s.status,
+            "files": s.files,
+            "body_len": len(s.body),
+            "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin",
+            "market_source": s.market_source,
+            "git_url": s.git_url,
+            "local_modified": s.local_modified,
+        }
+        for s in load_skills()
+    ]
 
 
 @app.get("/api/skills/{name}")
 async def skill_get(name: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.skills import get_skill
+
     s = get_skill(name)
     if s is None:
         raise HTTPException(404, "skill not found")
-    return {"name": s.name, "description": s.description, "status": s.status,
-            "body": s.body, "files": s.files,
-            "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin",
-            "market_source": s.market_source, "git_url": s.git_url,
-            "local_modified": s.local_modified}
+    return {
+        "name": s.name,
+        "description": s.description,
+        "status": s.status,
+        "body": s.body,
+        "files": s.files,
+        "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin",
+        "market_source": s.market_source,
+        "git_url": s.git_url,
+        "local_modified": s.local_modified,
+    }
 
 
 class SkillDocIn(BaseModel):
@@ -1238,6 +1467,7 @@ class SkillDocIn(BaseModel):
 
 def _valid_skill_name(name: str | None) -> str:
     import re as _re
+
     if not name or not _re.fullmatch(r"[a-z0-9][a-z0-9-]{2,63}", name):
         raise HTTPException(400, "name 须为 3-64 位小写字母/数字/连字符")
     return name
@@ -1247,6 +1477,7 @@ def _valid_skill_name(name: str | None) -> str:
 async def skill_create(body: SkillDocIn, _: None = Depends(auth)) -> dict:
     """新建技能（SKILL.md 方法论文档）。"""
     from my_jarvis.skills import get_skill, validate_skill_doc, write_skill_doc
+
     data = {**body.model_dump(), "name": _valid_skill_name(body.name)}
     errs = validate_skill_doc(data)
     if errs:
@@ -1261,6 +1492,7 @@ async def skill_create(body: SkillDocIn, _: None = Depends(auth)) -> dict:
 @app.put("/api/skills/{name}")
 async def skill_update(name: str, body: SkillDocIn, _: None = Depends(auth)) -> dict:
     from my_jarvis.skills import update_skill_doc
+
     try:
         s = update_skill_doc(name, body.model_dump())
     except ValueError as e:
@@ -1274,6 +1506,7 @@ async def skill_update(name: str, body: SkillDocIn, _: None = Depends(auth)) -> 
 @app.delete("/api/skills/{name}")
 async def skill_delete(name: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.skills import delete_skill_doc
+
     if not delete_skill_doc(name):
         raise HTTPException(400, "仅用户目录技能可删除（内置请用禁用）")
     router.reload_scripts()
@@ -1281,8 +1514,11 @@ async def skill_delete(name: str, _: None = Depends(auth)) -> dict:
 
 
 @app.post("/api/skills/{name}/status")
-async def skill_status(name: str, body: ScriptStatusIn, _: None = Depends(auth)) -> dict:
+async def skill_status(
+    name: str, body: ScriptStatusIn, _: None = Depends(auth)
+) -> dict:
     from my_jarvis.skills import set_skill_status
+
     try:
         s = set_skill_status(name, body.status)
     except ValueError as e:
@@ -1296,6 +1532,7 @@ async def skill_status(name: str, body: ScriptStatusIn, _: None = Depends(auth))
 @app.get("/api/skills/{name}/file")
 async def skill_file_get(name: str, path: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.skills.market import read_skill_file_content
+
     try:
         return await asyncio.to_thread(read_skill_file_content, name, path)
     except ValueError as e:
@@ -1311,8 +1548,11 @@ class SkillFileIn(BaseModel):
 async def skill_file_put(name: str, body: SkillFileIn, _: None = Depends(auth)) -> dict:
     """新建或修改技能包内文本文件（SKILL.md 要求合法 frontmatter）。"""
     from my_jarvis.skills.market import mark_skill_dirty, write_skill_file_content
+
     try:
-        r = await asyncio.to_thread(write_skill_file_content, name, body.path, body.content)
+        r = await asyncio.to_thread(
+            write_skill_file_content, name, body.path, body.content
+        )
         await asyncio.to_thread(mark_skill_dirty, name)
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -1332,9 +1572,16 @@ class SkillFromGitIn(BaseModel):
 async def skill_from_git(body: SkillFromGitIn, _: None = Depends(auth)) -> dict:
     """从 git 仓库创建技能（整包安装，记录 url/ref/commit 供后续更新）。"""
     from my_jarvis.skills.gitops import install_from_git
+
     try:
-        r = await asyncio.to_thread(install_from_git, body.url, body.ref or None,
-                                    body.path or None, body.name or None, body.force)
+        r = await asyncio.to_thread(
+            install_from_git,
+            body.url,
+            body.ref or None,
+            body.path or None,
+            body.name or None,
+            body.force,
+        )
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception as e:  # noqa: BLE001
@@ -1346,6 +1593,7 @@ async def skill_from_git(body: SkillFromGitIn, _: None = Depends(auth)) -> dict:
 @app.get("/api/skills/{name}/update-check")
 async def skill_update_check(name: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.skills.gitops import check_update
+
     try:
         return await asyncio.to_thread(check_update, name)
     except ValueError as e:
@@ -1355,6 +1603,7 @@ async def skill_update_check(name: str, _: None = Depends(auth)) -> dict:
 @app.post("/api/skills/{name}/update")
 async def skill_update_from_git(name: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.skills.gitops import update_from_git
+
     try:
         r = await asyncio.to_thread(update_from_git, name)
     except ValueError as e:
@@ -1367,13 +1616,23 @@ async def skill_update_from_git(name: str, _: None = Depends(auth)) -> dict:
 async def market_list(_: None = Depends(auth)) -> dict:
     """市场：源清单 + 全源技能扫描（git 源只读本地缓存，刷新需显式调用）。"""
     from my_jarvis.skills.market import market_sources, scan_market
+
     entries = scan_market()
-    return {"sources": market_sources(),
-            "skills": [{"name": e.skill.name, "description": e.skill.description,
-                        "source": e.source["name"], "source_type": e.source["type"],
-                        "files": e.skill.files,
-                        "installed": e.installed, "updatable": e.updatable}
-                       for e in entries]}
+    return {
+        "sources": market_sources(),
+        "skills": [
+            {
+                "name": e.skill.name,
+                "description": e.skill.description,
+                "source": e.source["name"],
+                "source_type": e.source["type"],
+                "files": e.skill.files,
+                "installed": e.installed,
+                "updatable": e.updatable,
+            }
+            for e in entries
+        ],
+    }
 
 
 class MarketRefreshIn(BaseModel):
@@ -1383,6 +1642,7 @@ class MarketRefreshIn(BaseModel):
 @app.post("/api/market/refresh")
 async def market_refresh(body: MarketRefreshIn, _: None = Depends(auth)) -> dict:
     from my_jarvis.skills.market import refresh_source
+
     return await refresh_source(body.source)
 
 
@@ -1395,6 +1655,7 @@ class MarketInstallIn(BaseModel):
 @app.post("/api/market/install")
 async def market_install(body: MarketInstallIn, _: None = Depends(auth)) -> dict:
     from my_jarvis.skills.market import install_from_market
+
     try:
         s = install_from_market(body.name, body.source, force=body.force)
     except ValueError as e:
@@ -1412,6 +1673,7 @@ async def market_update(body: MarketUpdateIn, _: None = Depends(auth)) -> dict:
     """更新市场技能：git 源先刷新缓存，刷新失败拒绝更新（绝不从旧缓存装）。"""
     from my_jarvis.skills import get_skill
     from my_jarvis.skills.market import market_sources, refresh_source, update_installed
+
     s = get_skill(body.name)
     if s is None:
         raise HTTPException(404, "skill not found")
@@ -1424,7 +1686,9 @@ async def market_update(body: MarketUpdateIn, _: None = Depends(auth)) -> dict:
     if src["type"] == "git":
         r = await refresh_source(origin)
         if not r.get("ok"):
-            raise HTTPException(502, f"来源刷新失败，已拒绝从旧缓存更新：{r.get('detail')}")
+            raise HTTPException(
+                502, f"来源刷新失败，已拒绝从旧缓存更新：{r.get('detail')}"
+            )
     try:
         s2 = update_installed(body.name)
     except ValueError as e:
@@ -1440,6 +1704,7 @@ async def skill_upload(file: UploadFile = File(...), _: None = Depends(auth)) ->
     from pathlib import Path as _P
 
     from my_jarvis.skills.market import install_from_zip
+
     data = await file.read()
     if not data:
         raise HTTPException(400, "空文件")
@@ -1461,10 +1726,15 @@ async def skill_upload(file: UploadFile = File(...), _: None = Depends(auth)) ->
 
 
 @app.post("/api/skills/{name}/files")
-async def skill_add_file(name: str, file: UploadFile = File(...),
-                         path: str = Form(""), _: None = Depends(auth)) -> dict:
+async def skill_add_file(
+    name: str,
+    file: UploadFile = File(...),
+    path: str = Form(""),
+    _: None = Depends(auth),
+) -> dict:
     """向技能包添加附件（脚本/参考资料）。path 留空用上传文件名。"""
     from my_jarvis.skills.market import add_bundle_file
+
     rel = path.strip() or file.filename or "attachment.bin"
     content = await file.read()
     try:
@@ -1480,8 +1750,11 @@ class BundleFileIn(BaseModel):
 
 
 @app.delete("/api/skills/{name}/files")
-async def skill_del_file(name: str, body: BundleFileIn, _: None = Depends(auth)) -> dict:
+async def skill_del_file(
+    name: str, body: BundleFileIn, _: None = Depends(auth)
+) -> dict:
     from my_jarvis.skills.market import remove_bundle_file
+
     try:
         ok = remove_bundle_file(name, body.path)
     except ValueError as e:
@@ -1493,12 +1766,14 @@ async def skill_del_file(name: str, body: BundleFileIn, _: None = Depends(auth))
 @app.get("/api/workflows")
 async def workflows_list(_: None = Depends(auth)) -> list:
     from my_jarvis.workflow import load_workflows
+
     return [_flow_brief(w) for w in load_workflows()]
 
 
 @app.get("/api/workflows/{wf_id}")
 async def workflow_get(wf_id: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.workflow import get_workflow
+
     w = get_workflow(wf_id)
     if w is None:
         raise HTTPException(404, "workflow not found")
@@ -1522,6 +1797,7 @@ def _validate_wf_body(body: WorkflowIn) -> dict:
     """校验并返回规整后的 manifest 数据（旧 steps 自动转 nodes）。"""
     from my_jarvis.workflow import validate_workflow
     from my_jarvis.workflow.graph import normalize_manifest
+
     data = body.model_dump()
     errs = validate_workflow(data)
     if errs:
@@ -1535,6 +1811,7 @@ def _validate_wf_body(body: WorkflowIn) -> dict:
 async def workflow_create(body: WorkflowIn, _: None = Depends(auth)) -> dict:
     from my_jarvis.skills import get_skill
     from my_jarvis.workflow import get_workflow, write_workflow
+
     data = _validate_wf_body(body)
     data["risk"] = data.get("risk") or "write"
     wid = _valid_flow_id(body.id or _new_flow_id(body.description))
@@ -1546,8 +1823,11 @@ async def workflow_create(body: WorkflowIn, _: None = Depends(auth)) -> dict:
 
 
 @app.put("/api/workflows/{wf_id}")
-async def workflow_update(wf_id: str, body: WorkflowIn, _: None = Depends(auth)) -> dict:
+async def workflow_update(
+    wf_id: str, body: WorkflowIn, _: None = Depends(auth)
+) -> dict:
     from my_jarvis.workflow import update_workflow
+
     data = _validate_wf_body(body)
     try:
         w = update_workflow(wf_id, data)
@@ -1563,6 +1843,7 @@ async def workflow_update(wf_id: str, body: WorkflowIn, _: None = Depends(auth))
 @app.delete("/api/workflows/{wf_id}")
 async def workflow_delete(wf_id: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.workflow import delete_workflow
+
     if not delete_workflow(wf_id):
         raise HTTPException(400, "仅用户目录工作流可删除（内置请用禁用）")
     router.reload_scripts()
@@ -1571,19 +1852,20 @@ async def workflow_delete(wf_id: str, _: None = Depends(auth)) -> dict:
 
 
 class WorkflowExportIn(BaseModel):
-    ids: list[str] | None = None    # None=全量；列表=只导指定条目
+    ids: list[str] | None = None  # None=全量；列表=只导指定条目
 
 
 @app.post("/api/workflows/export")
 async def workflows_export(body: WorkflowExportIn, _: None = Depends(auth)) -> dict:
     """导出工作流为 JSON 载荷（全量或指定 ids；脚本内联在节点里）。"""
     from my_jarvis.workflow import export_workflows
+
     return export_workflows(body.ids)
 
 
 class WorkflowImportIn(BaseModel):
-    workflows: list[dict] = []       # export 载荷里的 workflows 数组
-    mode: str = "skip"               # skip=已存在跳过 | overwrite=覆盖
+    workflows: list[dict] = []  # export 载荷里的 workflows 数组
+    mode: str = "skip"  # skip=已存在跳过 | overwrite=覆盖
 
 
 @app.post("/api/workflows/import")
@@ -1594,6 +1876,7 @@ async def workflows_import(body: WorkflowImportIn, _: None = Depends(auth)) -> d
     active 流程导入即生效。
     """
     from my_jarvis.workflow import import_workflows
+
     try:
         out = import_workflows(body.workflows, body.mode)
     except ValueError as e:
@@ -1613,6 +1896,7 @@ class NlWorkflowIn(BaseModel):
 async def workflow_draft_from_nl(body: NlWorkflowIn, _: None = Depends(auth)) -> dict:
     """自然语言 → 流程草稿（LLM 生成节点图，校验后返回；save=true 直接建草稿流程）。"""
     from my_jarvis.workflow.nl import draft_from_nl
+
     try:
         draft = await draft_from_nl(body.prompt)
     except ValueError as e:
@@ -1620,12 +1904,24 @@ async def workflow_draft_from_nl(body: NlWorkflowIn, _: None = Depends(auth)) ->
     if not body.save:
         return {"ok": True, "draft": draft}
     from my_jarvis.workflow import validate_workflow, write_workflow
-    errs = validate_workflow({**draft, "description": draft.get("description") or body.prompt})
+
+    errs = validate_workflow(
+        {**draft, "description": draft.get("description") or body.prompt}
+    )
     if errs:
         raise HTTPException(400, "; ".join(errs))
-    wid = _valid_flow_id(body.id or _new_flow_id(draft.get("description") or body.prompt))
-    write_workflow(wid, {**draft, "status": "candidate", "created_from": "nl",
-                         "risk": draft.get("risk") or "write"})
+    wid = _valid_flow_id(
+        body.id or _new_flow_id(draft.get("description") or body.prompt)
+    )
+    write_workflow(
+        wid,
+        {
+            **draft,
+            "status": "candidate",
+            "created_from": "nl",
+            "risk": draft.get("risk") or "write",
+        },
+    )
     router.reload_scripts()
     return {"ok": True, "id": wid, "draft": draft}
 
@@ -1634,6 +1930,7 @@ async def workflow_draft_from_nl(body: NlWorkflowIn, _: None = Depends(auth)) ->
 async def workflow_run(wf_id: str, body: FlowTestIn, _: None = Depends(auth)) -> dict:
     """运行工作流：dry 演练（只读步骤）；full 全量（仅 active）。结果入 runs 历史。"""
     from my_jarvis.workflow import get_workflow, make_runner
+
     if body.mode not in ("dry", "full"):
         raise HTTPException(400, "mode 须为 dry|full")
     w = get_workflow(wf_id)
@@ -1652,23 +1949,33 @@ async def workflow_run(wf_id: str, body: FlowTestIn, _: None = Depends(auth)) ->
             guard,
         )
         from my_jarvis.workflow.runner import workflow_entry_call
+
         ctx = ToolContext(
-            entrance=Entrance.web, session_id=f"workflow-{wf_id}",
-            engine=engine, store=store, send=broadcast,
+            entrance=Entrance.web,
+            session_id=f"workflow-{wf_id}",
+            engine=engine,
+            store=store,
+            send=broadcast,
             confirm_timeout_min=confirm_timeout,
         )
         try:
             token = CURRENT_CTX.set(ctx)
             try:
                 entry_row_id = await guard(
-                    workflow_entry_call(w), f"执行工作流 {wf_id}({w.description})")
+                    workflow_entry_call(w), f"执行工作流 {wf_id}({w.description})"
+                )
             finally:
                 CURRENT_CTX.reset(token)
         except PermissionDenied as e:
             return {"error": f"[权限系统拒绝，未执行] {e}"}
-    runner = make_runner(store=store, send=broadcast, entrance="web",
-                         on_failure=w.on_failure, engine=engine,
-                         confirm_timeout_min=confirm_timeout)
+    runner = make_runner(
+        store=store,
+        send=broadcast,
+        entrance="web",
+        on_failure=w.on_failure,
+        engine=engine,
+        confirm_timeout_min=confirm_timeout,
+    )
     started = time.monotonic()
     record: dict = {"status": "failed"}
     try:
@@ -1677,11 +1984,20 @@ async def workflow_run(wf_id: str, body: FlowTestIn, _: None = Depends(auth)) ->
         if entry_row_id is not None:
             store.audit_set_result(
                 entry_row_id,
-                0 if record.get("status") in ("succeeded", "completed_with_errors") else 1,
-                int((time.monotonic() - started) * 1000))
+                0
+                if record.get("status") in ("succeeded", "completed_with_errors")
+                else 1,
+                int((time.monotonic() - started) * 1000),
+            )
     if entry_row_id is None:
-        store.audit("web", "workflow-run", "run_workflow",
-                    {"workflow_id": wf_id, "mode": body.mode}, "allow", "workflow")
+        store.audit(
+            "web",
+            "workflow-run",
+            "run_workflow",
+            {"workflow_id": wf_id, "mode": body.mode},
+            "allow",
+            "workflow",
+        )
     return record
 
 
@@ -1717,8 +2033,14 @@ async def workflow_fix(
     run_id = (body.run_id or "").strip()
     run = store.get_run(run_id) if run_id else None
     if run is None or run.get("workflow_id") != wf_id:
-        run = next((r for r in store.list_runs(wf_id, limit=20)
-                    if r.get("status") == "failed"), None)
+        run = next(
+            (
+                r
+                for r in store.list_runs(wf_id, limit=20)
+                if r.get("status") == "failed"
+            ),
+            None,
+        )
         if run is None:
             return {"ok": False, "error": "没有失败的运行记录"}
         run = store.get_run(run["run_id"]) or run
@@ -1726,8 +2048,7 @@ async def workflow_fix(
     steps = run.get("steps_json") or []
     failed = [s for s in steps if s.get("status") == "failed"]
     if not failed:
-        return {"ok": True, "message": "该运行没有失败节点，无需修复",
-                "run_id": run_id}
+        return {"ok": True, "message": "该运行没有失败节点，无需修复", "run_id": run_id}
     target = None
     for s in failed:
         n = nodes_by_id.get(str(s.get("id"))) or {}
@@ -1735,18 +2056,29 @@ async def workflow_fix(
             target = (s, n)
             break
     if target is None:
-        return {"ok": False, "run_id": run_id,
-                "error": "失败节点不含可修复的 script 节点（当前仅支持 script 类型）",
-                "failed_nodes": [str(s.get("id")) for s in failed]}
+        return {
+            "ok": False,
+            "run_id": run_id,
+            "error": "失败节点不含可修复的 script 节点（当前仅支持 script 类型）",
+            "failed_nodes": [str(s.get("id")) for s in failed],
+        }
     step, node = target
     script_text = str((node.get("script") or {}).get("text", ""))
-    error_output = (str(step.get("output", ""))[:2000]
-                    or str(run.get("error") or "")[:2000])
+    error_output = (
+        str(step.get("output", ""))[:2000] or str(run.get("error") or "")[:2000]
+    )
     if not script_text.strip():
-        return {"ok": False, "run_id": run_id,
-                "error": f"节点 {node.get('id')} 的脚本文本为空"}
-    result = await fix_script(script_text, "", error_output,
-                              str((node.get("script") or {}).get("kind", "shell")))
+        return {
+            "ok": False,
+            "run_id": run_id,
+            "error": f"节点 {node.get('id')} 的脚本文本为空",
+        }
+    result = await fix_script(
+        script_text,
+        "",
+        error_output,
+        str((node.get("script") or {}).get("kind", "shell")),
+    )
     if "error" in result:
         return {"ok": False, "run_id": run_id, "error": result["error"]}
     fixed = result.get("fixed_script") or ""
@@ -1762,13 +2094,19 @@ async def workflow_fix(
                 new_nodes.append(dict(n))
         updated = update_workflow(wf_id, {"nodes": new_nodes})
         applied = updated is not None
-        log.info("workflow AI-fix applied for %s node %s: %s",
-                 wf_id, node.get("id"), applied)
-    return {"ok": True, "run_id": run_id, "node_id": node.get("id"),
-            "original": script_text, "fixed": fixed,
-            "explanation": result.get("explanation") or "", "applied": applied,
-            "failed_nodes": [str(s.get("id")) for s in failed]}
-
+        log.info(
+            "workflow AI-fix applied for %s node %s: %s", wf_id, node.get("id"), applied
+        )
+    return {
+        "ok": True,
+        "run_id": run_id,
+        "node_id": node.get("id"),
+        "original": script_text,
+        "fixed": fixed,
+        "explanation": result.get("explanation") or "",
+        "applied": applied,
+        "failed_nodes": [str(s.get("id")) for s in failed],
+    }
 
 
 @app.get("/api/runs/{run_id}")
@@ -1781,24 +2119,35 @@ async def run_detail(run_id: str, _: None = Depends(auth)) -> dict:
 
 def _new_flow_id(description: str) -> str:
     import hashlib
+
     ascii_part = re.sub(r"[^a-zA-Z0-9]+", "-", description).strip("-").lower()[:24]
     digest = hashlib.md5((description + str(time.time())).encode()).hexdigest()[:6]
     return f"{ascii_part or 'flow'}-{digest}"
 
 
 def _sc_brief(s) -> dict:
-    return {"id": s.id, "name": s.name, "description": s.description,
-            "category": s.category, "subcategory": s.subcategory,
-            "script_kind": s.script_kind, "risk": s.risk, "timeout": s.timeout,
-            "params": s.params, "status": s.status,
-            "recorded_from": s.recorded_from,
-            "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin"}
+    return {
+        "id": s.id,
+        "name": s.name,
+        "description": s.description,
+        "category": s.category,
+        "subcategory": s.subcategory,
+        "script_kind": s.script_kind,
+        "risk": s.risk,
+        "timeout": s.timeout,
+        "params": s.params,
+        "status": s.status,
+        "recorded_from": s.recorded_from,
+        "source": "user" if str(s.root).startswith(str(DATA_DIR)) else "builtin",
+    }
 
 
 @app.get("/api/shortcuts")
-async def shortcuts_list(category: str | None = None, subcategory: str | None = None,
-                         _: None = Depends(auth)) -> list:
+async def shortcuts_list(
+    category: str | None = None, subcategory: str | None = None, _: None = Depends(auth)
+) -> list:
     from my_jarvis.shortcuts import load_shortcuts
+
     items = load_shortcuts()
     if category:
         items = [s for s in items if s.category == category]
@@ -1810,8 +2159,12 @@ async def shortcuts_list(category: str | None = None, subcategory: str | None = 
 @app.get("/api/shortcut-categories")
 async def shortcut_categories(_: None = Depends(auth)) -> dict:
     from my_jarvis.shortcuts import CATEGORIES, SCRIPT_KINDS, category_tree
-    return {"categories": list(CATEGORIES), "script_kinds": list(SCRIPT_KINDS),
-            "tree": category_tree()}
+
+    return {
+        "categories": list(CATEGORIES),
+        "script_kinds": list(SCRIPT_KINDS),
+        "tree": category_tree(),
+    }
 
 
 class ShortcutIn(BaseModel):
@@ -1820,15 +2173,15 @@ class ShortcutIn(BaseModel):
     description: str = ""
     category: str = "其他"
     subcategory: str = ""
-    script: dict = {}                # {kind, risk, timeout}
+    script: dict = {}  # {kind, risk, timeout}
     script_text: str = ""
     params: dict = {}
     status: str = "active"
-    login: str = ""                  # 登录引用：失败且命中 login_when 时自动执行的快捷指令
-    login_when: str = ""             # 触发特征正则（不填 = 不触发）
+    login: str = ""  # 登录引用：失败且命中 login_when 时自动执行的快捷指令
+    login_when: str = ""  # 触发特征正则（不填 = 不触发）
     login_retries: int = 1
-    vault_label: str = ""            # 密钥参数的 vault 凭据 label（缺省用站点域名）
-    vault_created: bool = False      # 凭据已通过安全输入会话创建成功
+    vault_label: str = ""  # 密钥参数的 vault 凭据 label（缺省用站点域名）
+    vault_created: bool = False  # 凭据已通过安全输入会话创建成功
 
 
 class RecordVaultIn(BaseModel):
@@ -1841,26 +2194,29 @@ class RecordVaultIn(BaseModel):
 async def record_list(_: None = Depends(auth)) -> list:
     """列出录制会话（含重挂的）：页面刷新或网关重启后从这里接续。"""
     from my_jarvis.shortcuts import recording
+
     recording.sweep()
     return [r.brief(include_text=False) for r in recording.list_sessions()]
 
 
 class RecordStartIn(BaseModel):
-    mode: str = "browser"            # browser | ui
+    mode: str = "browser"  # browser | ui
     url: str = ""
-    profile: str = ""                # 浏览器 profile 名（预载登录态 + 产物复用）
-    login_ref: str = ""              # 录制前先执行的登录快捷指令（未登录才真正登录）
+    profile: str = ""  # 浏览器 profile 名（预载登录态 + 产物复用）
+    login_ref: str = ""  # 录制前先执行的登录快捷指令（未登录才真正登录）
 
 
 @app.post("/api/shortcuts/record")
 async def record_start(body: RecordStartIn, _: None = Depends(auth)) -> dict:
     """开始录制。browser 开 playwright codegen 窗口；ui 挂 macOS 事件监听。"""
     from my_jarvis.shortcuts import recording
+
     if body.login_ref and body.mode == "browser":
         # 先执行登录指令（未登录才真正登录；persistent profile 落盘会话），
         # 随后 recording.start 从该 profile 导出新鲜登录态预载 codegen。
         from my_jarvis.shortcuts import get_shortcut
         from my_jarvis.shortcuts.runner import run_shortcut_def
+
         sc = get_shortcut(body.login_ref)
         if sc is None or not sc.is_active():
             raise HTTPException(400, f"登录引用 {body.login_ref} 不存在或已禁用")
@@ -1876,8 +2232,15 @@ async def record_start(body: RecordStartIn, _: None = Depends(auth)) -> dict:
             PermissionDenied,
             ToolContext,
         )
-        ctx = ToolContext(entrance=Entrance.web, session_id=f"record-login-{_uuid.uuid4().hex[:8]}",
-                          engine=engine, store=store, send=broadcast, workspace_id="")
+
+        ctx = ToolContext(
+            entrance=Entrance.web,
+            session_id=f"record-login-{_uuid.uuid4().hex[:8]}",
+            engine=engine,
+            store=store,
+            send=broadcast,
+            workspace_id="",
+        )
         token = CURRENT_CTX.set(ctx)
         try:
             await run_shortcut_def(sc, {}, login_depth=1)
@@ -1901,6 +2264,7 @@ async def record_start(body: RecordStartIn, _: None = Depends(auth)) -> dict:
 @app.get("/api/shortcuts/record/{rid}")
 async def record_poll(rid: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.shortcuts import recording
+
     rec = await recording.poll(rid)
     if rec is None:
         raise HTTPException(404, "recording not found")
@@ -1910,6 +2274,7 @@ async def record_poll(rid: str, _: None = Depends(auth)) -> dict:
 @app.post("/api/shortcuts/record/{rid}/stop")
 async def record_stop(rid: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.shortcuts import recording
+
     rec = await recording.stop(rid)
     if rec is None:
         raise HTTPException(404, "recording not found")
@@ -1917,13 +2282,17 @@ async def record_stop(rid: str, _: None = Depends(auth)) -> dict:
 
 
 @app.post("/api/shortcuts/record/{rid}/vault")
-async def record_vault(rid: str, body: RecordVaultIn,
-                       _: None = Depends(auth)) -> dict:
+async def record_vault(rid: str, body: RecordVaultIn, _: None = Depends(auth)) -> dict:
     """用录制内存中的账号密码启动 agent-pwd cred add；不返回任何明文。"""
     from my_jarvis.shortcuts import recording
+
     try:
-        return {"ok": True, "session": await recording.start_vault_creation(
-            rid, body.label, body.username, body.overwrite)}
+        return {
+            "ok": True,
+            "session": await recording.start_vault_creation(
+                rid, body.label, body.username, body.overwrite
+            ),
+        }
     except KeyError:
         raise HTTPException(404, "recording not found")
     except (TypeError, ValueError) as e:
@@ -1933,6 +2302,7 @@ async def record_vault(rid: str, body: RecordVaultIn,
 @app.post("/api/shortcuts/record/{rid}/save")
 async def record_save(rid: str, body: ShortcutIn, _: None = Depends(auth)) -> dict:
     from my_jarvis.shortcuts import recording
+
     try:
         sc = recording.save_as_shortcut(rid, body.model_dump())
     except KeyError:
@@ -1945,6 +2315,7 @@ async def record_save(rid: str, body: ShortcutIn, _: None = Depends(auth)) -> di
 @app.delete("/api/shortcuts/record/{rid}")
 async def record_discard(rid: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.shortcuts import recording
+
     if not recording.discard(rid):
         raise HTTPException(404, "recording not found")
     return {"ok": True}
@@ -1958,6 +2329,7 @@ class NlShortcutIn(BaseModel):
 async def shortcut_draft_from_nl(body: NlShortcutIn, _: None = Depends(auth)) -> dict:
     """自然语言 → 快捷指令草稿；只校验并返回，不保存、不执行。"""
     from my_jarvis.shortcuts.nl import draft_from_nl
+
     try:
         draft = await draft_from_nl(body.prompt)
     except ValueError as e:
@@ -1968,6 +2340,7 @@ async def shortcut_draft_from_nl(body: NlShortcutIn, _: None = Depends(auth)) ->
 @app.get("/api/shortcuts/{sc_id}")
 async def shortcut_get(sc_id: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.shortcuts import get_shortcut
+
     s = get_shortcut(sc_id)
     if s is None:
         raise HTTPException(404, "shortcut not found")
@@ -1977,6 +2350,7 @@ async def shortcut_get(sc_id: str, _: None = Depends(auth)) -> dict:
 @app.post("/api/shortcuts")
 async def shortcut_create(body: ShortcutIn, _: None = Depends(auth)) -> dict:
     from my_jarvis.shortcuts import create_shortcut
+
     try:
         s = create_shortcut(body.model_dump())
     except ValueError as e:
@@ -1985,8 +2359,11 @@ async def shortcut_create(body: ShortcutIn, _: None = Depends(auth)) -> dict:
 
 
 @app.put("/api/shortcuts/{sc_id}")
-async def shortcut_update(sc_id: str, body: ShortcutIn, _: None = Depends(auth)) -> dict:
+async def shortcut_update(
+    sc_id: str, body: ShortcutIn, _: None = Depends(auth)
+) -> dict:
     from my_jarvis.shortcuts import update_shortcut
+
     data = body.model_dump()
     data.pop("id", None)
     try:
@@ -2001,31 +2378,34 @@ async def shortcut_update(sc_id: str, body: ShortcutIn, _: None = Depends(auth))
 @app.delete("/api/shortcuts/{sc_id}")
 async def shortcut_delete(sc_id: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.shortcuts import delete_shortcut
+
     if not delete_shortcut(sc_id):
         raise HTTPException(400, "仅用户目录快捷指令可删除（内置请用禁用）")
     return {"ok": True}
 
 
 class ShortcutExportIn(BaseModel):
-    ids: list[str] | None = None    # None=全量；列表=只导指定条目
+    ids: list[str] | None = None  # None=全量；列表=只导指定条目
 
 
 @app.post("/api/shortcuts/export")
 async def shortcuts_export(body: ShortcutExportIn, _: None = Depends(auth)) -> dict:
     """导出快捷指令为 JSON 载荷（全量或指定 ids；含脚本正文）。"""
     from my_jarvis.shortcuts import export_shortcuts
+
     return export_shortcuts(body.ids)
 
 
 class ShortcutImportIn(BaseModel):
-    shortcuts: list[dict] = []       # export 载荷里的 shortcuts 数组
-    mode: str = "skip"               # skip=已存在跳过 | overwrite=覆盖
+    shortcuts: list[dict] = []  # export 载荷里的 shortcuts 数组
+    mode: str = "skip"  # skip=已存在跳过 | overwrite=覆盖
 
 
 @app.post("/api/shortcuts/import")
 async def shortcuts_import(body: ShortcutImportIn, _: None = Depends(auth)) -> dict:
     """导入快捷指令（写入用户目录；逐条校验，单条失败不阻断其余）。"""
     from my_jarvis.shortcuts import import_shortcuts
+
     try:
         return import_shortcuts(body.shortcuts, body.mode)
     except ValueError as e:
@@ -2043,8 +2423,9 @@ async def shortcut_chat_get(sc_id: str, _: None = Depends(auth)) -> dict:
 
 
 @app.post("/api/shortcuts/{sc_id}/chat")
-async def shortcut_chat_post(sc_id: str, body: _ChatIn,
-                             _: None = Depends(auth)) -> dict:
+async def shortcut_chat_post(
+    sc_id: str, body: _ChatIn, _: None = Depends(auth)
+) -> dict:
     """对话模式续聊：用户消息 → 同会话 run_agent（跨轮记忆），回复落库。"""
     import time as _time
     import uuid as _uuid
@@ -2070,18 +2451,29 @@ async def shortcut_chat_post(sc_id: str, body: _ChatIn,
     if not body.message.strip():
         raise HTTPException(400, "消息不能为空")
     ctx = ToolContext(
-        entrance=Entrance.web, session_id=f"shortcut-{sc_id}", engine=engine,
-        store=store, send=broadcast,
+        entrance=Entrance.web,
+        session_id=f"shortcut-{sc_id}",
+        engine=engine,
+        store=store,
+        send=broadcast,
         confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)),
-        workspace_id="")
+        workspace_id="",
+    )
     token = CURRENT_CTX.set(ctx)
     run_id = _uuid.uuid4().hex[:12]
     t0 = _time.monotonic()
     try:
-        await guard({"tool": "run_shortcut", "kind": "shortcut",
-                     "shortcut_id": sc_id, "command": f"run_shortcut {sc_id}",
-                     "risk": s.risk, "_exact": True},
-                    f"续聊提示词快捷指令《{s.name}》：{body.message[:120]}")
+        await guard(
+            {
+                "tool": "run_shortcut",
+                "kind": "shortcut",
+                "shortcut_id": sc_id,
+                "command": f"run_shortcut {sc_id}",
+                "risk": s.risk,
+                "_exact": True,
+            },
+            f"续聊提示词快捷指令《{s.name}》：{body.message[:120]}",
+        )
         append_chat(ctx, sc_id, "user", body.message.strip())
         chat_text = body.message.strip()
         if s.script_kind != "prompt":
@@ -2090,18 +2482,25 @@ async def shortcut_chat_post(sc_id: str, body: _ChatIn,
             # 否则会把刚插的自己查出来，None 下标直接 500。
             runs = store.list_shortcut_runs(sc_id, limit=1)
             last_out = (runs[0].get("output") or "")[:2000] if runs else ""
-            chat_text = (f"快捷指令《{s.name}》（{s.script_kind} 类型）最近一次执行输出：\n"
-                         f"{last_out or '(无输出)'}\n\n用户说：{chat_text}")
+            chat_text = (
+                f"快捷指令《{s.name}》（{s.script_kind} 类型）最近一次执行输出：\n"
+                f"{last_out or '(无输出)'}\n\n用户说：{chat_text}"
+            )
         _record_run_start(ctx, run_id, s, "prompt", {"message": body.message.strip()})
         session = _sessions().get(f"shortcut-{sc_id}")
         out = await run_agent(chat_text, session=session)
         append_chat(ctx, sc_id, "assistant", out)
-        _record_run_end(ctx, run_id, "ok", out, "",
-                        int((_time.monotonic() - t0) * 1000))
+        _record_run_end(
+            ctx, run_id, "ok", out, "", int((_time.monotonic() - t0) * 1000)
+        )
         return {"ok": True, "output": out}
     except PermissionDenied as e:
-        return {"ok": False, "output": f"权限系统拒绝：{e}", "exit_code": -1,
-                "duration_ms": 0}
+        return {
+            "ok": False,
+            "output": f"权限系统拒绝：{e}",
+            "exit_code": -1,
+            "duration_ms": 0,
+        }
     finally:
         CURRENT_CTX.reset(token)
 
@@ -2112,6 +2511,7 @@ async def shortcut_chat_clear(sc_id: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.agent.context import _maybe_await
     from my_jarvis.shortcuts import get_shortcut
     from my_jarvis.shortcuts.runner import _sessions
+
     if get_shortcut(sc_id) is None:
         raise HTTPException(404, "shortcut not found")
     cleared = store.clear_shortcut_chat(sc_id)
@@ -2129,18 +2529,25 @@ class _FixChatIn(BaseModel):
 
 def _fix_chat_doc(sc_id: str, run_id: str) -> dict:
     from my_jarvis.shortcuts.refine import _failure_scene, _load_fix_doc
+
     scene = _failure_scene(run_id)
     doc = _load_fix_doc(run_id)
     proposal = doc.get("proposal") or {}
     validation = doc.get("validation") or {}
-    msgs = [{"role": m["role"], "text": _content_text(m["content"])}
-            for m in doc.get("messages", [])]
-    return {"run_id": run_id, "shortcut_id": sc_id,
-            "has_screenshot": "screenshot_b64" in scene,
-            "screenshot_b64": scene.get("screenshot_b64"),
-            "scene_info": scene.get("info") or {},
-            "messages": msgs, "proposal": proposal,
-            "validation": validation}
+    msgs = [
+        {"role": m["role"], "text": _content_text(m["content"])}
+        for m in doc.get("messages", [])
+    ]
+    return {
+        "run_id": run_id,
+        "shortcut_id": sc_id,
+        "has_screenshot": "screenshot_b64" in scene,
+        "screenshot_b64": scene.get("screenshot_b64"),
+        "scene_info": scene.get("info") or {},
+        "messages": msgs,
+        "proposal": proposal,
+        "validation": validation,
+    }
 
 
 def _content_text(content) -> str:
@@ -2155,18 +2562,19 @@ def _content_text(content) -> str:
 
 
 @app.get("/api/shortcuts/{sc_id}/fix-chat/{run_id}")
-async def fix_chat_get(sc_id: str, run_id: str,
-                       _: None = Depends(auth)) -> dict:
+async def fix_chat_get(sc_id: str, run_id: str, _: None = Depends(auth)) -> dict:
     """交互式修复会话：失败现场 + 提案 + 对话历史。"""
     from my_jarvis.shortcuts import get_shortcut
+
     if get_shortcut(sc_id) is None:
         raise HTTPException(404, "shortcut not found")
     return _fix_chat_doc(sc_id, run_id)
 
 
 @app.post("/api/shortcuts/{sc_id}/fix-chat/{run_id}")
-async def fix_chat_post(sc_id: str, run_id: str, body: _FixChatIn,
-                        _: None = Depends(auth)) -> dict:
+async def fix_chat_post(
+    sc_id: str, run_id: str, body: _FixChatIn, _: None = Depends(auth)
+) -> dict:
     """修复会话：开启（失败现场 → 提案）或人工纠正 → LLM 重新出提案。
 
     提案产出后默认自动验证（auto_validate）：提案脚本走权限引擎真跑一遍，
@@ -2176,15 +2584,20 @@ async def fix_chat_post(sc_id: str, run_id: str, body: _FixChatIn,
     from my_jarvis.shortcuts import get_shortcut
     from my_jarvis.shortcuts.refine import _load_fix_doc, fix_chat_start, fix_chat_turn
     from my_jarvis.tools.context import CURRENT_CTX, ToolContext
+
     s = get_shortcut(sc_id)
     if s is None:
         raise HTTPException(404, "shortcut not found")
     started = bool(_load_fix_doc(run_id).get("messages"))
     ctx = ToolContext(
-        entrance=Entrance.web, session_id=f"shortcut-{sc_id}", engine=engine,
-        store=store, send=broadcast,
+        entrance=Entrance.web,
+        session_id=f"shortcut-{sc_id}",
+        engine=engine,
+        store=store,
+        send=broadcast,
         confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)),
-        workspace_id="")
+        workspace_id="",
+    )
     token = CURRENT_CTX.set(ctx)
     try:
         if started:
@@ -2201,10 +2614,14 @@ async def fix_chat_post(sc_id: str, run_id: str, body: _FixChatIn,
                 r = await fix_chat_turn(s, run_id, body.message.strip())
         proposal = (r or {}).get("proposal") or {}
         validation = None
-        if body.auto_validate and s.script_kind != "prompt" \
-                and (proposal.get("fixed_script") or "").strip():
+        if (
+            body.auto_validate
+            and s.script_kind != "prompt"
+            and (proposal.get("fixed_script") or "").strip()
+        ):
             validation = await _fix_chat_auto_validate(
-                s, run_id, body.params, max_rounds=max(1, body.max_rounds))
+                s, run_id, body.params, max_rounds=max(1, body.max_rounds)
+            )
             # 验证循环可能已让 LLM 重新提案——返回最新一份
             proposal = _load_fix_doc(run_id).get("proposal") or proposal
         return {"ok": True, "proposal": proposal, "validation": validation}
@@ -2216,8 +2633,9 @@ async def fix_chat_post(sc_id: str, run_id: str, body: _FixChatIn,
         CURRENT_CTX.reset(token)
 
 
-async def _fix_chat_auto_validate(s, run_id: str, params: dict | None = None,
-                                  max_rounds: int = 2) -> dict:
+async def _fix_chat_auto_validate(
+    s, run_id: str, params: dict | None = None, max_rounds: int = 2
+) -> dict:
     """修复提案的自动验证循环：提案脚本真跑 → 失败现场回灌 → LLM 再提案。
 
     - 执行走 exec_guarded（权限引擎 + 审计），与「运行」是同一判定路径；
@@ -2277,18 +2695,23 @@ async def _fix_chat_auto_validate(s, run_id: str, params: dict | None = None,
         vrun = f"{run_id}-v{seq}"
         failure_dir = DATA_DIR / "shortcut_failures" / vrun
         spec, tmp, classify = prepared_spec_from_text(
-            s, script, given,
-            run_env={"JARVIS_RUN_ID": vrun,
-                     "JARVIS_FAILURE_DIR": str(failure_dir)})
+            s,
+            script,
+            given,
+            run_env={"JARVIS_RUN_ID": vrun, "JARVIS_FAILURE_DIR": str(failure_dir)},
+        )
         if store is not None:
             try:
-                store.create_shortcut_run({
-                    "run_id": vrun, "shortcut_id": s.id,
-                    "kind": s.script_kind,
-                    "params_json": json.dumps(given, ensure_ascii=False),
-                    "session": f"shortcut-{s.id}",
-                    "started_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                })
+                store.create_shortcut_run(
+                    {
+                        "run_id": vrun,
+                        "shortcut_id": s.id,
+                        "kind": s.script_kind,
+                        "params_json": json.dumps(given, ensure_ascii=False),
+                        "session": f"shortcut-{s.id}",
+                        "started_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    }
+                )
             except Exception:
                 log.warning("fix-chat validation run record failed", exc_info=True)
         t0 = time.monotonic()
@@ -2297,7 +2720,8 @@ async def _fix_chat_auto_validate(s, run_id: str, params: dict | None = None,
             result = await exec_guarded(
                 tool_call_for(s, given, classify),
                 f"[AI修复验证 第{seq}轮] 重跑《{s.name}》的修复脚本",
-                spec)
+                spec,
+            )
         except PermissionDenied as e:
             denied_text = str(e)
             result = None
@@ -2305,13 +2729,18 @@ async def _fix_chat_auto_validate(s, run_id: str, params: dict | None = None,
             cleanup_prepared(tmp)
         duration_ms = int((time.monotonic() - t0) * 1000)
         if result is None:
-            rounds.append({"round": seq, "ok": False, "denied": True,
-                           "error": denied_text[:300]})
+            rounds.append(
+                {"round": seq, "ok": False, "denied": True, "error": denied_text[:300]}
+            )
             if store is not None:
                 try:
-                    store.finish_shortcut_run(vrun, "failed", "",
-                                              f"权限拒绝：{denied_text[:200]}",
-                                              duration_ms)
+                    store.finish_shortcut_run(
+                        vrun,
+                        "failed",
+                        "",
+                        f"权限拒绝：{denied_text[:200]}",
+                        duration_ms,
+                    )
                 except Exception:
                     pass
             break
@@ -2320,14 +2749,22 @@ async def _fix_chat_auto_validate(s, run_id: str, params: dict | None = None,
         if store is not None:
             try:
                 store.finish_shortcut_run(
-                    vrun, status, result.brief(limit=4000),
+                    vrun,
+                    status,
+                    result.brief(limit=4000),
                     "" if not has_scene else "failure-scene captured",
-                    result.duration_ms)
+                    result.duration_ms,
+                )
             except Exception:
                 log.warning("fix-chat validation finish failed", exc_info=True)
-        rounds.append({"round": seq, "ok": result.ok,
-                       "exit_code": result.exit_code,
-                       "duration_ms": result.duration_ms})
+        rounds.append(
+            {
+                "round": seq,
+                "ok": result.ok,
+                "exit_code": result.exit_code,
+                "duration_ms": result.duration_ms,
+            }
+        )
         if result.ok:
             verified = True
             verified_run = vrun
@@ -2335,12 +2772,12 @@ async def _fix_chat_auto_validate(s, run_id: str, params: dict | None = None,
         scene = _failure_scene(vrun)
         last_scene = scene
         try:
-            await fix_chat_round(s, run_id, scene,
-                                 result.brief(limit=2500), round_no=seq)
+            await fix_chat_round(
+                s, run_id, scene, result.brief(limit=2500), round_no=seq
+            )
         except RuntimeError as e:
             # 再提案的 LLM 调用失败：保留已完成的轮次，验证到此为止
-            validation = {"verified": False, "rounds": rounds,
-                          "error": str(e)[:300]}
+            validation = {"verified": False, "rounds": rounds, "error": str(e)[:300]}
             _save_validation(run_id, validation)
             return validation
     validation = {"verified": verified, "rounds": rounds}
@@ -2353,10 +2790,12 @@ async def _fix_chat_auto_validate(s, run_id: str, params: dict | None = None,
 
 
 @app.post("/api/shortcuts/{sc_id}/fix-chat/{run_id}/apply")
-async def fix_chat_apply(sc_id: str, run_id: str, body: _FixChatIn,
-                         _: None = Depends(auth)) -> dict:
+async def fix_chat_apply(
+    sc_id: str, run_id: str, body: _FixChatIn, _: None = Depends(auth)
+) -> dict:
     """应用（可人工纠正过的）修复脚本：update_shortcut 校验写回。"""
     from my_jarvis.shortcuts import get_shortcut, update_shortcut
+
     s = get_shortcut(sc_id)
     if s is None:
         raise HTTPException(404, "shortcut not found")
@@ -2367,14 +2806,17 @@ async def fix_chat_apply(sc_id: str, run_id: str, body: _FixChatIn,
         # 修复写回常把录制注入的失败捕获辅助丢掉——恢复它，否则下一次失败
         # 没有现场（截图/元素）可看，AI 修复退化成盲修
         from my_jarvis.shortcuts.record_browser import ensure_failure_capture
+
         script_text = ensure_failure_capture(script_text)
     data = {
-        "name": s.name, "description": s.description,
-        "category": s.category, "subcategory": s.subcategory,
-        "script": {"kind": s.script_kind, "risk": s.risk,
-                   "timeout": s.timeout},
+        "name": s.name,
+        "description": s.description,
+        "category": s.category,
+        "subcategory": s.subcategory,
+        "script": {"kind": s.script_kind, "risk": s.risk, "timeout": s.timeout},
         "script_text": script_text,
-        "params": s.params, "status": s.status,
+        "params": s.params,
+        "status": s.status,
     }
     updated = update_shortcut(sc_id, data)
     if updated is None:
@@ -2384,8 +2826,9 @@ async def fix_chat_apply(sc_id: str, run_id: str, body: _FixChatIn,
 
 
 @app.get("/api/shortcuts/{sc_id}/runs")
-async def shortcut_runs_list(sc_id: str, limit: int = 30,
-                             _: None = Depends(auth)) -> list:
+async def shortcut_runs_list(
+    sc_id: str, limit: int = 30, _: None = Depends(auth)
+) -> list:
     """执行记录列表（管理历史执行）。"""
     return store.list_shortcut_runs(sc_id, limit=limit)
 
@@ -2394,6 +2837,7 @@ async def shortcut_runs_list(sc_id: str, limit: int = 30,
 async def shortcut_runs_clear(sc_id: str, _: None = Depends(auth)) -> dict:
     """清空该快捷指令的执行记录（列表数据；失败现场文件保留在盘上）。"""
     from my_jarvis.shortcuts import get_shortcut
+
     if get_shortcut(sc_id) is None:
         raise HTTPException(404, "shortcut not found")
     cleared = store.clear_shortcut_runs(sc_id)
@@ -2402,8 +2846,11 @@ async def shortcut_runs_clear(sc_id: str, _: None = Depends(auth)) -> dict:
 
 
 @app.post("/api/shortcuts/{sc_id}/status")
-async def shortcut_status(sc_id: str, body: ScriptStatusIn, _: None = Depends(auth)) -> dict:
+async def shortcut_status(
+    sc_id: str, body: ScriptStatusIn, _: None = Depends(auth)
+) -> dict:
     from my_jarvis.shortcuts import set_shortcut_status
+
     try:
         s = set_shortcut_status(sc_id, body.status)
     except ValueError as e:
@@ -2419,7 +2866,9 @@ class ShortcutRunIn(BaseModel):
 
 
 @app.post("/api/shortcuts/{sc_id}/run")
-async def shortcut_run(sc_id: str, body: ShortcutRunIn, _: None = Depends(auth)) -> dict:
+async def shortcut_run(
+    sc_id: str, body: ShortcutRunIn, _: None = Depends(auth)
+) -> dict:
     """试跑一条快捷指令。走完整权限路径：拒绝/确认与对话内调用一致。
 
     运行即会话：script 类的执行结果落 shortcut_chats（user=执行请求、
@@ -2428,14 +2877,19 @@ async def shortcut_run(sc_id: str, body: ShortcutRunIn, _: None = Depends(auth))
     """
     from my_jarvis.shortcuts import get_shortcut, run_shortcut_def
     from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, ToolContext
+
     s = get_shortcut(sc_id)
     if s is None:
         raise HTTPException(404, "shortcut not found")
     ctx = ToolContext(
-        entrance=Entrance.web, session_id=f"shortcut-{sc_id}", engine=engine,
-        store=store, send=broadcast,
+        entrance=Entrance.web,
+        session_id=f"shortcut-{sc_id}",
+        engine=engine,
+        store=store,
+        send=broadcast,
         confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)),
-        workspace_id="")
+        workspace_id="",
+    )
     token = CURRENT_CTX.set(ctx)
     try:
         result = await run_shortcut_def(s, body.params, dry=body.dry)
@@ -2443,14 +2897,18 @@ async def shortcut_run(sc_id: str, body: ShortcutRunIn, _: None = Depends(auth))
             try:
                 store.append_shortcut_chat(sc_id, "user", f"执行《{s.name}》")
                 store.append_shortcut_chat(
-                    sc_id, "assistant",
-                    (result.get("output") or "(无输出)")[:4000])
+                    sc_id, "assistant", (result.get("output") or "(无输出)")[:4000]
+                )
             except Exception:
                 log.warning("shortcut run chat append failed", exc_info=True)
         return result
     except PermissionDenied as e:
-        return {"ok": False, "output": f"权限系统拒绝：{e}", "exit_code": -1,
-                "duration_ms": 0}
+        return {
+            "ok": False,
+            "output": f"权限系统拒绝：{e}",
+            "exit_code": -1,
+            "duration_ms": 0,
+        }
     finally:
         CURRENT_CTX.reset(token)
 
@@ -2467,6 +2925,7 @@ def _require_devzones() -> None:
 async def devzones_list(_: None = Depends(auth)) -> list:
     _require_devzones()
     from my_jarvis.devzones import load_zones
+
     out = []
     for z in load_zones():
         runs = store.list_agent_runs(zone_id=z.id, limit=1000)
@@ -2481,6 +2940,7 @@ async def devzones_list(_: None = Depends(auth)) -> list:
 async def devzone_get(zid: str, _: None = Depends(auth)) -> dict:
     _require_devzones()
     from my_jarvis.devzones import get_zone
+
     z = get_zone(zid)
     if z is None:
         raise HTTPException(404, "devzone not found")
@@ -2500,6 +2960,7 @@ class DevZoneIn(BaseModel):
 async def devzone_create(body: DevZoneIn, _: None = Depends(auth)) -> dict:
     _require_devzones()
     from my_jarvis.devzones import create_zone
+
     try:
         z = create_zone(body.model_dump())
     except ValueError as e:
@@ -2511,6 +2972,7 @@ async def devzone_create(body: DevZoneIn, _: None = Depends(auth)) -> dict:
 async def devzone_update(zid: str, body: DevZoneIn, _: None = Depends(auth)) -> dict:
     _require_devzones()
     from my_jarvis.devzones import update_zone
+
     data = body.model_dump()
     data.pop("id", None)
     try:
@@ -2526,8 +2988,12 @@ async def devzone_update(zid: str, body: DevZoneIn, _: None = Depends(auth)) -> 
 async def devzone_delete(zid: str, _: None = Depends(auth)) -> dict:
     _require_devzones()
     from my_jarvis.devzones import delete_zone
-    running = [r for r in store.list_agent_runs(zone_id=zid, limit=1000)
-               if r["status"] == "running"]
+
+    running = [
+        r
+        for r in store.list_agent_runs(zone_id=zid, limit=1000)
+        if r["status"] == "running"
+    ]
     if running:
         raise HTTPException(400, "该开发区有进行中的代理运行，请先停止再删除")
     if not delete_zone(zid):
@@ -2538,6 +3004,7 @@ async def devzone_delete(zid: str, _: None = Depends(auth)) -> dict:
 @app.get("/api/agents")
 async def agents_list(_: None = Depends(auth)) -> list:
     from my_jarvis.devzones import load_profiles
+
     return [a.brief() for a in load_profiles()]
 
 
@@ -2552,10 +3019,12 @@ class AgentProfileIn(BaseModel):
 
 
 @app.put("/api/agents/{name}")
-async def agent_profile_save(name: str, body: AgentProfileIn,
-                             _: None = Depends(auth)) -> dict:
+async def agent_profile_save(
+    name: str, body: AgentProfileIn, _: None = Depends(auth)
+) -> dict:
     """新建或覆盖代理档案（写入用户目录，不影响随包内置文件）。"""
     from my_jarvis.devzones import save_profile
+
     data = body.model_dump()
     if name != data.get("name"):
         raise HTTPException(400, "路径名与 body.name 不一致")
@@ -2580,6 +3049,7 @@ async def devzone_run(zid: str, body: AgentRunIn, _: None = Depends(auth)) -> di
     from my_jarvis.devzones import get_profile, get_zone
     from my_jarvis.devzones.runner import RUNNER
     from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, ToolContext
+
     z = get_zone(zid)
     if z is None:
         raise HTTPException(404, "devzone not found")
@@ -2589,15 +3059,21 @@ async def devzone_run(zid: str, body: AgentRunIn, _: None = Depends(auth)) -> di
     if not p.installed():
         raise HTTPException(400, f"代理 {body.agent} 未安装（{p.detect} 不在 PATH）")
     ctx = ToolContext(
-        entrance=Entrance.web, session_id=f"devzone-{zid}-{body.launch_id}"
-        if body.launch_id else f"devzone-{zid}", engine=engine,
-        store=store, send=broadcast,
+        entrance=Entrance.web,
+        session_id=f"devzone-{zid}-{body.launch_id}"
+        if body.launch_id
+        else f"devzone-{zid}",
+        engine=engine,
+        store=store,
+        send=broadcast,
         confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)),
-        workspace_id="")
+        workspace_id="",
+    )
     token = CURRENT_CTX.set(ctx)
     try:
-        info = await RUNNER.launch(z, p, body.prompt, ctx,
-                                   timeout_min=body.timeout_min or None)
+        info = await RUNNER.launch(
+            z, p, body.prompt, ctx, timeout_min=body.timeout_min or None
+        )
         return {"ok": True, **info}
     except PermissionDenied as e:
         return {"ok": False, "error": f"权限系统拒绝：{e}"}
@@ -2608,18 +3084,17 @@ async def devzone_run(zid: str, body: AgentRunIn, _: None = Depends(auth)) -> di
 
 
 @app.get("/api/devzones/{zid}/runs")
-async def devzone_runs(zid: str, limit: int = 50,
-                       _: None = Depends(auth)) -> list:
+async def devzone_runs(zid: str, limit: int = 50, _: None = Depends(auth)) -> list:
     _require_devzones()
     return store.list_agent_runs(zone_id=zid, limit=limit)
 
 
 @app.get("/api/agent-runs/{run_id}")
-async def agent_run_get(run_id: str, since: int = -1,
-                        _: None = Depends(auth)) -> dict:
+async def agent_run_get(run_id: str, since: int = -1, _: None = Depends(auth)) -> dict:
     """缺省返回状态 + 输出尾部（控制台用）；带 since=<offset> 返回日志增量
     （chunk + next=当前总字节）——CLI 的实时跟随靠它。"""
     from my_jarvis.devzones.runner import RUNNER, read_log_chunk
+
     r = RUNNER.status(store, run_id)
     if r is None:
         raise HTTPException(404, "run not found")
@@ -2634,6 +3109,7 @@ async def agent_run_get(run_id: str, since: int = -1,
 @app.post("/api/agent-runs/{run_id}/stop")
 async def agent_run_stop(run_id: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.devzones.runner import RUNNER
+
     r = await RUNNER.stop(store, run_id)
     if r is None:
         raise HTTPException(404, "run not found")
@@ -2648,18 +3124,19 @@ class GoalIn(BaseModel):
 
 
 @app.post("/api/devzones/{zid}/goals")
-async def devzone_goal_create(zid: str, body: GoalIn,
-                              _: None = Depends(auth)) -> dict:
+async def devzone_goal_create(zid: str, body: GoalIn, _: None = Depends(auth)) -> dict:
     """创建并后台启动一个目标循环：每轮 one-shot 编码代理执行，
     输出含结束标志即完成；用户只填目标 / 结束标志 / 轮数（默认 5）。"""
     _require_devzones()
     from my_jarvis.devzones import get_zone, goals
+
     z = get_zone(zid)
     if z is None:
         raise HTTPException(404, "devzone not found")
     try:
-        goal = goals.create_goal(z, body.prompt, max_rounds=body.max_rounds,
-                                 agent=body.agent)
+        goal = goals.create_goal(
+            z, body.prompt, max_rounds=body.max_rounds, agent=body.agent
+        )
     except ValueError as e:
         raise HTTPException(400, str(e))
     gid = goal["gid"]
@@ -2667,12 +3144,18 @@ async def devzone_goal_create(zid: str, body: GoalIn,
     def _ctx_factory():
         from my_jarvis.gateway.protocol import Entrance
         from my_jarvis.tools.context import ToolContext
+
         return ToolContext(
-            entrance=Entrance.web, session_id=f"goal-{gid}",
-            engine=engine, store=store, send=broadcast,
+            entrance=Entrance.web,
+            session_id=f"goal-{gid}",
+            engine=engine,
+            store=store,
+            send=broadcast,
             confirm_timeout_min=int(
-                CFG.get("confirm", {}).get("default_timeout_min", 10)),
-            workspace_id="")
+                CFG.get("confirm", {}).get("default_timeout_min", 10)
+            ),
+            workspace_id="",
+        )
 
     task = asyncio.create_task(goals.run_goal(gid, z, store, _ctx_factory))
     goals.attach_task(gid, task)
@@ -2684,6 +3167,7 @@ async def devzone_goal_create(zid: str, body: GoalIn,
 async def devzone_goals_list(zid: str, _: None = Depends(auth)) -> list:
     _require_devzones()
     from my_jarvis.devzones import get_zone, goals
+
     z = get_zone(zid)
     if z is None:
         raise HTTPException(404, "devzone not found")
@@ -2691,10 +3175,10 @@ async def devzone_goals_list(zid: str, _: None = Depends(auth)) -> list:
 
 
 @app.post("/api/devzones/{zid}/goals/{gid}/cancel")
-async def devzone_goal_cancel(zid: str, gid: str,
-                              _: None = Depends(auth)) -> dict:
+async def devzone_goal_cancel(zid: str, gid: str, _: None = Depends(auth)) -> dict:
     _require_devzones()
     from my_jarvis.devzones import get_zone, goals
+
     z = get_zone(zid)
     if z is None:
         raise HTTPException(404, "devzone not found")
@@ -2706,10 +3190,10 @@ async def devzone_goal_cancel(zid: str, gid: str,
 
 
 @app.delete("/api/devzones/{zid}/goals/{gid}")
-async def devzone_goal_delete(zid: str, gid: str,
-                              _: None = Depends(auth)) -> dict:
+async def devzone_goal_delete(zid: str, gid: str, _: None = Depends(auth)) -> dict:
     _require_devzones()
     from my_jarvis.devzones import get_zone, goals
+
     z = get_zone(zid)
     if z is None:
         raise HTTPException(404, "devzone not found")
@@ -2728,11 +3212,13 @@ async def channels_list(request: Request, _: None = Depends(auth)) -> list:
     供粘贴到企微管理后台——本地部署需内网穿透）。"""
     from my_jarvis.channels import channels_overview
     from my_jarvis.entrances.wecom import WECOM_BOT
+
     host = request.headers.get("x-forwarded-host") or request.url.hostname
     proto = request.headers.get("x-forwarded-proto") or request.url.scheme
     port = request.headers.get("x-forwarded-port") or request.url.port
     base = f"{proto}://{host}" + (f":{port}" if port else "")
     from my_jarvis.entrances.whatsapp import WA_BRIDGE
+
     out = channels_overview(base)
     for c in out:
         if c["type"] == "wecom":
@@ -2750,17 +3236,24 @@ class ChannelBindingIn(BaseModel):
 
 
 @app.put("/api/channels/{ctype}")
-async def channel_binding_put(ctype: str, body: ChannelBindingIn,
-                              _: None = Depends(auth)) -> dict:
+async def channel_binding_put(
+    ctype: str, body: ChannelBindingIn, _: None = Depends(auth)
+) -> dict:
     from my_jarvis.channels import update_binding
+
     try:
         b = update_binding(ctype, **body.model_dump())
     except ValueError as e:
         raise HTTPException(400, str(e))
     await _restart_wecom_bot()
     from my_jarvis.entrances.whatsapp import WA_BRIDGE
-    return {"ok": True, "binding": b.brief(), "wecom": _wecom_status(),
-            "whatsapp": WA_BRIDGE.status()}
+
+    return {
+        "ok": True,
+        "binding": b.brief(),
+        "wecom": _wecom_status(),
+        "whatsapp": WA_BRIDGE.status(),
+    }
 
 
 class ChannelCredIn(BaseModel):
@@ -2769,15 +3262,19 @@ class ChannelCredIn(BaseModel):
 
 
 @app.get("/api/channels/{ctype}/messages")
-async def channel_messages(ctype: str, limit: int = 100,
-                           _: None = Depends(auth)) -> dict:
+async def channel_messages(
+    ctype: str, limit: int = 100, _: None = Depends(auth)
+) -> dict:
     """通道入站消息（含被白名单拒绝的）+ 当前白名单，供会话查看与一键加白。"""
     from my_jarvis.channels.registry import _type_meta, load_binding
+
     if _type_meta(ctype) is None:
         raise HTTPException(404, "channel type not found")
     b = load_binding(ctype)
-    return {"messages": store.channel_msgs(ctype, limit=max(1, min(limit, 500))),
-            "whitelist": (b.allowed_userids if b else [])}
+    return {
+        "messages": store.channel_msgs(ctype, limit=max(1, min(limit, 500))),
+        "whitelist": (b.allowed_userids if b else []),
+    }
 
 
 class ChannelWhitelistIn(BaseModel):
@@ -2785,17 +3282,19 @@ class ChannelWhitelistIn(BaseModel):
 
 
 @app.post("/api/channels/{ctype}/whitelist")
-async def channel_whitelist_add(ctype: str, body: ChannelWhitelistIn,
-                                _: None = Depends(auth)) -> dict:
+async def channel_whitelist_add(
+    ctype: str, body: ChannelWhitelistIn, _: None = Depends(auth)
+) -> dict:
     """会话查看里的一键加白：把 userid 并入 allowed_userids（去重）。"""
     from my_jarvis.channels import update_binding
     from my_jarvis.channels.registry import _type_meta, load_binding
+
     if _type_meta(ctype) is None:
         raise HTTPException(404, "channel type not found")
     uid = body.userid.strip()
     if not uid:
         raise HTTPException(400, "userid 不能为空")
-    cur = (load_binding(ctype).allowed_userids if load_binding(ctype) else [])
+    cur = load_binding(ctype).allowed_userids if load_binding(ctype) else []
     if uid not in cur:
         cur.append(uid)
     b = update_binding(ctype, allowed_userids=cur)
@@ -2805,10 +3304,12 @@ async def channel_whitelist_add(ctype: str, body: ChannelWhitelistIn,
 
 
 @app.put("/api/channels/{ctype}/credentials")
-async def channel_cred_put(ctype: str, body: ChannelCredIn,
-                           _: None = Depends(auth)) -> dict:
+async def channel_cred_put(
+    ctype: str, body: ChannelCredIn, _: None = Depends(auth)
+) -> dict:
     """写入钥匙串（只写；值不落配置、不入库、不回读）。"""
     from my_jarvis.channels.registry import _type_meta, cred_status, write_credential
+
     if _type_meta(ctype) is None:
         raise HTTPException(404, "channel type not found")
     if not any(c["name"] == body.name for c in cred_status(ctype)):
@@ -2826,9 +3327,11 @@ async def channel_cred_put(ctype: str, body: ChannelCredIn,
 
 
 @app.delete("/api/channels/{ctype}/credentials")
-async def channel_cred_delete(ctype: str, body: ChannelCredIn,
-                              _: None = Depends(auth)) -> dict:
+async def channel_cred_delete(
+    ctype: str, body: ChannelCredIn, _: None = Depends(auth)
+) -> dict:
     from my_jarvis.channels import delete_credential
+
     delete_credential(ctype, body.name)
     await _restart_wecom_bot()
     return {"ok": True}
@@ -2838,6 +3341,7 @@ async def _restart_wecom_bot() -> None:
     """绑定/凭据变更后按最新配置重连（未绑定则停）。"""
     from my_jarvis.entrances.wecom import WECOM_BOT
     from my_jarvis.entrances.whatsapp import WA_BRIDGE
+
     try:
         await WECOM_BOT.restart(router)
     except Exception:
@@ -2850,6 +3354,7 @@ async def _restart_wecom_bot() -> None:
 
 def _wecom_status() -> dict:
     from my_jarvis.entrances.wecom import WECOM_BOT
+
     return WECOM_BOT.status()
 
 
@@ -2857,6 +3362,7 @@ def _wecom_status() -> dict:
 async def channel_whatsapp_reset(_: None = Depends(auth)) -> dict:
     """删除 WhatsApp 会话并重启桥接（重新扫码）。"""
     from my_jarvis.entrances.whatsapp import WA_BRIDGE
+
     await WA_BRIDGE.reset_session()
     WA_BRIDGE.maybe_start(router)
     return {"ok": True, "state": WA_BRIDGE.status()["state"]}
@@ -2867,10 +3373,11 @@ async def channel_wecom_test(_: None = Depends(auth)) -> dict:
     """连通性测试。⚠ 主连接在线时不再另开测试连接——新订阅会踢掉在线连接
     （企微规则），而测试连接随即关闭 = 通道静默死亡。在线即凭据有效。"""
     from my_jarvis.entrances.wecom import WECOM_BOT
+
     if WECOM_BOT.connected:
-        return {"ok": True,
-                "hint": "长连接在线（订阅有效），无需重复测试"}
+        return {"ok": True, "hint": "长连接在线（订阅有效），无需重复测试"}
     from my_jarvis.entrances.wecom import test_connection
+
     r = await test_connection()
     if r.get("ok"):
         WECOM_BOT.maybe_start(router)
@@ -2897,18 +3404,21 @@ async def term_open(body: TermSessionIn, _: None = Depends(auth)) -> dict:
     """
     from my_jarvis.terminal import MANAGER
     from my_jarvis.tools.context import CURRENT_CTX, PermissionDenied, ToolContext
+
     cwd = body.cwd or str(Path.home())
     log_path = None
     zone_id, agent = "", ""
     if body.zone and not body.agent:
         # Shell 会话也归属开发区（会话页签与自动重连按 zone 过滤）
         from my_jarvis.devzones import get_zone
+
         z = get_zone(body.zone)
         if z is None:
             raise HTTPException(400, f"开发区 {body.zone} 不存在")
         zone_id = z.id
     if body.zone and body.agent:
         from my_jarvis.devzones import get_profile, get_zone
+
         z = get_zone(body.zone)
         if z is None:
             raise HTTPException(400, f"开发区 {body.zone} 不存在")
@@ -2916,31 +3426,50 @@ async def term_open(body: TermSessionIn, _: None = Depends(auth)) -> dict:
         if p is None:
             raise HTTPException(400, f"代理档案 {body.agent} 不存在")
         if not p.installed():
-            raise HTTPException(400, f"代理 {body.agent} 未安装（{p.detect} 不在 PATH）")
+            raise HTTPException(
+                400, f"代理 {body.agent} 未安装（{p.detect} 不在 PATH）"
+            )
         argv = p.interactive_command
         cwd = z.workdir
         zone_id, agent = z.id, p.name
         import uuid as _uuid
+
         rid = _uuid.uuid4().hex[:12]
         log_path = z.runs_dir / f"{rid}.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with open(log_path, "w", encoding="utf-8") as fh:
-            fh.write(f"# my-jarvis 交互会话 {rid}\n# agent: {' '.join(argv)}\n"
-                     f"# workdir: {cwd}\n\n")
+            fh.write(
+                f"# my-jarvis 交互会话 {rid}\n# agent: {' '.join(argv)}\n"
+                f"# workdir: {cwd}\n\n"
+            )
     else:
         argv = [str(a) for a in (body.command or [])]
         if body.shell or not argv:
-            argv = ([os.environ.get("COMSPEC") or "cmd.exe"] if sys.platform == "win32"
-                    else [os.environ.get("SHELL") or "/bin/zsh"])
+            argv = (
+                [os.environ.get("COMSPEC") or "cmd.exe"]
+                if sys.platform == "win32"
+                else [os.environ.get("SHELL") or "/bin/zsh"]
+            )
     ctx = ToolContext(
-        entrance=Entrance.web, session_id=f"term-launch-{body.launch_id}"
-        if body.launch_id else "term-launch", engine=engine,
-        store=store, send=broadcast,
-        confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)))
+        entrance=Entrance.web,
+        session_id=f"term-launch-{body.launch_id}" if body.launch_id else "term-launch",
+        engine=engine,
+        store=store,
+        send=broadcast,
+        confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)),
+    )
     token = CURRENT_CTX.set(ctx)
     try:
-        s = await MANAGER.open(argv, cwd, ctx, zone_id=zone_id, agent=agent,
-                               log_path=log_path, cols=body.cols, rows=body.rows)
+        s = await MANAGER.open(
+            argv,
+            cwd,
+            ctx,
+            zone_id=zone_id,
+            agent=agent,
+            log_path=log_path,
+            cols=body.cols,
+            rows=body.rows,
+        )
     except PermissionDenied as e:
         return {"ok": False, "error": f"权限系统拒绝：{e}"}
     except ValueError as e:
@@ -2948,38 +3477,62 @@ async def term_open(body: TermSessionIn, _: None = Depends(auth)) -> dict:
     finally:
         CURRENT_CTX.reset(token)
     if zone_id:
-        store.create_agent_run({"run_id": s.sid, "zone_id": zone_id,
-                                "agent": agent, "prompt": "（交互会话）",
-                                "workdir": cwd, "command": argv,
-                                "log_path": str(log_path), "pid": s.proc.pid,
-                                "entrance": "web", "workspace_id": "",
-                                "started_at": s.started_at})
+        store.create_agent_run(
+            {
+                "run_id": s.sid,
+                "zone_id": zone_id,
+                "agent": agent,
+                "prompt": "（交互会话）",
+                "workdir": cwd,
+                "command": argv,
+                "log_path": str(log_path),
+                "pid": s.proc.pid,
+                "entrance": "web",
+                "workspace_id": "",
+                "started_at": s.started_at,
+            }
+        )
 
         async def _finish(sess) -> None:
             from datetime import datetime as _dt
+
             dur = 0
             try:
-                dur = int((_dt.now() - _dt.fromisoformat(sess.started_at))
-                          .total_seconds() * 1000)
+                dur = int(
+                    (_dt.now() - _dt.fromisoformat(sess.started_at)).total_seconds()
+                    * 1000
+                )
             except Exception:  # noqa: BLE001
                 pass
-            store.finish_agent_run(sess.sid,
-                                   "done" if sess.exit_code == 0 else "failed",
-                                   sess.exit_code, dur)
+            store.finish_agent_run(
+                sess.sid,
+                "done" if sess.exit_code == 0 else "failed",
+                sess.exit_code,
+                dur,
+            )
+
         s.on_exit = _finish
-    return {"ok": True, "sid": s.sid, "command": argv, "cwd": cwd,
-            "zone_id": zone_id, "agent": agent}
+    return {
+        "ok": True,
+        "sid": s.sid,
+        "command": argv,
+        "cwd": cwd,
+        "zone_id": zone_id,
+        "agent": agent,
+    }
 
 
 @app.get("/api/term/sessions")
 async def term_list(_: None = Depends(auth)) -> list:
     from my_jarvis.terminal import MANAGER
+
     return MANAGER.list()
 
 
 @app.post("/api/term/sessions/{sid}/kill")
 async def term_kill(sid: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.terminal import MANAGER
+
     r = await MANAGER.kill(sid)
     if r is None:
         raise HTTPException(404, "session not found")
@@ -2991,6 +3544,7 @@ async def term_ws(ws: WebSocket, sid: str) -> None:
     import base64 as _b64
 
     from my_jarvis.terminal import MANAGER
+
     if not _ws_origin_ok(ws):
         await ws.close(code=4403)
         return
@@ -3055,6 +3609,7 @@ def _credential_error(e: Exception) -> HTTPException:
 @app.get("/api/credentials/agent-pwd/status")
 async def credentials_status(_: None = Depends(auth)) -> dict:
     from my_jarvis.credentials.agentpwd import AgentPwdError, status
+
     try:
         return {"ok": True, "status": await status()}
     except AgentPwdError as e:
@@ -3068,6 +3623,7 @@ async def credentials_list(_: None = Depends(auth)) -> dict:
         ensure_unlocked,
         list_credentials,
     )
+
     try:
         await ensure_unlocked()
         return {"ok": True, "credentials": await list_credentials()}
@@ -3083,6 +3639,7 @@ async def credentials_pty(body: CredentialPtyIn, _: None = Depends(auth)) -> dic
         prepare_update,
         start_pty,
     )
+
     try:
         if body.action == "add":
             await prepare_add(body.type, body.label, body.tags)
@@ -3090,16 +3647,20 @@ async def credentials_pty(body: CredentialPtyIn, _: None = Depends(auth)) -> dic
             await prepare_update(body.type, body.label, body.tags)
         elif body.action != "update":
             raise HTTPException(400, "action 须为 add|update")
-        return {"ok": True, "session": await start_pty(
-            body.action, body.type, body.label, body.tags)}
+        return {
+            "ok": True,
+            "session": await start_pty(body.action, body.type, body.label, body.tags),
+        }
     except AgentPwdError as e:
         raise _credential_error(e)
 
 
 @app.post("/api/credentials/agent-pwd/{label:path}/verify")
-async def credentials_verify(label: str, body: CredentialVerifyIn,
-                             _: None = Depends(auth)) -> dict:
+async def credentials_verify(
+    label: str, body: CredentialVerifyIn, _: None = Depends(auth)
+) -> dict:
     from my_jarvis.credentials.agentpwd import AgentPwdError, verify
+
     if not body.confirmed:
         raise HTTPException(400, "请确认执行凭据验证")
     try:
@@ -3115,9 +3676,11 @@ class CredentialVerifyPtyIn(BaseModel):
 
 
 @app.post("/api/credentials/agent-pwd/{label:path}/verify/pty")
-async def credentials_verify_pty(label: str, body: CredentialVerifyPtyIn,
-                                 _: None = Depends(auth)) -> dict:
+async def credentials_verify_pty(
+    label: str, body: CredentialVerifyPtyIn, _: None = Depends(auth)
+) -> dict:
     from my_jarvis.credentials import agentpwd
+
     if not body.confirmed:
         raise HTTPException(400, "请确认执行凭据验证")
     try:
@@ -3136,9 +3699,11 @@ class CredentialRenameIn(BaseModel):
 
 
 @app.post("/api/credentials/agent-pwd/{label:path}/rename")
-async def credentials_rename(label: str, body: CredentialRenameIn,
-                             _: None = Depends(auth)) -> dict:
+async def credentials_rename(
+    label: str, body: CredentialRenameIn, _: None = Depends(auth)
+) -> dict:
     from my_jarvis.credentials.agentpwd import AgentPwdError, rename_credential
+
     try:
         return {"ok": True, "result": await rename_credential(label, body.new_label)}
     except AgentPwdError as e:
@@ -3150,6 +3715,7 @@ async def credentials_pty_ws(ws: WebSocket, sid: str) -> None:
     import base64 as _b64
 
     from my_jarvis.credentials.agentpwd import get_pty, write_pty
+
     if not _ws_origin_ok(ws):
         await ws.close(code=4403)
         return
@@ -3184,12 +3750,17 @@ async def credentials_pty_ws(ws: WebSocket, sid: str) -> None:
 
 
 @app.get("/api/memories")
-async def memories_list(workspace_id: str | None = None, scope: str | None = None,
-                        status: str = "active", q: str | None = None,
-                        category: str | None = None,
-                        _: None = Depends(auth)) -> list:
-    return store.list_memories(workspace_id=workspace_id, scope=scope,
-                               status=status, q=q, category=category)
+async def memories_list(
+    workspace_id: str | None = None,
+    scope: str | None = None,
+    status: str = "active",
+    q: str | None = None,
+    category: str | None = None,
+    _: None = Depends(auth),
+) -> list:
+    return store.list_memories(
+        workspace_id=workspace_id, scope=scope, status=status, q=q, category=category
+    )
 
 
 @app.get("/api/workspaces/{ws_id}/export")
@@ -3231,30 +3802,47 @@ async def workspace_export(ws_id: str, inline: int = 0, _: None = Depends(auth))
         lines.append("")
     md = "\n".join(lines).strip() + "\n"
     if inline:
-        return {"ok": True, "title": ws.get("name") or ws_id, "markdown": md, "count": len(msgs)}
+        return {
+            "ok": True,
+            "title": ws.get("name") or ws_id,
+            "markdown": md,
+            "count": len(msgs),
+        }
     from urllib.parse import quote as _url_quote
 
     raw_name = str(ws.get("name") or ws_id)[:40]
-    ascii_name = "".join(c if (c.isascii() and (c.isalnum() or c in "-_")) else "_" for c in raw_name).strip("_") or "chat"
+    ascii_name = (
+        "".join(
+            c if (c.isascii() and (c.isalnum() or c in "-_")) else "_" for c in raw_name
+        ).strip("_")
+        or "chat"
+    )
     utf8_name = _url_quote(f"{raw_name}.md")
     return Response(
         content=md.encode("utf-8"),
         media_type="text/markdown; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{ascii_name}.md"; filename*=UTF-8\'\'{utf8_name}'},
+        headers={
+            "Content-Disposition": f"attachment; filename=\"{ascii_name}.md\"; filename*=UTF-8''{utf8_name}"
+        },
     )
 
 
 @app.get("/api/memories/preview")
-async def memories_preview(workspace_id: str = "", query: str = "",
-                           _: None = Depends(auth)) -> dict:
+async def memories_preview(
+    workspace_id: str = "", query: str = "", _: None = Depends(auth)
+) -> dict:
     """注入预览：当前对话轮实际会注入哪些记忆、多少字符；传 query 时同时返回模拟召回结果。"""
     from my_jarvis.tools.memory import PROMPT_BUDGET, memory_prompt
+
     text = memory_prompt(workspace_id=workspace_id, store=store)
-    rows = store.memories_for_prompt(workspace_id=workspace_id,
-                                     limit=PROMPT_BUDGET)
+    rows = store.memories_for_prompt(workspace_id=workspace_id, limit=PROMPT_BUDGET)
     active = store.count_memories()
-    out: dict = {"text": text, "injected": len(rows), "active_total": active,
-                 "chars": len(text)}
+    out: dict = {
+        "text": text,
+        "injected": len(rows),
+        "active_total": active,
+        "chars": len(text),
+    }
     q = (query or "").strip()
     if q:
         hits = store.recall_memories(q, workspace_id=workspace_id, limit=8)
@@ -3277,7 +3865,7 @@ async def memories_preview(workspace_id: str = "", query: str = "",
 class MemoryIn(BaseModel):
     key: str
     value: str
-    scope: str = "global"            # global | workspace
+    scope: str = "global"  # global | workspace
     workspace_id: str = ""
     category: str = ""
     pinned: bool = False
@@ -3302,7 +3890,9 @@ async def memory_create(body: MemoryIn, _: None = Depends(auth)) -> dict:
     ws = "" if body.scope == "global" else body.workspace_id
     existing = store.conn.execute(
         "SELECT id FROM memories WHERE scope=? AND workspace_id=? AND key=?"
-        " AND status='active'", (body.scope, ws, key)).fetchone()
+        " AND status='active'",
+        (body.scope, ws, key),
+    ).fetchone()
     if existing:
         raise HTTPException(409, f"同键记忆已存在 (id={existing['id']})，请编辑或删除")
     now = time.strftime("%Y-%m-%dT%H:%M:%S")
@@ -3310,8 +3900,18 @@ async def memory_create(body: MemoryIn, _: None = Depends(auth)) -> dict:
         "INSERT INTO memories (key, value, scope, workspace_id, category,"
         " pinned, status, expires_at, created_at, updated_at, created_from)"
         " VALUES (?,?,?,?,?,?,'active',?,?,?,'manual')",
-        (key, val, body.scope, ws, (body.category or "").strip(),
-         1 if body.pinned else 0, body.expires_at, now, now))
+        (
+            key,
+            val,
+            body.scope,
+            ws,
+            (body.category or "").strip(),
+            1 if body.pinned else 0,
+            body.expires_at,
+            now,
+            now,
+        ),
+    )
     mid = int(cur.lastrowid)
     store._sync_memory_fts(mid, key, val, (body.category or "").strip(), "active")
     store.conn.commit()
@@ -3323,13 +3923,12 @@ class MemoryPatchIn(BaseModel):
     value: str | None = None
     category: str | None = None
     pinned: bool | None = None
-    status: str | None = None        # active | archived
+    status: str | None = None  # active | archived
     expires_at: str | None = None
 
 
 @app.put("/api/memories/{mid}")
-async def memory_update(mid: int, body: MemoryPatchIn,
-                        _: None = Depends(auth)) -> dict:
+async def memory_update(mid: int, body: MemoryPatchIn, _: None = Depends(auth)) -> dict:
     fields = body.model_dump()
     if fields.get("key") is not None:
         fields["key"] = fields["key"].strip()
@@ -3359,10 +3958,12 @@ async def memory_delete(mid: int, _: None = Depends(auth)) -> dict:
 async def record_refine(rid: str, _: None = Depends(auth)) -> dict:
     """录制草稿 → LLM 整理（生成说明/清理脚本/提炼参数/自动 ID）。"""
     from my_jarvis.shortcuts.recording import poll, prepare_draft
+
     rec = await poll(rid)
     if rec is None or rec.state != "finished":
         raise HTTPException(400, "录制草稿不可用（需先完成录制）")
     from my_jarvis.shortcuts.refine import refine_draft
+
     result = await refine_draft(rec.script_text, rec.mode)
     if "error" in result:
         return {"ok": False, "error": result["error"]}
@@ -3371,6 +3972,7 @@ async def record_refine(rid: str, _: None = Depends(auth)) -> dict:
     except (TypeError, ValueError) as e:
         return {"ok": False, "error": str(e)}
     from my_jarvis.shortcuts.registry import CATEGORIES
+
     if result.get("category") not in CATEGORIES:
         result["category"] = "其他"
     if result.get("id") and not re.fullmatch(r"[a-z0-9][a-z0-9-]{2,63}", result["id"]):
@@ -3385,14 +3987,17 @@ class _FixIn(BaseModel):
 
 
 class _FixTurnIn(BaseModel):
-    messages: list[dict] = []     # 完整对话历史（前端持有）[{role, content:[{type,text/image_url...}]}]
-    script_text: str = ""         # 当前脚本
+    messages: list[
+        dict
+    ] = []  # 完整对话历史（前端持有）[{role, content:[{type,text/image_url...}]}]
+    script_text: str = ""  # 当前脚本
     kind: str = "shell"
 
 
 @app.post("/api/shortcuts/{sc_id}/fix-turn")
-async def shortcut_fix_turn(sc_id: str, body: _FixTurnIn,
-                            _: None = Depends(auth)) -> dict:
+async def shortcut_fix_turn(
+    sc_id: str, body: _FixTurnIn, _: None = Depends(auth)
+) -> dict:
     """编辑抽屉的多轮对话修复：前端传完整消息历史（含人工纠正），LLM 出新提案。
 
     无状态：会话历史由前端持有，服务端只做 LLM 调用。消息支持 vision parts。
@@ -3409,27 +4014,32 @@ async def shortcut_fix_turn(sc_id: str, body: _FixTurnIn,
             return {"ok": False, "error": "未找到 API key（环境变量与钥匙串均无）"}
         client = _client_for(base_url, api_key)
         resp = await client.chat.completions.create(
-            model=name, temperature=0.1, messages=body.messages)
+            model=name, temperature=0.1, messages=body.messages
+        )
     except Exception as e:
         return {"ok": False, "error": f"LLM 调用失败：{str(e)[:200]}"}
     content = (resp.choices[0].message.content or "").strip()
     import re as _re
+
     content = _re.sub(r"^```[\w]*\n?|\n?```$", "", content)
     try:
         proposal = json.loads(content)
         if "fixed_script" not in proposal:
             raise ValueError("missing fixed_script")
-        return {"ok": True, "proposal": proposal,
-                "reply": content}
+        return {"ok": True, "proposal": proposal, "reply": content}
     except Exception:
         # LLM 没按 JSON 格式回——把原文当 explanation 返回，前端展示
-        return {"ok": True, "proposal": {"explanation": content[:500],
-                "fixed_script": ""}, "reply": content}
+        return {
+            "ok": True,
+            "proposal": {"explanation": content[:500], "fixed_script": ""},
+            "reply": content,
+        }
 
 
 @app.post("/api/shortcuts/{sc_id}/fix")
-async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
-                      _: None = Depends(auth)) -> dict:
+async def shortcut_fix(
+    sc_id: str, body: _FixIn | None = None, _: None = Depends(auth)
+) -> dict:
     """调试失败的脚本 → LLM 修复建议。
 
     自动试跑与手工「运行」是同一种执行：逐行经权限引擎判定、确认、审计
@@ -3448,6 +4058,7 @@ async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
         exec_guarded,
     )
     from my_jarvis.tools.shell import denial_text
+
     s = get_shortcut(sc_id)
     if s is None:
         raise HTTPException(404, "shortcut not found")
@@ -3458,18 +4069,27 @@ async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
         if errs:
             return {"ok": False, "error": "; ".join(errs)}
         if s.script_kind == "prompt":
-            return {"ok": False,
-                    "error": "提示词类型快捷指令无脚本可调试——在对话或「运行」里直接执行"}
+            return {
+                "ok": False,
+                "error": "提示词类型快捷指令无脚本可调试——在对话或「运行」里直接执行",
+            }
         spec, tmp, classify_text = prepared_spec(s, given)
         ctx = ToolContext(
-            entrance=Entrance.web, session_id=f"shortcut-{sc_id}", engine=engine,
-            store=store, send=broadcast,
-            confirm_timeout_min=int(CFG.get("confirm", {}).get("default_timeout_min", 10)),
-            workspace_id="")
+            entrance=Entrance.web,
+            session_id=f"shortcut-{sc_id}",
+            engine=engine,
+            store=store,
+            send=broadcast,
+            confirm_timeout_min=int(
+                CFG.get("confirm", {}).get("default_timeout_min", 10)
+            ),
+            workspace_id="",
+        )
         token = CURRENT_CTX.set(ctx)
         try:
             if s.script_kind == "shell":
                 from my_jarvis.workflow.engine import render
+
                 variables = {f"params.{k}": v for k, v in given.items()}
                 for line in s.script_text().split("\n"):
                     if not line.strip() or line.strip().startswith("#"):
@@ -3479,7 +4099,8 @@ async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
                         r = await exec_guarded(
                             tool_call_for(s, given, classify_text=rendered),
                             f"[调试] 试跑《{s.name}》的一行: {rendered[:120]}",
-                            ExecSpec(kind="shell", script_text=rendered, timeout=30))
+                            ExecSpec(kind="shell", script_text=rendered, timeout=30),
+                        )
                     except PermissionDenied as e:
                         denied = denial_text(e)
                         break
@@ -3489,7 +4110,10 @@ async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
             else:
                 try:
                     r = await exec_guarded(
-                        tool_call_for(s, given, classify_text), f"[调试] 试跑《{s.name}》", spec)
+                        tool_call_for(s, given, classify_text),
+                        f"[调试] 试跑《{s.name}》",
+                        spec,
+                    )
                 except PermissionDenied as e:
                     denied = denial_text(e)
                 else:
@@ -3497,6 +4121,7 @@ async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
                         failing, error = "(整体执行)", r.brief(limit=2000)
         finally:
             from my_jarvis.shortcuts.runner import cleanup_prepared
+
             cleanup_prepared(tmp)
             CURRENT_CTX.reset(token)
     if denied:
@@ -3512,14 +4137,17 @@ async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
         if s.script_kind == "python":
             # 写回前恢复失败现场捕获（见 ensure_failure_capture docstring）
             from my_jarvis.shortcuts.record_browser import ensure_failure_capture
+
             fixed = ensure_failure_capture(fixed)
         # 一键修复：修复建议直接写回（走 update_shortcut 的完整校验）
         from my_jarvis.shortcuts import update_shortcut as _update
+
         data = {
-            "name": s.name, "description": s.description,
-            "category": s.category, "subcategory": s.subcategory,
-            "script": {"kind": s.script_kind, "risk": s.risk,
-                       "timeout": s.timeout},
+            "name": s.name,
+            "description": s.description,
+            "category": s.category,
+            "subcategory": s.subcategory,
+            "script": {"kind": s.script_kind, "risk": s.risk, "timeout": s.timeout},
             "script_text": fixed,
             "params": s.params,
             "status": s.status,
@@ -3527,15 +4155,19 @@ async def shortcut_fix(sc_id: str, body: _FixIn | None = None,
         updated = _update(sc_id, data)
         applied = updated is not None
         log.info("quick-fix applied for shortcut %s: %s", sc_id, applied)
-    return {"ok": True, "original": s.script_text(),
-            "fixed": fixed,
-            "explanation": result.get("explanation") or "",
-            "applied": applied}
+    return {
+        "ok": True,
+        "original": s.script_text(),
+        "fixed": fixed,
+        "explanation": result.get("explanation") or "",
+        "applied": applied,
+    }
 
 
 @app.get("/api/connectors")
 async def connectors_list(_: None = Depends(auth)) -> list:
     from my_jarvis.connectors.manager import MANAGER
+
     return MANAGER.status()
 
 
@@ -3543,11 +4175,16 @@ async def connectors_list(_: None = Depends(auth)) -> list:
 async def connector_get(cid: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.connectors import get_connector
     from my_jarvis.connectors.manager import MANAGER
+
     c = get_connector(cid)
     if c is None:
         raise HTTPException(404, "connector not found")
-    return {**c.brief(), "online": MANAGER.is_online(cid),
-            "tools": MANAGER.tools_of(cid), "error": MANAGER.error_of(cid)}
+    return {
+        **c.brief(),
+        "online": MANAGER.is_online(cid),
+        "tools": MANAGER.tools_of(cid),
+        "error": MANAGER.error_of(cid),
+    }
 
 
 class ConnectorIn(BaseModel):
@@ -3555,7 +4192,7 @@ class ConnectorIn(BaseModel):
     name: str = ""
     description: str = ""
     transport: str = "stdio"
-    stdio: dict = {}                 # {command, args, cwd, env}
+    stdio: dict = {}  # {command, args, cwd, env}
     url: str = ""
     headers: dict = {}
     credentials: list[str] = []
@@ -3569,19 +4206,27 @@ class ConnectorIn(BaseModel):
 async def connector_create(body: ConnectorIn, _: None = Depends(auth)) -> dict:
     from my_jarvis.connectors import create_connector
     from my_jarvis.connectors.manager import MANAGER
+
     try:
         c = create_connector(body.model_dump())
     except ValueError as e:
         raise HTTPException(400, str(e))
     await MANAGER.reload()
-    return {"ok": True, "id": c.id, "online": MANAGER.is_online(c.id),
-            "error": MANAGER.error_of(c.id)}
+    return {
+        "ok": True,
+        "id": c.id,
+        "online": MANAGER.is_online(c.id),
+        "error": MANAGER.error_of(c.id),
+    }
 
 
 @app.put("/api/connectors/{cid}")
-async def connector_update(cid: str, body: ConnectorIn, _: None = Depends(auth)) -> dict:
+async def connector_update(
+    cid: str, body: ConnectorIn, _: None = Depends(auth)
+) -> dict:
     from my_jarvis.connectors import update_connector
     from my_jarvis.connectors.manager import MANAGER
+
     data = body.model_dump()
     data.pop("id", None)
     try:
@@ -3591,14 +4236,19 @@ async def connector_update(cid: str, body: ConnectorIn, _: None = Depends(auth))
     if c is None:
         raise HTTPException(404, "connector not found")
     await MANAGER.reload()
-    return {"ok": True, "id": cid, "online": MANAGER.is_online(cid),
-            "error": MANAGER.error_of(cid)}
+    return {
+        "ok": True,
+        "id": cid,
+        "online": MANAGER.is_online(cid),
+        "error": MANAGER.error_of(cid),
+    }
 
 
 @app.delete("/api/connectors/{cid}")
 async def connector_delete(cid: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.connectors import delete_connector
     from my_jarvis.connectors.manager import MANAGER
+
     if not delete_connector(cid):
         raise HTTPException(404, "connector not found")
     await MANAGER.reload()
@@ -3606,9 +4256,12 @@ async def connector_delete(cid: str, _: None = Depends(auth)) -> dict:
 
 
 @app.post("/api/connectors/{cid}/status")
-async def connector_status(cid: str, body: ScriptStatusIn, _: None = Depends(auth)) -> dict:
+async def connector_status(
+    cid: str, body: ScriptStatusIn, _: None = Depends(auth)
+) -> dict:
     from my_jarvis.connectors import set_connector_status
     from my_jarvis.connectors.manager import MANAGER
+
     try:
         c = set_connector_status(cid, body.status)
     except ValueError as e:
@@ -3616,14 +4269,20 @@ async def connector_status(cid: str, body: ScriptStatusIn, _: None = Depends(aut
     if c is None:
         raise HTTPException(404, "connector not found")
     await MANAGER.reload()
-    return {"ok": True, "id": cid, "status": body.status,
-            "online": MANAGER.is_online(cid), "error": MANAGER.error_of(cid)}
+    return {
+        "ok": True,
+        "id": cid,
+        "status": body.status,
+        "online": MANAGER.is_online(cid),
+        "error": MANAGER.error_of(cid),
+    }
 
 
 @app.post("/api/connectors/{cid}/test")
 async def connector_test(cid: str, _: None = Depends(auth)) -> dict:
     """一次性连上并列出对方暴露的工具（不影响在线实例）。"""
     from my_jarvis.connectors.manager import test_connector
+
     return await test_connector(cid)
 
 
@@ -3633,11 +4292,13 @@ class CredentialIn(BaseModel):
 
 
 @app.put("/api/connectors/{cid}/credentials")
-async def connector_set_credential(cid: str, body: CredentialIn,
-                                   _: None = Depends(auth)) -> dict:
+async def connector_set_credential(
+    cid: str, body: CredentialIn, _: None = Depends(auth)
+) -> dict:
     """写入凭据到系统钥匙串（值不落配置文件、不入数据库、不回读）。"""
     from my_jarvis.connectors import get_connector, write_credential
     from my_jarvis.connectors.manager import MANAGER
+
     c = get_connector(cid)
     if c is None:
         raise HTTPException(404, "connector not found")
@@ -3654,10 +4315,12 @@ async def connector_set_credential(cid: str, body: CredentialIn,
 
 
 @app.delete("/api/connectors/{cid}/credentials")
-async def connector_del_credential(cid: str, body: CredentialIn,
-                                   _: None = Depends(auth)) -> dict:
+async def connector_del_credential(
+    cid: str, body: CredentialIn, _: None = Depends(auth)
+) -> dict:
     from my_jarvis.connectors import delete_credential, get_connector
     from my_jarvis.connectors.manager import MANAGER
+
     if get_connector(cid) is None:
         raise HTTPException(404, "connector not found")
     delete_credential(cid, body.name)
@@ -3699,7 +4362,7 @@ async def schedules_list(_: None = Depends(auth)) -> dict:
 
 class ScheduleIn(BaseModel):
     cron: str
-    kind: str                       # skill | script | shortcut | workflow | llm
+    kind: str  # skill | script | shortcut | workflow | llm
     payload: dict = {}
     push_entrance: str = "web"
     name: str = ""
@@ -3713,14 +4376,17 @@ async def schedules_add(body: ScheduleIn, _: None = Depends(auth)) -> dict:
         raise HTTPException(400, f"invalid entrance: {body.push_entrance}")
     if body.kind == "skill":
         from my_jarvis.skills.registry import get_skill
+
         if get_skill(str(body.payload.get("skill") or "")) is None:
             raise HTTPException(400, "技能不存在")
     elif body.kind == "workflow":
         from my_jarvis.workflow import get_workflow
+
         if get_workflow(str(body.payload.get("workflow") or "")) is None:
             raise HTTPException(400, "工作流不存在")
     elif body.kind == "shortcut":
         from my_jarvis.shortcuts import get_shortcut
+
         if get_shortcut(str(body.payload.get("shortcut") or "")) is None:
             raise HTTPException(400, "快捷指令不存在")
     elif body.kind == "script":
@@ -3730,8 +4396,9 @@ async def schedules_add(body: ScheduleIn, _: None = Depends(auth)) -> dict:
         if not body.payload.get("prompt"):
             raise HTTPException(400, "提示词不能为空")
     try:
-        sid = scheduler.add(body.cron, body.kind, body.payload,
-                            body.push_entrance, name=body.name)
+        sid = scheduler.add(
+            body.cron, body.kind, body.payload, body.push_entrance, name=body.name
+        )
     except ValueError as e:
         raise HTTPException(400, f"{e}")
     return {"ok": True, "id": sid}
@@ -3742,34 +4409,39 @@ class NlScheduleIn(BaseModel):
 
 
 @app.post("/api/schedules/draft-from-nl")
-async def schedule_draft_from_nl(body: NlScheduleIn,
-                                 _: None = Depends(auth)) -> dict:
+async def schedule_draft_from_nl(body: NlScheduleIn, _: None = Depends(auth)) -> dict:
     """自然语言 → 定时任务草稿（LLM 解析 + 目标校验；只返回草稿，不落库）。"""
     from my_jarvis.gateway.scheduler import draft_from_nl
-    groups = [{"id": w["id"], "name": w["name"]}
-              for w in store.list_workspaces("bot_group")]
+
+    groups = [
+        {"id": w["id"], "name": w["name"]} for w in store.list_workspaces("bot_group")
+    ]
     return await draft_from_nl(body.text.strip(), groups)
 
 
 @app.put("/api/schedules/{sid}")
-async def schedules_update(sid: str, body: ScheduleIn,
-                           _: None = Depends(auth)) -> dict:
+async def schedules_update(sid: str, body: ScheduleIn, _: None = Depends(auth)) -> dict:
     """编辑定时任务：更新 cron/kind/payload/name，重新注册 job。"""
     if sid.startswith("wf:"):
-        raise HTTPException(400, "wf: 任务由工作流 on.schedule 声明，请在工作流编辑器中修改")
+        raise HTTPException(
+            400, "wf: 任务由工作流 on.schedule 声明，请在工作流编辑器中修改"
+        )
     row = store.conn.execute("SELECT * FROM schedules WHERE id=?", (sid,)).fetchone()
     if not row:
         raise HTTPException(404, "schedule not found")
     if body.kind == "skill":
         from my_jarvis.skills.registry import get_skill
+
         if get_skill(str(body.payload.get("skill") or "")) is None:
             raise HTTPException(400, "技能不存在")
     elif body.kind == "workflow":
         from my_jarvis.workflow import get_workflow
+
         if get_workflow(str(body.payload.get("workflow") or "")) is None:
             raise HTTPException(400, "工作流不存在")
     elif body.kind == "shortcut":
         from my_jarvis.shortcuts import get_shortcut
+
         if get_shortcut(str(body.payload.get("shortcut") or "")) is None:
             raise HTTPException(400, "快捷指令不存在")
     from my_jarvis.gateway.scheduler import cron_trigger
@@ -3780,16 +4452,23 @@ async def schedules_update(sid: str, body: ScheduleIn,
         raise HTTPException(400, f"cron 表达式不合法：{e}") from e
     store.conn.execute(
         "UPDATE schedules SET cron=?, kind=?, payload_json=?, name=? WHERE id=?",
-        (body.cron, body.kind, json.dumps(body.payload, ensure_ascii=False),
-         body.name or "", sid))
+        (
+            body.cron,
+            body.kind,
+            json.dumps(body.payload, ensure_ascii=False),
+            body.name or "",
+            sid,
+        ),
+    )
     store.conn.commit()
     try:
         scheduler.sched.remove_job(sid)
     except Exception:  # noqa: BLE001
         pass
     if int(row["enabled"] or 0):
-        scheduler.sched.add_job(scheduler._fire, trig,
-                                args=[sid], id=sid, replace_existing=True)
+        scheduler.sched.add_job(
+            scheduler._fire, trig, args=[sid], id=sid, replace_existing=True
+        )
     return {"ok": True, "id": sid}
 
 
@@ -3822,8 +4501,16 @@ async def schedules_rm(sid: str, _: None = Depends(auth)) -> dict:
     return {"ok": True}
 
 
-_CONFIG_KEYS = ("server", "confirm", "heartbeat", "models", "wecom", "session",
-                "skill_market", "system")
+_CONFIG_KEYS = (
+    "server",
+    "confirm",
+    "heartbeat",
+    "models",
+    "wecom",
+    "session",
+    "skill_market",
+    "system",
+)
 
 
 @app.get("/api/config")
@@ -3956,6 +4643,7 @@ def _apply_models_update(models: dict) -> dict:
     api_key = models.pop("api_key", None)
     if api_key is not None:
         import keyring
+
         if api_key:
             keyring.set_password("my-jarvis", "openai_api_key", api_key)
             log.info("api key saved to keyring")
@@ -4032,23 +4720,29 @@ async def config_put(body: ConfigIn, _: None = Depends(auth)) -> dict:
     raw = yaml.safe_load((CONFIG_DIR / "jarvis.yaml").read_text(encoding="utf-8")) or {}
     raw.update(updates)
     (CONFIG_DIR / "jarvis.yaml").write_text(
-        yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        yaml.safe_dump(raw, allow_unicode=True, sort_keys=False), encoding="utf-8"
+    )
     CFG.update(updates)
     if "system" in updates:
         pass
     if "models" in updates:
         from my_jarvis.agent.core import reset_model_cache
+
         reset_model_cache()
         _m = updates["models"] or {}
         if any(u and "api.openai.com" not in u for u in _config_base_urls(_m)):
             os.environ["OPENAI_AGENTS_DISABLE_TRACING"] = "1"
             try:
                 from agents import set_tracing_disabled
+
                 set_tracing_disabled(True)
             except Exception:  # noqa: BLE001
                 pass
     log.info("config updated: %s", ", ".join(updates))
-    return {"ok": True, "restart_hint": "server.port 与 heartbeat 修改需重启 Gateway 生效"}
+    return {
+        "ok": True,
+        "restart_hint": "server.port 与 heartbeat 修改需重启 Gateway 生效",
+    }
 
 
 @app.post("/api/config/test-model")
@@ -4063,6 +4757,7 @@ async def config_test_model(
     if model_id is None and alias not in ("strong", "light"):
         raise HTTPException(400, "alias 须为 strong|light，或用 id 指定模型")
     from my_jarvis.agent.core import test_model_route
+
     result = await test_model_route(alias, gateway=model_id)
     result["route"]["base_url"] = str(result["route"]["base_url"])[:80]
     log.info("model route test (%s|%s): ok=%s", model_id, alias, result.get("ok"))
@@ -4082,6 +4777,7 @@ async def config_list_models(body: ListModelsIn, _: None = Depends(auth)) -> dic
     import httpx as _httpx
 
     from my_jarvis.agent.core import _api_key
+
     base = body.base_url.strip().rstrip("/")
     if not base:
         raise HTTPException(400, "base_url 必填")
@@ -4100,9 +4796,7 @@ async def config_list_models(body: ListModelsIn, _: None = Depends(auth)) -> dic
             )
         resp.raise_for_status()
         data = resp.json()
-        ids = sorted(
-            {str(m.get("id")) for m in data.get("data") or [] if m.get("id")}
-        )
+        ids = sorted({str(m.get("id")) for m in data.get("data") or [] if m.get("id")})
         return {"ok": True, "models": ids, "key_source": source}
     except Exception as e:
         return {"ok": False, "error": str(e)[:300]}
@@ -4112,6 +4806,7 @@ async def config_list_models(body: ListModelsIn, _: None = Depends(auth)) -> dic
 async def config_providers(_: None = Depends(auth)) -> list:
     """内置服务提供商（控制台"添加模型"的下拉选项）。"""
     from my_jarvis.agent.providers import PROVIDERS
+
     return [dict(p) for p in PROVIDERS]
 
 
@@ -4122,6 +4817,7 @@ async def subagents_list(_: None = Depends(auth)) -> dict:
     定义每轮对话重新加载：改 ~/.my-jarvis/subagents/<name>.yaml 后下一条消息即生效。
     """
     from my_jarvis.subagents import listing
+
     return listing()
 
 
@@ -4174,8 +4870,9 @@ async def subagent_render_yaml(body: SubAgentFormIn, _: None = Depends(auth)) ->
     from my_jarvis.subagents.form import form_to_yaml
 
     try:
-        text = form_to_yaml(body.name or str(body.form.get("name") or "preview_agent"),
-                            body.form)
+        text = form_to_yaml(
+            body.name or str(body.form.get("name") or "preview_agent"), body.form
+        )
     except (ValueError, TypeError) as e:
         raise HTTPException(400, str(e))
     return {"ok": True, "yaml_text": text}
@@ -4200,6 +4897,7 @@ async def subagent_parse_yaml(body: SubAgentParseIn, _: None = Depends(auth)) ->
 async def subagent_get(name: str, _: None = Depends(auth)) -> dict:
     """单份定义的 YAML 原文（编辑器用）：用户文件优先，其次内置原文。"""
     from my_jarvis.subagents import get_yaml_text
+
     d = get_yaml_text(name)
     if d is None:
         raise HTTPException(404, "subagent not found")
@@ -4207,11 +4905,11 @@ async def subagent_get(name: str, _: None = Depends(auth)) -> dict:
 
 
 @app.put("/api/subagents/{name}")
-async def subagent_put(name: str, body: SubAgentDocIn,
-                       _: None = Depends(auth)) -> dict:
+async def subagent_put(name: str, body: SubAgentDocIn, _: None = Depends(auth)) -> dict:
     """新建/覆盖定义（写入用户目录；同名内置定义按深合并覆盖）。落盘前先校验。"""
     from my_jarvis.subagents import save_from_text
     from my_jarvis.subagents.form import save_from_form
+
     try:
         if body.form is not None:
             save_from_form(name, body.form)
@@ -4232,6 +4930,7 @@ async def subagent_delete(name: str, _: None = Depends(auth)) -> dict:
     主 Agent（调度中心）不允许删除 → 400。
     """
     from my_jarvis.subagents import delete_user_def
+
     try:
         if not delete_user_def(name):
             raise HTTPException(404, "subagent not found")
@@ -4242,10 +4941,12 @@ async def subagent_delete(name: str, _: None = Depends(auth)) -> dict:
 
 
 @app.post("/api/subagents/{name}/status")
-async def subagent_status(name: str, body: SubAgentStatusIn,
-                          _: None = Depends(auth)) -> dict:
+async def subagent_status(
+    name: str, body: SubAgentStatusIn, _: None = Depends(auth)
+) -> dict:
     """启停一个定义（写用户文件的最小覆盖或就地修改），下一条对话消息生效。"""
     from my_jarvis.subagents import set_status
+
     try:
         set_status(name, body.status)
     except ValueError as e:
@@ -4255,8 +4956,9 @@ async def subagent_status(name: str, body: SubAgentStatusIn,
 
 
 @app.get("/api/debug/calls")
-async def debug_calls(limit: int = 150, session: str = "",
-                      _: None = Depends(auth)) -> list:
+async def debug_calls(
+    limit: int = 150, session: str = "", _: None = Depends(auth)
+) -> list:
     """模型调用记录（ai-debug.log 尾部，不含完整 payload）；session 可按会话过滤。
     仅调试模式可用。"""
     from my_jarvis.gateway.sysconfig import debug_enabled
@@ -4264,12 +4966,14 @@ async def debug_calls(limit: int = 150, session: str = "",
     if not debug_enabled():
         raise HTTPException(404, "调试模式未开启（配置 → 系统）")
     from my_jarvis.agent.aidebug import recent_calls
+
     return recent_calls(min(max(limit, 1), 400), session=session or None)
 
 
 @app.get("/api/debug/react")
-async def debug_react(limit: int = 60, session: str = "",
-                      _: None = Depends(auth)) -> list:
+async def debug_react(
+    limit: int = 60, session: str = "", _: None = Depends(auth)
+) -> list:
     """ReAct 推理轨迹（每轮步骤展开 + 响应摘要）；session 可按会话过滤。
     仅调试模式可用。"""
     from my_jarvis.gateway.sysconfig import debug_enabled
@@ -4277,6 +4981,7 @@ async def debug_react(limit: int = 60, session: str = "",
     if not debug_enabled():
         raise HTTPException(404, "调试模式未开启（配置 → 系统）")
     from my_jarvis.agent.aidebug import recent_react
+
     return recent_react(min(max(limit, 1), 200), session=session or None)
 
 
@@ -4289,6 +4994,7 @@ async def debug_context(session: str = "", _: None = Depends(auth)) -> dict:
     if not debug_enabled():
         raise HTTPException(404, "调试模式未开启（配置 → 系统）")
     from my_jarvis.agent.debug_timeline import context_timeline
+
     return context_timeline(session=session or None)
 
 
@@ -4302,6 +5008,7 @@ async def debug_detail(id: str = "", _: None = Depends(auth)) -> dict:
     if not debug_enabled():
         raise HTTPException(404, "调试模式未开启（配置 → 系统）")
     from my_jarvis.agent.aidebug import call_detail
+
     rec = call_detail(id)
     if rec is None:
         raise HTTPException(404, "记录不存在或已被日志轮转")
@@ -4319,7 +5026,7 @@ class SourceIn(BaseModel):
 
 
 class NotebookGenerateIn(BaseModel):
-    kind: str            # ppt | html_ppt | mindmap
+    kind: str  # ppt | html_ppt | mindmap
     instruction: str = ""
 
 
@@ -4331,12 +5038,14 @@ class SourceLinkIn(BaseModel):
 @app.get("/api/notebooks")
 async def notebooks_list(_: None = Depends(auth)) -> list:
     from my_jarvis.notebooks import load_notebooks
+
     return [nb.brief() for nb in load_notebooks()]
 
 
 @app.post("/api/notebooks")
 async def notebook_create(body: NotebookIn, _: None = Depends(auth)) -> dict:
     from my_jarvis.notebooks import NotebookError, create_notebook
+
     try:
         nb = create_notebook(body.name, body.description)
     except NotebookError as e:
@@ -4347,6 +5056,7 @@ async def notebook_create(body: NotebookIn, _: None = Depends(auth)) -> dict:
 @app.get("/api/notebooks/{nid}")
 async def notebook_get(nid: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.notebooks import get_notebook
+
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
@@ -4354,9 +5064,9 @@ async def notebook_get(nid: str, _: None = Depends(auth)) -> dict:
 
 
 @app.put("/api/notebooks/{nid}")
-async def notebook_update(nid: str, body: NotebookIn,
-                          _: None = Depends(auth)) -> dict:
+async def notebook_update(nid: str, body: NotebookIn, _: None = Depends(auth)) -> dict:
     from my_jarvis.notebooks import update_notebook
+
     nb = update_notebook(nid, body.name, body.description)
     if nb is None:
         raise HTTPException(404, "notebook not found")
@@ -4366,16 +5076,19 @@ async def notebook_update(nid: str, body: NotebookIn,
 @app.delete("/api/notebooks/{nid}")
 async def notebook_delete(nid: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.notebooks import delete_notebook
+
     if not delete_notebook(nid):
         raise HTTPException(404, "notebook not found")
     return {"ok": True}
 
 
 @app.post("/api/notebooks/{nid}/sources")
-async def notebook_source_add(nid: str, body: SourceIn,
-                              _: None = Depends(auth)) -> dict:
+async def notebook_source_add(
+    nid: str, body: SourceIn, _: None = Depends(auth)
+) -> dict:
     """添加文本来源（粘贴）。"""
     from my_jarvis.notebooks import NotebookError, get_notebook
+
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
@@ -4387,12 +5100,16 @@ async def notebook_source_add(nid: str, body: SourceIn,
 
 
 @app.post("/api/notebooks/{nid}/sources/upload")
-async def notebook_source_upload(nid: str, file: UploadFile = File(...),
-                                 title: str = Form(""),
-                                 _: None = Depends(auth)) -> dict:
+async def notebook_source_upload(
+    nid: str,
+    file: UploadFile = File(...),
+    title: str = Form(""),
+    _: None = Depends(auth),
+) -> dict:
     """上传来源：纯文本 + 文档格式（docx/pptx/xlsx/pdf/html，服务端抽文本）。"""
     from my_jarvis.notebooks import NotebookError, get_notebook
     from my_jarvis.notebooks.extract import extract_text, max_bytes_for
+
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
@@ -4416,8 +5133,9 @@ async def notebook_source_upload(nid: str, file: UploadFile = File(...),
 
 
 @app.post("/api/extract-text")
-async def extract_uploaded_text(file: UploadFile = File(...),
-                                _: None = Depends(auth)) -> dict:
+async def extract_uploaded_text(
+    file: UploadFile = File(...), _: None = Depends(auth)
+) -> dict:
     """聊天附件轻量解析：PDF / DOCX / PPTX / XLSX / CSV / HTML → 纯文本（不落盘）。"""
     from my_jarvis.notebooks import NotebookError
     from my_jarvis.notebooks.extract import extract_text, max_bytes_for
@@ -4437,9 +5155,9 @@ async def extract_uploaded_text(file: UploadFile = File(...),
 
 
 @app.get("/api/notebooks/{nid}/sources/{sid}")
-async def notebook_source_get(nid: str, sid: str,
-                              _: None = Depends(auth)) -> dict:
+async def notebook_source_get(nid: str, sid: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.notebooks import get_notebook
+
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
@@ -4451,9 +5169,9 @@ async def notebook_source_get(nid: str, sid: str,
 
 
 @app.delete("/api/notebooks/{nid}/sources/{sid}")
-async def notebook_source_delete(nid: str, sid: str,
-                                 _: None = Depends(auth)) -> dict:
+async def notebook_source_delete(nid: str, sid: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.notebooks import get_notebook
+
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
@@ -4463,14 +5181,17 @@ async def notebook_source_delete(nid: str, sid: str,
 
 
 @app.post("/api/notebooks/{nid}/sources/link")
-async def notebook_source_link(nid: str, body: SourceLinkIn,
-                               _: None = Depends(auth)) -> dict:
+async def notebook_source_link(
+    nid: str, body: SourceLinkIn, _: None = Depends(auth)
+) -> dict:
     """添加链接来源：抓取网页正文入库（仅 http/https 公网地址，防 SSRF）。"""
     from my_jarvis.notebooks import NotebookError, get_notebook
+
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
     from my_jarvis.notebooks.generate import fetch_url_text
+
     try:
         title, text = await fetch_url_text(body.url)
     except NotebookError as e:
@@ -4483,34 +5204,48 @@ async def notebook_source_link(nid: str, body: SourceLinkIn,
 
 
 @app.post("/api/notebooks/{nid}/generate")
-async def notebook_generate(nid: str, body: NotebookGenerateIn,
-                            _: None = Depends(auth)) -> dict:
+async def notebook_generate(
+    nid: str, body: NotebookGenerateIn, _: None = Depends(auth)
+) -> dict:
     """基于资料生成一种产物：ppt | html_ppt。走内置技能（编排器派发执行）。
     立刻登记产物与会话并启动后台任务（不挂起请求）；进度经
     GET /artifacts/{aid}/status 轮询，确认经 session=notebook-<id> 广播。"""
     from my_jarvis.notebooks import NotebookError, get_notebook
+
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
     from my_jarvis.notebooks.generate import start_generation
+
     try:
         art = await start_generation(
-            nb, body.kind, body.instruction,
-            engine=engine, store=store, send=broadcast,
-            confirm_timeout_min=int(CFG.get("confirm", {}).get(
-                "default_timeout_min", 10)),
-            sessions=router.sessions)
+            nb,
+            body.kind,
+            body.instruction,
+            engine=engine,
+            store=store,
+            send=broadcast,
+            confirm_timeout_min=int(
+                CFG.get("confirm", {}).get("default_timeout_min", 10)
+            ),
+            sessions=router.sessions,
+        )
     except NotebookError as e:
         raise HTTPException(400, str(e))
-    store.audit("web", f"notebook-{nid}", "notebook_generate",
-                {"kind": body.kind, "artifact_id": art["id"]}, "allow", "notebook")
+    store.audit(
+        "web",
+        f"notebook-{nid}",
+        "notebook_generate",
+        {"kind": body.kind, "artifact_id": art["id"]},
+        "allow",
+        "notebook",
+    )
     log.info("notebook %s started %s generation: %s", nid, body.kind, art["id"])
     return {"ok": True, "artifact": art}
 
 
 @app.post("/api/notebooks/{nid}/artifacts/{aid}/retry")
-async def notebook_artifact_retry(nid: str, aid: str,
-                                  _: None = Depends(auth)) -> dict:
+async def notebook_artifact_retry(nid: str, aid: str, _: None = Depends(auth)) -> dict:
     """一键重试失败的产物生成任务：沿用原 kind 与 instruction 启动新任务。"""
     from my_jarvis.notebooks import NotebookError, get_notebook
     from my_jarvis.notebooks.generate import start_generation
@@ -4525,16 +5260,27 @@ async def notebook_artifact_retry(nid: str, aid: str,
     instruction = str(old.get("instruction") or "")
     try:
         art = await start_generation(
-            nb, kind, instruction,
-            engine=engine, store=store, send=broadcast,
-            confirm_timeout_min=int(CFG.get("confirm", {}).get(
-                "default_timeout_min", 10)),
-            sessions=router.sessions)
+            nb,
+            kind,
+            instruction,
+            engine=engine,
+            store=store,
+            send=broadcast,
+            confirm_timeout_min=int(
+                CFG.get("confirm", {}).get("default_timeout_min", 10)
+            ),
+            sessions=router.sessions,
+        )
     except NotebookError as e:
         raise HTTPException(400, str(e))
-    store.audit("web", f"notebook-{nid}", "notebook_retry",
-                {"from_artifact_id": aid, "kind": kind, "artifact_id": art["id"]},
-                "allow", "notebook")
+    store.audit(
+        "web",
+        f"notebook-{nid}",
+        "notebook_retry",
+        {"from_artifact_id": aid, "kind": kind, "artifact_id": art["id"]},
+        "allow",
+        "notebook",
+    )
     log.info("notebook %s retried %s -> %s", nid, aid, art["id"])
     return {"ok": True, "artifact": art}
 
@@ -4544,10 +5290,12 @@ class NotebookChatIn(BaseModel):
 
 
 @app.get("/api/notebooks/{nid}/artifacts/{aid}/chat")
-async def notebook_artifact_chat_get(nid: str, aid: str,
-                                     _: None = Depends(auth)) -> dict:
+async def notebook_artifact_chat_get(
+    nid: str, aid: str, _: None = Depends(auth)
+) -> dict:
     """产物会话历史（生成即会话：对话修改产物的记录）。"""
     from my_jarvis.notebooks import get_notebook
+
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
@@ -4559,39 +5307,55 @@ async def notebook_artifact_chat_get(nid: str, aid: str,
 
 
 @app.post("/api/notebooks/{nid}/artifacts/{aid}/chat")
-async def notebook_artifact_chat(nid: str, aid: str, body: NotebookChatIn,
-                                 _: None = Depends(auth)) -> dict:
+async def notebook_artifact_chat(
+    nid: str, aid: str, body: NotebookChatIn, _: None = Depends(auth)
+) -> dict:
     """产物会话续聊：立刻启动后台修改任务（同一持久会话，agent 就地改产物）。
     进度经 GET /artifacts/{aid}/status 轮询。"""
     from my_jarvis.notebooks import NotebookError, get_notebook
+
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
     from my_jarvis.notebooks.generate import start_artifact_chat
+
     try:
         art = await start_artifact_chat(
-            nb, aid, body.message,
-            engine=engine, store=store, send=broadcast,
-            confirm_timeout_min=int(CFG.get("confirm", {}).get(
-                "default_timeout_min", 10)),
-            sessions=router.sessions)
+            nb,
+            aid,
+            body.message,
+            engine=engine,
+            store=store,
+            send=broadcast,
+            confirm_timeout_min=int(
+                CFG.get("confirm", {}).get("default_timeout_min", 10)
+            ),
+            sessions=router.sessions,
+        )
     except NotebookError as e:
         raise HTTPException(400, str(e))
-    store.audit("web", f"notebook-{nid}", "notebook_artifact_chat",
-                {"artifact_id": aid}, "allow", "notebook")
+    store.audit(
+        "web",
+        f"notebook-{nid}",
+        "notebook_artifact_chat",
+        {"artifact_id": aid},
+        "allow",
+        "notebook",
+    )
     return {"ok": True, "artifact": art}
 
 
 @app.get("/api/notebooks/{nid}/artifacts/{aid}/status")
-async def notebook_artifact_status(nid: str, aid: str,
-                                   _: None = Depends(auth)) -> dict:
+async def notebook_artifact_status(nid: str, aid: str, _: None = Depends(auth)) -> dict:
     """产物后台任务的状态与进度：job 字段 + 审计行增量
     （session=notebook-<id>、job.audit_base 之后的工具调用流水，倒序）。"""
     from my_jarvis.notebooks import NotebookError, get_notebook
+
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
     from my_jarvis.notebooks.generate import artifact_job_status
+
     try:
         art = artifact_job_status(nb, aid)
     except NotebookError as e:
@@ -4603,16 +5367,19 @@ async def notebook_artifact_status(nid: str, aid: str,
         rows = store.conn.execute(
             "SELECT id, ts, tool_name, params_json, decision, exit_code"
             " FROM audit_log WHERE session_id=? AND id>? ORDER BY id DESC LIMIT 12",
-            (f"notebook-{nid}", base)).fetchall()
+            (f"notebook-{nid}", base),
+        ).fetchall()
         progress = [dict(r) for r in rows]
     return {"artifact": art, "progress": progress}
 
 
 @app.post("/api/notebooks/{nid}/chat")
-async def notebook_chat(nid: str, body: NotebookChatIn,
-                        _: None = Depends(auth)) -> dict:
+async def notebook_chat(
+    nid: str, body: NotebookChatIn, _: None = Depends(auth)
+) -> dict:
     """来源对话：基于笔记本资料回答（NotebookLM 式）。问答双方都落盘。"""
     from my_jarvis.notebooks import NotebookError, get_notebook
+
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
@@ -4620,6 +5387,7 @@ async def notebook_chat(nid: str, body: NotebookChatIn,
     if not message:
         raise HTTPException(400, "消息不能为空")
     from my_jarvis.notebooks.generate import chat_with_sources
+
     try:
         reply = await chat_with_sources(nb, message)
     except NotebookError as e:
@@ -4632,6 +5400,7 @@ async def notebook_chat(nid: str, body: NotebookChatIn,
 @app.get("/api/notebooks/{nid}/chat")
 async def notebook_chat_get(nid: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.notebooks import get_notebook
+
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
@@ -4641,6 +5410,7 @@ async def notebook_chat_get(nid: str, _: None = Depends(auth)) -> dict:
 @app.delete("/api/notebooks/{nid}/chat")
 async def notebook_chat_clear(nid: str, _: None = Depends(auth)) -> dict:
     from my_jarvis.notebooks import get_notebook
+
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
@@ -4649,10 +5419,10 @@ async def notebook_chat_clear(nid: str, _: None = Depends(auth)) -> dict:
 
 
 @app.delete("/api/notebooks/{nid}/artifacts/{aid}")
-async def notebook_artifact_delete(nid: str, aid: str,
-                                   _: None = Depends(auth)) -> dict:
+async def notebook_artifact_delete(nid: str, aid: str, _: None = Depends(auth)) -> dict:
     """取消并删除一个产物及其界面聊天和模型历史，不影响同笔记本其他对象。"""
     from my_jarvis.notebooks import NotebookError, get_notebook
+
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
@@ -4661,6 +5431,7 @@ async def notebook_artifact_delete(nid: str, aid: str,
         raise HTTPException(404, "artifact not found")
 
     from my_jarvis.notebooks.generate import cancel_artifact_job
+
     try:
         await cancel_artifact_job(entry)
     except Exception as e:  # noqa: BLE001 - 后台任务异常转为可读删除失败
@@ -4669,6 +5440,7 @@ async def notebook_artifact_delete(nid: str, aid: str,
     key = str(entry.get("session") or "")
     if key:
         from my_jarvis.agent.context import _maybe_await
+
         try:
             await _maybe_await(router.sessions.get(key).clear_session())
         except Exception as e:  # noqa: BLE001 - 清理失败不能伪装成完整删除
@@ -4679,17 +5451,22 @@ async def notebook_artifact_delete(nid: str, aid: str,
         raise HTTPException(400, str(e))
     except OSError as e:
         raise HTTPException(500, f"删除产物文件失败: {str(e)[:200]}")
-    store.audit("web", f"notebook-{nid}", "notebook_artifact_delete",
-                {"artifact_id": aid, "title": entry.get("title") or ""},
-                "allow", "notebook")
+    store.audit(
+        "web",
+        f"notebook-{nid}",
+        "notebook_artifact_delete",
+        {"artifact_id": aid, "title": entry.get("title") or ""},
+        "allow",
+        "notebook",
+    )
     return {"ok": True, "id": aid}
 
 
 @app.get("/api/notebooks/{nid}/artifacts/{aid}")
-async def notebook_artifact_get(nid: str, aid: str,
-                                _: None = Depends(auth)) -> dict:
+async def notebook_artifact_get(nid: str, aid: str, _: None = Depends(auth)) -> dict:
     """生成物内容（预览用）：html 文本原样返回；pptx 只给元信息（走下载）。"""
     from my_jarvis.notebooks import get_notebook
+
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
@@ -4697,18 +5474,25 @@ async def notebook_artifact_get(nid: str, aid: str,
     path = nb.artifact_path(aid)
     if entry is None or path is None:
         raise HTTPException(404, "artifact not found")
-    out = {"id": aid, "kind": entry["kind"], "title": entry["title"],
-           "file": entry["file"], "created_at": entry.get("created_at", ""),
-           "content": None}
+    out = {
+        "id": aid,
+        "kind": entry["kind"],
+        "title": entry["title"],
+        "file": entry["file"],
+        "created_at": entry.get("created_at", ""),
+        "content": None,
+    }
     if entry["file"].endswith((".html", ".json")):
         out["content"] = path.read_text(encoding="utf-8")
     return out
 
 
 @app.get("/api/notebooks/{nid}/artifacts/{aid}/download")
-async def notebook_artifact_download(nid: str, aid: str,
-                                     _: None = Depends(auth)) -> FileResponse:
+async def notebook_artifact_download(
+    nid: str, aid: str, _: None = Depends(auth)
+) -> FileResponse:
     from my_jarvis.notebooks import get_notebook
+
     nb = get_notebook(nid)
     if nb is None:
         raise HTTPException(404, "notebook not found")
@@ -4801,7 +5585,10 @@ async def permissions_put(body: PermissionsIn, _: None = Depends(auth)) -> dict:
         import tempfile
 
         from my_jarvis.gateway.permission import PermissionEngine as _PE
-        with tempfile.NamedTemporaryFile("w", suffix=".yaml", encoding="utf-8", delete=False) as f:
+
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".yaml", encoding="utf-8", delete=False
+        ) as f:
             f.write(body.yaml_text)
             tmp = f.name
         try:
@@ -4833,16 +5620,26 @@ async def reload_all(_: None = Depends(auth)) -> dict:
         CFG.update(fresh)
     _reload_engine()
     import my_jarvis.agent.core as core_mod
+
     core_mod._CLIENTS.clear()
     router.reload_scripts()
     try:
         scheduler.sync_workflow_triggers()
     except Exception:
         log.warning("workflow trigger sync failed", exc_info=True)
-    router.confirm_timeout_min = int(CFG.get("confirm", {}).get("default_timeout_min", 10))
-    reloaded = ["permissions", "models", "scripts", "shortcuts",
-                "workflow-triggers", "confirm-timeout"]
+    router.confirm_timeout_min = int(
+        CFG.get("confirm", {}).get("default_timeout_min", 10)
+    )
+    reloaded = [
+        "permissions",
+        "models",
+        "scripts",
+        "shortcuts",
+        "workflow-triggers",
+        "confirm-timeout",
+    ]
     from my_jarvis.connectors.manager import MANAGER
+
     try:
         state = await MANAGER.reload()
         reloaded.append("connectors")
@@ -4852,51 +5649,80 @@ async def reload_all(_: None = Depends(auth)) -> dict:
     return {"ok": True, "reloaded": reloaded, "connectors": state}
 
 
-def _audit_where(decision: str | None = None, tool_name: str | None = None,
-                 entrance: str | None = None, session_id: str | None = None,
-                 workspace_id: str | None = None, since: str | None = None,
-                 until: str | None = None,
-                 only_failed: bool = False) -> tuple[str, list]:
+def _audit_where(
+    decision: str | None = None,
+    tool_name: str | None = None,
+    entrance: str | None = None,
+    session_id: str | None = None,
+    workspace_id: str | None = None,
+    since: str | None = None,
+    until: str | None = None,
+    only_failed: bool = False,
+) -> tuple[str, list]:
     conds, args = [], []
     if decision:
-        conds.append("decision=?"); args.append(decision)
+        conds.append("decision=?")
+        args.append(decision)
     if tool_name:
-        conds.append("tool_name LIKE ?"); args.append(f"%{tool_name}%")
+        conds.append("tool_name LIKE ?")
+        args.append(f"%{tool_name}%")
     if entrance:
-        conds.append("entrance=?"); args.append(entrance)
+        conds.append("entrance=?")
+        args.append(entrance)
     sid = session_id or workspace_id
     if sid:
-        conds.append("session_id=?"); args.append(sid)
+        conds.append("session_id=?")
+        args.append(sid)
     if since:
-        conds.append("ts >= ?"); args.append(since)
+        conds.append("ts >= ?")
+        args.append(since)
     if until:
-        conds.append("ts <= ?"); args.append(until)
+        conds.append("ts <= ?")
+        args.append(until)
     if only_failed:
-        conds.append("(decision = 'deny' OR (exit_code IS NOT NULL AND exit_code != 0))")
+        conds.append(
+            "(decision = 'deny' OR (exit_code IS NOT NULL AND exit_code != 0))"
+        )
     return (("WHERE " + " AND ".join(conds)) if conds else ""), args
 
 
 @app.get("/api/audit")
-async def audit(page: int = 1, size: int = 50, decision: str | None = None,
-                tool_name: str | None = None, entrance: str | None = None,
-                session_id: str | None = None,
-                workspace_id: str | None = None,
-                since: str | None = None,
-                until: str | None = None,
-                only_failed: bool = False,
-                _: None = Depends(auth)) -> dict:
+async def audit(
+    page: int = 1,
+    size: int = 50,
+    decision: str | None = None,
+    tool_name: str | None = None,
+    entrance: str | None = None,
+    session_id: str | None = None,
+    workspace_id: str | None = None,
+    since: str | None = None,
+    until: str | None = None,
+    only_failed: bool = False,
+    _: None = Depends(auth),
+) -> dict:
     try:
         page = max(1, min(int(page or 1), 100000))
         size = max(1, min(int(size or 50), 500))
     except (TypeError, ValueError):
         page, size = 1, 50
     off = (page - 1) * size
-    where, args = _audit_where(decision, tool_name, entrance, session_id,
-                               workspace_id, since, until, only_failed)
+    where, args = _audit_where(
+        decision,
+        tool_name,
+        entrance,
+        session_id,
+        workspace_id,
+        since,
+        until,
+        only_failed,
+    )
     rows = store.conn.execute(
         f"SELECT * FROM audit_log {where} ORDER BY id DESC LIMIT ? OFFSET ?",
-        (*args, size, off)).fetchall()
-    total = store.conn.execute(f"SELECT COUNT(*) c FROM audit_log {where}", args).fetchone()["c"]
+        (*args, size, off),
+    ).fetchall()
+    total = store.conn.execute(
+        f"SELECT COUNT(*) c FROM audit_log {where}", args
+    ).fetchone()["c"]
     items = []
     for r in rows:
         d = dict(r)
@@ -4907,24 +5733,48 @@ async def audit(page: int = 1, size: int = 50, decision: str | None = None,
 
 
 @app.get("/api/audit/export")
-async def audit_export(decision: str | None = None, tool_name: str | None = None,
-                       entrance: str | None = None, session_id: str | None = None,
-                       workspace_id: str | None = None, since: str | None = None,
-                       until: str | None = None, only_failed: bool = False,
-                       _: None = Depends(auth)):
+async def audit_export(
+    decision: str | None = None,
+    tool_name: str | None = None,
+    entrance: str | None = None,
+    session_id: str | None = None,
+    workspace_id: str | None = None,
+    since: str | None = None,
+    until: str | None = None,
+    only_failed: bool = False,
+    _: None = Depends(auth),
+):
     """按当前筛选条件导出全量审计日志为 CSV（UTF-8 BOM，Excel 直接打开不乱码）。"""
     import csv
     import io
 
     from fastapi.responses import Response
 
-    where, args = _audit_where(decision, tool_name, entrance, session_id,
-                               workspace_id, since, until, only_failed)
+    where, args = _audit_where(
+        decision,
+        tool_name,
+        entrance,
+        session_id,
+        workspace_id,
+        since,
+        until,
+        only_failed,
+    )
     rows = store.conn.execute(
-        f"SELECT * FROM audit_log {where} ORDER BY id DESC LIMIT 20000",
-        args).fetchall()
-    cols = ["id", "ts", "entrance", "workspace_id", "tool_name", "decision",
-            "matched_rule", "exit_code", "duration_ms", "params_json"]
+        f"SELECT * FROM audit_log {where} ORDER BY id DESC LIMIT 20000", args
+    ).fetchall()
+    cols = [
+        "id",
+        "ts",
+        "entrance",
+        "workspace_id",
+        "tool_name",
+        "decision",
+        "matched_rule",
+        "exit_code",
+        "duration_ms",
+        "params_json",
+    ]
     buf = io.StringIO(newline="")
     writer = csv.writer(buf)
     writer.writerow(cols)
@@ -4970,12 +5820,16 @@ async def dashboard(_: None = Depends(auth)) -> dict:
         "workspaces": [_ws_brief(w) for w in ws_rows],
         "recent_schedule_runs": recent_runs,
         "shortcuts": [
-            {"id": s.id, "name": s.name, "description": s.description, "category": s.category}
+            {
+                "id": s.id,
+                "name": s.name,
+                "description": s.description,
+                "category": s.category,
+            }
             for s in shortcuts[:6]
         ],
         "workflows": [
-            {"id": w.id, "description": w.description}
-            for w in workflows[:6]
+            {"id": w.id, "description": w.description} for w in workflows[:6]
         ],
         "connectors_online": list(active_conns),
         "counts": {
@@ -5002,17 +5856,22 @@ async def usage_stats(days: int = 14, _: None = Depends(auth)) -> dict:
     by_workspace = []
     total_tokens = 0
     for w in ws_list:
-        ctx = usage_map.get(sanitize_session_id(str(w["id"]))) or {"tokens": 0, "messages": 0}
+        ctx = usage_map.get(sanitize_session_id(str(w["id"]))) or {
+            "tokens": 0,
+            "messages": 0,
+        }
         tok = int(ctx.get("tokens") or 0)
         total_tokens += tok
-        by_workspace.append({
-            "id": w["id"],
-            "name": w["name"],
-            "type": w.get("type", "ephemeral"),
-            "tokens": tok,
-            "messages": int(w.get("message_count") or 0),
-            "last_active_at": w.get("last_active_at") or "",
-        })
+        by_workspace.append(
+            {
+                "id": w["id"],
+                "name": w["name"],
+                "type": w.get("type", "ephemeral"),
+                "tokens": tok,
+                "messages": int(w.get("message_count") or 0),
+                "last_active_at": w.get("last_active_at") or "",
+            }
+        )
     by_workspace.sort(key=lambda x: x["tokens"], reverse=True)
 
     by_day = [
@@ -5083,10 +5942,15 @@ async def global_search(q: str = "", limit: int = 8, _: None = Depends(auth)) ->
     like = _safe_like_pattern(needle)
 
     ws_hits = [
-        {"id": w["id"], "name": w["name"], "type": w.get("type", "ephemeral"),
-         "description": w.get("description") or ""}
+        {
+            "id": w["id"],
+            "name": w["name"],
+            "type": w.get("type", "ephemeral"),
+            "description": w.get("description") or "",
+        }
         for w in store.list_workspaces()
-        if low in (w.get("name") or "").lower() or low in (w.get("description") or "").lower()
+        if low in (w.get("name") or "").lower()
+        or low in (w.get("description") or "").lower()
     ][:lim]
 
     msg_hits = [
@@ -5123,9 +5987,16 @@ async def global_search(q: str = "", limit: int = 8, _: None = Depends(auth)) ->
     ][:lim]
 
     sc_hits = [
-        {"id": s.id, "name": s.name, "description": s.description, "category": s.category}
+        {
+            "id": s.id,
+            "name": s.name,
+            "description": s.description,
+            "category": s.category,
+        }
         for s in load_shortcuts()
-        if low in s.id.lower() or low in (s.name or "").lower() or low in (s.description or "").lower()
+        if low in s.id.lower()
+        or low in (s.name or "").lower()
+        or low in (s.description or "").lower()
     ][:lim]
 
     wf_hits = [
@@ -5202,7 +6073,9 @@ async def backup_export(_: None = Depends(auth)):
             included.append("config/jarvis.yaml")
         perm_file = CONFIG_DIR / "permissions.yaml"
         if perm_file.exists():
-            zf.writestr("config/permissions.yaml", perm_file.read_text(encoding="utf-8"))
+            zf.writestr(
+                "config/permissions.yaml", perm_file.read_text(encoding="utf-8")
+            )
             included.append("config/permissions.yaml")
 
         # 2. SQLite 安全热备份
@@ -5351,12 +6224,18 @@ async def backup_restore(file: UploadFile = File(...), _: None = Depends(auth)) 
             if not parts:
                 continue
             head = parts[0]
-            if head == "config" and len(parts) == 2 and parts[1] in ("jarvis.yaml", "permissions.yaml"):
+            if (
+                head == "config"
+                and len(parts) == 2
+                and parts[1] in ("jarvis.yaml", "permissions.yaml")
+            ):
                 payload = zf.read(n)
                 try:
                     parsed = yaml.safe_load(payload.decode("utf-8"))
                 except Exception as e:
-                    raise HTTPException(400, f"配置文件 YAML 语法无效 ({n}): {e}") from e
+                    raise HTTPException(
+                        400, f"配置文件 YAML 语法无效 ({n}): {e}"
+                    ) from e
                 if parsed is not None and not isinstance(parsed, dict):
                     raise HTTPException(400, f"配置文件顶层须为映射 ({n})")
                 staged_cfg.append((n, payload))
@@ -5370,11 +6249,15 @@ async def backup_restore(file: UploadFile = File(...), _: None = Depends(auth)) 
                         try:
                             row = chk_conn.execute("PRAGMA quick_check").fetchone()
                             if not row or str(row[0]).lower() != "ok":
-                                raise HTTPException(400, "data/jarvis.db 完整性校验未通过")
+                                raise HTTPException(
+                                    400, "data/jarvis.db 完整性校验未通过"
+                                )
                         finally:
                             chk_conn.close()
                     except sqlite3.Error as e:
-                        raise HTTPException(400, f"data/jarvis.db 不是合法的 SQLite 数据库: {e}") from e
+                        raise HTTPException(
+                            400, f"data/jarvis.db 不是合法的 SQLite 数据库: {e}"
+                        ) from e
                 staged_db = db_bytes
             elif head in prefix_roots and len(parts) >= 2:
                 root = prefix_roots[head].resolve()
@@ -5424,9 +6307,14 @@ async def backup_restore(file: UploadFile = File(...), _: None = Depends(auth)) 
             target.write_bytes(payload)
             restored.append(n)
 
-    store.audit("web", "system", "backup_restore",
-                {"restored_count": len(restored), "pre_backup": str(pre_path)},
-                "allow", "backup")
+    store.audit(
+        "web",
+        "system",
+        "backup_restore",
+        {"restored_count": len(restored), "pre_backup": str(pre_path)},
+        "allow",
+        "backup",
+    )
     return {
         "ok": True,
         "restored_count": len(restored),
@@ -5496,7 +6384,9 @@ async def starter_pack_install(pack_id: str, _: None = Depends(auth)) -> dict:
                     replace_existing=True,
                 )
             except Exception:
-                log.warning("starter pack schedule register skipped: %s", sid, exc_info=True)
+                log.warning(
+                    "starter pack schedule register skipped: %s", sid, exc_info=True
+                )
             created_schedules.append(sid)
 
     return {
@@ -5511,8 +6401,7 @@ async def starter_pack_install(pack_id: str, _: None = Depends(auth)) -> dict:
 
 
 @app.get("/api/schedules/{sid}/runs")
-async def schedule_runs(sid: str, limit: int = 50,
-                        _: None = Depends(auth)) -> list:
+async def schedule_runs(sid: str, limit: int = 50, _: None = Depends(auth)) -> list:
     return store.list_schedule_runs(sid, limit)
 
 
@@ -5522,6 +6411,7 @@ async def status(x_jarvis_token: str | None = Header(default=None)) -> dict:
     （无效 → 401：控制台登录框据此校验，此前这个端点不校验，任何字符串都能"登录"），
     有效才返回运行细节。不再回显 token 片段。"""
     from my_jarvis import __version__
+
     public = {"status": "online", "version": __version__, "authenticated": False}
     if not x_jarvis_token:
         return public
@@ -5529,6 +6419,7 @@ async def status(x_jarvis_token: str | None = Header(default=None)) -> dict:
     from my_jarvis.connectors.manager import MANAGER
     from my_jarvis.scripts import load_scripts
     from my_jarvis.shortcuts import load_shortcuts
+
     scripts = load_scripts()
     shortcuts = load_shortcuts()
     from my_jarvis.gateway.sysconfig import (
@@ -5537,18 +6428,110 @@ async def status(x_jarvis_token: str | None = Header(default=None)) -> dict:
         frozen_enabled,
     )
 
-    return {"status": "online", "version": __version__, "authenticated": True,
-            "ui_version": _webui_version(),
-            "uptime_s": int(time.time() - _STARTED_AT),
-            "pending": len(store.pending_list()),
-            "frozen": frozen_enabled(),
-            "scripts_active": sum(1 for s in scripts if s.is_active()),
-            "shortcuts_active": sum(1 for s in shortcuts if s.is_active()),
-            "connectors_online": len(MANAGER.active_servers()),
-            "schedules": len(scheduler.list_schedules()),
-            "features": {"debug": debug_enabled(), "devzones": devzones_enabled(),
-                         "bots": True},
-            "ws_clients": len(_ws_clients)}
+    return {
+        "status": "online",
+        "version": __version__,
+        "authenticated": True,
+        "ui_version": _webui_version(),
+        "uptime_s": int(time.time() - _STARTED_AT),
+        "pending": len(store.pending_list()),
+        "frozen": frozen_enabled(),
+        "scripts_active": sum(1 for s in scripts if s.is_active()),
+        "shortcuts_active": sum(1 for s in shortcuts if s.is_active()),
+        "connectors_online": len(MANAGER.active_servers()),
+        "schedules": len(scheduler.list_schedules()),
+        "features": {
+            "debug": debug_enabled(),
+            "devzones": devzones_enabled(),
+            "bots": True,
+        },
+        "ws_clients": len(_ws_clients),
+    }
+
+
+# ── 工作区图片：随包附件落盘 + 本机图片路径安全读取（须在静态挂载之前） ──
+_MEDIA_MIME = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
+_MEDIA_MAX = 10 * 1024 * 1024
+
+
+def _media_file(path: Path) -> Path:
+    """图片只能来自数据目录或 ~/Documents，且必须是白名单后缀的普通文件。"""
+    p = path.expanduser().resolve()
+    roots = (DATA_DIR.resolve(), (Path.home() / "Documents").resolve())
+    if not any(p.is_relative_to(root) for root in roots):
+        raise HTTPException(404, "图片不在允许目录内")
+    if p.suffix.lower() not in _MEDIA_MIME or not p.is_file():
+        raise HTTPException(404, "图片不存在")
+    if p.is_symlink() or p.stat().st_size > _MEDIA_MAX:
+        raise HTTPException(404, "图片不可用")
+    return p
+
+
+def _media_token(token: str | None, x_jarvis_token: str | None = None) -> None:
+    """<img> 无法带请求头：与头像一样允许 ?token= 鉴权。"""
+    supplied = token or x_jarvis_token
+    if not supplied or not secrets.compare_digest(supplied, TOKEN):
+        raise HTTPException(401, "invalid token")
+
+
+@app.get("/api/media")
+async def media_get(
+    path: str = "",
+    token: str | None = None,
+    x_jarvis_token: str | None = Header(default=None),
+):
+    _media_token(token, x_jarvis_token)
+    if not path:
+        raise HTTPException(400, "缺少 path")
+    p = _media_file(Path(path))
+    return FileResponse(p, media_type=_MEDIA_MIME[p.suffix.lower()])
+
+
+@app.post("/api/workspaces/{ws_id}/images")
+async def workspace_image_upload(
+    ws_id: str, file: UploadFile = File(...), _: None = Depends(auth)
+) -> dict:
+    """聊天图片附件落盘，返回可供 read_image 使用的本机路径与展示 URL。"""
+    if store.workspace(ws_id) is None:
+        raise HTTPException(404, "workspace not found")
+    import uuid
+
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in _MEDIA_MIME:
+        raise HTTPException(400, "仅支持 png/jpg/jpeg/gif/webp 图片")
+    data = await file.read()
+    if not data or len(data) > _MEDIA_MAX:
+        raise HTTPException(400, "图片为空或超过 10MB")
+    root = (DATA_DIR / "workspace" / "images" / ws_id).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    fname = f"{uuid.uuid4().hex[:12]}{suffix}"
+    target = root / fname
+    target.write_bytes(data)
+    return {
+        "ok": True,
+        "filename": fname,
+        "path": str(target),
+        "url": f"/api/workspaces/{ws_id}/images/{fname}",
+    }
+
+
+@app.get("/api/workspaces/{ws_id}/images/{filename}")
+async def workspace_image_get(
+    ws_id: str,
+    filename: str,
+    token: str | None = None,
+    x_jarvis_token: str | None = Header(default=None),
+):
+    _media_token(token, x_jarvis_token)
+    root = (DATA_DIR / "workspace" / "images" / ws_id).resolve()
+    p = _media_file(root / filename)
+    return FileResponse(p, media_type=_MEDIA_MIME[p.suffix.lower()])
 
 
 # ── 知识库：Git 仓库登记/同步 + codegraph 只读查询（须在下面的静态挂载之前） ──
@@ -5582,11 +6565,14 @@ async def knowledge_repo_add(body: KnowledgeRepoIn, _: None = Depends(auth)) -> 
 
 
 @app.put("/api/knowledge/repos/{rid}")
-async def knowledge_repo_update(rid: str, body: KnowledgeRepoPatchIn,
-                               _: None = Depends(auth)) -> dict:
+async def knowledge_repo_update(
+    rid: str, body: KnowledgeRepoPatchIn, _: None = Depends(auth)
+) -> dict:
     try:
-        return {"ok": True, "repo": await asyncio.to_thread(
-            kb.update_repo, rid, body.ref)}
+        return {
+            "ok": True,
+            "repo": await asyncio.to_thread(kb.update_repo, rid, body.ref),
+        }
     except kb.KnowledgeError as e:
         raise HTTPException(404 if "不存在" in str(e) else 400, str(e))
 
@@ -5617,15 +6603,19 @@ async def knowledge_sync_all(_: None = Depends(auth)) -> dict:
 @app.get("/api/knowledge/status")
 async def knowledge_status(_: None = Depends(auth)) -> dict:
     binary = kb_graph.find_codegraph()
-    job = next((s for s in scheduler.list_schedules()
-                if s.get("id") == "kb-sync-6h"), None)
+    job = next(
+        (s for s in scheduler.list_schedules() if s.get("id") == "kb-sync-6h"), None
+    )
     repos = kb.load_repos()
-    return {"codegraph_installed": binary is not None,
-            "codegraph_path": str(binary) if binary else "",
-            "cron": (job or {}).get("cron") or kb.DEFAULT_SYNC_CRON,
-            "next_run_at": (job or {}).get("next_run_at"),
-            "count": len(repos), "max_repos": kb.MAX_REPOS,
-            "sync_running": any(r.get("sync_state") == "running" for r in repos)}
+    return {
+        "codegraph_installed": binary is not None,
+        "codegraph_path": str(binary) if binary else "",
+        "cron": (job or {}).get("cron") or kb.DEFAULT_SYNC_CRON,
+        "next_run_at": (job or {}).get("next_run_at"),
+        "count": len(repos),
+        "max_repos": kb.MAX_REPOS,
+        "sync_running": any(r.get("sync_state") == "running" for r in repos),
+    }
 
 
 from fastapi.staticfiles import StaticFiles
@@ -5663,13 +6653,14 @@ class PrefixMiddleware:
             if scope["type"] == "websocket":
                 if path.startswith(self.prefix + "/"):
                     scope = dict(scope)
-                    scope["path"] = path[len(self.prefix):] or "/"
+                    scope["path"] = path[len(self.prefix) :] or "/"
             elif scope["type"] == "http":
                 if path.startswith(self.prefix + "/") or path == self.prefix:
                     scope = dict(scope)
-                    scope["path"] = path[len(self.prefix):] or "/"
+                    scope["path"] = path[len(self.prefix) :] or "/"
                 elif path == "/":
                     from starlette.responses import RedirectResponse
+
                     resp = RedirectResponse(self.prefix, status_code=302)
                     await resp(scope, receive, send)
                     return
@@ -5681,15 +6672,22 @@ asgi_app = PrefixMiddleware(app, PREFIX) if PREFIX else app
 
 def main() -> None:  # python -m my_jarvis.gateway.app
     import uvicorn
+
     setup_logging()
-    log.info("my-jarvis gateway starting (python %s, prefix=%s)",
-              sys.version.split()[0], PREFIX or "(none)")
+    log.info(
+        "my-jarvis gateway starting (python %s, prefix=%s)",
+        sys.version.split()[0],
+        PREFIX or "(none)",
+    )
     server = CFG.get("server", {})
     port = int(os.environ.get("JARVIS_PORT", server.get("port", 8080)))
     host = str(server.get("host") or "127.0.0.1")
     if not is_private_host(host):
-        log.warning("server.host=%s：网关将监听非本机地址（明文 HTTP、单一 token）。"
-                    "除非确实需要局域网访问（且有 TLS/鉴权代理），请改回 127.0.0.1", host)
+        log.warning(
+            "server.host=%s：网关将监听非本机地址（明文 HTTP、单一 token）。"
+            "除非确实需要局域网访问（且有 TLS/鉴权代理），请改回 127.0.0.1",
+            host,
+        )
     uvicorn.run(asgi_app, host=host, port=port, log_config=None)
 
 

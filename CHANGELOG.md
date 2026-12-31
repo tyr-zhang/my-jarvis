@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Bundled agency-agents persona catalog.** 284 MIT-licensed personas across 18 divisions
+  are generated into `my_jarvis/bots/personas/personas.json` (with upstream commit and LICENSE) by
+  `scripts/build_bot_personas.py`, alongside the 6 existing Chinese presets. The bot template picker
+  now offers division chips, search, counts and a compact list; `GET /api/bots/templates/{id}`
+  returns the full persona body for the create form.
+
 
 - **Knowledge Base (code sources).** A new console page registers public https / git protocol Git
   repositories, shallow-clones them into `~/.my-jarvis/knowledge/repos/<project-name>/` and syncs them
@@ -15,8 +21,12 @@ All notable changes to this project are documented here. The format follows
   (files/status/query/explore/context/node/callers/callees/impact/affected) for the agent, and the
   bundled `knowledge-repo-reading` skill teaches when and how to use them with `repo/path:line`
   citations. The page has Code repositories and WIKI tabs; WIKI is a "under construction"
-  placeholder with no API behind it. Index creation (`codegraph init / sync`) is left to
-  the user; clones are excluded from backups and external code is treated as untrusted data.
+  placeholder with no API behind it. Every successful clone/sync updates the codegraph index
+  (`init -y` on first run, `sync -q` afterwards); index state is shown on the repo cards.
+  A dedicated `knowledge_base` executor (`execute_knowledge_base`) exclusively holds the
+  `codegraph_*` query tools plus `knowledge_*` register/sync tools; registering a repo is
+  gated behind human confirmation via the permission engine.
+  Clones are excluded from backups and external code is treated as untrusted data.
   No llm-iwiki / semantic / vector index this release — that remains a documented future route.
 
 ### Security

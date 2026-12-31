@@ -66,7 +66,8 @@
 <pre><code>            ┌──────────── execute_skill ─────►  skill_execute    （一个明确任务，可按技能方法论执行）
             ├──────────── execute_shortcuts ─►  shortcuts_execute（执行一条已注册快捷指令）
 jarvis-core ┼──────────── execute_workflow ──►  workflow_execute  （执行一条已转正工作流）
-            └──────────── execute_task ───────►  task_execute      （通用任务：规划 → 执行 → 调整）
+            ├──────────── execute_task ───────►  task_execute      （通用任务：规划 → 执行 → 调整）
+            └──────────── execute_knowledge_base ► knowledge_base    （知识库检索/同步/登记）
                                                    │
                                                    └── execute_shortcuts / execute_workflow
 </code></pre>
@@ -91,11 +92,12 @@ jarvis-core ┼──────────── execute_workflow ──►  
 <td>调度中心</td>
 </tr>
 <tr>
-<td><code>skill_execute.yaml</code>、<code>shortcuts_execute.yaml</code>、<code>workflow_execute.yaml</code>、<code>task_execute.yaml</code></td>
-<td>四个执行 agent</td>
+<td><code>skill_execute.yaml</code>、<code>shortcuts_execute.yaml</code>、<code>workflow_execute.yaml</code>、<code>task_execute.yaml</code>、<code>deck_execute.yaml</code>、<code>knowledge_distill.yaml</code>、<code>knowledge_base.yaml</code></td>
+<td>七个执行 agent（含知识库专用 agent 与仅内部调用的蒸馏 agent）</td>
 </tr>
 </tbody>
 </table>
+<p><code>knowledge_base</code> 独占 <code>codegraph_*</code> 只读查询工具与 <code>knowledge_*</code> 登记/同步工具；登记新仓库会下载外部代码，固定需人工确认。</p>
 <p>自己的定义与覆盖放在 <code>~/.my-jarvis/subagents/&lt;name&gt;.yaml</code>。定义<strong>每轮加载</strong>，改完下一条消息即生效，
 无需重启。<code>GET /api/subagents</code> 列出已加载的定义并报告非法文件。</p>
 <p>控制台 → 配置 → 主 Agent / 子 Agent 同时提供「表单编辑」与「编辑 YAML」；编辑器内可在两种模式间切换，未保存内容由服务端转换后带入。表单覆盖常用字段，高级字段与多语言 <code>instructions</code> 仍可在 YAML 模式直接查看和修改。</p>

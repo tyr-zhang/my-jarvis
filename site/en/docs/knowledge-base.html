@@ -88,9 +88,12 @@ Every tool takes a registered repo id as its first argument; paths are derived f
 model cannot pass an arbitrary absolute path. Tools declare readonly risk, go through the permission
 engine and are audited; output has timeouts and size caps, and external code is wrapped in an explicit
 data boundary so it is never treated as instructions.</p>
-<p><strong>You maintain the index.</strong> Run <code>codegraph init</code> (and <code>codegraph sync</code>
-after changes) yourself inside the clone. This page does not manage indexes and never runs
-<code>init/index/sync</code>; a missing CLI or index produces an actionable hint instead of retries.
+<p><strong>Code sync updates the codegraph index automatically.</strong> After a successful clone,
+<code>codegraph init -y</code> builds the first index; every later manual/cron sync runs
+<code>codegraph sync -q</code> (incremental). Index state, command and errors are stored in the
+manifest and shown on each repo card. A missing CLI is skipped with a hint, and an index failure
+does not roll back the git sync. Agent tools still expose query commands only and never create
+or rebuild indexes.
 The bundled <code>knowledge-repo-reading</code> skill teaches the AI when to query a repo, to inspect the
 file tree before locating symbols, to use call-chain/impact tools for evidence, and to cite
 <code>&lt;repo_id&gt;/&lt;path&gt;:&lt;line&gt;</code> in every claim.</p>

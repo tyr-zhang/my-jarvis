@@ -93,12 +93,13 @@
   <table class="tbl">
     <thead><tr><th>内置定义</th><th>工具 / 角色</th><th>max_turns</th><th>关键关系</th></tr></thead>
     <tbody>
-      <tr><td>jarvis-core</td><td>主编排器</td><td>25</td><td>直接引用五个执行器，并持有协调、记忆与候选工具。</td></tr>
+      <tr><td>jarvis-core</td><td>主编排器</td><td>25</td><td>直接引用六个执行器，并持有协调、记忆与候选工具。</td></tr>
       <tr><td>skill_execute</td><td>execute_skill</td><td>40</td><td>技能、命令与浏览器/UI 能力；runtime=workspace。</td></tr>
       <tr><td>task_execute</td><td>execute_task</td><td>30</td><td>通用任务；嵌套 shortcuts_execute 与 workflow_execute。</td></tr>
       <tr><td>deck_execute</td><td>execute_deck</td><td>32</td><td>Deck 流水线；runtime=workspace、skills。</td></tr>
       <tr><td>shortcuts_execute</td><td>execute_shortcuts</td><td>4</td><td>快捷指令；要求 shortcut_id。</td></tr>
       <tr><td>workflow_execute</td><td>execute_workflow</td><td>4</td><td>动态 run_script；要求 workflow_id。</td></tr>
+      <tr><td>knowledge_base</td><td>execute_knowledge_base</td><td>20</td><td>知识库专用：codegraph_* 只读查询、knowledge_* 登记/同步，skills 白名单 knowledge-repo-reading。</td></tr>
     </tbody>
   </table>
   <p>这些数值来自当前内置 YAML，而不是旧文档中的默认值。所有内置均 active 且没有 platforms 限制。内置 jarvis-core 的精简工具面是配置事实，不是任意 YAML 的安全不变量：校验器明确禁止 orchestrator 使用动态 run_script，但并不普遍禁止所有静态原子工具。</p>

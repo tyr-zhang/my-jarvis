@@ -182,6 +182,8 @@ label{display:block;font-size:11.5px;color:var(--dim);margin:12px 0 4px;letter-s
 .chip-bar{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
 .chip-btn{border:1px solid var(--line);background:var(--panel2);color:var(--dim);padding:3px 9px;border-radius:999px;font-size:11.5px;cursor:pointer}
 .chip-btn:hover{border-color:var(--accent-dim);color:var(--bright)}
+.chip-btn.on{border-color:var(--accent);color:var(--accent);
+  background:color-mix(in srgb, var(--accent) 10%, var(--panel2))}
 .nb-msg.user{align-self:flex-end;background:color-mix(in srgb, var(--accent) 18%, transparent);border:1px solid color-mix(in srgb, var(--accent) 35%, transparent)}
 .nb-msg.assistant{align-self:flex-start;background:color-mix(in srgb, var(--fg) 6%, transparent);border:1px solid var(--line)}
 .nb-chat-empty{margin:auto;color:var(--dim);text-align:center;padding:0 8vw;line-height:1.8}
@@ -713,3 +715,11 @@ label.inline{display:inline-flex;align-items:center;gap:7px;margin:0;width:auto;
 .kb-card .meta{line-height:1.6}
 .kb-wiki-soon{text-align:center;padding:48px 20px}
 .kb-wiki-soon .meta{line-height:1.8}
+
+/* 工作区图片：markdown 内联图、附件缩略图与聊天气泡中的图片 */
+.md-img{display:block;max-width:100%;max-height:420px;margin:8px 0;
+  border:1px solid var(--line);border-radius:var(--radius);object-fit:contain}
+.attach-img{width:24px;height:24px;object-fit:cover;border-radius:4px;
+  border:1px solid var(--line);vertical-align:middle}
+.chat-img{display:block;max-width:100%;max-height:320px;margin:8px 0 0;
+  border:1px solid var(--line);border-radius:var(--radius);object-fit:contain}

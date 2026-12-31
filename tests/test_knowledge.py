@@ -254,3 +254,93 @@ def test_kb_startup_sync_is_inert_under_pytest(client, fake_git, monkeypatch):
 
     monkeypatch.setattr(kb_sync, "sync_all", forbidden)
     asyncio.run(kb_sync.startup_sync_missing())
+
+
+def _index_fake_git(monkeypatch, calls, *, index_rc=0):
+    """git 与 codegraph 共用一个 argv 记录器；init 时造 .codegraph 目录。"""
+
+    def run(argv, **kwargs):
+        calls.append(list(argv))
+        if "clone" in argv:
+            dest = Path(argv[-1])
+            (dest / ".git").mkdir(parents=True, exist_ok=True)
+            (dest / "README.md").write_text("hello", encoding="utf-8")
+            return subprocess.CompletedProcess(
+                argv, 0, stdout="abc123def456\n", stderr=""
+            )
+        if "rev-parse" in argv:
+            return subprocess.CompletedProcess(
+                argv, 0, stdout="abc123def456\n", stderr=""
+            )
+        if len(argv) > 1 and argv[1] in ("init", "sync"):
+            if argv[1] == "init" and index_rc == 0:
+                (Path(argv[-1]) / ".codegraph").mkdir(parents=True, exist_ok=True)
+            return subprocess.CompletedProcess(
+                argv, index_rc, stdout="", stderr="index failed" if index_rc else ""
+            )
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setattr("my_jarvis.knowledge.sync.subprocess.run", run)
+
+
+def test_kb_sync_updates_codegraph_index(client, monkeypatch, tmp_path):
+    c, app_mod, _ = client
+    h = _headers(app_mod)
+    fake_bin = tmp_path / "codegraph"
+    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setenv("JARVIS_CODEGRAPH_BIN", str(fake_bin))
+    calls: list[list[str]] = []
+    _index_fake_git(monkeypatch, calls)
+    r = c.post(
+        "/api/knowledge/repos",
+        headers=h,
+        json={"url": "https://github.com/example/indexed-repo"},
+    )
+    assert r.status_code == 200 and r.json()["sync"]["index"]["ok"] is True
+    first = [a for a in calls if len(a) > 1 and a[1] in ("init", "sync")]
+    assert len(first) == 1 and first[0][1] == "init" and "-y" in first[0]
+    assert first[0][0] == str(fake_bin) and first[0][-1].endswith("indexed-repo")
+    row = c.get("/api/knowledge/repos", headers=h).json()["items"][0]
+    assert row["index_state"] == "ready" and row["index_command"] == "init"
+    assert row["last_index_at"]
+
+    rid = row["id"]
+    calls.clear()
+    assert c.post(f"/api/knowledge/repos/{rid}/sync", headers=h).json()["ok"] is True
+    second = [a for a in calls if len(a) > 1 and a[1] in ("init", "sync")]
+    assert len(second) == 1 and second[0][1] == "sync" and "-q" in second[0]
+    row = c.get("/api/knowledge/repos", headers=h).json()["items"][0]
+    assert row["index_command"] == "sync" and row["index_state"] == "ready"
+
+
+def test_kb_index_failure_or_missing_cli_does_not_fail_git_sync(
+    client, monkeypatch, tmp_path
+):
+    c, app_mod, _ = client
+    h = _headers(app_mod)
+    fake_bin = tmp_path / "codegraph"
+    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setenv("JARVIS_CODEGRAPH_BIN", str(fake_bin))
+    calls: list[list[str]] = []
+    _index_fake_git(monkeypatch, calls, index_rc=1)
+    r = c.post(
+        "/api/knowledge/repos",
+        headers=h,
+        json={"url": "https://github.com/example/broken-index"},
+    )
+    assert r.json()["sync"]["ok"] is True
+    assert r.json()["sync"]["index"]["ok"] is False
+    row = c.get("/api/knowledge/repos", headers=h).json()["items"][0]
+    assert row["status"] == "ready" and row["index_state"] == "error"
+    assert "index failed" in row["index_error"]
+
+    monkeypatch.setenv("JARVIS_CODEGRAPH_BIN", str(tmp_path / "missing"))
+    monkeypatch.setattr("my_jarvis.knowledge.graph.shutil.which", lambda _: None)
+    monkeypatch.setattr("my_jarvis.knowledge.graph.sys.platform", "win32")
+    assert c.post("/api/knowledge/sync", headers=h).json()["ok"] is True
+    row = c.get("/api/knowledge/repos", headers=h).json()["items"][0]
+    assert row["index_state"] == "skipped" and "未安装 codegraph" in row["index_error"]
+    assert (
+        "codegraph 索引更新"
+        in c.post("/api/knowledge/sync", headers=h).json()["summary"]
+    )

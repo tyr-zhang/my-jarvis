@@ -47,12 +47,36 @@ function renderMarkdown(raw){
     );
     return "\u0000CODE"+idx+"\u0000";
   });
+  function safeImgSrc(url){
+    var u=String(url||"").replace(/&amp;/g,"&");
+    if(/[&<>"']/.test(u))return "";  // 实体/引号一律拒绝，避免拼 src 属性时越界
+    if(/^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/i.test(u))return u;
+    if(/^https?:\/\/[^\s"'<>]+$/i.test(u))return u;
+    if(/^\/(?!\/)[^\s"'<>]*$/i.test(u))return u;
+    return "";
+  }
   var lines=s.split("\n"), out=[], i=0;
   function inline(txt){
     var h=esc(txt);
     h=h.replace(/`([^`\n]+)`/g,"<code>$1</code>");
     h=h.replace(/\*\*([^*\n]+)\*\*/g,"<strong>$1</strong>");
     h=h.replace(/\*([^*\n]+)\*/g,"<em>$1</em>");
+    // 图片先于链接处理；只允许 http(s)、同源绝对路径与 data:image/*（杜绝 javascript: 等）
+    var imgs=[];
+    h=h.replace(/!\[([^\]\n]*)\]\(([^)\s]+)\)/g,function(m,alt,url){
+      var src=safeImgSrc(url);
+      if(!src)return m;
+      var idx=imgs.length;
+      imgs.push('<img class="md-img" src="'+src+'" alt="'+alt+'" loading="lazy">');
+      return "\u0000IMG"+idx+"\u0000";
+    });
+    // 消息里出现的本机图片路径直接展示（服务端按 DATA_DIR / Documents 白名单校验）
+    h=h.replace(/(^|[\s(])(~?\/[\w./\-]+\.(?:png|jpg|jpeg|gif|webp))/gi,function(m,pre,path){
+      return pre+'<img class="md-img" src="'+API_PREFIX+'/api/media?path='+
+        encodeURIComponent(path)+'&token='+encodeURIComponent(TOKEN)+
+        '" alt="'+path+'" loading="lazy" onerror="this.remove()">';
+    });
+    h=h.replace(/\u0000IMG(\d+)\u0000/g,function(_,idx){return imgs[Number(idx)]||""});
     h=h.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
       '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
     return h;

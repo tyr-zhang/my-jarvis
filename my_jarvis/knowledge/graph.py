@@ -1,7 +1,7 @@
-"""codegraph CLI 查询运行器：只包装只读查询命令，绝不管理索引。
+"""codegraph CLI 运行器：agent 侧只包装只读查询命令，索引由同步流程维护。
 
-索引（`.codegraph/`）由用户在克隆目录自行 `codegraph init` / `sync` 创建；
-本模块只负责拼 argv、限制参数与输出、给出缺失索引/未安装 CLI 的可操作提示。
+`update_index()` 只在代码同步成功之后调用（首次 `init -y`，之后 `sync -q`），
+不是 agent 工具；查询类 agent 工具永远不会创建或重建索引。
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ QUERY_COMMANDS = frozenset(
 _MAX_OUT_CHARS = 20_000
 _MAX_ARG_CHARS = 2000
 _TIMEOUT = 90
+_INDEX_TIMEOUT = 600
 
 # 命令 → 允许的选项（内部名 → CLI flag）；不在表内的参数一律丢弃。
 _OPTIONS: dict[str, dict[str, str]] = {
@@ -224,7 +225,7 @@ async def run_query(
         out = out[:_MAX_OUT_CHARS] + f"\n\n[已截断，原文共 {len(out)} 字符]"
     hint = ""
     if result.returncode != 0 and not (target / ".codegraph").is_dir():
-        hint = "索引不存在：请在本地克隆目录自行运行 codegraph init / sync（本系统不管理索引）"
+        hint = "索引不存在：请在知识库页点「立即同步」自动更新 codegraph 索引"
     return {
         "ok": result.returncode == 0,
         "output": out or "（无输出）",
@@ -232,4 +233,55 @@ async def run_query(
         "duration_ms": int((time.monotonic() - started) * 1000),
         "truncated": truncated,
         "hint": hint,
+    }
+
+
+async def update_index(target: Path) -> dict:
+    """代码同步后更新 codegraph 索引：无索引用 init -y，有索引用 sync -q。
+
+    不是 agent 工具（agent 侧仍只有查询类命令）；未安装 CLI/超时/失败均不阻断 git 同步，
+    由调用方把状态写入清单并在页面展示。
+    """
+    binary = find_codegraph()
+    if binary is None:
+        return {
+            "ok": False,
+            "skipped": True,
+            "command": "",
+            "detail": "未安装 codegraph CLI，跳过索引更新",
+        }
+    command = "sync" if (target / ".codegraph").is_dir() else "init"
+    argv = [str(binary), command]
+    argv += ["-q"] if command == "sync" else ["-y"]
+    argv.append(str(target))
+    env = os.environ.copy()
+    env["NO_COLOR"] = "1"
+    started = time.monotonic()
+    try:
+        result = await asyncio.to_thread(
+            subprocess.run,
+            argv,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_INDEX_TIMEOUT,
+            check=False,
+            env=env,
+        )
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return {
+            "ok": False,
+            "skipped": False,
+            "command": command,
+            "detail": f"codegraph {command} 超时或执行失败（{_INDEX_TIMEOUT}s）: {e}",
+            "duration_ms": int((time.monotonic() - started) * 1000),
+        }
+    detail = (str(result.stderr or "") or str(result.stdout or "")).strip()
+    return {
+        "ok": result.returncode == 0,
+        "skipped": False,
+        "command": command,
+        "detail": (detail or "索引已更新")[:300],
+        "duration_ms": int((time.monotonic() - started) * 1000),
     }

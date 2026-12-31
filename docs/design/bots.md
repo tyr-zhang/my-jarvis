@@ -112,7 +112,7 @@ Bot 工具固定为记忆读写（save_memory/search_memory，scope='bot'）；�
 ### 4.2 Bot 列表与人设模板（P0）
 
 - 列表页：卡片网格（头像、名称、标签、能力徽章、最近活跃时间），支持停用/删除/复制。
-- 预置 6 个只读模板（灵感来自 Grok 社区六角色，只读，一键"以此创建"）：**幕僚长**（跨 Bot 协调）、**研究员**（结论必附来源）、**作者**（只备稿不发布）、**评审**（先列最强反方论点）、**客户顾问**（信件停在草稿）、**财务**（写入前必须确认）。
+- 人设模板目录共 290 个：随包内置 MIT 许可的 [agency-agents](https://github.com/msitarzewski/agency-agents) 18 个 division、284 个英文人设（`my_jarvis/bots/personas/personas.json`，由 `scripts/build_bot_personas.py` 从上游克隆生成，含 commit 与 LICENSE），加上原有 6 个中文预置岗位（独立分组 `preset`）。列表接口只返回 id/分组/摘要/头像字段；`GET /api/bots/templates/{id}` 取完整人设正文（≤8000 字）用于「以此创建」预填。前端按分组 chip 选择 + 名称/描述/分组搜索 + 结果计数。
 
 ### 4.3 Bot 1v1 对话（P0）
 
@@ -261,7 +261,8 @@ ALTER TABLE workspaces ADD COLUMN max_rounds   INTEGER DEFAULT 6;
 | POST | `/api/bots/{bot_id}/avatar` | P1：上传头像（multipart，≤5MB，png/jpg/webp） |
 | GET | `/api/bots/{bot_id}/avatar` | 读取头像（鉴权下走 token） |
 | POST | `/api/bots/{bot_id}/chat` | HTTP 单发兜底（对齐 `POST /api/chat`，返回 `{ok, reply, workspace_id}`） |
-| GET | `/api/bots/templates` | 预置人设模板 |
+| GET | `/api/bots/templates` | 人设模板目录：`{items, divisions, source}`，列表仅摘要 |
+| GET | `/api/bots/templates/{id}` | 单个人设完整正文/开场白/头像字段（预填新建表单） |
 | GET | `/api/bots/export` | 导出 Bot 档案；不包含头像文件和会话历史 |
 | POST | `/api/bots/import` | 按导入策略新建、覆盖或跳过；逐项报告错误并写审计 |
 | GET | `/api/bot-groups` | 群聊列表，成员视图过滤已不存在的 Bot |

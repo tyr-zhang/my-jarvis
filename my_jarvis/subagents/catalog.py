@@ -36,6 +36,12 @@ from my_jarvis.tools.files import (
     write_file,
 )
 from my_jarvis.tools.images import read_image
+from my_jarvis.tools.knowledge import (
+    knowledge_add_repo,
+    knowledge_list_repos,
+    knowledge_sync_all,
+    knowledge_sync_repo,
+)
 from my_jarvis.tools.memory import delete_memory, save_memory, search_memory
 from my_jarvis.tools.shell import make_candidate, run_command
 from my_jarvis.tools.shortcuts import run_shortcut
@@ -93,6 +99,10 @@ _register(
     codegraph_callees,
     codegraph_impact,
     codegraph_affected,
+    knowledge_list_repos,
+    knowledge_add_repo,
+    knowledge_sync_repo,
+    knowledge_sync_all,
 )
 
 DYNAMIC_TOOLS = frozenset({"run_script"})

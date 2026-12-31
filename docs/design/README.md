@@ -42,7 +42,7 @@
 | 开发区 | [上下文与受管执行](../../site/design/devzones.html) | 概念已交付；Profile／Goal／恢复细节持续深化 | `my_jarvis/devzones/` |
 | 终端与跨平台进程 | [终端与进程生命周期](../../site/design/processes.html) | 按平台实现；受管进程不等于 OS 沙箱 | `my_jarvis/terminal/`、`my_jarvis/devzones/runner.py` |
 | 知识与资产 | [证据、候选与发布](../../site/design/knowledge.html) | 记忆与候选两条链、四类沉淀产物、入口清单；候选不可执行；发布必须经过验证与用户确认 | `my_jarvis/assets/`、`my_jarvis/tools/memory.py`、`tests/test_assets.py`、`tests/test_memory.py` |
-| 知识库（代码来源） | [知识库产品专项](knowledge-base.md) / [使用文档](../../site/docs/knowledge-base.html) | 已交付：公开 Git 仓库登记/克隆/6h 同步、codegraph 只读查询工具与内置技能；索引由用户维护，不做语义索引 | `my_jarvis/knowledge/`、`my_jarvis/tools/codegraph.py`、`tests/test_knowledge.py` |
+| 知识库（代码来源） | [知识库产品专项](knowledge-base.md) / [使用文档](../../site/docs/knowledge-base.html) | 已交付：公开 Git 仓库登记/克隆/6h 同步、同步时自动更新 codegraph 索引、只读查询工具与内置技能；不做语义索引 | `my_jarvis/knowledge/`、`my_jarvis/tools/codegraph.py`、`tests/test_knowledge.py` |
 | 安全与运维 | [信任边界与运行恢复](../../site/design/security-operations.html) | 当前安全边界及运行手册；未承诺的能力明确列出 | `my_jarvis/netpolicy.py`、`my_jarvis/tools/`、`tests/test_hardening.py` |
 
 ## 4. 每篇主题设计的最低内容

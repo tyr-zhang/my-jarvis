@@ -237,7 +237,13 @@ Bot 专属长期记忆（<code>memories.scope='bot'</code>）。对话与工作�
 <td>GET</td>
 <td><code>/api/bots/templates</code></td>
 <td>—</td>
-<td>六个预置岗位模板</td>
+<td><code>{items, divisions, source}</code>——290 个人设模板（agency-agents 284 + 预置岗位 6）的轻量摘要与分组</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/api/bots/templates/{id}</code></td>
+<td>—</td>
+<td>单个人设完整正文（≤8000 字）、开场白与头像字段，供「以此创建」预填</td>
 </tr>
 <tr>
 <td>GET</td>
@@ -1004,7 +1010,7 @@ decider 无法决策时由 <code>is_primary</code> 的幕僚长兜底。Bot 收�
 其他工具一样经 agent 执行。</p>
 <h2 id="知识库">知识库</h2>
 <p>登记公开 https / git 协议 Git 仓库并自动克隆到本机；每 6 小时经一条内部 cron 定时任务同步。
-<code>codegraph</code> 只暴露查询类命令，索引由用户在克隆目录自行 <code>init / sync</code>；
+<code>codegraph</code> agent 工具只暴露查询类命令，代码同步成功后自动执行 <code>init -y</code> / <code>sync -q</code> 更新索引；
 克隆目录不进备份。所有端点需 <code>X-Jarvis-Token</code>。</p>
 <table>
 <thead><tr><th>方法</th><th>路径</th><th>说明</th></tr></thead>

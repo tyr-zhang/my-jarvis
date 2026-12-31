@@ -102,6 +102,13 @@ async def sync_repo(repo_id: str) -> dict:
             if head.returncode != 0:
                 raise ValueError(_err(head))
             files, size = registry.repo_size(target)
+            # 代码同步成功后再更新 codegraph 索引（init -y / sync -q），失败不回滚 git 结果。
+            from my_jarvis.knowledge import graph
+
+            index = await graph.update_index(target)
+            index_state = (
+                "ready" if index["ok"] else ("skipped" if index["skipped"] else "error")
+            )
             registry.update_state(
                 repo_id,
                 sync_state="idle",
@@ -111,12 +118,17 @@ async def sync_repo(repo_id: str) -> dict:
                 file_count=files,
                 size_bytes=size,
                 last_error="",
+                index_state=index_state,
+                index_command=index["command"],
+                index_error="" if index["ok"] else str(index["detail"])[:_ERROR_MAX],
+                last_index_at=datetime.now().isoformat() if index["ok"] else "",
             )
             return {
                 "ok": True,
                 "id": repo_id,
                 "name": repo.get("name", ""),
                 "commit": (head.stdout or "").strip()[:12],
+                "index": index,
             }
         except (subprocess.TimeoutExpired, OSError, ValueError) as e:
             detail = str(e)[:_ERROR_MAX]
@@ -131,10 +143,14 @@ async def sync_all() -> dict:
     """串行同步全部来源；供 cron 与「同步全部」按钮调用，从不出错中断。"""
     results = [await sync_repo(str(r.get("id") or "")) for r in registry.load_repos()]
     ok = sum(1 for r in results if r.get("ok"))
+    idx_ok = sum(1 for r in results if r.get("index", {}).get("ok"))
     return {
         "ok": ok == len(results),
         "results": results,
-        "summary": f"知识库同步完成：成功 {ok}/{len(results)}",
+        "summary": (
+            f"知识库同步完成：成功 {ok}/{len(results)}，"
+            f"codegraph 索引更新 {idx_ok}/{len(results)}"
+        ),
     }
 
 

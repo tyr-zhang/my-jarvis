@@ -1,4 +1,5 @@
 """Bots（机器人）M1 测试：CRUD/级联删除、能力档工具映射、Bot 记忆隔离、路由分支。"""
+
 from __future__ import annotations
 
 import importlib
@@ -10,14 +11,19 @@ import pytest
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("JARVIS_HOME", str(tmp_path))
     from my_jarvis.gateway import paths
+
     importlib.reload(paths)
     import my_jarvis.gateway.session as session_mod
+
     importlib.reload(session_mod)
     import my_jarvis.tools.memory as memory_mod
+
     importlib.reload(memory_mod)
     import my_jarvis.gateway.router as router_mod
+
     importlib.reload(router_mod)
     import my_jarvis.gateway.app as app_mod
+
     importlib.reload(app_mod)
 
     async def fake_run_agent(text, script_tools=None, session=None, workspace=None):
@@ -35,10 +41,14 @@ def _h(app_mod) -> dict:
 
 
 def _create_bot(c, h, **over) -> dict:
-    body = {"name": "研究员", "title": "结论必附来源",
-            "description": "你负责调研。每次交付：结论+来源。未经批准绝不改文件。",
-            "greeting": "你好，我是研究员。", "avatar_emoji": "🔍",
-            "avatar_color": "#3aa76d"}
+    body = {
+        "name": "研究员",
+        "title": "结论必附来源",
+        "description": "你负责调研。每次交付：结论+来源。未经批准绝不改文件。",
+        "greeting": "你好，我是研究员。",
+        "avatar_emoji": "🔍",
+        "avatar_color": "#3aa76d",
+    }
     body.update(over)
     r = c.post("/api/bots", headers=h, json=body)
     assert r.status_code == 200, r.text
@@ -64,16 +74,34 @@ class TestBotsCRUD:
     def test_validation(self, client):
         c, app_mod = client
         h = _h(app_mod)
-        assert c.post("/api/bots", headers=h,
-                      json={"name": "", "description": "x"}).status_code == 400
-        assert c.post("/api/bots", headers=h,
-                      json={"name": "a", "description": ""}).status_code == 400
-        assert c.post("/api/bots", headers=h,
-                      json={"name": "a", "description": "x",
-                            "model_id": "no-such-model"}).status_code == 400
-        assert "模型 id 不存在" in c.post("/api/bots", headers=h,
-                      json={"name": "a", "description": "x",
-                            "model_id": "no-such-model"}).json()["detail"]
+        assert (
+            c.post(
+                "/api/bots", headers=h, json={"name": "", "description": "x"}
+            ).status_code
+            == 400
+        )
+        assert (
+            c.post(
+                "/api/bots", headers=h, json={"name": "a", "description": ""}
+            ).status_code
+            == 400
+        )
+        assert (
+            c.post(
+                "/api/bots",
+                headers=h,
+                json={"name": "a", "description": "x", "model_id": "no-such-model"},
+            ).status_code
+            == 400
+        )
+        assert (
+            "模型 id 不存在"
+            in c.post(
+                "/api/bots",
+                headers=h,
+                json={"name": "a", "description": "x", "model_id": "no-such-model"},
+            ).json()["detail"]
+        )
         _create_bot(c, h, name="评审")
         r = c.post("/api/bots", headers=h, json={"name": "评审", "description": "x"})
         assert r.status_code == 400 and "已存在" in r.json()["detail"]
@@ -82,10 +110,16 @@ class TestBotsCRUD:
         c, app_mod = client
         h = _h(app_mod)
         bot = _create_bot(c, h)
-        r = c.put(f"/api/bots/{bot['id']}", headers=h, json={
-            "name": "研究员2号", "title": bot["title"],
-            "description": bot["description"],
-            "status": "disabled"})
+        r = c.put(
+            f"/api/bots/{bot['id']}",
+            headers=h,
+            json={
+                "name": "研究员2号",
+                "title": bot["title"],
+                "description": bot["description"],
+                "status": "disabled",
+            },
+        )
         assert r.status_code == 200, r.text
         ws = app_mod.store.workspace(bot["id"])
         assert ws["name"] == "研究员2号"
@@ -96,8 +130,9 @@ class TestBotsCRUD:
         h = _h(app_mod)
         bot = _create_bot(c, h)
         app_mod.store.log_chat(bot["id"], "user", "hi")
-        app_mod.store.upsert_memory("pref/theme", "dark", scope="bot",
-                                    workspace_id=bot["id"])
+        app_mod.store.upsert_memory(
+            "pref/theme", "dark", scope="bot", workspace_id=bot["id"]
+        )
         r = c.delete(f"/api/bots/{bot['id']}", headers=h)
         assert r.status_code == 200
         assert app_mod.store.workspace(bot["id"]) is None
@@ -107,10 +142,19 @@ class TestBotsCRUD:
 
     def test_templates(self, client):
         c, app_mod = client
-        tpls = c.get("/api/bots/templates", headers=_h(app_mod)).json()
-        assert len(tpls) == 6
-        assert all({"name", "description"} <= set(t) for t in tpls)
+        data = c.get("/api/bots/templates", headers=_h(app_mod)).json()
+        tpls = data["items"]
+        assert len(tpls) == 290
+        assert all({"name", "description", "id", "group"} <= set(t) for t in tpls)
         assert all("capabilities" not in t for t in tpls)
+        assert all(len(t["description"]) <= 180 for t in tpls)  # 列表只给摘要
+        assert len(data["divisions"]) == 19  # 18 个上游分组 + 预置岗位
+        assert data["source"]["license"] == "MIT"
+        detail = c.get(
+            "/api/bots/templates/" + tpls[0]["id"], headers=_h(app_mod)
+        ).json()
+        assert len(detail["description"]) > 200 and detail["greeting"]
+        assert c.get("/api/bots/templates/nope", headers=_h(app_mod)).status_code == 404
 
 
 class TestRunnerAssembly:
@@ -118,8 +162,9 @@ class TestRunnerAssembly:
         from my_jarvis.bots.runner import bot_instructions
 
         bot = {"name": "研究员", "title": "调研", "description": "负责调研"}
-        s = bot_instructions(bot, memory_section="[mem]",
-                             extra_instructions="[群聊守则]")
+        s = bot_instructions(
+            bot, memory_section="[mem]", extra_instructions="[群聊守则]"
+        )
         assert "负责调研" in s and "研究员" in s
         assert "[安全边界]" in s and "[mem]" in s and "[群聊守则]" in s
 
@@ -129,7 +174,11 @@ class TestRunnerAssembly:
         tools = assemble_tools()
         assert [t.name for t in tools] == ["save_memory", "search_memory"]
         tools2 = assemble_tools([FakeTool()])
-        assert [t.name for t in tools2] == ["save_memory", "search_memory", "send_to_bot"]
+        assert [t.name for t in tools2] == [
+            "save_memory",
+            "search_memory",
+            "send_to_bot",
+        ]
 
     def test_run_bot_end_to_end(self, client, monkeypatch):
         """真实 run_bot 链路（Runner.run 打桩）：工具集、轮数、回复与记忆上下文注入。"""
@@ -156,8 +205,10 @@ class TestRunnerAssembly:
         assert seen["turns"] == 6
         # lang 默认可能为 en——安全附录中英双标记兼容
         assert "研究员" in seen["instructions"]
-        assert ("[安全边界]" in seen["instructions"]
-                or "[Safety boundaries]" in seen["instructions"])
+        assert (
+            "[安全边界]" in seen["instructions"]
+            or "[Safety boundaries]" in seen["instructions"]
+        )
 
 
 class FakeTool:
@@ -200,8 +251,11 @@ class TestRouterBotBranch:
         import my_jarvis.bots.runner as runner_mod
 
         monkeypatch.setattr(runner_mod, "run_bot", fake_run_bot)
-        r = c.post(f"/api/bots/{bot['id']}/chat", headers=h,
-                   json={"text": "记住我喜欢深色主题"})
+        r = c.post(
+            f"/api/bots/{bot['id']}/chat",
+            headers=h,
+            json={"text": "记住我喜欢深色主题"},
+        )
         assert r.status_code == 200
         assert "【用户要求把这条信息写入长期记忆】" in seen["text"]
         assert "本机器人专属记忆" in seen["text"]
@@ -234,6 +288,7 @@ class TestBotMemoryScope:
 
 # ── M2：群聊（bot_group + host 调度）──
 
+
 def _create_group(c, h, bot_ids, name="辩论群", **over):
     body = {"name": name, "bot_ids": bot_ids}
     body.update(over)
@@ -246,8 +301,11 @@ class TestHostPure:
     def test_parse_mentions(self):
         from my_jarvis.bots.host import parse_mentions
 
-        members = [{"id": "a", "name": "研究员"}, {"id": "b", "name": "研究员2号"},
-                   {"id": "c", "name": "评审"}]
+        members = [
+            {"id": "a", "name": "研究员"},
+            {"id": "b", "name": "研究员2号"},
+            {"id": "c", "name": "评审"},
+        ]
         assert [m["id"] for m in parse_mentions("@评审 @研究员", members)] == ["c", "a"]
         # 长名优先：@研究员2号 不被 @研究员 截胡
         assert [m["id"] for m in parse_mentions("请教 @研究员2号", members)] == ["b"]
@@ -259,16 +317,20 @@ class TestHostPure:
 
         assert _extract_json('```json\n{"a": 1}\n```') == {"a": 1}
         assert _extract_json('前置说明 {"speakers": [], "stop": true} 后缀') == {
-            "speakers": [], "stop": True}
+            "speakers": [],
+            "stop": True,
+        }
         assert _extract_json("不是 JSON") == {}
         assert _extract_json('{"bad": [}') == {}
 
     def test_render_history(self):
         from my_jarvis.bots.host import render_history
 
-        rows = [{"role": "user", "text": "开始讨论"},
-                {"role": "bot:a", "text": "我的观点"},
-                {"role": "jarvis", "text": "系统消息"}]
+        rows = [
+            {"role": "user", "text": "开始讨论"},
+            {"role": "bot:a", "text": "我的观点"},
+            {"role": "jarvis", "text": "系统消息"},
+        ]
         out = render_history(rows, {"a": {"name": "研究员"}})
         assert "[用户] 开始讨论" in out
         assert "[Bot 研究员] 我的观点" in out
@@ -289,22 +351,42 @@ class TestGroupAPI:
         # 默认工作区列表不含群聊；bot_group 类型可查
         ids = [w["id"] for w in c.get("/api/workspaces", headers=h).json()]
         assert g["id"] not in ids
-        ids2 = [w["id"] for w in c.get("/api/workspaces?type=bot_group", headers=h).json()]
+        ids2 = [
+            w["id"] for w in c.get("/api/workspaces?type=bot_group", headers=h).json()
+        ]
         assert g["id"] in ids2
         # 校验：成员不足/不存在/重复去重
-        assert c.post("/api/bot-groups", headers=h,
-                      json={"name": "x", "bot_ids": [b1["id"]]}).status_code == 400
-        assert c.post("/api/bot-groups", headers=h,
-                      json={"name": "x", "bot_ids": [b1["id"], "bot-nope"]}).status_code == 400
-        r = c.post("/api/bot-groups", headers=h,
-                   json={"name": "x", "bot_ids": [b1["id"], b1["id"], b2["id"]]})
+        assert (
+            c.post(
+                "/api/bot-groups", headers=h, json={"name": "x", "bot_ids": [b1["id"]]}
+            ).status_code
+            == 400
+        )
+        assert (
+            c.post(
+                "/api/bot-groups",
+                headers=h,
+                json={"name": "x", "bot_ids": [b1["id"], "bot-nope"]},
+            ).status_code
+            == 400
+        )
+        r = c.post(
+            "/api/bot-groups",
+            headers=h,
+            json={"name": "x", "bot_ids": [b1["id"], b1["id"], b2["id"]]},
+        )
         assert r.status_code == 200 and len(r.json()["group"]["members"]) == 2
         # PUT：改名/接力/轮次（>10 收敛到 10）
-        r = c.put(f"/api/bot-groups/{g['id']}", headers=h,
-                  json={"name": "新群名", "auto_relay": False, "max_rounds": 99})
+        r = c.put(
+            f"/api/bot-groups/{g['id']}",
+            headers=h,
+            json={"name": "新群名", "auto_relay": False, "max_rounds": 99},
+        )
         assert r.status_code == 200
         g2 = r.json()["group"]
-        assert g2["name"] == "新群名" and not g2["auto_relay"] and g2["max_rounds"] == 10
+        assert (
+            g2["name"] == "新群名" and not g2["auto_relay"] and g2["max_rounds"] == 10
+        )
         # DELETE
         assert c.delete(f"/api/bot-groups/{g['id']}", headers=h).status_code == 200
         assert app_mod.store.workspace(g["id"]) is None
@@ -318,16 +400,34 @@ class TestGroupAPI:
 
         calls: list = []
 
-        async def fake_run_bot(text, bot=None, session=None,
-                               lang_code=None,
-                               extra_instructions="", extra_tools=None):
-            calls.append({"bot": bot["name"], "text": text,
-                          "extra": extra_instructions, "session": session,
-                          "tools": extra_tools})
+        async def fake_run_bot(
+            text,
+            bot=None,
+            session=None,
+            lang_code=None,
+            extra_instructions="",
+            extra_tools=None,
+        ):
+            calls.append(
+                {
+                    "bot": bot["name"],
+                    "text": text,
+                    "extra": extra_instructions,
+                    "session": session,
+                    "tools": extra_tools,
+                }
+            )
             return f"[{bot['name']}] 回复"
 
-        async def fake_decide(user_text, briefs, history, known_ids,
-                              lang_code="zh-CN", last_speaker="", next_turn=False):
+        async def fake_decide(
+            user_text,
+            briefs,
+            history,
+            known_ids,
+            lang_code="zh-CN",
+            last_speaker="",
+            next_turn=False,
+        ):
             if next_turn:
                 return {"speakers": [], "stop": True, "reason": ""}
             return {"speakers": [b1["id"]], "stop": False, "reason": ""}
@@ -337,16 +437,21 @@ class TestGroupAPI:
 
         monkeypatch.setattr(runner_mod, "run_bot", fake_run_bot)
         monkeypatch.setattr(host_mod, "decide_speakers", fake_decide)
-        r = c.post(f"/api/bot-groups/{g['id']}/chat", headers=h,
-                   json={"text": "开始讨论"})
+        r = c.post(
+            f"/api/bot-groups/{g['id']}/chat", headers=h, json={"text": "开始讨论"}
+        )
         assert r.status_code == 200, r.text
         assert r.json()["reply"] == "[研究员] 回复"
-        assert [m["role"] for m in app_mod.store.chat_history(g["id"])] == \
-            ["user", f"bot:{b1['id']}"]
+        assert [m["role"] for m in app_mod.store.chat_history(g["id"])] == [
+            "user",
+            f"bot:{b1['id']}",
+        ]
         # 注入格式：群聊上下文 + 守则 + 非持久会话 + send_to_bot 工具（lang 默认可能为 en，双标记兼容）
         assert "【群聊】" in calls[0]["text"] and "开始讨论" in calls[0]["text"]
-        assert ("[群聊守则]" in calls[0]["extra"]
-                or "[Group-chat rules]" in calls[0]["extra"])
+        assert (
+            "[群聊守则]" in calls[0]["extra"]
+            or "[Group-chat rules]" in calls[0]["extra"]
+        )
         assert calls[0]["session"] is None
         assert calls[0]["tools"] and calls[0]["tools"][0].name == "send_to_bot"
 
@@ -365,8 +470,15 @@ class TestDispatch:
 
         nexts = [{"speakers": [b3["id"]], "stop": False, "reason": ""}]
 
-        async def fake_decide(user_text, briefs, history, known_ids,
-                              lang_code="zh-CN", last_speaker="", next_turn=False):
+        async def fake_decide(
+            user_text,
+            briefs,
+            history,
+            known_ids,
+            lang_code="zh-CN",
+            last_speaker="",
+            next_turn=False,
+        ):
             if next_turn:
                 return nexts.pop(0) if nexts else {"speakers": [], "stop": True}
             return {"speakers": [b1["id"], b2["id"]], "stop": False, "reason": ""}
@@ -376,12 +488,19 @@ class TestDispatch:
 
         monkeypatch.setattr(runner_mod, "run_bot", fake_run_bot)
         monkeypatch.setattr(host_mod, "decide_speakers", fake_decide)
-        r = c.post(f"/api/bot-groups/{g['id']}/chat", headers=h,
-                   json={"text": "辩论：AI 会让人变懒吗"})
+        r = c.post(
+            f"/api/bot-groups/{g['id']}/chat",
+            headers=h,
+            json={"text": "辩论：AI 会让人变懒吗"},
+        )
         assert r.status_code == 200
         roles = [m["role"] for m in app_mod.store.chat_history(g["id"])]
-        assert roles == ["user", f"bot:{b1['id']}", f"bot:{b2['id']}",
-                         f"bot:{b3['id']}"]
+        assert roles == [
+            "user",
+            f"bot:{b1['id']}",
+            f"bot:{b2['id']}",
+            f"bot:{b3['id']}",
+        ]
 
     def test_round_cap(self, client, monkeypatch):
         c, app_mod = client
@@ -389,14 +508,20 @@ class TestDispatch:
         b1 = _create_bot(c, h)
         b2 = _create_bot(c, h, name="评审")
         g = _create_group(c, h, [b1["id"], b2["id"]])
-        c.put(f"/api/bot-groups/{g['id']}", headers=h,
-              json={"max_rounds": 3})
+        c.put(f"/api/bot-groups/{g['id']}", headers=h, json={"max_rounds": 3})
 
         async def fake_run_bot(text, bot=None, **kw):
             return "reply"
 
-        async def fake_decide(user_text, briefs, history, known_ids,
-                              lang_code="zh-CN", last_speaker="", next_turn=False):
+        async def fake_decide(
+            user_text,
+            briefs,
+            history,
+            known_ids,
+            lang_code="zh-CN",
+            last_speaker="",
+            next_turn=False,
+        ):
             if next_turn:
                 return {"speakers": [b2["id"]], "stop": False, "reason": ""}
             return {"speakers": [b1["id"]], "stop": False, "reason": ""}
@@ -438,10 +563,14 @@ class TestDispatch:
         assert r.status_code == 200 and r.json()["reply"] == ""
         assert called == {"decider": 0, "runner": 0}
         # 禁言：点名被禁言的 Bot → 不发言
-        c.put(f"/api/bot-groups/{g['id']}", headers=h,
-              json={"auto_relay": True, "muted": [b1["id"]]})
-        r = c.post(f"/api/bot-groups/{g['id']}/chat", headers=h,
-                   json={"text": "@研究员 说说"})
+        c.put(
+            f"/api/bot-groups/{g['id']}",
+            headers=h,
+            json={"auto_relay": True, "muted": [b1["id"]]},
+        )
+        r = c.post(
+            f"/api/bot-groups/{g['id']}/chat", headers=h, json={"text": "@研究员 说说"}
+        )
         assert r.status_code == 200 and r.json()["reply"] == ""
         assert called["runner"] == 0
 
@@ -455,8 +584,15 @@ class TestDispatch:
         async def fake_run_bot(text, bot=None, **kw):
             return "ok"
 
-        async def fake_decide(user_text, briefs, history, known_ids,
-                              lang_code="zh-CN", last_speaker="", next_turn=False):
+        async def fake_decide(
+            user_text,
+            briefs,
+            history,
+            known_ids,
+            lang_code="zh-CN",
+            last_speaker="",
+            next_turn=False,
+        ):
             if next_turn:
                 return {"speakers": [], "stop": True, "reason": ""}
             return {"speakers": [b1["id"]], "stop": False, "reason": ""}
@@ -478,15 +614,23 @@ class TestDispatch:
         async def run():
             from my_jarvis.bots.host import dispatch_group
 
-            await dispatch_group("@研究员 开始", ws, store=app_mod.store,
-                                 send=fake_send, entrance=Entrance.web,
-                                 lang_code="zh-CN")
+            await dispatch_group(
+                "@研究员 开始",
+                ws,
+                store=app_mod.store,
+                send=fake_send,
+                entrance=Entrance.web,
+                lang_code="zh-CN",
+            )
 
         import asyncio
 
         asyncio.get_event_loop_policy().new_event_loop().run_until_complete(run())
-        assert sent and sent[0].sender == {"kind": "bot", "id": b1["id"],
-                                           "name": "研究员"}
+        assert sent and sent[0].sender == {
+            "kind": "bot",
+            "id": b1["id"],
+            "name": "研究员",
+        }
         assert sent[0].session_id == g["id"]
 
     def test_avatar_upload(self, client):
@@ -496,19 +640,24 @@ class TestDispatch:
         from my_jarvis.gateway.paths import DATA_DIR
 
         # 非法扩展名
-        r = c.post(f"/api/bots/{bot['id']}/avatar", headers=h,
-                   files={"file": ("x.exe", b"MZ", "application/x-msdownload")})
+        r = c.post(
+            f"/api/bots/{bot['id']}/avatar",
+            headers=h,
+            files={"file": ("x.exe", b"MZ", "application/x-msdownload")},
+        )
         assert r.status_code == 400
         # 合法上传 → GET 带查询 token 可读
-        r = c.post(f"/api/bots/{bot['id']}/avatar", headers=h,
-                   files={"file": ("a.png", b"\x89PNG fake", "image/png")})
+        r = c.post(
+            f"/api/bots/{bot['id']}/avatar",
+            headers=h,
+            files={"file": ("a.png", b"\x89PNG fake", "image/png")},
+        )
         assert r.status_code == 200, r.text
         rel = r.json()["avatar_image"]
         assert rel.startswith("bots/avatars/")
         assert (DATA_DIR / rel).read_bytes() == b"\x89PNG fake"
         assert app_mod.store.bot(bot["id"])["avatar_image"] == rel
-        r = c.get(f"/api/bots/{bot['id']}/avatar",
-                  params={"token": app_mod.TOKEN})
+        r = c.get(f"/api/bots/{bot['id']}/avatar", params={"token": app_mod.TOKEN})
         assert r.status_code == 200 and r.content == b"\x89PNG fake"
         # 无 token → 401
         assert c.get(f"/api/bots/{bot['id']}/avatar").status_code == 401
@@ -521,10 +670,14 @@ class TestDispatch:
 
 # ── M3：send_to_bot / 幕僚长 / 预算 / 导出导入 ──
 
+
 def _put_bot(c, h, bot, **over) -> dict:
-    body = {"name": bot["name"], "title": bot.get("title", ""),
-            "description": bot["description"],
-            "capabilities": bot.get("capabilities", "chat")}
+    body = {
+        "name": bot["name"],
+        "title": bot.get("title", ""),
+        "description": bot["description"],
+        "capabilities": bot.get("capabilities", "chat"),
+    }
     body.update(over)
     r = c.put(f"/api/bots/{bot['id']}", headers=h, json=body)
     assert r.status_code == 200, r.text
@@ -550,19 +703,30 @@ class TestSendToBot:
         from my_jarvis.gateway.protocol import Entrance
         from my_jarvis.tools.context import CURRENT_CTX, ToolContext
 
-        ctx = ToolContext(entrance=Entrance.web, session_id=g["id"],
-                          engine=None, store=app_mod.store, send=None)
+        ctx = ToolContext(
+            entrance=Entrance.web,
+            session_id=g["id"],
+            engine=None,
+            store=app_mod.store,
+            send=None,
+        )
         ctoken = CURRENT_CTX.set(ctx)
-        gtoken = CURRENT_GROUP.set({"group_id": g["id"], "sender_bot_id": b1["id"],
-                                    "sender_name": "研究员",
-                                    "member_ids": [b1["id"], b2["id"]]})
+        gtoken = CURRENT_GROUP.set(
+            {
+                "group_id": g["id"],
+                "sender_bot_id": b1["id"],
+                "sender_name": "研究员",
+                "member_ids": [b1["id"], b2["id"]],
+            }
+        )
         loop = asyncio.new_event_loop()
         try:
             res = loop.run_until_complete(_send_to_bot_impl(b2["id"], "私下同步一下"))
             assert "已投递" in res and "评审" in res
             assert "自己" in loop.run_until_complete(_send_to_bot_impl(b1["id"], "x"))
             assert "不在本群" in loop.run_until_complete(
-                _send_to_bot_impl("bot-nope", "x"))
+                _send_to_bot_impl("bot-nope", "x")
+            )
             inbox = _drain_inbox(g["id"], b2["id"])
             assert inbox.startswith("【成员私信") and "研究员" in inbox
             assert "私下同步一下" in inbox
@@ -584,7 +748,8 @@ class TestSendToBot:
         import my_jarvis.bots.runner as runner_mod
 
         host_mod._QUEUE[(g["id"], b2["id"])] = [
-            {"from": b1["id"], "from_name": "研究员", "text": "私下说：材料齐了"}]
+            {"from": b1["id"], "from_name": "研究员", "text": "私下说：材料齐了"}
+        ]
         captured: dict = {}
 
         async def fake_run_bot(text, bot=None, **kw):
@@ -592,8 +757,15 @@ class TestSendToBot:
             captured["bot"] = bot["id"]
             return "ok"
 
-        async def fake_decide(user_text, briefs, history, known_ids,
-                              lang_code="zh-CN", last_speaker="", next_turn=False):
+        async def fake_decide(
+            user_text,
+            briefs,
+            history,
+            known_ids,
+            lang_code="zh-CN",
+            last_speaker="",
+            next_turn=False,
+        ):
             if next_turn:
                 return {"speakers": [], "stop": True, "reason": ""}
             return {"speakers": [b2["id"]], "stop": False, "reason": ""}
@@ -603,7 +775,9 @@ class TestSendToBot:
         r = c.post(f"/api/bot-groups/{g['id']}/chat", headers=h, json={"text": "继续"})
         assert r.status_code == 200, r.text
         assert captured["bot"] == b2["id"]
-        assert "【成员私信" in captured["text"] and "私下说：材料齐了" in captured["text"]
+        assert (
+            "【成员私信" in captured["text"] and "私下说：材料齐了" in captured["text"]
+        )
         assert "【群聊】" in captured["text"]
         # 已消费，不重复注入
         assert (g["id"], b2["id"]) not in host_mod._QUEUE
@@ -642,8 +816,15 @@ class TestPrimary:
             state["calls"].append(bot["id"])
             return "ok"
 
-        async def fake_decide(user_text, briefs, history, known_ids,
-                              lang_code="zh-CN", last_speaker="", next_turn=False):
+        async def fake_decide(
+            user_text,
+            briefs,
+            history,
+            known_ids,
+            lang_code="zh-CN",
+            last_speaker="",
+            next_turn=False,
+        ):
             return state["decision"]
 
         monkeypatch.setattr(runner_mod, "run_bot", fake_run_bot)
@@ -677,24 +858,39 @@ class TestExportImport:
         assert exported["研究员"]["is_primary"] == 1
         assert "id" not in exported["研究员"] and "created_at" not in exported["研究员"]
         # 同名 skip：全部跳过
-        r2 = c.post("/api/bots/import", headers=h,
-                    json={"bots": data["bots"], "mode": "skip"})
+        r2 = c.post(
+            "/api/bots/import", headers=h, json={"bots": data["bots"], "mode": "skip"}
+        )
         assert r2.json()["skipped"] == 2 and r2.json()["created"] == 0
         # overwrite：同名覆盖
-        changed = [dict(b, description="改过的人设") if b["name"] == "研究员" else b
-                   for b in data["bots"]]
-        r3 = c.post("/api/bots/import", headers=h,
-                    json={"bots": changed, "mode": "overwrite"})
+        changed = [
+            dict(b, description="改过的人设") if b["name"] == "研究员" else b
+            for b in data["bots"]
+        ]
+        r3 = c.post(
+            "/api/bots/import", headers=h, json={"bots": changed, "mode": "overwrite"}
+        )
         assert r3.json()["updated"] == 2
         assert app_mod.store.bot(b1["id"])["description"] == "改过的人设"
         # 新名 → 新建；非法条目进 errors；非法 mode 400
-        r4 = c.post("/api/bots/import", headers=h, json={
-            "bots": [{"name": "新人", "description": "d"},
-                     {"name": "", "description": ""}],
-            "mode": "skip"})
+        r4 = c.post(
+            "/api/bots/import",
+            headers=h,
+            json={
+                "bots": [
+                    {"name": "新人", "description": "d"},
+                    {"name": "", "description": ""},
+                ],
+                "mode": "skip",
+            },
+        )
         assert r4.json()["created"] == 1 and len(r4.json()["errors"]) == 1
-        assert c.post("/api/bots/import", headers=h,
-                      json={"bots": [], "mode": "bad"}).status_code == 400
+        assert (
+            c.post(
+                "/api/bots/import", headers=h, json={"bots": [], "mode": "bad"}
+            ).status_code
+            == 400
+        )
 
 
 class TestScheduleKind:
@@ -714,8 +910,15 @@ class TestScheduleKind:
             spoke.append(bot["id"])
             return f"[{bot['name']}] 早报已读"
 
-        async def fake_decide(user_text, briefs, history, known_ids,
-                              lang_code="zh-CN", last_speaker="", next_turn=False):
+        async def fake_decide(
+            user_text,
+            briefs,
+            history,
+            known_ids,
+            lang_code="zh-CN",
+            last_speaker="",
+            next_turn=False,
+        ):
             if next_turn:
                 return {"speakers": [], "stop": True, "reason": ""}
             return {"speakers": [b1["id"]], "stop": False, "reason": ""}
@@ -724,12 +927,17 @@ class TestScheduleKind:
         monkeypatch.setattr(host_mod, "decide_speakers", fake_decide)
 
         sched = app_mod.scheduler
-        sid = sched.add("0 8 * * *", "bot_group",
-                        {"group_id": g["id"], "message": "早报时间"},
-                        "web", name="群聊早报")
+        sid = sched.add(
+            "0 8 * * *",
+            "bot_group",
+            {"group_id": g["id"], "message": "早报时间"},
+            "web",
+            name="群聊早报",
+        )
         # 不存在的群 → failed
-        sid2 = sched.add("0 9 * * *", "bot_group",
-                         {"group_id": "bgrp-nope", "message": "x"}, "web")
+        sid2 = sched.add(
+            "0 9 * * *", "bot_group", {"group_id": "bgrp-nope", "message": "x"}, "web"
+        )
         import asyncio
 
         loop = asyncio.new_event_loop()
@@ -755,14 +963,29 @@ class TestEmptyGroupFeedback:
         b1 = _create_bot(c, h)
         b2 = _create_bot(c, h, name="评审")
         g = _create_group(c, h, [b1["id"], b2["id"]])
-        c.put(f"/api/bots/{b1['id']}", headers=h, json={
-            "name": b1["name"], "title": b1["title"],
-            "description": b1["description"], "status": "disabled"})
-        c.put(f"/api/bots/{b2['id']}", headers=h, json={
-            "name": b2["name"], "title": b2["title"],
-            "description": b2["description"], "status": "disabled"})
-        r = c.post(f"/api/bot-groups/{g['id']}/chat", headers=h,
-                   json={"text": "有人在吗"})
+        c.put(
+            f"/api/bots/{b1['id']}",
+            headers=h,
+            json={
+                "name": b1["name"],
+                "title": b1["title"],
+                "description": b1["description"],
+                "status": "disabled",
+            },
+        )
+        c.put(
+            f"/api/bots/{b2['id']}",
+            headers=h,
+            json={
+                "name": b2["name"],
+                "title": b2["title"],
+                "description": b2["description"],
+                "status": "disabled",
+            },
+        )
+        r = c.post(
+            f"/api/bot-groups/{g['id']}/chat", headers=h, json={"text": "有人在吗"}
+        )
         assert r.status_code == 200
         reply = r.json()["reply"]
         assert ("可发言的成员" in reply) or ("No active members" in reply)
@@ -793,15 +1016,32 @@ class TestGroupRelayOptimizations:
 
         decider_calls: list[dict] = []
 
-        async def fake_decide(user_text, briefs, history, known_ids,
-                              lang_code="zh-CN", last_speaker="", next_turn=False):
+        async def fake_decide(
+            user_text,
+            briefs,
+            history,
+            known_ids,
+            lang_code="zh-CN",
+            last_speaker="",
+            next_turn=False,
+        ):
             decider_calls.append({"next_turn": next_turn, "history": history})
             if not next_turn:
                 # 模拟轻量模型返回带 @ 的成员名而非 bot_id
-                return {"ok": True, "speakers": ["@架构师"], "stop": False, "reason": ""}
+                return {
+                    "ok": True,
+                    "speakers": ["@架构师"],
+                    "stop": False,
+                    "reason": "",
+                }
             # b1 -> @测试专家 后，再由 decider 用成员名接力给 产品经理
             if len(decider_calls) == 2:
-                return {"ok": True, "speakers": ["产品经理"], "stop": False, "reason": ""}
+                return {
+                    "ok": True,
+                    "speakers": ["产品经理"],
+                    "stop": False,
+                    "reason": "",
+                }
             return {"ok": True, "speakers": [], "stop": True, "reason": "converged"}
 
         import my_jarvis.bots.host as host_mod
@@ -810,11 +1050,17 @@ class TestGroupRelayOptimizations:
         monkeypatch.setattr(runner_mod, "run_bot", fake_run_bot)
         monkeypatch.setattr(host_mod, "decide_speakers", fake_decide)
 
-        r = c.post(f"/api/bot-groups/{g['id']}/chat", headers=h, json={"text": "评审上线方案"})
+        r = c.post(
+            f"/api/bot-groups/{g['id']}/chat", headers=h, json={"text": "评审上线方案"}
+        )
         assert r.status_code == 200, r.text
         assert spoken == [b1["id"], b2["id"], b3["id"]]
         # 验证 next_turn 注入了本轮进度
-        assert any("本轮讨论进度" in call["history"] for call in decider_calls if call["next_turn"])
+        assert any(
+            "本轮讨论进度" in call["history"]
+            for call in decider_calls
+            if call["next_turn"]
+        )
 
     def test_roundtable_and_mention_only_modes(self, client, monkeypatch):
         """圆桌模式：全员依次表态 + 幕僚长总结；仅点名模式：不主动接力。"""
@@ -844,7 +1090,11 @@ class TestGroupRelayOptimizations:
 
         monkeypatch.setattr(runner_mod, "run_bot", fake_run_bot)
 
-        r = c.post(f"/api/bot-groups/{g['id']}/chat", headers=h, json={"text": "讨论 Q3 路线图"})
+        r = c.post(
+            f"/api/bot-groups/{g['id']}/chat",
+            headers=h,
+            json={"text": "讨论 Q3 路线图"},
+        )
         assert r.status_code == 200, r.text
         # 幕僚长 -> 研发 -> 设计 -> 幕僚长总结
         assert spoken == [b1["id"], b2["id"], b3["id"], b1["id"]]
@@ -857,7 +1107,8 @@ class TestGroupRelayOptimizations:
             json={"discussion_mode": "mention_only"},
         )
         assert r_m.status_code == 200
-        r2 = c.post(f"/api/bot-groups/{g['id']}/chat", headers=h, json={"text": "随便聊聊"})
+        r2 = c.post(
+            f"/api/bot-groups/{g['id']}/chat", headers=h, json={"text": "随便聊聊"}
+        )
         assert r2.status_code == 200 and r2.json()["reply"] == ""
         assert spoken == []
-
