@@ -1002,6 +1002,23 @@ decider 无法决策时由 <code>is_primary</code> 的幕僚长兜底。Bot 收�
 </table>
 <p>agent 侧的 <code>save_memory</code>（upsert）与 <code>search_memory</code> 不是 REST 端点——它们像
 其他工具一样经 agent 执行。</p>
+<h2 id="知识库">知识库</h2>
+<p>登记公开 https / git 协议 Git 仓库并自动克隆到本机；每 6 小时经一条内部 cron 定时任务同步。
+<code>codegraph</code> 只暴露查询类命令，索引由用户在克隆目录自行 <code>init / sync</code>；
+克隆目录不进备份。所有端点需 <code>X-Jarvis-Token</code>。</p>
+<table>
+<thead><tr><th>方法</th><th>路径</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>GET</td><td><code>/api/knowledge/repos</code></td><td>已登记仓库清单与同步状态</td></tr>
+<tr><td>POST</td><td><code>/api/knowledge/repos</code></td><td><code>{url, ref}</code> → 登记并克隆（显示名由 URL 推导）</td></tr>
+<tr><td>PUT</td><td><code>/api/knowledge/repos/{id}</code></td><td>改分支；URL 不可改</td></tr>
+<tr><td>DELETE</td><td><code>/api/knowledge/repos/{id}</code></td><td>删除清单与本地克隆</td></tr>
+<tr><td>POST</td><td><code>/api/knowledge/repos/{id}/sync</code></td><td>立即同步单个仓库</td></tr>
+<tr><td>POST</td><td><code>/api/knowledge/sync</code></td><td>同步全部</td></tr>
+<tr><td>GET</td><td><code>/api/knowledge/status</code></td><td>codegraph 是否安装、cron、下次运行、数量上限</td></tr>
+</tbody>
+</table>
+
 <h2 id="定时任务">定时任务</h2>
 <table>
 <thead>

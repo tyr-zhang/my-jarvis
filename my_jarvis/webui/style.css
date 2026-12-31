@@ -707,3 +707,9 @@ label.inline{display:inline-flex;align-items:center;gap:7px;margin:0;width:auto;
 .attach-meta{color:var(--dim);font-size:11px}
 .thinking-elapsed{font-size:11px;color:var(--dim);opacity:.8;flex:none}
 .cmdk-row.active{background:var(--panel2);color:var(--bright);outline:1px solid var(--accent-dim)}
+
+/* 知识库：TAB、来源卡片与 WIKI 建设中提示 */
+.kb-card{margin-bottom:10px}
+.kb-card .meta{line-height:1.6}
+.kb-wiki-soon{text-align:center;padding:48px 20px}
+.kb-wiki-soon .meta{line-height:1.8}

@@ -102,7 +102,7 @@ uv pip install -p .venv/bin/python -e ".[dev]"
     <h2>Start the <em>gateway</em> and console</h2>
     <div class="steps">
       <div class="step"><h3>Start the gateway</h3><p><code>.venv/bin/python -m my_jarvis.gateway.app</code> — first start creates <code>~/.my-jarvis/</code> (config templates, a 0600 token file, empty databases). The gateway listens on <b>127.0.0.1:8080</b> only; LAN access requires changing <code>server.host</code> explicitly and should sit behind TLS + an auth proxy (the API is plain HTTP + a single token).</p></div>
-      <div class="step"><h3>Open the console</h3><p>Visit <code>http://127.0.0.1:8080/jarvis</code> (or run <code>jarvis open</code>) and paste the token from <code>jarvis token</code>. Fourteen pages: Today · Workspaces · Notebooks · Bots · Dev zones · Skills · Shortcuts · Connectors · Workflows · Schedules · Memory · Channels · Audit · Configuration.</p></div>
+      <div class="step"><h3>Open the console</h3><p>Visit <code>http://127.0.0.1:8080/jarvis</code> (or run <code>jarvis open</code>) and paste the token from <code>jarvis token</code>. Fifteen pages: Today · Workspaces · Notebooks · Bots · Dev zones · Skills · Shortcuts · Connectors · Workflows · Schedules · Memory · Channels · Audit · Configuration · Knowledge Base.</p></div>
       <div class="step"><h3>Or stay in the terminal</h3><p><code>jarvis</code> opens an interactive REPL (y/n confirmations); <code>jarvis "list the 5 largest files in ~/Downloads"</code> runs a one-off task. Write operations trigger confirmation: y/n in the REPL, a button in the console, a card reply in chat channels.</p></div>
     </div>
   </section>

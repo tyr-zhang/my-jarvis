@@ -43,6 +43,10 @@ memory:
   extract: true              # 会话记忆沉淀：后台周期提炼新对话里的偏好/约定
   extract_interval_min: 10   # 扫描间隔（分钟）
 
+knowledge:
+  # 已登记 Git 仓库的定时同步（公开 https / git 协议地址；索引由用户自行 codegraph init/sync）
+  sync_cron: "0 */6 * * *"
+
 session:
   idle_timeout_min: 30
   retention_days: 30

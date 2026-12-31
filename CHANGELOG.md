@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Knowledge Base (code sources).** A new console page registers public https / git protocol Git
+  repositories, shallow-clones them into `~/.my-jarvis/knowledge/repos/<project-name>/` and syncs them
+  through an internal 6-hour cron task (`knowledge.sync_cron`) plus manual "sync now" / "sync all".
+  Ten readonly `codegraph_*` tools wrap the optional local codegraph CLI's query commands
+  (files/status/query/explore/context/node/callers/callees/impact/affected) for the agent, and the
+  bundled `knowledge-repo-reading` skill teaches when and how to use them with `repo/path:line`
+  citations. The page has Code repositories and WIKI tabs; WIKI is a "under construction"
+  placeholder with no API behind it. Index creation (`codegraph init / sync`) is left to
+  the user; clones are excluded from backups and external code is treated as untrusted data.
+  No llm-iwiki / semantic / vector index this release — that remains a documented future route.
+
 ### Security
 
 - **Command classification now handles compound commands.** A command is split

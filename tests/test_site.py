@@ -39,6 +39,7 @@ DOCS_TOPICS = (
     "devzones",
     "workflows",
     "notebooks",
+    "knowledge-base",
     "subagents",
     "configuration",
     "api",
@@ -203,14 +204,14 @@ def test_console_page_count_matches_webui_routes():
     """安装/首页宣称的控制台页数与 webui 实际导航路由数一致,防文案滞后。"""
     ui = (SITE.parent / "my_jarvis/webui/index.html").read_text(encoding="utf-8")
     routes = re.findall(r'data-route="[a-z-]+"', ui)
-    assert len(routes) == 14, routes  # 变化时同步官网文案
+    assert len(routes) == 15, routes  # 变化时同步官网文案
     zh_install = (SITE / "install.html").read_text(encoding="utf-8")
     en_install = (SITE / "en/install.html").read_text(encoding="utf-8")
     zh_index = (SITE / "index.html").read_text(encoding="utf-8")
-    assert "十四页" in zh_install and "Fourteen pages" in en_install
+    assert "十五页" in zh_install and "Fifteen pages" in en_install
     assert "笔记本" in zh_install and "机器人" in zh_install  # 新页在列
     assert "Notebooks" in en_install and "Bots" in en_install
-    assert "十四页" in zh_index
+    assert "十五页" in zh_index
 
 
 def test_nav_and_github_on_every_page():

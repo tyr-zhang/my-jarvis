@@ -14,6 +14,18 @@ from my_jarvis.tools.assets import request_distillation
 from my_jarvis.tools.assistant import create_schedule, save_to_notebook
 from my_jarvis.tools.browser import browser_explore, solidify_browser
 from my_jarvis.tools.browser_session import browser_session
+from my_jarvis.tools.codegraph import (
+    codegraph_affected,
+    codegraph_callees,
+    codegraph_callers,
+    codegraph_context,
+    codegraph_explore,
+    codegraph_files,
+    codegraph_impact,
+    codegraph_node,
+    codegraph_query,
+    codegraph_status,
+)
 from my_jarvis.tools.devagents import code_agent_status, create_goal, run_code_agent
 from my_jarvis.tools.documents import read_document
 from my_jarvis.tools.files import (
@@ -71,6 +83,16 @@ _register(
     search_memory,
     delete_memory,
     read_image,
+    codegraph_files,
+    codegraph_status,
+    codegraph_query,
+    codegraph_explore,
+    codegraph_context,
+    codegraph_node,
+    codegraph_callers,
+    codegraph_callees,
+    codegraph_impact,
+    codegraph_affected,
 )
 
 DYNAMIC_TOOLS = frozenset({"run_script"})

@@ -86,6 +86,7 @@ Web / CLI / 企微长连接 / WhatsApp
 | 定时与主动任务 | `gateway/scheduler.py` | [调度](../../site/design/schedules.html) |
 | MCP 与 IM | `connectors/`、`channels/` | [外部集成](../../site/design/integrations.html) |
 | 来源、生成与产物 | `notebooks/` | [笔记本](../../site/design/notebooks.html) |
+| Git 代码来源与只读查询 | `knowledge/`、`tools/codegraph.py` | [知识库产品专项](knowledge-base.md)（与「知识与资产」主题不同：后者是记忆/候选/发布链） |
 | Bot 私聊、群聊与 Host | `bots/` | [公开设计](../../site/design/bots.html) · [产品专项](bots.md) |
 | 开发区、终端与跨平台进程 | `devzones/`、`terminal/` | [开发区](../../site/design/devzones.html) · [进程](../../site/design/processes.html) |
 | 证据、候选与资产发布 | `assets/` | [知识与资产](../../site/design/knowledge.html) |

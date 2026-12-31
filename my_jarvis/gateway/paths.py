@@ -21,6 +21,8 @@ SUBAGENTS_DIR = (
 )
 NOTEBOOKS_DIR = DATA_DIR / "notebooks"
 CHANNELS_DIR = DATA_DIR / "channels"
+KNOWLEDGE_DIR = DATA_DIR / "knowledge"
+KNOWLEDGE_REPOS_DIR = KNOWLEDGE_DIR / "repos"
 TOKEN_PATH = DATA_DIR / "token"
 
 
@@ -41,5 +43,7 @@ def ensure_dirs() -> None:
         SUBAGENTS_DIR,
         NOTEBOOKS_DIR,
         CHANNELS_DIR,
+        KNOWLEDGE_DIR,
+        KNOWLEDGE_REPOS_DIR,
     ):
         p.mkdir(parents=True, exist_ok=True)

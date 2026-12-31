@@ -48,6 +48,16 @@ tools:
 - ui_click
 - ui_type
 - take_screenshot
+- codegraph_files
+- codegraph_status
+- codegraph_query
+- codegraph_explore
+- codegraph_context
+- codegraph_node
+- codegraph_callers
+- codegraph_callees
+- codegraph_impact
+- codegraph_affected
 subagents:
 - shortcuts_execute
 - workflow_execute

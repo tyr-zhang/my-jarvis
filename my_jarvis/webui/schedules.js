@@ -236,7 +236,7 @@ register("schedules",{title:t("定时任务"),render:async function(el){
     }catch(e){toast(e.message,true)}
   };
 
-  var KIND_LABEL={llm:t("LLM 推理"),skill:t("技能"),shortcut:t("快捷指令"),workflow:t("工作流"),script:t("脚本"),bot_group:t("群聊发言")};
+  var KIND_LABEL={llm:t("LLM 推理"),skill:t("技能"),shortcut:t("快捷指令"),workflow:t("工作流"),script:t("脚本"),bot_group:t("群聊发言"),knowledge_sync:t("知识库同步")};
   async function load(){
     var d=await api("GET","/api/schedules");
     el.querySelector("#sc-list").innerHTML=d.items.length?

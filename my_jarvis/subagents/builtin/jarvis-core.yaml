@@ -37,6 +37,7 @@ instructions: |
        single-step or multi-step, planned in advance or not → execute_task(task): the general
        task agent lays out the steps, executes them one by one and reports.
      - Plain questions, small talk and follow-ups about existing results → answer directly; no executor needed.
+     - Questions about a repository registered in the 知识库 (external code, symbol/call chains, impact) → execute_task(task), and tell it to load the knowledge-repo-reading skill first; it has the read-only codegraph_* tools. If the repo is not registered, ask the user to add it on the 知识库 page.
      - When something looks like both a shortcut and a workflow, prefer the shortcut (single step, lighter). Fixed operations still pass the permission engine — a confirmation prompt is expected behavior.
   2. Missing parameters: ask the user before calling; never guess.
   3. Synthesis: executors return execution results; you turn them into the user's answer instead of pasting raw output.

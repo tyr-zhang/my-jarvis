@@ -27,7 +27,8 @@ from apscheduler.triggers.cron import CronTrigger
 
 log = logging.getLogger("jarvis.scheduler")
 
-KINDS = ("skill", "script", "shortcut", "workflow", "llm", "bot_group")
+KINDS = ("skill", "script", "shortcut", "workflow", "llm", "bot_group",
+         "knowledge_sync")
 
 
 def cron_trigger(expr: str) -> CronTrigger:
@@ -465,6 +466,11 @@ class JarvisScheduler:
 
         if kind == "bot_group":
             return await self._run_bot_group(payload, ent, schedule_id)
+
+        if kind == "knowledge_sync":
+            from my_jarvis.knowledge import sync as kb_sync
+            result = await kb_sync.sync_all()
+            return ("ok" if result["ok"] else "failed"), result["summary"]
 
         # llm
         prompt = str(payload.get("prompt") or "")

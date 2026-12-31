@@ -628,8 +628,9 @@ class TestScheduleNL:
         r = c.post("/api/schedules/draft-from-nl", headers=h,
                    json={"text": "每天早上8点汇总事项"}).json()
         assert r["ok"] is True and r["draft"]["kind"] == "llm", r
-        # 端点未落库：列表为空
-        assert c.get("/api/schedules", headers=h).json()["items"] == []
+        # 端点未落库：列表除内置的 6 小时知识库同步任务外为空
+        items = c.get("/api/schedules", headers=h).json()["items"]
+        assert [s for s in items if s["id"] != "kb-sync-6h"] == []
 
     def test_draft_rejects_bad_cron(self, client, monkeypatch):
         import my_jarvis.gateway.scheduler as sched

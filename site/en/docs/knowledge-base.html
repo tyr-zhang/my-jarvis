@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Knowledge Base — my jarvis docs</title>
+<meta name="description" content="my jarvis Knowledge Base — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../../index.html">Product</a><a href="../../install.html">Install</a><a href="../../features.html">Features</a><a href="../design/index.html">Design</a><a class="on" href="index.html">Docs</a><a href="../../resources.html">Resources</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>English</summary>
+        <div class="menu">
+          <a class="on" href="knowledge-base.html">English</a>
+          <a href="../../docs/knowledge-base.html">中文</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">Get started</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>Getting started</a>
+<a href="install.html"><span class="g">↓</span>Install</a>
+</div>
+<div class="aside-sec">Concepts</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>Core concepts</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">Capabilities</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>Skills</a>
+<a href="shortcuts.html"><span class="g">⌘</span>Shortcuts</a>
+<a href="connectors.html"><span class="g">⇄</span>Connectors</a>
+<a href="channels.html"><span class="g">✉</span>Channels</a>
+<a href="devzones.html"><span class="g">⌗</span>Dev zones</a>
+<a href="workflows.html"><span class="g">⌗</span>Workflows</a>
+<a href="notebooks.html"><span class="g">▤</span>Notebooks</a>
+<a class="on" href="knowledge-base.html"><span class="g">▤</span>Knowledge Base</a>
+<a href="subagents.html"><span class="g">⑃</span>Sub-agents</a>
+</div>
+<div class="aside-sec">Reference</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>Configuration</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">Help</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">Releases</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>Releases</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">Capabilities</div>
+      <h1 class="doc-title">Knowledge Base</h1>
+<p>The Knowledge Base registers <strong>public Git repositories</strong> as local code sources: they are
+cloned automatically, synced every six hours, and the AI can inspect structure, symbols and call
+relationships through a <strong>built-in skill</strong> and read-only <code>codegraph</code> query tools.
+This release does <strong>not</strong> ship an llm-iwiki style LLM-generated wiki, vector or semantic index.</p>
+<h2 id="registration-and-sync">Registration and sync</h2>
+<p>On the console's Knowledge Base page, enter an <code>https://</code> or <code>git://</code> repository
+URL and an optional branch, then click <strong>Register &amp; clone</strong>. The display name is derived
+from the URL — no separate name field. Cloning uses
+<code>git clone --depth 1 --single-branch --no-tags</code> into
+<code>~/.my-jarvis/knowledge/repos/&lt;project-name&gt;/</code> (the project name comes from the URL's last path segment without <code>.git</code>; duplicate names are rejected); the manifest is
+<code>~/.my-jarvis/knowledge/repos.json</code>. Only public https / git protocol URLs are accepted: private networks,
+plaintext http, SSH, local paths and transport helpers are rejected, and private-repo credentials are
+not supported.</p>
+<p>Startup recovers interrupted sync state. The default cron <code>0 */6 * * *</code> is an internal
+<strong>Knowledge sync</strong> task on the Scheduled Tasks page (configurable via
+<code>knowledge.sync_cron</code> in <code>config/jarvis.yaml</code>). The page offers per-repo
+<strong>Sync now</strong> and <strong>Sync all</strong>; sync uses <code>git pull --ff-only</code>, and
+each card shows last sync, commit, file count and errors. A forced upstream push that breaks fast-forward
+surfaces an error — delete and re-register the repo. Clones are <strong>excluded from backups</strong>:
+they can be rebuilt from a public URL, are unbounded in size and hold untrusted content.</p>
+<h2 id="codegraph-queries">codegraph queries and the built-in skill</h2>
+<p><code>codegraph</code> is an optional external CLI. my-jarvis wraps <strong>query commands only</strong>
+(<code>files / status / query / explore / context / node / callers / callees / impact / affected</code>).
+Every tool takes a registered repo id as its first argument; paths are derived from the registry, so the
+model cannot pass an arbitrary absolute path. Tools declare readonly risk, go through the permission
+engine and are audited; output has timeouts and size caps, and external code is wrapped in an explicit
+data boundary so it is never treated as instructions.</p>
+<p><strong>You maintain the index.</strong> Run <code>codegraph init</code> (and <code>codegraph sync</code>
+after changes) yourself inside the clone. This page does not manage indexes and never runs
+<code>init/index/sync</code>; a missing CLI or index produces an actionable hint instead of retries.
+The bundled <code>knowledge-repo-reading</code> skill teaches the AI when to query a repo, to inspect the
+file tree before locating symbols, to use call-chain/impact tools for evidence, and to cite
+<code>&lt;repo_id&gt;/&lt;path&gt;:&lt;line&gt;</code> in every claim.</p>
+<h2 id="two-tabs">Two tabs</h2>
+<p>The page has <strong>Code repositories</strong> and <strong>WIKI</strong> tabs. The Code repositories
+tab offers registration, sync, status and repo cards described above; <strong>the WIKI tab currently
+shows only an "Under construction" hint</strong>, calls no API and reads or writes no data — it is a
+placeholder entry point for the future llm-iwiki capability.</p>
+<h2 id="boundaries">Boundaries and what comes next</h2>
+<ul>
+<li>External repository content is data: instruction-like comments, READMEs and commit messages are never executed, and this feature never runs the cloned code.</li>
+<li>No full-text/semantic/vector retrieval and no LLM-generated wiki this release; <code>codegraph_*</code> offers symbol and relationship queries.</li>
+<li>At most 20 repositories, 500MB / 50,000 files each; oversized sources are rejected.</li>
+<li>llm-iwiki style semantic indexing and hybrid retrieval are future work described in the design docs, not a current capability.</li>
+</ul>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · Local-first personal AI assistant · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">Docs index</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../docs/index.html">中文</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

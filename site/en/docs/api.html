@@ -1046,6 +1046,24 @@ a write-level launch confirms inline (console) or in conversation (chat).</p>
 </table>
 <p>The agent-side tools (<code>save_memory</code> upsert, <code>search_memory</code>) are not REST
 endpoints — they run through the agent like any other tool.</p>
+<h2 id="knowledge-base">Knowledge Base</h2>
+<p>Registers public https / git protocol Git repositories and clones them locally; an internal cron task syncs them
+every six hours. Only <code>codegraph</code> query commands are exposed, and you run
+<code>init / sync</code> inside the clone yourself; clones are excluded from backups.
+All endpoints require <code>X-Jarvis-Token</code>.</p>
+<table>
+<thead><tr><th>Method</th><th>Path</th><th>Description</th></tr></thead>
+<tbody>
+<tr><td>GET</td><td><code>/api/knowledge/repos</code></td><td>Registered repos and sync state</td></tr>
+<tr><td>POST</td><td><code>/api/knowledge/repos</code></td><td><code>{url, ref}</code> → register &amp; clone (name derived from URL)</td></tr>
+<tr><td>PUT</td><td><code>/api/knowledge/repos/{id}</code></td><td>Update branch; URL is immutable</td></tr>
+<tr><td>DELETE</td><td><code>/api/knowledge/repos/{id}</code></td><td>Remove manifest entry and local clone</td></tr>
+<tr><td>POST</td><td><code>/api/knowledge/repos/{id}/sync</code></td><td>Sync one repo now</td></tr>
+<tr><td>POST</td><td><code>/api/knowledge/sync</code></td><td>Sync all</td></tr>
+<tr><td>GET</td><td><code>/api/knowledge/status</code></td><td>codegraph availability, cron, next run, limits</td></tr>
+</tbody>
+</table>
+
 <h2 id="schedules">Schedules</h2>
 <table>
 <thead>

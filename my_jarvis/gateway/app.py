@@ -200,6 +200,21 @@ async def _lifespan(app: FastAPI):
         await MANAGER.start()
     except Exception:
         log.warning("connector startup failed", exc_info=True)
+    # 知识库：重启恢复 + 每 6 小时同步（复用现有 cron 定时任务，固定 id 保证幂等）。
+    try:
+        from my_jarvis.knowledge import DEFAULT_SYNC_CRON
+        from my_jarvis.knowledge import sync as kb_sync
+
+        kb_sync.startup_recover()
+        kb_cron = str((CFG.get("knowledge") or {}).get("sync_cron")
+                      or DEFAULT_SYNC_CRON)
+        scheduler.add(kb_cron, "knowledge_sync", {}, sid="kb-sync-6h",
+                      name="知识库同步")
+        _kb_task = asyncio.create_task(kb_sync.startup_sync_missing())
+        _kb_task.add_done_callback(
+            lambda t: None if t.cancelled() else t.exception())
+    except Exception:
+        log.warning("knowledge sync not scheduled", exc_info=True)
     try:
         from my_jarvis.skills.market import seed_curated_skills
         _seed_task = asyncio.create_task(seed_curated_skills())
@@ -5202,6 +5217,8 @@ async def backup_export(_: None = Depends(auth)):
             included.append("data/jarvis.db")
 
         # 3. 资产目录（skills / shortcuts / workflows / notebooks）
+        # 知识库克隆目录（KNOWLEDGE_DIR）刻意不进备份：可从公开 URL 重建、
+        # 体积无界且内容不可信；清单 repos.json 也不包含敏感信息。
         asset_dirs = [
             ("skills", paths_mod.SKILLS_DIR),
             ("shortcuts", paths_mod.SHORTCUTS_DIR),
@@ -5532,6 +5549,83 @@ async def status(x_jarvis_token: str | None = Header(default=None)) -> dict:
             "features": {"debug": debug_enabled(), "devzones": devzones_enabled(),
                          "bots": True},
             "ws_clients": len(_ws_clients)}
+
+
+# ── 知识库：Git 仓库登记/同步 + codegraph 只读查询（须在下面的静态挂载之前） ──
+from my_jarvis.knowledge import graph as kb_graph
+from my_jarvis.knowledge import registry as kb
+from my_jarvis.knowledge import sync as kb_sync
+
+
+class KnowledgeRepoIn(BaseModel):
+    url: str
+    ref: str = ""
+
+
+class KnowledgeRepoPatchIn(BaseModel):
+    ref: str = ""
+
+
+@app.get("/api/knowledge/repos")
+async def knowledge_repos(_: None = Depends(auth)) -> dict:
+    return {"items": await asyncio.to_thread(kb.load_repos)}
+
+
+@app.post("/api/knowledge/repos")
+async def knowledge_repo_add(body: KnowledgeRepoIn, _: None = Depends(auth)) -> dict:
+    try:
+        repo = await asyncio.to_thread(kb.add_repo, body.url, body.ref)
+    except ValueError as e:  # KnowledgeError / validate_git_url
+        raise HTTPException(400, str(e))
+    result = await kb_sync.sync_repo(repo["id"])
+    return {"ok": True, "repo": kb.get_repo(repo["id"]), "sync": result}
+
+
+@app.put("/api/knowledge/repos/{rid}")
+async def knowledge_repo_update(rid: str, body: KnowledgeRepoPatchIn,
+                               _: None = Depends(auth)) -> dict:
+    try:
+        return {"ok": True, "repo": await asyncio.to_thread(
+            kb.update_repo, rid, body.ref)}
+    except kb.KnowledgeError as e:
+        raise HTTPException(404 if "不存在" in str(e) else 400, str(e))
+
+
+@app.delete("/api/knowledge/repos/{rid}")
+async def knowledge_repo_delete(rid: str, _: None = Depends(auth)) -> dict:
+    try:
+        removed = await asyncio.to_thread(kb.delete_repo, rid)
+    except kb.KnowledgeError as e:
+        raise HTTPException(400, str(e))
+    if not removed:
+        raise HTTPException(404, "仓库不存在")
+    return {"ok": True}
+
+
+@app.post("/api/knowledge/repos/{rid}/sync")
+async def knowledge_repo_sync(rid: str, _: None = Depends(auth)) -> dict:
+    if not kb.get_repo(rid):
+        raise HTTPException(404, "仓库不存在")
+    return await kb_sync.sync_repo(rid)
+
+
+@app.post("/api/knowledge/sync")
+async def knowledge_sync_all(_: None = Depends(auth)) -> dict:
+    return await kb_sync.sync_all()
+
+
+@app.get("/api/knowledge/status")
+async def knowledge_status(_: None = Depends(auth)) -> dict:
+    binary = kb_graph.find_codegraph()
+    job = next((s for s in scheduler.list_schedules()
+                if s.get("id") == "kb-sync-6h"), None)
+    repos = kb.load_repos()
+    return {"codegraph_installed": binary is not None,
+            "codegraph_path": str(binary) if binary else "",
+            "cron": (job or {}).get("cron") or kb.DEFAULT_SYNC_CRON,
+            "next_run_at": (job or {}).get("next_run_at"),
+            "count": len(repos), "max_repos": kb.MAX_REPOS,
+            "sync_running": any(r.get("sync_state") == "running" for r in repos)}
 
 
 from fastapi.staticfiles import StaticFiles

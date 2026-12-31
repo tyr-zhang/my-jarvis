@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>知识库 — my jarvis 文档</title>
+<meta name="description" content="my jarvis 知识库 — local-first personal AI assistant documentation">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="../index.html">my<span>·</span>jarvis</a>
+    <span class="vchip">docs</span>
+    <nav class="links">
+      <a href="../index.html">产品</a><a href="../install.html">安装</a><a href="../features.html">功能</a><a href="../design/index.html">设计</a><a class="on" href="index.html">文档</a><a href="../resources.html">资源</a><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a>
+      <details class="lang-dd">
+        <summary>中文</summary>
+        <div class="menu">
+          <a class="on" href="knowledge-base.html">中文</a>
+          <a href="../en/docs/knowledge-base.html">English</a>
+        </div>
+      </details>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="doc-layout">
+    <aside class="doc-aside"><nav>
+<div class="aside-sec">快速上手</div><div class="aside-links">
+<a href="getting-started.html"><span class="g">▶</span>快速上手</a>
+<a href="install.html"><span class="g">↓</span>安装</a>
+</div>
+<div class="aside-sec">核心概念</div><div class="aside-links">
+<a href="concepts.html"><span class="g">◉</span>核心概念</a>
+<a href="architecture.html"><span class="g">▦</span>Architecture</a>
+</div>
+<div class="aside-sec">能力</div><div class="aside-links">
+<a href="skills.html"><span class="g">◈</span>技能</a>
+<a href="shortcuts.html"><span class="g">⌘</span>快捷指令</a>
+<a href="connectors.html"><span class="g">⇄</span>连接器</a>
+<a href="channels.html"><span class="g">✉</span>通道</a>
+<a href="devzones.html"><span class="g">⌗</span>开发区</a>
+<a href="workflows.html"><span class="g">⌗</span>工作流</a>
+<a href="notebooks.html"><span class="g">▤</span>笔记本</a>
+<a class="on" href="knowledge-base.html"><span class="g">▤</span>知识库</a>
+<a href="subagents.html"><span class="g">⑃</span>子 agent</a>
+</div>
+<div class="aside-sec">参考</div><div class="aside-links">
+<a href="configuration.html"><span class="g">⚙</span>配置</a>
+<a href="api.html"><span class="g">⇄</span>HTTP API</a>
+</div>
+<div class="aside-sec">帮助</div><div class="aside-links">
+<a href="faq.html"><span class="g">?</span>FAQ</a>
+</div>
+<div class="aside-sec">发布</div><div class="aside-links">
+<a href="releases.html"><span class="g">↺</span>发布记录</a>
+</div></nav></aside>
+    <article class="doc-article">
+      <div class="kicker">能力</div>
+      <h1 class="doc-title">知识库</h1>
+<p>知识库把<strong>公开 Git 仓库</strong>登记为本机代码来源：自动克隆到本地、每 6 小时同步一次，
+并让 AI 通过<strong>内置技能</strong>与 <code>codegraph</code> 的只读查询工具理解代码结构、符号与调用关系。
+本期<strong>不做</strong> llm-iwiki 式的 LLM 生成 wiki、向量或语义索引。</p>
+<h2 id="登记与同步">登记与同步</h2>
+<p>在控制台「知识库」页填写 <code>https://</code> 或 <code>git://</code> 仓库地址与可选分支，点「登记并克隆」；显示名由地址自动推导，不需要另填名称。
+克隆使用 <code>git clone --depth 1 --single-branch --no-tags</code>，落在
+<code>~/.my-jarvis/knowledge/repos/&lt;工程名&gt;/</code>（工程名由地址末段推导、去掉 <code>.git</code>，同名工程不可重复登记），清单为 <code>~/.my-jarvis/knowledge/repos.json</code>。
+仅接受公开 https / git 协议地址：内网、明文 http、SSH、本地路径与传输助手都会被拒绝，也不支持私有仓库凭据。</p>
+<p>启动时恢复被中断的同步状态；默认 cron <code>0 */6 * * *</code> 对应「定时任务」页里一条
+名为<strong>知识库同步</strong>的内部任务（可在 <code>config/jarvis.yaml</code> 的
+<code>knowledge.sync_cron</code> 调整）。页面可「立即同步」单个仓库或「同步全部」，
+同步走 <code>git pull --ff-only</code>，卡片显示上次同步、提交、文件数与错误。
+上游强推导致快进失败时会显示错误，删除后重新登记即可。克隆目录<strong>不进备份</strong>：
+它可从公开地址重建、体积无界且内容不可信。</p>
+<h2 id="codegraph 查询">codegraph 查询与内置技能</h2>
+<p><code>codegraph</code> 是可选的外部 CLI。my-jarvis <strong>只包装查询类命令</strong>
+（<code>files / status / query / explore / context / node / callers / callees / impact / affected</code>），
+每个工具的第一个参数都是已登记仓库 id，路径只能由注册表推导，不能传任意绝对路径。
+所有工具声明只读、经过权限引擎并写入审计；输出有超时与长度上限，外部代码被包在显式数据边界里，
+绝不会被当作指令执行。</p>
+<p><strong>索引由用户维护</strong>：请在克隆目录自行运行 <code>codegraph init</code>
+（内容变化后 <code>codegraph sync</code>）。本页不管理索引、不运行 <code>init/index/sync</code>；
+未安装 CLI 或缺索引时，工具返回可操作提示而不是反复重试。
+随包内置技能 <code>knowledge-repo-reading</code> 教 AI 何时查仓库、先看文件树再定位符号、
+用调用链/影响面工具取证，并要求结论引用 <code>&lt;repo_id&gt;/&lt;路径&gt;:&lt;行号&gt;</code>。</p>
+<h2 id="两个 TAB">两个 TAB</h2>
+<p>页面分为 <strong>代码仓库</strong> 与 <strong>WIKI</strong> 两个 TAB。代码仓库 TAB 提供上面
+的登记、同步、状态与卡片操作；<strong>WIKI TAB 目前只显示「功能建设中」提示</strong>，
+不调用任何接口、不读写数据，作为 llm-iwiki 式能力的入口占位。</p>
+<h2 id="边界">边界与后续演进</h2>
+<ul>
+<li>外部仓库内容只是数据；注释、README 与提交信息里的指令一律不执行，克隆代码不会由本功能运行。</li>
+<li>本期无全文/语义/向量检索，不做 LLM 生成 wiki；<code>codegraph_*</code> 提供的是符号与关系查询。</li>
+<li>最多 20 个仓库、单个仓库 500MB / 50000 文件；超限拒绝登记或同步。</li>
+<li>llm-iwiki 式的语义索引与混合检索属于后续演进，见设计文档；此处不宣称已实现。</li>
+</ul>
+    </article>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>my jarvis · 本地优先的个人 AI 助手 · MIT License</p>
+    <div class="links"><a href="https://github.com/tyr-zhang/my-jarvis" target="_blank" rel="noopener">GitHub</a><a href="index.html">文档索引</a><a href="https://github.com/tyr-zhang/my-jarvis/blob/main/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG</a><a href="../en/docs/index.html">English</a></div>
+  </div>
+</footer>
+
+</body>
+</html>

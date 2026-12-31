@@ -343,3 +343,41 @@ Object.keys(UX_POLISH_I18N).forEach(function(k){
   I18N_DICT["zh-TW"][k] = UX_POLISH_I18N[k][0];
   I18N_DICT.en[k] = UX_POLISH_I18N[k][1];
 });
+
+var KNOWLEDGE_I18N = {
+  "知识库": ["知識庫", "Knowledge Base"],
+  "同步全部": ["同步全部", "Sync all"],
+  "登记公开 Git 仓库，自动克隆到本机并定时更新；AI 通过内置技能与 codegraph 只读工具查询代码结构与调用关系。": ["登記公開 Git 倉庫，自動克隆到本機並定時更新；AI 透過內建技能與 codegraph 唯讀工具查詢程式結構與呼叫關係。", "Register public Git repositories: they are cloned locally and synced on a cron; the AI queries code structure and call relationships through the built-in skill and read-only codegraph tools."],
+  "本页不管理索引：请在克隆目录自行运行 codegraph init / sync。": ["本頁不管理索引：請在克隆目錄自行執行 codegraph init / sync。", "This page does not manage indexes: run codegraph init / sync yourself inside the clone."],
+  "添加仓库": ["新增倉庫", "Add repository"],
+  "仓库地址 (https / git)": ["倉庫地址 (https / git)", "Repository URL (https / git)"],
+  "分支（可选）": ["分支（選用）", "Branch (optional)"],
+  "登记并克隆": ["登記並克隆", "Register & clone"],
+  "代码仓库": ["程式碼倉庫", "Code repositories"],
+  "功能建设中": ["功能建置中", "Under construction"],
+  "WIKI 将提供 llm-iwiki 式的语义索引与知识整理，本期尚未实现。": ["WIKI 將提供 llm-iwiki 式的語義索引與知識整理，本期尚未實作。", "WIKI will provide llm-iwiki style semantic indexing and knowledge organization; not implemented in this release."],
+  "codegraph：": ["codegraph：", "codegraph: "],
+  "已安装": ["已安裝", "Installed"],
+  "未安装": ["未安裝", "Not installed"],
+  "同步 cron：": ["同步 cron：", "Sync cron: "],
+  "下次运行：": ["下次運行：", "Next run: "],
+  "已登记 ": ["已登記 ", "Registered "],
+  " 个仓库": [" 個倉庫", " repositories"],
+  "同步中": ["同步中", "Syncing"],
+  "就绪": ["就緒", "Ready"],
+  "错误": ["錯誤", "Error"],
+  "上次同步": ["上次同步", "Last sync"],
+  "提交": ["提交", "Commit"],
+  "文件": ["檔案", "Files"],
+  "立即同步": ["立即同步", "Sync now"],
+  "确认删除仓库 ": ["確認刪除倉庫 ", "Delete repository "],
+  "？本地克隆将一并删除。": ["？本機克隆將一併刪除。", "? The local clone will be deleted too."],
+  "(无仓库——先登记一个公开 Git 仓库)": ["(無倉庫——先登記一個公開 Git 倉庫)", "(No repositories — register a public Git repository first)"],
+  "已登记，正在克隆": ["已登記，正在克隆", "Registered, cloning now"],
+  "同步完成": ["同步完成", "Sync complete"],
+  "请填仓库地址": ["請填倉庫地址", "Repository URL is required"]
+};
+Object.keys(KNOWLEDGE_I18N).forEach(function(k){
+  I18N_DICT["zh-TW"][k] = KNOWLEDGE_I18N[k][0];
+  I18N_DICT.en[k] = KNOWLEDGE_I18N[k][1];
+});
